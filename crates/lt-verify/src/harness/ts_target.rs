@@ -31,6 +31,9 @@ type LVal =
   | { k: "str"; s: string }
   | { k: "unit" }
   | { k: "list"; items: LVal[] }
+  | { k: "map"; entries: [LVal, LVal][] }
+  | { k: "dict"; entries: [LVal, LVal][] }
+  | { k: "set"; items: LVal[] }
   | { k: "struct"; name: string; fields: [string, LVal][] }
   | { k: "variant"; name: string; tag: string; payload: LVal[] };
 
@@ -45,6 +48,56 @@ const ltvSome = (v: LVal): LVal => ltvVariant("Option", "Some", [v]);
 const ltvNone = (): LVal => ltvVariant("Option", "None", []);
 const ltvOk = (v: LVal): LVal => ltvVariant("Result", "Ok", [v]);
 const ltvErr = (v: LVal): LVal => ltvVariant("Result", "Err", [v]);
+const ltvMapOf = (entries: [LVal, LVal][]): LVal => {
+  const out: [LVal, LVal][] = [];
+  for (const [key, value] of entries) ltvMapInsert(out, key, value);
+  return { k: "map", entries: out };
+};
+const ltvDictOf = (entries: [LVal, LVal][]): LVal => {
+  const out: [LVal, LVal][] = [];
+  for (const [key, value] of entries) ltvDictInsert(out, key, value);
+  return { k: "dict", entries: out };
+};
+const ltvSetOf = (items: LVal[]): LVal => {
+  const out: LVal[] = [];
+  for (const item of items) {
+    if (!out.some((existing) => ltvEqRaw(existing, item))) out.push(item);
+  }
+  out.sort(ltvCmp);
+  return { k: "set", items: out };
+};
+const ltvMapInsert = (entries: [LVal, LVal][], key: LVal, value: LVal): void => {
+  const at = entries.findIndex(([existing]) => ltvEqRaw(existing, key));
+  if (at >= 0) { entries[at] = [key, value]; return; }
+  let index = 0;
+  while (index < entries.length && ltvCmp(entries[index][0], key) < 0) index++;
+  entries.splice(index, 0, [key, value]);
+};
+const ltvDictInsert = (entries: [LVal, LVal][], key: LVal, value: LVal): void => {
+  const at = entries.findIndex(([existing]) => ltvEqRaw(existing, key));
+  if (at >= 0) entries[at] = [key, value];
+  else entries.push([key, value]);
+};
+const ltvMap = (items: LVal): LVal => {
+  if (items.k !== "list") throw new Error("expected list for map literal");
+  const entries: [LVal, LVal][] = items.items.map((pair) => {
+    if (pair.k !== "list" || pair.items.length !== 2) throw new Error("expected map entry pair");
+    return [pair.items[0], pair.items[1]] as [LVal, LVal];
+  });
+  return ltvMapOf(entries);
+};
+const ltvDict = (items: LVal): LVal => {
+  if (items.k !== "list") throw new Error("expected list for dict literal");
+  const entries: [LVal, LVal][] = items.items.map((pair) => {
+    if (pair.k !== "list" || pair.items.length !== 2) throw new Error("expected dict entry pair");
+    return [pair.items[0], pair.items[1]] as [LVal, LVal];
+  });
+  return ltvDictOf(entries);
+};
+const ltvSet = (items: LVal): LVal => {
+  if (items.k !== "list") throw new Error("expected list for set literal");
+  return ltvSetOf(items.items);
+};
 
 const ltvNum = (v: LVal): bigint => {
   if (v.k !== "int") throw new Error("expected int LVal");
@@ -61,6 +114,8 @@ const ltvStrVal = (v: LVal): string => {
 const ltvLen = (v: LVal): LVal => {
   if (v.k === "str") return ltvIntS(String([...v.s].length));
   if (v.k === "list") return ltvIntS(String(v.items.length));
+  if (v.k === "map" || v.k === "dict") return ltvIntS(String(v.entries.length));
+  if (v.k === "set") return ltvIntS(String(v.items.length));
   throw new Error("len unsupported on this value");
 };
 const ltvField = (v: LVal, name: string): LVal => {
@@ -70,15 +125,20 @@ const ltvField = (v: LVal, name: string): LVal => {
   throw new Error("field unsupported on this value: " + name);
 };
 const ltvIndex = (v: LVal, idx: LVal): LVal => {
-  const n = ltvNum(idx);
   if (v.k === "list") {
+    const n = ltvNum(idx);
     if (n < 0n || n >= BigInt(v.items.length)) return ltvNone();
     return ltvSome(v.items[Number(n)]);
   }
   if (v.k === "str") {
+    const n = ltvNum(idx);
     const chars = [...v.s];
     if (n < 0n || n >= BigInt(chars.length)) return ltvNone();
     return ltvSome(ltvStr(chars[Number(n)]));
+  }
+  if (v.k === "map" || v.k === "dict") {
+    const entry = v.entries.find(([key]) => ltvEqRaw(key, idx));
+    return entry === undefined ? ltvNone() : ltvSome(entry[1]);
   }
   throw new Error("index unsupported on this value");
 };
@@ -93,6 +153,23 @@ const ltvEqRaw = (a: LVal, b: LVal): boolean => {
     if (a.items.length !== y.items.length) return false;
     return a.items.every((item, i) => ltvEqRaw(item, y.items[i]));
   }
+  if (a.k === "map") {
+    const y = b as any;
+    if (a.entries.length !== y.entries.length) return false;
+    return a.entries.every((entry, i) => ltvEqRaw(entry[0], y.entries[i][0]) && ltvEqRaw(entry[1], y.entries[i][1]));
+  }
+  if (a.k === "dict") {
+    const y = b as any;
+    if (a.entries.length !== y.entries.length) return false;
+    return a.entries.every(([key, value]) =>
+      y.entries.some(([otherKey, otherValue]: [LVal, LVal]) => ltvEqRaw(key, otherKey) && ltvEqRaw(value, otherValue)),
+    );
+  }
+  if (a.k === "set") {
+    const y = b as any;
+    if (a.items.length !== y.items.length) return false;
+    return a.items.every((item) => y.items.some((other: LVal) => ltvEqRaw(item, other)));
+  }
   if (a.k === "struct") {
     const y = b as any;
     if (a.name !== y.name || a.fields.length !== y.fields.length) return false;
@@ -104,12 +181,92 @@ const ltvEqRaw = (a: LVal, b: LVal): boolean => {
 };
 const ltvEq = (a: LVal, b: LVal): LVal => ltvBool(ltvEqRaw(a, b));
 const ltvNe = (a: LVal, b: LVal): LVal => ltvNot(ltvEq(a, b));
-const ltvCmp = (a: LVal, b: LVal): number => {
-  if (a.k === "int" && b.k === "int") {
-    return a.n < b.n ? -1 : a.n > b.n ? 1 : 0;
+const ltvStrCmp = (a: string, b: string): number => {
+  const xs = [...a], ys = [...b];
+  const n = Math.min(xs.length, ys.length);
+  for (let i = 0; i < n; i++) {
+    const x = xs[i].codePointAt(0) as number;
+    const y = ys[i].codePointAt(0) as number;
+    if (x !== y) return x < y ? -1 : 1;
   }
-  if (a.k === "str" && b.k === "str") return a.s < b.s ? -1 : a.s > b.s ? 1 : 0;
-  if (a.k === "bool" && b.k === "bool") return a.b === b.b ? 0 : a.b ? 1 : -1;
+  return xs.length < ys.length ? -1 : xs.length > ys.length ? 1 : 0;
+};
+const ltvRank = (v: LVal): number => {
+  switch (v.k) {
+    case "int": return 0;
+    case "bool": return 1;
+    case "str": return 2;
+    case "unit": return 3;
+    case "list": return 4;
+    case "map": return 5;
+    case "dict": return 6;
+    case "set": return 7;
+    case "struct": return 8;
+    case "variant": return 9;
+  }
+};
+const ltvCmpSeq = (xs: LVal[], ys: LVal[]): number => {
+  const n = Math.min(xs.length, ys.length);
+  for (let i = 0; i < n; i++) {
+    const c = ltvCmp(xs[i], ys[i]);
+    if (c !== 0) return c;
+  }
+  return xs.length < ys.length ? -1 : xs.length > ys.length ? 1 : 0;
+};
+const ltvCmpPairs = (xs: [LVal, LVal][], ys: [LVal, LVal][]): number => {
+  const n = Math.min(xs.length, ys.length);
+  for (let i = 0; i < n; i++) {
+    const k = ltvCmp(xs[i][0], ys[i][0]);
+    if (k !== 0) return k;
+    const v = ltvCmp(xs[i][1], ys[i][1]);
+    if (v !== 0) return v;
+  }
+  return xs.length < ys.length ? -1 : xs.length > ys.length ? 1 : 0;
+};
+const ltvCmp = (a: LVal, b: LVal): number => {
+  const ra = ltvRank(a), rb = ltvRank(b);
+  if (ra !== rb) return ra < rb ? -1 : 1;
+  switch (a.k) {
+    case "int":
+      return a.n < (b as any).n ? -1 : a.n > (b as any).n ? 1 : 0;
+    case "bool": {
+      const bb = (b as any).b;
+      return a.b === bb ? 0 : a.b ? 1 : -1;
+    }
+    case "str":
+      return ltvStrCmp(a.s, (b as any).s);
+    case "unit":
+      return 0;
+    case "list":
+      return ltvCmpSeq(a.items, (b as any).items);
+    case "map":
+      return ltvCmpPairs(a.entries, (b as any).entries);
+    case "dict":
+      return ltvCmpPairs(a.entries, (b as any).entries);
+    case "set":
+      return ltvCmpSeq(a.items, (b as any).items);
+    case "struct": {
+      const y = b as any;
+      const nc = ltvStrCmp(a.name, y.name);
+      if (nc !== 0) return nc;
+      const n = Math.min(a.fields.length, y.fields.length);
+      for (let i = 0; i < n; i++) {
+        const c = ltvCmp(a.fields[i][1], y.fields[i][1]);
+        if (c !== 0) return c;
+      }
+      return a.fields.length < y.fields.length ? -1 : a.fields.length > y.fields.length ? 1 : 0;
+    }
+    case "variant": {
+      const y = b as any;
+      const nc = ltvStrCmp(a.name, y.name);
+      if (nc !== 0) return nc;
+      const ao = ltvEnumOrder(a.name, a.tag);
+      const bo = ltvEnumOrder(y.name, y.tag);
+      const oc = ao >= 0 && bo >= 0 ? (ao < bo ? -1 : ao > bo ? 1 : 0) : ltvStrCmp(a.tag, y.tag);
+      if (oc !== 0) return oc;
+      return ltvCmpSeq(a.payload, y.payload);
+    }
+  }
   return 0;
 };
 const ltvLt = (a: LVal, b: LVal): LVal => ltvBool(ltvCmp(a, b) < 0);
@@ -131,6 +288,67 @@ const ltvRem = (a: LVal, b: LVal): LVal => {
 };
 const ltvNeg = (a: LVal): LVal => ({ k: "int", n: -ltvNum(a) });
 const ltvNot = (a: LVal): LVal => ltvBool(!ltvTruth(a));
+const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
+  if (argList.k !== "list") throw new Error("expected method args");
+  const args = argList.items;
+  if (name === "len" && args.length === 0) return ltvLen(base);
+  if (name === "get" && args.length === 1) return ltvIndex(base, args[0]);
+  if (name === "contains" && args.length === 1) {
+    if (base.k === "list") return ltvBool(base.items.some((item) => ltvEqRaw(item, args[0])));
+    if (base.k === "map" || base.k === "dict") return ltvBool(base.entries.some(([k]) => ltvEqRaw(k, args[0])));
+    if (base.k === "set") return ltvBool(base.items.some((item) => ltvEqRaw(item, args[0])));
+    if (base.k === "str" && args[0].k === "str") return ltvBool(base.s.includes(args[0].s));
+    throw new Error("contains unsupported on this value");
+  }
+  if (name === "contains_key" && args.length === 1) {
+    if (base.k === "map" || base.k === "dict") return ltvBool(base.entries.some(([k]) => ltvEqRaw(k, args[0])));
+    throw new Error("contains_key expects Map or Dict");
+  }
+  if (name === "keys" && args.length === 0) {
+    if (base.k === "map" || base.k === "dict") return ltvList(base.entries.map(([k]) => k));
+    throw new Error("keys expects Map or Dict");
+  }
+  if (name === "values" && args.length === 0) {
+    if (base.k === "map" || base.k === "dict") return ltvList(base.entries.map(([, v]) => v));
+    throw new Error("values expects Map or Dict");
+  }
+  if (name === "entries" && args.length === 0) {
+    if (base.k === "map" || base.k === "dict") {
+      return ltvList(base.entries.map(([k, v]) => ltvStruct("Pair", [["first", k], ["second", v]])));
+    }
+    throw new Error("entries expects Map or Dict");
+  }
+  if (name === "insert") {
+    if (base.k === "map" && args.length === 2) return ltvMapOf([...base.entries.map((e) => [e[0], e[1]] as [LVal, LVal]), [args[0], args[1]]]);
+    if (base.k === "dict" && args.length === 2) return ltvDictOf([...base.entries.map((e) => [e[0], e[1]] as [LVal, LVal]), [args[0], args[1]]]);
+    if (base.k === "set" && args.length === 1) return ltvSetOf([...base.items, args[0]]);
+    throw new Error("insert unsupported on this value");
+  }
+  if (name === "remove" && args.length === 1) {
+    if (base.k === "map") return ltvMapOf(base.entries.filter(([k]) => !ltvEqRaw(k, args[0])).map((e) => [e[0], e[1]] as [LVal, LVal]));
+    if (base.k === "dict") return ltvDictOf(base.entries.filter(([k]) => !ltvEqRaw(k, args[0])).map((e) => [e[0], e[1]] as [LVal, LVal]));
+    if (base.k === "set") return ltvSetOf(base.items.filter((item) => !ltvEqRaw(item, args[0])));
+    throw new Error("remove unsupported on this value");
+  }
+  if ((name === "union" || name === "intersect" || name === "difference") && args.length === 1) {
+    if (base.k === "set" && args[0].k === "set") {
+      const right = args[0].items;
+      if (name === "union") return ltvSetOf([...base.items, ...right]);
+      if (name === "intersect") return ltvSetOf(base.items.filter((item) => right.some((o) => ltvEqRaw(item, o))));
+      return ltvSetOf(base.items.filter((item) => !right.some((o) => ltvEqRaw(item, o))));
+    }
+    throw new Error("set operation expects Set");
+  }
+  if (name === "is_some" && args.length === 0 && base.k === "variant") return ltvBool(base.name === "Option" && base.tag === "Some");
+  if (name === "is_none" && args.length === 0 && base.k === "variant") return ltvBool(base.name === "Option" && base.tag === "None");
+  if (name === "is_ok" && args.length === 0 && base.k === "variant") return ltvBool(base.name === "Result" && base.tag === "Ok");
+  if (name === "is_err" && args.length === 0 && base.k === "variant") return ltvBool(base.name === "Result" && base.tag === "Err");
+  if (name === "unwrap_or" && args.length === 1 && base.k === "variant") {
+    if (base.name === "Option") return base.tag === "Some" ? base.payload[0] : args[0];
+    if (base.name === "Result") return base.tag === "Ok" ? base.payload[0] : args[0];
+  }
+  throw new Error("unsupported method " + name);
+};
 
 class LtvRng {
   a: number;
@@ -156,6 +374,9 @@ type LtvDesc =
   | { kind: "option"; item: LtvDesc }
   | { kind: "result"; ok: LtvDesc; err: LtvDesc }
   | { kind: "list"; item: LtvDesc }
+  | { kind: "map"; key: LtvDesc; value: LtvDesc }
+  | { kind: "dict"; value: LtvDesc }
+  | { kind: "set"; item: LtvDesc }
   | { kind: "struct"; name: string; fields: [string, LtvDesc][] }
   | { kind: "enum"; name: string; variants: [string, LtvDesc[]][] };
 
@@ -188,6 +409,35 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
     const items: LVal[] = [];
     for (let i = 0; i < n; i++) items.push(ltvGen(rng, d.item));
     return ltvList(items);
+  }
+  if (d.kind === "map") {
+    let n = 0;
+    if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
+    const entries: [LVal, LVal][] = [];
+    for (let i = 0; i < n; i++) {
+      const key = ltvGen(rng, d.key);
+      const value = ltvGen(rng, d.value);
+      entries.push([key, value]);
+    }
+    return ltvMapOf(entries);
+  }
+  if (d.kind === "dict") {
+    let n = 0;
+    if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
+    const entries: [LVal, LVal][] = [];
+    for (let i = 0; i < n; i++) {
+      const key = ltvStr("k" + i);
+      const value = ltvGen(rng, d.value);
+      entries.push([key, value]);
+    }
+    return ltvDictOf(entries);
+  }
+  if (d.kind === "set") {
+    let n = 0;
+    if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
+    const items: LVal[] = [];
+    for (let i = 0; i < n; i++) items.push(ltvGen(rng, d.item));
+    return ltvSetOf(items);
   }
   if (d.kind === "struct") {
     const fields: [string, LVal][] = d.fields.map(([name, fd]) => [name, ltvGen(rng, fd)]);
@@ -279,6 +529,66 @@ const ltvShrinkDesc = (v: LVal, d: LtvDesc): LVal[] => {
     }
     return out;
   }
+  if (d.kind === "map") {
+    if (v.k !== "map" || v.entries.length === 0) return [];
+    const out: LVal[] = [ltvMapOf([])];
+    const entries = v.entries;
+    for (let i = 0; i < entries.length; i++) {
+      const removed = entries.map((e) => [e[0], e[1]] as [LVal, LVal]);
+      removed.splice(i, 1);
+      out.push(ltvMapOf(removed));
+      for (const cand of ltvShrinkDesc(entries[i][0], d.key)) {
+        const next: [LVal, LVal][] = [];
+        for (let j = 0; j < entries.length; j++) {
+          next.push(j === i ? [cand, entries[j][1]] : [entries[j][0], entries[j][1]]);
+        }
+        out.push(ltvMapOf(next));
+      }
+      for (const cand of ltvShrinkDesc(entries[i][1], d.value)) {
+        const next = entries.map((e) => [e[0], e[1]] as [LVal, LVal]);
+        next[i] = [next[i][0], cand];
+        out.push(ltvMapOf(next));
+      }
+    }
+    return out;
+  }
+  if (d.kind === "dict") {
+    if (v.k !== "dict" || v.entries.length === 0) return [];
+    const out: LVal[] = [{ k: "dict", entries: [] }];
+    const entries = v.entries;
+    for (let i = 0; i < entries.length; i++) {
+      const removed = entries.map((e) => [e[0], e[1]] as [LVal, LVal]);
+      removed.splice(i, 1);
+      out.push({ k: "dict", entries: removed });
+      for (const cand of ltvShrinkDesc(entries[i][0], { kind: "str" })) {
+        const next = entries.map((e) => [e[0], e[1]] as [LVal, LVal]);
+        next[i] = [cand, next[i][1]];
+        out.push({ k: "dict", entries: next });
+      }
+      for (const cand of ltvShrinkDesc(entries[i][1], d.value)) {
+        const next = entries.map((e) => [e[0], e[1]] as [LVal, LVal]);
+        next[i] = [next[i][0], cand];
+        out.push({ k: "dict", entries: next });
+      }
+    }
+    return out;
+  }
+  if (d.kind === "set") {
+    if (v.k !== "set" || v.items.length === 0) return [];
+    const out: LVal[] = [ltvSetOf([])];
+    const items = v.items;
+    for (let i = 0; i < items.length; i++) {
+      const removed = items.slice();
+      removed.splice(i, 1);
+      out.push(ltvSetOf(removed));
+      for (const cand of ltvShrinkDesc(items[i], d.item)) {
+        const next: LVal[] = [];
+        for (let j = 0; j < items.length; j++) next.push(j === i ? cand : items[j]);
+        out.push(ltvSetOf(next));
+      }
+    }
+    return out;
+  }
   if (d.kind === "struct") {
     if (v.k !== "struct") return [];
     const out: LVal[] = [];
@@ -314,15 +624,25 @@ const ltvJsonVal = (v: LVal, d: LtvDesc): string => {
     if (v.tag === "Ok") return ltvJsonVal(v.payload[0], d.ok);
     return "{\"Err\":" + ltvJsonVal(v.payload[0], d.err) + "}";
   }
+  if (d.kind === "map" || d.kind === "dict") {
+    if (v.k !== "map" && v.k !== "dict") throw new Error("expected map LVal");
+    const keyDesc = d.kind === "map" ? d.key : { kind: "str" } as LtvDesc;
+    return "[" + v.entries.map(([k, val]) => "[" + ltvJsonVal(k, keyDesc) + "," + ltvJsonVal(val, d.value) + "]").join(",") + "]";
+  }
+  if (d.kind === "set") {
+    if (v.k !== "set") throw new Error("expected set LVal");
+    return "[" + v.items.map((item) => ltvJsonVal(item, d.item)).join(",") + "]";
+  }
   if (d.kind === "struct") {
     if (v.k !== "struct") throw new Error("expected struct LVal");
-    const parts: string[] = [];
+    const pairs: [string, string][] = [];
     for (let i = 0; i < Math.min(d.fields.length, v.fields.length); i++) {
       const fname = d.fields[i][0];
       const fval = v.fields[i][1];
-      parts.push(JSON.stringify(fname) + ":" + ltvJsonVal(fval, d.fields[i][1]));
+      pairs.push([fname, ltvJsonVal(fval, d.fields[i][1])]);
     }
-    return "{" + parts.join(",") + "}";
+    pairs.sort((a, b) => ltvStrCmp(a[0], b[0]));
+    return "{" + pairs.map(([name, val]) => JSON.stringify(name) + ":" + val).join(",") + "}";
   }
   if (v.k !== "variant") throw new Error("expected variant LVal");
   if (v.payload.length === 0) return JSON.stringify(d.name + "." + v.tag);
@@ -391,6 +711,13 @@ fn desc_lit(n: &DescNode) -> String {
             desc_lit(err)
         ),
         Desc::List(inner) => format!("{{ kind: \"list\", item: {} }}", desc_lit(inner)),
+        Desc::Map(key, value) => format!(
+            "{{ kind: \"map\", key: {}, value: {} }}",
+            desc_lit(key),
+            desc_lit(value)
+        ),
+        Desc::Dict(value) => format!("{{ kind: \"dict\", value: {} }}", desc_lit(value)),
+        Desc::Set(inner) => format!("{{ kind: \"set\", item: {} }}", desc_lit(inner)),
         Desc::Struct { name, fields, .. } => {
             let fields = fields
                 .iter()
@@ -450,10 +777,10 @@ fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
     let id = nodes.len();
     nodes.push(node.clone());
     match &node.desc {
-        Desc::Option(inner) | Desc::List(inner) => {
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
             collect_nodes(inner, nodes);
         }
-        Desc::Result(ok, err) => {
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
             collect_nodes(ok, nodes);
             collect_nodes(err, nodes);
         }
@@ -500,6 +827,37 @@ fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             format!(
                 "if ({v}.k !== \"list\") throw new Error(\"expected list\");\n  return {v}.items.map((item) => {prefix}{cid}(item));"
             )
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            if target_native_key("ts", &key.ty) {
+                format!(
+                    "if ({v}.k !== \"map\") throw new Error(\"expected map\");\n  const out = new Map<any, any>();\n  for (const [k, val] of {v}.entries) out.set({prefix}{kid}(k), {prefix}{vid}(val));\n  return out;"
+                )
+            } else {
+                format!(
+                    "if ({v}.k !== \"map\") throw new Error(\"expected map\");\n  return new ltvrt.LMap({v}.entries.map(([k, val]) => [{prefix}{kid}(k), {prefix}{vid}(val)]));"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "if ({v}.k !== \"dict\") throw new Error(\"expected dict\");\n  return ltvrt.dictOf({v}.entries.map(([k, val]) => [ltvStrVal(k), {prefix}{vid}(val)]));"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            if target_native_key("ts", &inner.ty) {
+                format!(
+                    "if ({v}.k !== \"set\") throw new Error(\"expected set\");\n  return ltvrt.setOf({v}.items.map((item) => {prefix}{iid}(item)));"
+                )
+            } else {
+                format!(
+                    "if ({v}.k !== \"set\") throw new Error(\"expected set\");\n  return new ltvrt.LSet({v}.items.map((item) => {prefix}{iid}(item)));"
+                )
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -601,6 +959,33 @@ fn ts_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
             format!("return ltvList({x}.map((item) => {prefix}{cid}(item)));")
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            if target_native_key("ts", &key.ty) {
+                format!(
+                    "const entries: [LVal, LVal][] = [...{x}.entries()].map(([k, val]) => [{prefix}{kid}(k), {prefix}{vid}(val)]);\n  return ltvMapOf(entries);"
+                )
+            } else {
+                format!(
+                    "const entries: [LVal, LVal][] = {x}.entries.map(([k, val]: [any, any]) => [{prefix}{kid}(k), {prefix}{vid}(val)]);\n  return ltvMapOf(entries);"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "const entries: [LVal, LVal][] = [...{x}.entries()].map(([k, val]: [string, any]) => [ltvStr(k), {prefix}{vid}(val)]);\n  return ltvDictOf(entries);"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            if target_native_key("ts", &inner.ty) {
+                format!("return ltvSetOf([...{x}.values()].map((item) => {prefix}{iid}(item)));")
+            } else {
+                format!("return ltvSetOf({x}.items.map((item: any) => {prefix}{iid}(item)));")
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -931,6 +1316,22 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("import * as ltvrt from \"./_lingua_rt/index.ts\";\n");
     body.push_str(&imports);
     body.push_str(LIB);
+    body.push_str(&format!(
+        "const ltvEnumOrders: [string, string[]][] = [{}];\n",
+        enum_order_table(spec)
+            .iter()
+            .map(|(name, tags)| format!(
+                "[{}, [{}]]",
+                double_quote(name),
+                tags.iter()
+                    .map(|t| double_quote(t))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    body.push_str("function ltvEnumOrder(name: string, tag: string): number {\n  for (const [n, tags] of ltvEnumOrders) {\n    if (n === name) { const idx = tags.indexOf(tag); if (idx >= 0) return idx; }\n  }\n  return -1;\n}\n");
     for (idx, proc) in spec.procs.iter().enumerate() {
         let alias = aliases
             .get(&proc.target_import)

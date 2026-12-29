@@ -45,10 +45,16 @@ type LVal struct {
 	B bool
 	S string
 	Items []LVal
+	Entries []LtvEntry
 	Name string
 	Fields []LtvPair
 	Tag string
 	Payload []LVal
+}
+
+type LtvEntry struct {
+	Key LVal
+	Val LVal
 }
 
 const (
@@ -59,6 +65,9 @@ const (
 	ltvKList = 4
 	ltvKStruct = 5
 	ltvKVariant = 6
+	ltvKMap = 7
+	ltvKDict = 8
+	ltvKSet = 9
 )
 
 type LtvPair struct {
@@ -91,6 +100,93 @@ func ltvNone() LVal { return ltvVariant("Option", "None", nil) }
 func ltvOk(v LVal) LVal { return ltvVariant("Result", "Ok", []LVal{v}) }
 func ltvErr(v LVal) LVal { return ltvVariant("Result", "Err", []LVal{v}) }
 
+func ltvMapInsert(entries *[]LtvEntry, key LVal, value LVal) {
+	for i := range *entries {
+		if ltvEqRaw((*entries)[i].Key, key) {
+			(*entries)[i] = LtvEntry{Key: key, Val: value}
+			return
+		}
+	}
+	index := 0
+	for index < len(*entries) && ltvCmp((*entries)[index].Key, key) < 0 {
+		index++
+	}
+	*entries = append(*entries, LtvEntry{})
+	copy((*entries)[index+1:], (*entries)[index:])
+	(*entries)[index] = LtvEntry{Key: key, Val: value}
+}
+
+func ltvDictInsert(entries *[]LtvEntry, key LVal, value LVal) {
+	for i := range *entries {
+		if ltvEqRaw((*entries)[i].Key, key) {
+			(*entries)[i] = LtvEntry{Key: key, Val: value}
+			return
+		}
+	}
+	*entries = append(*entries, LtvEntry{Key: key, Val: value})
+}
+
+func ltvMapOf(entries []LtvEntry) LVal {
+	out := []LtvEntry{}
+	for _, entry := range entries {
+		ltvMapInsert(&out, entry.Key, entry.Val)
+	}
+	return LVal{K: ltvKMap, Entries: out}
+}
+
+func ltvDictOf(entries []LtvEntry) LVal {
+	out := []LtvEntry{}
+	for _, entry := range entries {
+		ltvDictInsert(&out, entry.Key, entry.Val)
+	}
+	return LVal{K: ltvKDict, Entries: out}
+}
+
+func ltvSetOf(items []LVal) LVal {
+	out := []LVal{}
+	for _, item := range items {
+		found := false
+		for _, existing := range out {
+			if ltvEqRaw(existing, item) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, item)
+		}
+	}
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && ltvCmp(out[j], out[j-1]) < 0; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return LVal{K: ltvKSet, Items: out}
+}
+
+func ltvPairEntries(items LVal) []LtvEntry {
+	if items.K != ltvKList {
+		panic("expected list for map/dict literal")
+	}
+	out := make([]LtvEntry, 0, len(items.Items))
+	for _, pair := range items.Items {
+		if pair.K != ltvKList || len(pair.Items) != 2 {
+			panic("expected entry pair")
+		}
+		out = append(out, LtvEntry{Key: pair.Items[0], Val: pair.Items[1]})
+	}
+	return out
+}
+
+func ltvMap(items LVal) LVal { return ltvMapOf(ltvPairEntries(items)) }
+func ltvDict(items LVal) LVal { return ltvDictOf(ltvPairEntries(items)) }
+func ltvSet(items LVal) LVal {
+	if items.K != ltvKList {
+		panic("expected list for set literal")
+	}
+	return ltvSetOf(items.Items)
+}
+
 func ltvNum(v LVal) *big.Int {
 	if v.K != ltvKInt {
 		panic("expected int LVal")
@@ -116,6 +212,12 @@ func ltvLen(v LVal) LVal {
 	if v.K == ltvKList {
 		return ltvInt64(int64(len(v.Items)))
 	}
+	if v.K == ltvKMap || v.K == ltvKDict {
+		return ltvInt64(int64(len(v.Entries)))
+	}
+	if v.K == ltvKSet {
+		return ltvInt64(int64(len(v.Items)))
+	}
 	panic("len unsupported on this value")
 }
 func ltvField(v LVal, name string) LVal {
@@ -129,22 +231,34 @@ func ltvField(v LVal, name string) LVal {
 	panic("field unsupported on this value: " + name)
 }
 func ltvIndex(v LVal, idx LVal) LVal {
-	n := ltvNum(idx)
-	if n.Sign() < 0 {
-		return ltvNone()
-	}
 	if v.K == ltvKList {
+		n := ltvNum(idx)
+		if n.Sign() < 0 {
+			return ltvNone()
+		}
 		if !n.IsInt64() || n.Int64() >= int64(len(v.Items)) {
 			return ltvNone()
 		}
 		return ltvSome(v.Items[int(n.Int64())])
 	}
 	if v.K == ltvKStr {
-		runes := []rune(v.S)
-		if !n.IsInt64() || n.Int64() >= int64(len(runes)) {
+		n := ltvNum(idx)
+		if n.Sign() < 0 {
 			return ltvNone()
 		}
-		return ltvSome(ltvStr(string(runes[int(n.Int64())])))
+		chars := []rune(v.S)
+		if !n.IsInt64() || n.Int64() >= int64(len(chars)) {
+			return ltvNone()
+		}
+		return ltvSome(ltvStr(string(chars[int(n.Int64())])))
+	}
+	if v.K == ltvKMap || v.K == ltvKDict {
+		for _, entry := range v.Entries {
+			if ltvEqRaw(entry.Key, idx) {
+				return ltvSome(entry.Val)
+			}
+		}
+		return ltvNone()
 	}
 	panic("index unsupported on this value")
 }
@@ -167,6 +281,50 @@ func ltvEqRaw(a, b LVal) bool {
 		}
 		for i := range a.Items {
 			if !ltvEqRaw(a.Items[i], b.Items[i]) {
+				return false
+			}
+		}
+		return true
+	case ltvKMap:
+		if len(a.Entries) != len(b.Entries) {
+			return false
+		}
+		for i := range a.Entries {
+			if !ltvEqRaw(a.Entries[i].Key, b.Entries[i].Key) || !ltvEqRaw(a.Entries[i].Val, b.Entries[i].Val) {
+				return false
+			}
+		}
+		return true
+	case ltvKDict:
+		if len(a.Entries) != len(b.Entries) {
+			return false
+		}
+		for _, entry := range a.Entries {
+			found := false
+			for _, other := range b.Entries {
+				if ltvEqRaw(entry.Key, other.Key) && ltvEqRaw(entry.Val, other.Val) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	case ltvKSet:
+		if len(a.Items) != len(b.Items) {
+			return false
+		}
+		for i := range a.Items {
+			found := false
+			for j := range b.Items {
+				if ltvEqRaw(a.Items[i], b.Items[j]) {
+					found = true
+					break
+				}
+			}
+			if !found {
 				return false
 			}
 		}
@@ -194,20 +352,256 @@ func ltvEqRaw(a, b LVal) bool {
 	}
 }
 func ltvEq(a, b LVal) LVal { return ltvBool(ltvEqRaw(a, b)) }
+func ltvNot(a LVal) LVal { return ltvBool(!ltvTruth(a)) }
 func ltvNe(a, b LVal) LVal { return ltvNot(ltvEq(a, b)) }
-func ltvCmp(a, b LVal) int64 {
-	if a.K == ltvKInt && b.K == ltvKInt {
-		return int64(a.N.Cmp(b.N))
-	}
-	if a.K == ltvKStr && b.K == ltvKStr {
-		if a.S < b.S { return -1 } else if a.S > b.S { return 1 }
+func ltvRank(v LVal) int {
+	switch v.K {
+	case ltvKInt:
 		return 0
+	case ltvKBool:
+		return 1
+	case ltvKStr:
+		return 2
+	case ltvKUnit:
+		return 3
+	case ltvKList:
+		return 4
+	case ltvKMap:
+		return 5
+	case ltvKDict:
+		return 6
+	case ltvKSet:
+		return 7
+	case ltvKStruct:
+		return 8
+	default:
+		return 9
 	}
-	if a.K == ltvKBool && b.K == ltvKBool {
-		if a.B == b.B { return 0 } else if a.B { return 1 }
+}
+func ltvCmpSeq(xs, ys []LVal) int {
+	n := len(xs)
+	if len(ys) < n {
+		n = len(ys)
+	}
+	for i := 0; i < n; i++ {
+		if c := ltvCmp(xs[i], ys[i]); c != 0 {
+			return c
+		}
+	}
+	if len(xs) < len(ys) {
 		return -1
 	}
+	if len(xs) > len(ys) {
+		return 1
+	}
 	return 0
+}
+func ltvCmpPairs(xs, ys []LtvEntry) int {
+	n := len(xs)
+	if len(ys) < n {
+		n = len(ys)
+	}
+	for i := 0; i < n; i++ {
+		if c := ltvCmp(xs[i].Key, ys[i].Key); c != 0 {
+			return c
+		}
+		if c := ltvCmp(xs[i].Val, ys[i].Val); c != 0 {
+			return c
+		}
+	}
+	if len(xs) < len(ys) {
+		return -1
+	}
+	if len(xs) > len(ys) {
+		return 1
+	}
+	return 0
+}
+func ltvStrCmp(a, b string) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+func ltvCmp(a, b LVal) int {
+	ra, rb := ltvRank(a), ltvRank(b)
+	if ra != rb {
+		if ra < rb { return -1 }
+		return 1
+	}
+	switch a.K {
+	case ltvKInt:
+		return a.N.Cmp(b.N)
+	case ltvKBool:
+		if a.B == b.B { return 0 }
+		if a.B { return 1 }
+		return -1
+	case ltvKStr:
+		return ltvStrCmp(a.S, b.S)
+	case ltvKUnit:
+		return 0
+	case ltvKList:
+		return ltvCmpSeq(a.Items, b.Items)
+	case ltvKMap, ltvKDict:
+		return ltvCmpPairs(a.Entries, b.Entries)
+	case ltvKSet:
+		return ltvCmpSeq(a.Items, b.Items)
+	case ltvKStruct:
+		if c := ltvStrCmp(a.Name, b.Name); c != 0 { return c }
+		av := make([]LVal, len(a.Fields))
+		bv := make([]LVal, len(b.Fields))
+		for i := range a.Fields { av[i] = a.Fields[i].Val }
+		for i := range b.Fields { bv[i] = b.Fields[i].Val }
+		return ltvCmpSeq(av, bv)
+	default:
+		if c := ltvStrCmp(a.Name, b.Name); c != 0 { return c }
+		ao, bo := ltvEnumOrder(a.Name, a.Tag), ltvEnumOrder(b.Name, b.Tag)
+		if ao >= 0 && bo >= 0 {
+			if ao < bo { return -1 }
+			if ao > bo { return 1 }
+		} else if c := ltvStrCmp(a.Tag, b.Tag); c != 0 {
+			return c
+		}
+		return ltvCmpSeq(a.Payload, b.Payload)
+	}
+}
+func ltvMethod(base LVal, name string, argList LVal) LVal {
+	if argList.K != ltvKList {
+		panic("expected method args")
+	}
+	args := argList.Items
+	switch name {
+	case "len":
+		return ltvLen(base)
+	case "get":
+		return ltvIndex(base, args[0])
+	case "contains":
+		switch base.K {
+		case ltvKList:
+			for i := range base.Items {
+				if ltvEqRaw(base.Items[i], args[0]) { return ltvBool(true) }
+			}
+			return ltvBool(false)
+		case ltvKMap, ltvKDict:
+			for i := range base.Entries {
+				if ltvEqRaw(base.Entries[i].Key, args[0]) { return ltvBool(true) }
+			}
+			return ltvBool(false)
+		case ltvKSet:
+			for i := range base.Items {
+				if ltvEqRaw(base.Items[i], args[0]) { return ltvBool(true) }
+			}
+			return ltvBool(false)
+		default:
+			panic("contains unsupported on this value")
+		}
+	case "contains_key":
+		if base.K == ltvKMap || base.K == ltvKDict {
+			for i := range base.Entries {
+				if ltvEqRaw(base.Entries[i].Key, args[0]) { return ltvBool(true) }
+			}
+			return ltvBool(false)
+		}
+		panic("contains_key expects Map or Dict")
+	case "keys":
+		if base.K == ltvKMap || base.K == ltvKDict {
+			out := make([]LVal, 0, len(base.Entries))
+			for _, entry := range base.Entries { out = append(out, entry.Key) }
+			return ltvList(out)
+		}
+		panic("keys expects Map or Dict")
+	case "values":
+		if base.K == ltvKMap || base.K == ltvKDict {
+			out := make([]LVal, 0, len(base.Entries))
+			for _, entry := range base.Entries { out = append(out, entry.Val) }
+			return ltvList(out)
+		}
+		panic("values expects Map or Dict")
+	case "entries":
+		if base.K == ltvKMap || base.K == ltvKDict {
+			out := make([]LVal, 0, len(base.Entries))
+			for _, entry := range base.Entries {
+				out = append(out, ltvStruct("Pair", []LtvPair{ltvPair("first", entry.Key), ltvPair("second", entry.Val)}))
+			}
+			return ltvList(out)
+		}
+		panic("entries expects Map or Dict")
+	case "insert":
+		if base.K == ltvKMap && len(args) == 2 {
+			next := append([]LtvEntry{}, base.Entries...)
+			ltvMapInsert(&next, args[0], args[1])
+			return ltvMapOf(next)
+		}
+		if base.K == ltvKDict && len(args) == 2 {
+			next := append([]LtvEntry{}, base.Entries...)
+			ltvDictInsert(&next, args[0], args[1])
+			return ltvDictOf(next)
+		}
+		if base.K == ltvKSet && len(args) == 1 {
+			next := append([]LVal{}, base.Items...)
+			next = append(next, args[0])
+			return ltvSetOf(next)
+		}
+		panic("insert unsupported on this value")
+	case "remove":
+		if base.K == ltvKMap || base.K == ltvKDict {
+			next := []LtvEntry{}
+			for _, entry := range base.Entries {
+				if !ltvEqRaw(entry.Key, args[0]) { next = append(next, entry) }
+			}
+			if base.K == ltvKMap { return ltvMapOf(next) }
+			return ltvDictOf(next)
+		}
+		if base.K == ltvKSet {
+			next := []LVal{}
+			for i := range base.Items {
+				if !ltvEqRaw(base.Items[i], args[0]) { next = append(next, base.Items[i]) }
+			}
+			return ltvSetOf(next)
+		}
+		panic("remove unsupported on this value")
+	case "union", "intersect", "difference":
+		if base.K == ltvKSet && args[0].K == ltvKSet {
+			right := args[0].Items
+			next := []LVal{}
+			if name == "union" {
+				next = append(next, base.Items...)
+				next = append(next, right...)
+				return ltvSetOf(next)
+			}
+			for i := range base.Items {
+				found := false
+				for j := range right {
+					if ltvEqRaw(base.Items[i], right[j]) { found = true; break }
+				}
+				if (name == "intersect" && found) || (name == "difference" && !found) {
+					next = append(next, base.Items[i])
+				}
+			}
+			return ltvSetOf(next)
+		}
+		panic("set operation expects Set")
+	case "is_some":
+		return ltvBool(base.K == ltvKVariant && base.Name == "Option" && base.Tag == "Some")
+	case "is_none":
+		return ltvBool(base.K == ltvKVariant && base.Name == "Option" && base.Tag == "None")
+	case "is_ok":
+		return ltvBool(base.K == ltvKVariant && base.Name == "Result" && base.Tag == "Ok")
+	case "is_err":
+		return ltvBool(base.K == ltvKVariant && base.Name == "Result" && base.Tag == "Err")
+	case "unwrap_or":
+		if base.K == ltvKVariant {
+			if (base.Name == "Option" && base.Tag == "Some") || (base.Name == "Result" && base.Tag == "Ok") {
+				return base.Payload[0]
+			}
+			return args[0]
+		}
+		panic("unwrap_or expects Option or Result")
+	}
+	panic("unsupported method " + name)
 }
 func ltvLt(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) < 0) }
 func ltvLe(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) <= 0) }
@@ -240,7 +634,6 @@ func ltvRem(a, b LVal) LVal {
 	return ltvIntN(new(big.Int).Rem(x, y))
 }
 func ltvNeg(a LVal) LVal { return ltvIntN(new(big.Int).Neg(ltvNum(a))) }
-func ltvNot(a LVal) LVal { return ltvBool(!ltvTruth(a)) }
 func ltvAndFn(l bool, r func() LVal) LVal {
 	if !l {
 		return ltvBool(false)
@@ -324,6 +717,8 @@ type LtvDesc struct {
 	Item *LtvDesc
 	Ok *LtvDesc
 	Err *LtvDesc
+	Key *LtvDesc
+	Value *LtvDesc
 	Name string
 	Fields []LtvFieldDesc
 	Variants []LtvVariantDesc
@@ -389,6 +784,39 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 			items = append(items, ltvGen(rng, d.Item))
 		}
 		return ltvList(items)
+	case "map":
+		n := 0
+		if rng.Next() >= 0.25 {
+			n = int(rng.Next()*3.0) + 1
+		}
+		entries := make([]LtvEntry, 0, n)
+		for i := 0; i < n; i++ {
+			k := ltvGen(rng, d.Key)
+			v := ltvGen(rng, d.Value)
+			entries = append(entries, LtvEntry{Key: k, Val: v})
+		}
+		return ltvMapOf(entries)
+	case "dict":
+		n := 0
+		if rng.Next() >= 0.25 {
+			n = int(rng.Next()*3.0) + 1
+		}
+		entries := make([]LtvEntry, 0, n)
+		for i := 0; i < n; i++ {
+			v := ltvGen(rng, d.Value)
+			entries = append(entries, LtvEntry{Key: ltvStr("k" + strconv.Itoa(i)), Val: v})
+		}
+		return ltvDictOf(entries)
+	case "set":
+		n := 0
+		if rng.Next() >= 0.25 {
+			n = int(rng.Next()*3.0) + 1
+		}
+		items := make([]LVal, 0, n)
+		for i := 0; i < n; i++ {
+			items = append(items, ltvGen(rng, d.Item))
+		}
+		return ltvSetOf(items)
 	case "struct":
 		fields := make([]LtvPair, 0, len(d.Fields))
 		for _, f := range d.Fields {
@@ -517,6 +945,66 @@ func ltvShrinkDesc(v LVal, d *LtvDesc) []LVal {
 				}
 			}
 		}
+	case "map":
+		if v.K == ltvKMap && len(v.Entries) > 0 {
+			out = append(out, ltvMapOf(nil))
+			for i := range v.Entries {
+				removed := append([]LtvEntry{}, v.Entries[:i]...)
+				removed = append(removed, v.Entries[i+1:]...)
+				out = append(out, ltvMapOf(removed))
+				for _, cand := range ltvShrinkDesc(v.Entries[i].Key, d.Key) {
+					next := make([]LtvEntry, 0, len(v.Entries))
+					for j, entry := range v.Entries {
+						if j == i {
+							next = append(next, LtvEntry{Key: cand, Val: entry.Val})
+						} else {
+							next = append(next, entry)
+						}
+					}
+					out = append(out, ltvMapOf(next))
+				}
+				for _, cand := range ltvShrinkDesc(v.Entries[i].Val, d.Value) {
+					next := append([]LtvEntry{}, v.Entries...)
+					next[i] = LtvEntry{Key: next[i].Key, Val: cand}
+					out = append(out, ltvMapOf(next))
+				}
+			}
+		}
+	case "dict":
+		if v.K == ltvKDict && len(v.Entries) > 0 {
+			out = append(out, ltvDictOf(nil))
+			for i := range v.Entries {
+				removed := append([]LtvEntry{}, v.Entries[:i]...)
+				removed = append(removed, v.Entries[i+1:]...)
+				out = append(out, ltvDictOf(removed))
+				for _, cand := range ltvShrinkDesc(v.Entries[i].Key, &LtvDesc{Kind: "str"}) {
+					next := append([]LtvEntry{}, v.Entries...)
+					next[i] = LtvEntry{Key: cand, Val: next[i].Val}
+					out = append(out, LVal{K: ltvKDict, Entries: next})
+				}
+				for _, cand := range ltvShrinkDesc(v.Entries[i].Val, d.Value) {
+					next := append([]LtvEntry{}, v.Entries...)
+					next[i] = LtvEntry{Key: next[i].Key, Val: cand}
+					out = append(out, LVal{K: ltvKDict, Entries: next})
+				}
+			}
+		}
+	case "set":
+		if v.K == ltvKSet && len(v.Items) > 0 {
+			out = append(out, ltvSetOf(nil))
+			for i := range v.Items {
+				removed := append([]LVal{}, v.Items[:i]...)
+				removed = append(removed, v.Items[i+1:]...)
+				out = append(out, ltvSetOf(removed))
+				for _, cand := range ltvShrinkDesc(v.Items[i], d.Item) {
+					next := make([]LVal, 0, len(v.Items))
+					for j, item := range v.Items {
+						if j == i { next = append(next, cand) } else { next = append(next, item) }
+					}
+					out = append(out, ltvSetOf(next))
+				}
+			}
+		}
 	case "struct":
 		if v.K == ltvKStruct {
 			for i := range v.Fields {
@@ -560,13 +1048,42 @@ func ltvJsonVal(v LVal, d *LtvDesc) string {
 			return ltvJsonVal(v.Payload[0], d.Ok)
 		}
 		return "{\"Err\":" + ltvJsonVal(v.Payload[0], d.Err) + "}"
+	case "map", "dict":
+		keyDesc := d.Key
+		valueDesc := d.Value
+		if d.Kind == "dict" {
+			keyDesc = &LtvDesc{Kind: "str"}
+		}
+		parts := make([]string, 0, len(v.Entries))
+		for _, entry := range v.Entries {
+			parts = append(parts, "["+ltvJsonVal(entry.Key, keyDesc)+","+ltvJsonVal(entry.Val, valueDesc)+"]")
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	case "set":
+		parts := make([]string, 0, len(v.Items))
+		for _, item := range v.Items {
+			parts = append(parts, ltvJsonVal(item, d.Item))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
 	case "struct":
-		parts := make([]string, 0, len(d.Fields))
+		names := make([]string, 0, len(d.Fields))
+		values := make([]string, 0, len(d.Fields))
 		for i := range d.Fields {
 			if i >= len(v.Fields) {
 				break
 			}
-			parts = append(parts, strconv.Quote(d.Fields[i].Name)+":"+ltvJsonVal(v.Fields[i].Val, d.Fields[i].Desc))
+			names = append(names, d.Fields[i].Name)
+			values = append(values, ltvJsonVal(v.Fields[i].Val, d.Fields[i].Desc))
+		}
+		for i := 1; i < len(names); i++ {
+			for j := i; j > 0 && names[j] < names[j-1]; j-- {
+				names[j], names[j-1] = names[j-1], names[j]
+				values[j], values[j-1] = values[j-1], values[j]
+			}
+		}
+		parts := make([]string, 0, len(names))
+		for i := range names {
+			parts = append(parts, strconv.Quote(names[i])+":"+values[i])
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	default:
@@ -668,6 +1185,16 @@ fn go_desc_lit(n: &DescNode) -> String {
             go_desc_lit(err)
         ),
         Desc::List(inner) => format!("&LtvDesc{{Kind: \"list\", Item: {}}}", go_desc_lit(inner)),
+        Desc::Map(key, value) => format!(
+            "&LtvDesc{{Kind: \"map\", Key: {}, Value: {}}}",
+            go_desc_lit(key),
+            go_desc_lit(value)
+        ),
+        Desc::Dict(value) => format!(
+            "&LtvDesc{{Kind: \"dict\", Value: {}}}",
+            go_desc_lit(value)
+        ),
+        Desc::Set(inner) => format!("&LtvDesc{{Kind: \"set\", Item: {}}}", go_desc_lit(inner)),
         Desc::Struct { name, fields, .. } => {
             let fields = fields
                 .iter()
@@ -753,6 +1280,24 @@ fn go_ty(node: &DescNode, alias: &str) -> String {
         },
         Desc::Unit => "struct{}".to_string(),
         Desc::List(inner) => format!("[]{}", go_ty(inner, alias)),
+        Desc::Map(key, value) => {
+            let key_ty = go_ty(key, alias);
+            let value_ty = go_ty(value, alias);
+            if target_native_key("go", &key.ty) {
+                format!("map[{key_ty}]{value_ty}")
+            } else {
+                format!("lt.Map[{key_ty}, {value_ty}]")
+            }
+        }
+        Desc::Dict(value) => format!("lt.Dict[{}]", go_ty(value, alias)),
+        Desc::Set(inner) => {
+            let inner_ty = go_ty(inner, alias);
+            if target_native_key("go", &inner.ty) {
+                format!("map[{inner_ty}]struct{{}}")
+            } else {
+                format!("lt.Set[{inner_ty}]")
+            }
+        }
         Desc::Option(_) | Desc::Result(_, _) => "lt.Variant".to_string(),
         Desc::Struct {
             name,
@@ -779,10 +1324,10 @@ fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
     let id = nodes.len();
     nodes.push(node.clone());
     match &node.desc {
-        Desc::Option(inner) | Desc::List(inner) => {
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
             collect_nodes(inner, nodes);
         }
-        Desc::Result(ok, err) => {
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
             collect_nodes(ok, nodes);
             collect_nodes(err, nodes);
         }
@@ -846,6 +1391,41 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             format!(
                 "if {v}.K != ltvKList {{ panic(\"expected list\") }}\n\tout := make([]{child_ty}, 0, len({v}.Items))\n\tfor _, item := range {v}.Items {{\n\t\tout = append(out, {prefix}{cid}(item))\n\t}}\n\treturn out"
             )
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            let key_ty = go_ty(key, alias);
+            let value_ty = go_ty(value, alias);
+            if target_native_key("go", &key.ty) {
+                format!(
+                    "if {v}.K != ltvKMap {{ panic(\"expected map\") }}\n\tout := make(map[{key_ty}]{value_ty}, len({v}.Entries))\n\tfor _, entry := range {v}.Entries {{\n\t\tout[{prefix}{kid}(entry.Key)] = {prefix}{vid}(entry.Val)\n\t}}\n\treturn out"
+                )
+            } else {
+                format!(
+                    "if {v}.K != ltvKMap {{ panic(\"expected map\") }}\n\tout := lt.NewMap[{key_ty}, {value_ty}]()\n\tfor _, entry := range {v}.Entries {{\n\t\tout = out.Insert({prefix}{kid}(entry.Key), {prefix}{vid}(entry.Val))\n\t}}\n\treturn out"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            let value_ty = go_ty(value, alias);
+            format!(
+                "if {v}.K != ltvKDict {{ panic(\"expected dict\") }}\n\tentries := make([]lt.DictEntry[{value_ty}], 0, len({v}.Entries))\n\tfor _, entry := range {v}.Entries {{\n\t\tentries = append(entries, lt.DictEntry[{value_ty}]{{Key: lt.Utf8(ltvStrVal(entry.Key)), Value: {prefix}{vid}(entry.Val)}})\n\t}}\n\treturn lt.NewDict(entries)"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            let inner_ty = go_ty(inner, alias);
+            if target_native_key("go", &inner.ty) {
+                format!(
+                    "if {v}.K != ltvKSet {{ panic(\"expected set\") }}\n\tout := make(map[{inner_ty}]struct{{}}, len({v}.Items))\n\tfor _, item := range {v}.Items {{\n\t\tout[{prefix}{iid}(item)] = struct{{}}{{}}\n\t}}\n\treturn out"
+                )
+            } else {
+                format!(
+                    "if {v}.K != ltvKSet {{ panic(\"expected set\") }}\n\tout := lt.NewSet[{inner_ty}]()\n\tfor _, item := range {v}.Items {{\n\t\tout = out.Insert({prefix}{iid}(item))\n\t}}\n\treturn out"
+                )
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -963,6 +1543,37 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
             format!(
                 "out := make([]LVal, 0, len({x}))\n\tfor _, item := range {x} {{\n\t\tout = append(out, {prefix}{cid}(item))\n\t}}\n\treturn ltvList(out)"
             )
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            if target_native_key("go", &key.ty) {
+                format!(
+                    "entries := make([]LtvEntry, 0, len({x}))\n\tfor k, val := range {x} {{\n\t\tentries = append(entries, LtvEntry{{Key: {prefix}{kid}(k), Val: {prefix}{vid}(val)}})\n\t}}\n\treturn ltvMapOf(entries)"
+                )
+            } else {
+                format!(
+                    "entries := make([]LtvEntry, 0, len({x}.Entries))\n\tfor _, entry := range {x}.Entries {{\n\t\tentries = append(entries, LtvEntry{{Key: {prefix}{kid}(entry.Key), Val: {prefix}{vid}(entry.Value)}})\n\t}}\n\treturn ltvMapOf(entries)"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "entries := make([]LtvEntry, 0, len({x}.Entries))\n\tfor _, entry := range {x}.Entries {{\n\t\tentries = append(entries, LtvEntry{{Key: ltvStr(string(entry.Key)), Val: {prefix}{vid}(entry.Value)}})\n\t}}\n\treturn ltvDictOf(entries)"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            if target_native_key("go", &inner.ty) {
+                format!(
+                    "items := make([]LVal, 0, len({x}))\n\tfor item := range {x} {{\n\t\titems = append(items, {prefix}{iid}(item))\n\t}}\n\treturn ltvSetOf(items)"
+                )
+            } else {
+                format!(
+                    "items := make([]LVal, 0, len({x}.Items))\n\tfor _, item := range {x}.Items {{\n\t\titems = append(items, {prefix}{iid}(item))\n\t}}\n\treturn ltvSetOf(items)"
+                )
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -1281,6 +1892,20 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&imports);
     body.push_str(")\n\n");
     body.push_str(LIB);
+    body.push_str("type LtvEnumOrder struct {\n\tName string\n\tVariants []string\n}\n");
+    let table = enum_order_table(spec);
+    body.push_str("var ltvEnumOrders = []LtvEnumOrder{\n");
+    for (name, tags) in &table {
+        body.push_str(&format!(
+            "\t{{Name: {}, Variants: []string{{{}}}}},\n",
+            double_quote(name),
+            tags.iter()
+                .map(|t| double_quote(t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    body.push_str("}\nfunc ltvEnumOrder(name, tag string) int {\n\tfor _, entry := range ltvEnumOrders {\n\t\tif entry.Name == name {\n\t\t\tfor i, variant := range entry.Variants {\n\t\t\t\tif variant == tag { return i }\n\t\t\t}\n\t\t}\n\t}\n\treturn -1\n}\n");
     for (idx, proc) in spec.procs.iter().enumerate() {
         let alias = aliases
             .get(&proc.target_import)

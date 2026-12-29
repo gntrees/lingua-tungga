@@ -30,6 +30,7 @@ import math
 import os
 import sys
 import unittest
+from functools import cmp_to_key
 
 def ltvIntS(s):
     return ("int", int(s))
@@ -64,6 +65,68 @@ def ltvOk(v):
 def ltvErr(v):
     return ltvVariant("Result", "Err", [v])
 
+def ltvMapOf(entries):
+    out = []
+    for key, value in entries:
+        ltvMapInsert(out, key, value)
+    return ("map", out)
+
+def ltvDictOf(entries):
+    out = []
+    for key, value in entries:
+        ltvDictInsert(out, key, value)
+    return ("dict", out)
+
+def ltvSetOf(items):
+    out = []
+    for item in items:
+        if not any(ltvEqRaw(existing, item) for existing in out):
+            out.append(item)
+    out.sort(key=cmp_to_key(ltvCmp))
+    return ("set", out)
+
+def ltvMapInsert(entries, key, value):
+    for index, (existing, _) in enumerate(entries):
+        if ltvEqRaw(existing, key):
+            entries[index] = (key, value)
+            return
+    index = 0
+    while index < len(entries) and ltvCmp(entries[index][0], key) < 0:
+        index += 1
+    entries.insert(index, (key, value))
+
+def ltvDictInsert(entries, key, value):
+    for index, (existing, _) in enumerate(entries):
+        if ltvEqRaw(existing, key):
+            entries[index] = (key, value)
+            return
+    entries.append((key, value))
+
+def ltvMap(items):
+    if items[0] != "list":
+        raise ValueError("expected list for map literal")
+    entries = []
+    for pair in items[1]:
+        if pair[0] != "list" or len(pair[1]) != 2:
+            raise ValueError("expected map entry pair")
+        entries.append((pair[1][0], pair[1][1]))
+    return ltvMapOf(entries)
+
+def ltvDict(items):
+    if items[0] != "list":
+        raise ValueError("expected list for dict literal")
+    entries = []
+    for pair in items[1]:
+        if pair[0] != "list" or len(pair[1]) != 2:
+            raise ValueError("expected dict entry pair")
+        entries.append((pair[1][0], pair[1][1]))
+    return ltvDictOf(entries)
+
+def ltvSet(items):
+    if items[0] != "list":
+        raise ValueError("expected list for set literal")
+    return ltvSetOf(items[1])
+
 def ltvNum(v):
     if v[0] != "int":
         raise ValueError("expected int LVal")
@@ -84,6 +147,10 @@ def ltvLen(v):
         return ("int", len(v[1]))
     if v[0] == "list":
         return ("int", len(v[1]))
+    if v[0] == "map" or v[0] == "dict":
+        return ("int", len(v[1]))
+    if v[0] == "set":
+        return ("int", len(v[1]))
     raise ValueError("len unsupported on this value")
 
 def ltvField(v, name):
@@ -94,45 +161,112 @@ def ltvField(v, name):
     raise ValueError("field unsupported on this value: " + name)
 
 def ltvIndex(v, idx):
-    n = ltvNum(idx)
     if v[0] == "list":
+        n = ltvNum(idx)
         if n < 0 or n >= len(v[1]):
             return ltvNone()
         return ltvSome(v[1][n])
     if v[0] == "str":
+        n = ltvNum(idx)
         chars = list(v[1])
         if n < 0 or n >= len(chars):
             return ltvNone()
         return ltvSome(ltvStr(chars[n]))
+    if v[0] == "map" or v[0] == "dict":
+        for key, value in v[1]:
+            if ltvEqRaw(key, idx):
+                return ltvSome(value)
+        return ltvNone()
     raise ValueError("index unsupported on this value")
 
-def ltvEq(a, b):
+def ltvEqRaw(a, b):
     if a[0] != b[0]:
-        return ("bool", False)
+        return False
     kind = a[0]
     if kind == "unit":
-        return ("bool", True)
+        return True
     if kind == "int" or kind == "bool" or kind == "str":
-        return ("bool", a[1] == b[1])
+        return a[1] == b[1]
     if kind == "list":
-        return ("bool", len(a[1]) == len(b[1]) and all(ltvEq(x, y)[1] for x, y in zip(a[1], b[1])))
+        return len(a[1]) == len(b[1]) and all(ltvEqRaw(x, y) for x, y in zip(a[1], b[1]))
+    if kind == "map":
+        return len(a[1]) == len(b[1]) and all(
+            ltvEqRaw(a[1][i][0], b[1][i][0]) and ltvEqRaw(a[1][i][1], b[1][i][1])
+            for i in range(len(a[1])))
+    if kind == "dict":
+        return len(a[1]) == len(b[1]) and all(
+            any(ltvEqRaw(k, ok) and ltvEqRaw(v, ov) for ok, ov in b[1])
+            for k, v in a[1])
+    if kind == "set":
+        return len(a[1]) == len(b[1]) and all(
+            any(ltvEqRaw(item, other) for other in b[1]) for item in a[1])
     if kind == "struct":
-        return ("bool", a[1] == b[1] and len(a[2]) == len(b[2]) and all(
-            an == bn and ltvEq(av, bv)[1] for (an, av), (bn, bv) in zip(a[2], b[2])))
-    return ("bool", a[1] == b[1] and a[2] == b[2] and len(a[3]) == len(b[3]) and all(
-        ltvEq(x, y)[1] for x, y in zip(a[3], b[3])))
+        return a[1] == b[1] and len(a[2]) == len(b[2]) and all(
+            an == bn and ltvEqRaw(av, bv) for (an, av), (bn, bv) in zip(a[2], b[2]))
+    return a[1] == b[1] and a[2] == b[2] and len(a[3]) == len(b[3]) and all(
+        ltvEqRaw(x, y) for x, y in zip(a[3], b[3]))
+
+def ltvEq(a, b):
+    return ("bool", ltvEqRaw(a, b))
 
 def ltvNe(a, b):
     return ltvNot(ltvEq(a, b))
 
+def ltvRank(v):
+    order = {"int": 0, "bool": 1, "str": 2, "unit": 3, "list": 4, "map": 5, "dict": 6, "set": 7, "struct": 8, "variant": 9}
+    return order[v[0]]
+
+def ltvCmpSeq(xs, ys):
+    for x, y in zip(xs, ys):
+        step = ltvCmp(x, y)
+        if step != 0:
+            return step
+    return -1 if len(xs) < len(ys) else (1 if len(xs) > len(ys) else 0)
+
+def ltvCmpPairs(xs, ys):
+    for (ak, av), (bk, bv) in zip(xs, ys):
+        step = ltvCmp(ak, bk)
+        if step != 0:
+            return step
+        step = ltvCmp(av, bv)
+        if step != 0:
+            return step
+    return -1 if len(xs) < len(ys) else (1 if len(xs) > len(ys) else 0)
+
+def ltvStrCmp(a, b):
+    return -1 if a < b else (1 if a > b else 0)
+
 def ltvCmp(a, b):
-    if a[0] == "int" and b[0] == "int":
+    ra, rb = ltvRank(a), ltvRank(b)
+    if ra != rb:
+        return -1 if ra < rb else 1
+    kind = a[0]
+    if kind == "int" or kind == "str":
         return -1 if a[1] < b[1] else (1 if a[1] > b[1] else 0)
-    if a[0] == "str" and b[0] == "str":
-        return -1 if a[1] < b[1] else (1 if a[1] > b[1] else 0)
-    if a[0] == "bool" and b[0] == "bool":
+    if kind == "bool":
         return 0 if a[1] == b[1] else (1 if a[1] else -1)
-    return 0
+    if kind == "unit":
+        return 0
+    if kind == "list":
+        return ltvCmpSeq(a[1], b[1])
+    if kind == "map" or kind == "dict":
+        return ltvCmpPairs(a[1], b[1])
+    if kind == "set":
+        return ltvCmpSeq(a[1], b[1])
+    if kind == "struct":
+        step = ltvStrCmp(a[1], b[1])
+        if step != 0:
+            return step
+        return ltvCmpSeq([v for _, v in a[2]], [v for _, v in b[2]])
+    step = ltvStrCmp(a[1], b[1])
+    if step != 0:
+        return step
+    ao = ltvEnumOrder(a[1], a[2])
+    bo = ltvEnumOrder(b[1], b[2])
+    step = (0 if ao == bo else (-1 if ao < bo else 1)) if ao >= 0 and bo >= 0 else ltvStrCmp(a[2], b[2])
+    if step != 0:
+        return step
+    return ltvCmpSeq(a[3], b[3])
 
 def ltvLt(a, b):
     return ("bool", ltvCmp(a, b) < 0)
@@ -176,6 +310,80 @@ def ltvNeg(a):
 
 def ltvNot(a):
     return ("bool", not ltvTruth(a))
+
+def ltvMethod(base, name, arg_list):
+    if arg_list[0] != "list":
+        raise ValueError("expected method args")
+    args = arg_list[1]
+    if name == "len" and len(args) == 0:
+        return ltvLen(base)
+    if name == "get" and len(args) == 1:
+        return ltvIndex(base, args[0])
+    if name == "contains" and len(args) == 1:
+        if base[0] == "list":
+            return ("bool", any(ltvEqRaw(item, args[0]) for item in base[1]))
+        if base[0] == "map" or base[0] == "dict":
+            return ("bool", any(ltvEqRaw(k, args[0]) for k, _ in base[1]))
+        if base[0] == "set":
+            return ("bool", any(ltvEqRaw(item, args[0]) for item in base[1]))
+        if base[0] == "str" and args[0][0] == "str":
+            return ("bool", args[0][1] in base[1])
+        raise ValueError("contains unsupported on this value")
+    if name == "contains_key" and len(args) == 1:
+        if base[0] == "map" or base[0] == "dict":
+            return ("bool", any(ltvEqRaw(k, args[0]) for k, _ in base[1]))
+        raise ValueError("contains_key expects Map or Dict")
+    if name == "keys" and len(args) == 0:
+        if base[0] == "map" or base[0] == "dict":
+            return ltvList([k for k, _ in base[1]])
+        raise ValueError("keys expects Map or Dict")
+    if name == "values" and len(args) == 0:
+        if base[0] == "map" or base[0] == "dict":
+            return ltvList([v for _, v in base[1]])
+        raise ValueError("values expects Map or Dict")
+    if name == "entries" and len(args) == 0:
+        if base[0] == "map" or base[0] == "dict":
+            return ltvList([ltvStruct("Pair", [("first", k), ("second", v)]) for k, v in base[1]])
+        raise ValueError("entries expects Map or Dict")
+    if name == "insert":
+        if base[0] == "map" and len(args) == 2:
+            return ltvMapOf(list(base[1]) + [(args[0], args[1])])
+        if base[0] == "dict" and len(args) == 2:
+            return ltvDictOf(list(base[1]) + [(args[0], args[1])])
+        if base[0] == "set" and len(args) == 1:
+            return ltvSetOf(list(base[1]) + [args[0]])
+        raise ValueError("insert unsupported on this value")
+    if name == "remove" and len(args) == 1:
+        if base[0] == "map":
+            return ltvMapOf([(k, v) for k, v in base[1] if not ltvEqRaw(k, args[0])])
+        if base[0] == "dict":
+            return ltvDictOf([(k, v) for k, v in base[1] if not ltvEqRaw(k, args[0])])
+        if base[0] == "set":
+            return ltvSetOf([item for item in base[1] if not ltvEqRaw(item, args[0])])
+        raise ValueError("remove unsupported on this value")
+    if name in ("union", "intersect", "difference") and len(args) == 1:
+        if base[0] == "set" and args[0][0] == "set":
+            right = args[0][1]
+            if name == "union":
+                return ltvSetOf(list(base[1]) + list(right))
+            if name == "intersect":
+                return ltvSetOf([item for item in base[1] if any(ltvEqRaw(item, o) for o in right)])
+            return ltvSetOf([item for item in base[1] if not any(ltvEqRaw(item, o) for o in right)])
+        raise ValueError("set operation expects Set")
+    if name == "is_some" and len(args) == 0 and base[0] == "variant":
+        return ("bool", base[1] == "Option" and base[2] == "Some")
+    if name == "is_none" and len(args) == 0 and base[0] == "variant":
+        return ("bool", base[1] == "Option" and base[2] == "None")
+    if name == "is_ok" and len(args) == 0 and base[0] == "variant":
+        return ("bool", base[1] == "Result" and base[2] == "Ok")
+    if name == "is_err" and len(args) == 0 and base[0] == "variant":
+        return ("bool", base[1] == "Result" and base[2] == "Err")
+    if name == "unwrap_or" and len(args) == 1 and base[0] == "variant":
+        if base[1] == "Option":
+            return base[3][0] if base[2] == "Some" else args[0]
+        if base[1] == "Result":
+            return base[3][0] if base[2] == "Ok" else args[0]
+    raise ValueError("unsupported method " + name)
 
 class LtvRng:
     def __init__(self, seed):
@@ -228,6 +436,30 @@ def ltvGen(rng, d):
         if rng.next() >= 0.25:
             n = int(math.floor(rng.next() * 3)) + 1
         return ltvList([ltvGen(rng, d[1]) for _ in range(n)])
+    if kind == "map":
+        n = 0
+        if rng.next() >= 0.25:
+            n = int(math.floor(rng.next() * 3)) + 1
+        entries = []
+        for _ in range(n):
+            key = ltvGen(rng, d[1])
+            value = ltvGen(rng, d[2])
+            entries.append((key, value))
+        return ltvMapOf(entries)
+    if kind == "dict":
+        n = 0
+        if rng.next() >= 0.25:
+            n = int(math.floor(rng.next() * 3)) + 1
+        entries = []
+        for i in range(n):
+            value = ltvGen(rng, d[1])
+            entries.append((ltvStr("k" + str(i)), value))
+        return ltvDictOf(entries)
+    if kind == "set":
+        n = 0
+        if rng.next() >= 0.25:
+            n = int(math.floor(rng.next() * 3)) + 1
+        return ltvSetOf([ltvGen(rng, d[1]) for _ in range(n)])
     if kind == "struct":
         return ltvStruct(d[1], [(fname, ltvGen(rng, fd)) for fname, fd in d[2]])
     if d[1] == "NumError" and len(d[2]) == 4:
@@ -309,6 +541,58 @@ def ltvShrinkDesc(v, d):
                 nxt[i] = cand
                 out.append(ltvList(nxt))
         return out
+    if kind == "map":
+        if v[0] != "map" or len(v[1]) == 0:
+            return []
+        out = [ltvMapOf([])]
+        entries = list(v[1])
+        for i in range(len(entries)):
+            removed = list(entries)
+            removed.pop(i)
+            out.append(ltvMapOf(removed))
+            for cand in ltvShrinkDesc(entries[i][0], d[1]):
+                nxt = []
+                for j, (k, val) in enumerate(entries):
+                    nxt.append((cand, val) if j == i else (k, val))
+                out.append(ltvMapOf(nxt))
+            for cand in ltvShrinkDesc(entries[i][1], d[2]):
+                nxt = list(entries)
+                nxt[i] = (nxt[i][0], cand)
+                out.append(ltvMapOf(nxt))
+        return out
+    if kind == "dict":
+        if v[0] != "dict" or len(v[1]) == 0:
+            return []
+        out = [("dict", [])]
+        entries = list(v[1])
+        for i in range(len(entries)):
+            removed = list(entries)
+            removed.pop(i)
+            out.append(("dict", removed))
+            for cand in ltvShrinkDesc(entries[i][0], ("str",)):
+                nxt = list(entries)
+                nxt[i] = (cand, nxt[i][1])
+                out.append(("dict", nxt))
+            for cand in ltvShrinkDesc(entries[i][1], d[1]):
+                nxt = list(entries)
+                nxt[i] = (nxt[i][0], cand)
+                out.append(("dict", nxt))
+        return out
+    if kind == "set":
+        if v[0] != "set" or len(v[1]) == 0:
+            return []
+        out = [ltvSetOf([])]
+        items = list(v[1])
+        for i in range(len(items)):
+            removed = list(items)
+            removed.pop(i)
+            out.append(ltvSetOf(removed))
+            for cand in ltvShrinkDesc(items[i], d[1]):
+                nxt = []
+                for j, item in enumerate(items):
+                    nxt.append(cand if j == i else item)
+                out.append(ltvSetOf(nxt))
+        return out
     if kind == "struct":
         if v[0] != "struct":
             return []
@@ -342,12 +626,21 @@ def ltvJsonVal(v, d):
         if v[2] == "Ok":
             return ltvJsonVal(v[3][0], d[1])
         return "{\"Err\":" + ltvJsonVal(v[3][0], d[2]) + "}"
+    if kind == "map" or kind == "dict":
+        key_desc = d[1] if kind == "map" else ("str",)
+        value_desc = d[2] if kind == "map" else d[1]
+        return "[" + ",".join(
+            "[" + ltvJsonVal(k, key_desc) + "," + ltvJsonVal(val, value_desc) + "]"
+            for k, val in v[1]) + "]"
+    if kind == "set":
+        return "[" + ",".join(ltvJsonVal(item, d[1]) for item in v[1]) + "]"
     if kind == "struct":
-        parts = []
+        pairs = []
         for i in range(min(len(d[2]), len(v[2]))):
             fname = d[2][i][0]
-            parts.append(json.dumps(fname) + ":" + ltvJsonVal(v[2][i][1], d[2][i][1]))
-        return "{" + ",".join(parts) + "}"
+            pairs.append((fname, ltvJsonVal(v[2][i][1], d[2][i][1])))
+        pairs.sort(key=lambda item: item[0])
+        return "{" + ",".join(json.dumps(fname) + ":" + val for fname, val in pairs) + "}"
     if len(v[3]) == 0:
         return json.dumps(d[1] + "." + v[2])
     pdescs = None
@@ -412,6 +705,9 @@ fn py_desc_lit(n: &DescNode) -> String {
         Desc::Option(inner) => format!("(\"option\", {})", py_desc_lit(inner)),
         Desc::Result(ok, err) => format!("(\"result\", {}, {})", py_desc_lit(ok), py_desc_lit(err)),
         Desc::List(inner) => format!("(\"list\", {})", py_desc_lit(inner)),
+        Desc::Map(key, value) => format!("(\"map\", {}, {})", py_desc_lit(key), py_desc_lit(value)),
+        Desc::Dict(value) => format!("(\"dict\", {})", py_desc_lit(value)),
+        Desc::Set(inner) => format!("(\"set\", {})", py_desc_lit(inner)),
         Desc::Struct { name, fields, .. } => {
             let fields = fields
                 .iter()
@@ -463,10 +759,10 @@ fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
     let id = nodes.len();
     nodes.push(node.clone());
     match &node.desc {
-        Desc::Option(inner) | Desc::List(inner) => {
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
             collect_nodes(inner, nodes);
         }
-        Desc::Result(ok, err) => {
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
             collect_nodes(ok, nodes);
             collect_nodes(err, nodes);
         }
@@ -507,6 +803,37 @@ fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
             format!("if {v}[0] != \"list\":\n        raise ValueError(\"expected list\")\n    return [{prefix}{cid}(item) for item in {v}[1]]")
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            if target_native_key("py", &key.ty) {
+                format!(
+                    "if {v}[0] != \"map\":\n        raise ValueError(\"expected map\")\n    return {{{prefix}{kid}(k): {prefix}{vid}(val) for k, val in {v}[1]}}"
+                )
+            } else {
+                format!(
+                    "if {v}[0] != \"map\":\n        raise ValueError(\"expected map\")\n    return ltvrt.LMap.create(({prefix}{kid}(k), {prefix}{vid}(val)) for k, val in {v}[1])"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "if {v}[0] != \"dict\":\n        raise ValueError(\"expected dict\")\n    return ltvrt.dict_of((ltvStrVal(k), {prefix}{vid}(val)) for k, val in {v}[1])"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            if target_native_key("py", &inner.ty) {
+                format!(
+                    "if {v}[0] != \"set\":\n        raise ValueError(\"expected set\")\n    return set({prefix}{iid}(item) for item in {v}[1])"
+                )
+            } else {
+                format!(
+                    "if {v}[0] != \"set\":\n        raise ValueError(\"expected set\")\n    return ltvrt.LSet.create({prefix}{iid}(item) for item in {v}[1])"
+                )
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -596,6 +923,31 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
             format!("return ltvList([{prefix}{cid}(item) for item in {x}])")
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            if target_native_key("py", &key.ty) {
+                format!(
+                    "return ltvMapOf([({prefix}{kid}(k), {prefix}{vid}(val)) for k, val in {x}.items()])"
+                )
+            } else {
+                format!(
+                    "return ltvMapOf([({prefix}{kid}(k), {prefix}{vid}(val)) for k, val in {x}.entries])"
+                )
+            }
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!("return ltvDictOf([(ltvStr(k), {prefix}{vid}(val)) for k, val in {x}.items()])")
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            if target_native_key("py", &inner.ty) {
+                format!("return ltvSetOf([{prefix}{iid}(item) for item in {x}])")
+            } else {
+                format!("return ltvSetOf([{prefix}{iid}(item) for item in {x}.items])")
+            }
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -879,6 +1231,21 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     );
     body.push_str(&imports);
     body.push_str(LIB);
+    body.push_str(&format!(
+        "ltvEnumOrders = [{}]\ndef ltvEnumOrder(name, tag):\n    for n, tags in ltvEnumOrders:\n        if n == name and tag in tags:\n            return tags.index(tag)\n    return -1\n",
+        enum_order_table(spec)
+            .iter()
+            .map(|(name, tags)| format!(
+                "({}, [{}])",
+                double_quote(name),
+                tags.iter()
+                    .map(|t| double_quote(t))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     for (idx, proc) in spec.procs.iter().enumerate() {
         let alias = aliases
             .get(&proc.target_import)

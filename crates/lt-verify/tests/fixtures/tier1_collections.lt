@@ -1,0 +1,103 @@
+collections :: package {
+  export api Grade :: enum {
+    Low
+    Mid
+    High
+  }
+
+  export api Key :: struct {
+    z: I64
+    a: I64
+  }
+
+  export Small :: refine I64 where self >= 0
+
+  export api combo :: (m: Map<Grade, U8>, d: Dict<Bool>, s: Set<Key>) -> I64
+    requires true
+    ensures out == 0
+  { 0 }
+
+  export api echo_map :: (m: Map<Grade, I64>) -> Map<Grade, I64>
+    ensures out == m
+  { m }
+
+  export api echo_dict :: (d: Dict<I64>) -> Dict<I64>
+    ensures out == d
+  { d }
+
+  export api echo_set :: (s: Set<Grade>) -> Set<Grade>
+    ensures out == s
+  { s }
+
+  export api nested :: (m: Map<I64, List<U8>>, d: Dict<Set<I64>>, s: Set<Key>) -> I64
+    requires true
+    ensures out == 0
+  { 0 }
+
+  guarded :: (m: Map<I64, I64>, d: Dict<I64>, s: Set<I64>, n: Small) -> I64
+    requires m.len() <= 3 && d.len() <= 3 && s.len() <= 3
+    assume n >= 0
+    ensures out == 0
+  { 0 }
+
+  export api map_order :: () -> List<Grade>
+    ensures out == [Grade.Low, Grade.Mid, Grade.High]
+  {
+    m: Map<Grade, I64> := map.from([
+      Entry(key: Grade.High, value: 3),
+      Entry(key: Grade.Low, value: 1),
+      Entry(key: Grade.Mid, value: 2)
+    ])
+    m.keys()
+  }
+
+  export api dict_order :: () -> List<Utf8>
+    ensures out == ["b", "a", "c"]
+  {
+    d: Dict<I64> := ["b": 2, "a": 1, "c": 3]
+    d.keys()
+  }
+
+  export api set_order :: () -> List<Grade>
+    ensures out == [Grade.Low, Grade.Mid, Grade.High]
+  {
+    s: Set<Grade> := set.empty()
+    s = s.insert(Grade.High).insert(Grade.Low).insert(Grade.Mid)
+    out: List<Grade> := []
+    for item in s {
+      out = out.push(item)
+    }
+    out
+  }
+
+  export api key_order :: () -> List<I64>
+    ensures out == [9, 10]
+  {
+    s: Set<Key> := set.empty()
+    s = s.insert(Key(z: 1, a: 0))
+    s = s.insert(Key(z: 0, a: 9))
+    out: List<I64> := []
+    for item in s {
+      if item.z == 0 {
+        out = out.push(9)
+      } else {
+        out = out.push(10)
+      }
+    }
+    out
+  }
+
+  export api contract_ops :: (m: Map<Utf8, I64>, d: Dict<I64>, s: Set<Utf8>) -> Bool
+    requires true
+    ensures out == out
+    ensures m.len() == m.keys().len()
+    ensures d.len() == d.keys().len()
+    ensures m["a"] == m.get("a")
+    ensures d["k"] == d.get("k")
+    ensures m.contains_key("a") == m.contains_key("a")
+    ensures d.contains_key("k") == d.contains_key("k")
+    ensures s.contains("x") == s.contains("x")
+    ensures ["a": 1, "b": 2].len() == 2
+    ensures ["a": 1]["a"] == Some(1)
+  { true }
+}

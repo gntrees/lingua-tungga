@@ -280,7 +280,9 @@ impl<'a> LowerCtx<'a> {
         match ty {
             Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Unit => true,
             Ty::Text(kind) => matches!(kind, lt_hir::TextType::Utf8 | lt_hir::TextType::Ascii),
-            Ty::List(inner) | Ty::Option(inner) => self.hir_ty_supported(inner, seen),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Set(inner) | Ty::Dict(inner) => {
+                self.hir_ty_supported(inner, seen)
+            }
             Ty::Map(key, value) => {
                 self.hir_ty_supported(key, seen) && self.hir_ty_supported(value, seen)
             }
@@ -304,8 +306,6 @@ impl<'a> LowerCtx<'a> {
             | Ty::DecimalFixed { .. }
             | Ty::JsonNumber
             | Ty::Bytes
-            | Ty::Dict(_)
-            | Ty::Set(_)
             | Ty::Array(_, _)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
@@ -382,7 +382,7 @@ impl<'a> LowerCtx<'a> {
                 | "Int" | "Bool" | "Str" | "Utf8" | "Ascii" | "Unit" | "NumError" | "Ordering" => {
                     return (TypeExpr::simple(name), false);
                 }
-                "Decimal" | "JsonNumber" | "Bytes" | "Set" | "Dict" | "Utf16" | "Utf32" => {
+                "Decimal" | "JsonNumber" | "Bytes" | "Utf16" | "Utf32" => {
                     return (
                         TypeExpr {
                             name: self.unsupported_type_name(ty),
@@ -391,7 +391,7 @@ impl<'a> LowerCtx<'a> {
                         true,
                     );
                 }
-                "List" | "Map" | "Option" | "Result" => {
+                "List" | "Map" | "Option" | "Result" | "Dict" | "Set" => {
                     let mut bad = false;
                     let mut args = Vec::new();
                     for arg in &ty.args {
