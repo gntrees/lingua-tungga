@@ -51,6 +51,43 @@ for default levels or `--solver builtin` (which implements the spike's linear
 solver). External z3 is opt-in for Tier 3/4 via `--level smt` / `--level all`
 and `--solver`.
 
+## Compiler-IR interpreter (A8)
+
+`src/ir_interp.rs` is the single Rust interpreter over the compiler IR
+(`lt_ir::IrProgram` / `IrModule`): compiled procedure bodies, expressions,
+statements, closures, `match`, `?`, collections, structs/enums, and D2
+fixed-width semantics (`checked` add/sub/mul/div/rem/neg returning `Ok`/`Err`,
+truncating division, dividend-signed remainder, `MIN / -1` overflow,
+`MIN % -1 == Ok(0)`) execute over `lt-ir` rather than a duplicate verifier AST.
+The frontend lowers the checked program to IR and attaches it to each package:
+
+- Tier 1 property execution (`verify_contracts`) calls compiled procedures
+  through the IR interpreter.
+- Tier 2 model callbacks (`init`/`actions`/`step`/`check`) are lowered as
+  synthetic zero-argument functions into the same IR program before lowering
+  and executed through the same interpreter.
+- Generated runtime `check_<type>` constructors for refinements and
+  struct/enum invariants are evaluated from `IrRefine`/`IrStruct`/`IrEnum`
+  metadata inside the interpreter when called by compiled code.
+
+What remains on the AST evaluator in `src/runtime.rs` (and why):
+
+- Contract/spec clause expressions (`requires`/`ensures`/`assume`), loop
+  invariants/decreases, and ghost `spec` helpers: `lt-ir` erases ghost forms,
+  so these stay on the D2 mathematical-`Z` spec-expression evaluator (the
+  trusted spec semantics of D4 item 2).
+- Lenient/unsupported sources where the frontend could not produce a clean
+  compiler IR (type diagnostics tolerated by `parse_program_lenient`, or
+  lowering diagnostics outside tolerated predicate-support messages): those
+  packages have `ir_program == None` and fall back to the AST evaluator so they
+  still surface `unknown: unsupported-construct` instead of parse failures.
+- The symbolic solver operates on the verifier AST/HIR by design; it is not an
+  execution engine.
+
+IR constructs outside the supported subset (Decimal/Json/Bytes/array endian
+helpers, native calls, unsupported predicate forms) return explicit
+`unknown: unsupported-construct` errors rather than silently falling back.
+
 ## CLI
 
 ```sh

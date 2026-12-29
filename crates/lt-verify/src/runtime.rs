@@ -1,4 +1,10 @@
-// Values and deterministic interpreter ported from spikes/verify/src/runtime.ts.
+// Values, D2 spec evaluator, and fallback AST runtime.
+//
+// Executable calls for packages with a lowered compiler IR are handled by
+// `crate::ir_interp` (the single interpreter over `lt-ir`); this module keeps
+// the value/spec helpers and the AST evaluator used for contract/spec
+// expressions, ghost `spec` helpers, and lenient/non-lowering fallback
+// fragments. See `README.md` (A8) and `ir_interp.rs` for the exact boundary.
 
 use crate::ast::*;
 pub use crate::int::*;
@@ -13,20 +19,20 @@ pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
 /// flow (`return`, `break`, `continue`) escaping an expression. The actual
 /// control payload lives in `CallCtx::flow` until a function/lambda/loop
 /// boundary consumes it.
-const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
+pub(crate) const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
 
 #[derive(Debug, Clone)]
-enum Flow {
+pub(crate) enum Flow {
     Return(Val),
     Break,
     Continue,
 }
 
-fn flow_error<T>() -> EvalResult<T> {
+pub(crate) fn flow_error<T>() -> EvalResult<T> {
     Err(FLOW_SENTINEL.to_string())
 }
 
-fn is_flow_error(e: &str) -> bool {
+pub(crate) fn is_flow_error(e: &str) -> bool {
     e == FLOW_SENTINEL
 }
 
@@ -57,12 +63,24 @@ pub enum Val {
         payload: Vec<Val>,
     },
     Fn(FnVal),
+    /// A closure or function reference compiled to the compiler IR.
+    IrFn(Box<IrFnVal>),
 }
 
 #[derive(Debug, Clone)]
 pub struct FnVal {
     pub params: Vec<String>,
     pub body: LambdaBody,
+    pub env: Env,
+}
+
+#[derive(Debug, Clone)]
+pub struct IrFnVal {
+    pub module: usize,
+    pub params: Vec<lt_ir::IrParam>,
+    pub ret: lt_hir::Ty,
+    pub body: Option<lt_ir::IrLambdaBody>,
+    pub fn_name: Option<String>,
     pub env: Env,
 }
 
@@ -157,7 +175,7 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
             Val::Set(_) => 7,
             Val::Struct { .. } => 8,
             Val::Variant { .. } => 9,
-            Val::Fn(_) => 10,
+            Val::Fn(_) | Val::IrFn(_) => 10,
         }
     };
     let ra = rank(a);
@@ -337,7 +355,7 @@ pub fn pretty(v: &Val) -> String {
                 format!("{}.{}({})", shown_ty, variant, parts.join(", "))
             }
         }
-        Val::Fn(_) => "<fn>".to_string(),
+        Val::Fn(_) | Val::IrFn(_) => "<fn>".to_string(),
     }
 }
 
@@ -395,7 +413,7 @@ pub fn canonical(v: &Val) -> String {
             let parts: Vec<String> = payload.iter().map(canonical).collect();
             format!("{}.{}({})", ty, variant, parts.join(","))
         }
-        Val::Fn(_) => "<fn>".to_string(),
+        Val::Fn(_) | Val::IrFn(_) => "<fn>".to_string(),
     }
 }
 
@@ -449,7 +467,7 @@ pub fn value_to_json(v: &Val) -> Json {
                 Json::Arr(payload.iter().map(value_to_json).collect()),
             )])
         }
-        Val::Fn(_) => Json::Str("<fn>".to_string()),
+        Val::Fn(_) | Val::IrFn(_) => Json::Str("<fn>".to_string()),
     }
 }
 
@@ -527,7 +545,7 @@ pub struct CallCtx {
     pub fuel: i64,
     pub depth: i64,
     pub stack: Vec<String>,
-    flow: Option<Flow>,
+    pub(crate) flow: Option<Flow>,
 }
 
 pub fn new_ctx(fuel: i64) -> CallCtx {
@@ -731,8 +749,12 @@ pub struct Runtime<'a> {
     /// True while evaluating contract/spec expressions: integer arithmetic is
     /// mathematical and ignores runtime fixed-width overflow checks.
     pub spec_mode: bool,
-    binding_cache: HashMap<String, Val>,
-    binding_stack: Vec<String>,
+    pub(crate) binding_cache: HashMap<String, Val>,
+    pub(crate) binding_stack: Vec<String>,
+    /// Compiler IR attached to the package by the frontend, when lowering
+    /// succeeded. Executable calls delegate to the IR interpreter; spec
+    /// expressions and unsupported/lenient fragments remain on the AST path.
+    pub(crate) ir: Option<&'a lt_ir::IrProgram>,
 }
 
 impl<'a> Runtime<'a> {
@@ -744,6 +766,7 @@ impl<'a> Runtime<'a> {
             spec_mode: false,
             binding_cache: HashMap::new(),
             binding_stack: Vec::new(),
+            ir: pkg.ir_program.as_deref(),
         }
     }
 
@@ -791,7 +814,28 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// Call a package procedure. Compiled procedures delegate to the single
+    /// interpreter over the compiler IR; contract/spec expressions (`spec_mode`)
+    /// and packages without a lowered IR (lenient/unsupported sources, ghost
+    /// `spec` helpers) use the AST evaluator carrying the D2 spec semantics.
     pub fn call_fn(&mut self, name: &str, args: Vec<Val>, ctx: &mut CallCtx) -> EvalResult<Val> {
+        if !self.spec_mode {
+            if let Some(ir) = self.ir {
+                if let Some((owner, fn_decl)) = self.pkg.find_fn_owner(name) {
+                    if !fn_decl.ghost {
+                        let module_id = owner.module_id;
+                        let fn_name = fn_decl.name.clone();
+                        return crate::ir_interp::call_ir_fn(
+                            self, ir, module_id, &fn_name, args, ctx,
+                        );
+                    }
+                }
+            }
+        }
+        self.call_fn_ast(name, args, ctx)
+    }
+
+    fn call_fn_ast(&mut self, name: &str, args: Vec<Val>, ctx: &mut CallCtx) -> EvalResult<Val> {
         let pkg_ref: &'a Package = self.pkg;
         let (owner, fn_ref) = pkg_ref
             .find_fn_owner(name)
@@ -1320,7 +1364,7 @@ fn val_kind(v: &Val) -> &'static str {
         Val::Set(_) => "set",
         Val::Struct { .. } => "struct",
         Val::Variant { .. } => "variant",
-        Val::Fn(_) => "fn",
+        Val::Fn(_) | Val::IrFn(_) => "fn",
     }
 }
 
@@ -1558,7 +1602,7 @@ fn eval_call(
     }
     let fn_val = eval_expr(callee, env, rt, ctx)?;
     match fn_val {
-        Val::Fn(f) => call_lambda(&f, args, rt, ctx),
+        Val::Fn(_) | Val::IrFn(_) => call_callable(&fn_val, args, rt, ctx),
         _ => Err("callee is not callable".to_string()),
     }
 }
@@ -1701,7 +1745,7 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
     }
 }
 
-fn call_method(
+pub(crate) fn call_method(
     base: Val,
     method: &str,
     args: &[Val],
@@ -1940,14 +1984,14 @@ fn call_method(
         "map" => {
             expect_arg(args, 1, "map")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("map() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut out = Vec::with_capacity(items.len());
                     for item in items {
-                        out.push(call_lambda(&f, vec![item], rt, ctx)?);
+                        out.push(call_callable(&f, vec![item], rt, ctx)?);
                     }
                     Ok(Val::List(out))
                 }
@@ -1956,7 +2000,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
-                    Ok(some(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(some(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 Val::Variant {
                     ty,
@@ -1968,7 +2012,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
-                    Ok(ok(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(ok(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 Val::Variant {
                     ty,
@@ -1985,14 +2029,14 @@ fn call_method(
         "filter" => {
             expect_arg(args, 1, "filter")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("filter() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut out = Vec::new();
                     for item in items {
-                        match call_lambda(&f, vec![item.clone()], rt, ctx)? {
+                        match call_callable(&f, vec![item.clone()], rt, ctx)? {
                             Val::Bool(true) => out.push(item),
                             Val::Bool(false) => {}
                             _ => return Err("filter() predicate must return Bool".to_string()),
@@ -2006,14 +2050,14 @@ fn call_method(
         "fold" => {
             expect_arg(args, 2, "fold")?;
             let f = match &args[1] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[1].clone(),
                 _ => return Err("fold() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut acc = args[0].clone();
                     for item in items {
-                        acc = call_lambda(&f, vec![acc, item], rt, ctx)?;
+                        acc = call_callable(&f, vec![acc, item], rt, ctx)?;
                     }
                     Ok(acc)
                 }
@@ -2023,14 +2067,14 @@ fn call_method(
         "any" | "all" => {
             expect_arg(args, 1, method)?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err(format!("{}() expects a function", method)),
             };
             match base {
                 Val::List(items) => {
                     let mut result = method == "all";
                     for item in items {
-                        match call_lambda(&f, vec![item], rt, ctx)? {
+                        match call_callable(&f, vec![item], rt, ctx)? {
                             Val::Bool(true) => {
                                 if method == "any" {
                                     result = true;
@@ -2121,7 +2165,7 @@ fn call_method(
         "and_then" => {
             expect_arg(args, 1, "and_then")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("and_then() expects a function".to_string()),
             };
             match base {
@@ -2130,7 +2174,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
-                    call_lambda(&f, vec![payload[0].clone()], rt, ctx)
+                    call_callable(&f, vec![payload[0].clone()], rt, ctx)
                 }
                 Val::Variant {
                     ty,
@@ -2142,7 +2186,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
-                    call_lambda(&f, vec![payload[0].clone()], rt, ctx)
+                    call_callable(&f, vec![payload[0].clone()], rt, ctx)
                 }
                 Val::Variant {
                     ty,
@@ -2159,7 +2203,7 @@ fn call_method(
         "map_err" => {
             expect_arg(args, 1, "map_err")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("map_err() expects a function".to_string()),
             };
             match base {
@@ -2168,7 +2212,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
-                    Ok(err(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(err(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 other @ Val::Variant { .. } => Ok(other),
                 _ => Err("map_err() expects Result".to_string()),
@@ -2240,6 +2284,20 @@ fn builtin_module_call(
         _ => return Ok(None),
     };
     Ok(Some(val))
+}
+
+/// Call either an AST lambda (spec/fallback path) or a compiled IR closure.
+pub fn call_callable(
+    f: &Val,
+    args: Vec<Val>,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match f {
+        Val::Fn(f) => call_lambda(f, args, rt, ctx),
+        Val::IrFn(f) => crate::ir_interp::call_ir_fn_val(f, args, rt, ctx),
+        _ => Err("callee is not callable".to_string()),
+    }
 }
 
 pub fn call_lambda(

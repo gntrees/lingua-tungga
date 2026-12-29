@@ -20,6 +20,7 @@ pub mod frontend;
 pub mod harness;
 pub mod hash;
 pub mod int;
+pub mod ir_interp;
 pub mod json;
 pub mod model;
 pub mod obligation;
