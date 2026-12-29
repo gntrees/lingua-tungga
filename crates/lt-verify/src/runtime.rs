@@ -153,15 +153,60 @@ fn numeric_parts(v: &Val) -> Option<(bool, u128)> {
     }
 }
 
-pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
+/// Compare two numeric values (legacy `Int` or fixed-width, signed or
+/// unsigned) by mathematical value, without narrowing `U128` through `i128`.
+pub(crate) fn numeric_cmp(a: &Val, b: &Val) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
-    if let (Some((an, am)), Some((bn, bm))) = (numeric_parts(a), numeric_parts(b)) {
-        return match (an, bn) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (false, false) => am.cmp(&bm),
-            (true, true) => bm.cmp(&am),
-        };
+    let (an, am) = numeric_parts(a)?;
+    let (bn, bm) = numeric_parts(b)?;
+    Some(match (an, bn) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => am.cmp(&bm),
+        (true, true) => bm.cmp(&am),
+    })
+}
+
+pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
+    val_cmp_with_ir(a, b, None)
+}
+
+fn find_ir_enum_variants<'a>(
+    ir: &'a lt_ir::IrProgram,
+    tag: &str,
+) -> Option<&'a [lt_ir::IrVariant]> {
+    for (module, decl) in ir.modules.iter().enumerate() {
+        for decl_enum in &decl.enums {
+            if crate::ir_interp::named_tag(ir, module, &decl_enum.name) == tag {
+                return Some(&decl_enum.variants);
+            }
+        }
+    }
+    None
+}
+
+fn find_ir_struct_fields<'a>(ir: &'a lt_ir::IrProgram, tag: &str) -> Option<&'a [lt_ir::IrField]> {
+    for (module, decl) in ir.modules.iter().enumerate() {
+        for decl_struct in &decl.structs {
+            if crate::ir_interp::named_tag(ir, module, &decl_struct.name) == tag {
+                return Some(&decl_struct.fields);
+            }
+        }
+    }
+    None
+}
+
+/// Type-directed ordering. When a compiler IR is available, enum variants and
+/// struct fields compare in declaration order (`LT` derived `Ord`); otherwise
+/// the legacy name/alphabetical order is retained for the AST fallback.
+pub(crate) fn val_cmp_with_ir(
+    a: &Val,
+    b: &Val,
+    ir: Option<&lt_ir::IrProgram>,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if let Some(ord) = numeric_cmp(a, b) {
+        return ord;
     }
     let rank = |v: &Val| -> u8 {
         match v {
@@ -187,28 +232,47 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
         (Val::Bool(x), Val::Bool(y)) => x.cmp(y),
         (Val::Str(x), Val::Str(y)) => x.cmp(y),
         (Val::Unit, Val::Unit) => Ordering::Equal,
-        (Val::List(xs), Val::List(ys)) => cmp_seq(xs.iter(), ys.iter()),
-        (Val::Map(xs), Val::Map(ys)) => cmp_pairs(xs, ys),
-        (Val::Dict(xs), Val::Dict(ys)) => cmp_pairs(xs, ys),
-        (Val::Set(xs), Val::Set(ys)) => cmp_seq(xs.iter(), ys.iter()),
+        (Val::List(xs), Val::List(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
+        (Val::Map(xs), Val::Map(ys)) | (Val::Dict(xs), Val::Dict(ys)) => {
+            cmp_pairs_with_ir(xs, ys, ir)
+        }
+        (Val::Set(xs), Val::Set(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
         (Val::Struct { ty: at, fields: af }, Val::Struct { ty: bt, fields: bf }) => {
-            at.cmp(bt).then_with(|| {
-                let mut ai = af.iter();
-                let mut bi = bf.iter();
-                loop {
-                    match (ai.next(), bi.next()) {
-                        (None, None) => break Ordering::Equal,
-                        (None, Some(_)) => break Ordering::Less,
-                        (Some(_), None) => break Ordering::Greater,
-                        (Some((ak, av)), Some((bk, bv))) => {
-                            let c = ak.cmp(bk).then_with(|| val_cmp(av, bv));
+            let type_cmp = at.cmp(bt);
+            if type_cmp != Ordering::Equal {
+                return type_cmp;
+            }
+            if let Some(fields) = ir.and_then(|ir| find_ir_struct_fields(ir, at)) {
+                for field in fields {
+                    match (af.get(&field.name), bf.get(&field.name)) {
+                        (Some(av), Some(bv)) => {
+                            let c = val_cmp_with_ir(av, bv, ir);
                             if c != Ordering::Equal {
-                                break c;
+                                return c;
                             }
+                        }
+                        (None, Some(_)) => return Ordering::Less,
+                        (Some(_), None) => return Ordering::Greater,
+                        (None, None) => {}
+                    }
+                }
+                return Ordering::Equal;
+            }
+            let mut ai = af.iter();
+            let mut bi = bf.iter();
+            loop {
+                match (ai.next(), bi.next()) {
+                    (None, None) => break Ordering::Equal,
+                    (None, Some(_)) => break Ordering::Less,
+                    (Some(_), None) => break Ordering::Greater,
+                    (Some((ak, av)), Some((bk, bv))) => {
+                        let c = ak.cmp(bk).then_with(|| val_cmp_with_ir(av, bv, ir));
+                        if c != Ordering::Equal {
+                            break c;
                         }
                     }
                 }
-            })
+            }
         }
         (
             Val::Variant {
@@ -221,17 +285,32 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
                 variant: bv,
                 payload: bp,
             },
-        ) => at
-            .cmp(bt)
-            .then_with(|| av.cmp(bv))
-            .then_with(|| cmp_seq(ap.iter(), bp.iter())),
+        ) => {
+            let type_cmp = at.cmp(bt);
+            if type_cmp != Ordering::Equal {
+                return type_cmp;
+            }
+            let variant_cmp = match ir.and_then(|ir| find_ir_enum_variants(ir, at)) {
+                Some(variants) => {
+                    let ai = variants.iter().position(|variant| variant.name == *av);
+                    let bi = variants.iter().position(|variant| variant.name == *bv);
+                    match (ai, bi) {
+                        (Some(ai), Some(bi)) => ai.cmp(&bi),
+                        _ => av.cmp(bv),
+                    }
+                }
+                None => av.cmp(bv),
+            };
+            variant_cmp.then_with(|| cmp_seq_with_ir(ap.iter(), bp.iter(), ir))
+        }
         _ => canonical(a).cmp(&canonical(b)),
     }
 }
 
-fn cmp_seq<'a>(
+fn cmp_seq_with_ir<'a>(
     mut xs: impl Iterator<Item = &'a Val>,
     mut ys: impl Iterator<Item = &'a Val>,
+    ir: Option<&lt_ir::IrProgram>,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     loop {
@@ -240,7 +319,7 @@ fn cmp_seq<'a>(
             (None, Some(_)) => break Ordering::Less,
             (Some(_), None) => break Ordering::Greater,
             (Some(x), Some(y)) => {
-                let c = val_cmp(x, y);
+                let c = val_cmp_with_ir(x, y, ir);
                 if c != Ordering::Equal {
                     break c;
                 }
@@ -249,10 +328,14 @@ fn cmp_seq<'a>(
     }
 }
 
-fn cmp_pairs(xs: &[(Val, Val)], ys: &[(Val, Val)]) -> std::cmp::Ordering {
+fn cmp_pairs_with_ir(
+    xs: &[(Val, Val)],
+    ys: &[(Val, Val)],
+    ir: Option<&lt_ir::IrProgram>,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     for (x, y) in xs.iter().zip(ys.iter()) {
-        let c = val_cmp(&x.0, &y.0).then_with(|| val_cmp(&x.1, &y.1));
+        let c = val_cmp_with_ir(&x.0, &y.0, ir).then_with(|| val_cmp_with_ir(&x.1, &y.1, ir));
         if c != Ordering::Equal {
             return c;
         }
@@ -1708,6 +1791,9 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "any"
                 | "all"
                 | "sort"
+                | "sort_by"
+                | "enumerate"
+                | "zip"
                 | "concat"
                 | "join"
                 | "reverse"
@@ -1730,7 +1816,27 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
             method,
             "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
         ),
-        Val::Str(_) => matches!(method, "len" | "get" | "contains"),
+        Val::Str(_) => matches!(
+            method,
+            "len"
+                | "get"
+                | "contains"
+                | "trim"
+                | "trim_indent"
+                | "lower"
+                | "upper"
+                | "chars"
+                | "split"
+                | "starts_with"
+                | "ends_with"
+                | "replace"
+                | "slice"
+                | "parse_int"
+                | "to_ascii"
+                | "to_utf8"
+                | "to_utf16"
+                | "to_utf32"
+        ),
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,
@@ -1743,6 +1849,41 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+fn pair_value(first: Val, second: Val) -> Val {
+    let mut fields = BTreeMap::new();
+    fields.insert("first".to_string(), first);
+    fields.insert("second".to_string(), second);
+    Val::Struct {
+        ty: "Pair".to_string(),
+        fields,
+    }
+}
+
+fn trim_indent_text(value: &str) -> String {
+    let mut lines: Vec<&str> = value.split('\n').collect();
+    if lines.first().is_some_and(|line| line.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let indent = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            line.chars()
+                .count()
+                .saturating_sub(line.trim_start().chars().count())
+        })
+        .min()
+        .unwrap_or(0);
+    let out: Vec<String> = lines
+        .iter()
+        .map(|line| line.chars().skip(indent).collect())
+        .collect();
+    out.join("\n")
 }
 
 pub(crate) fn call_method(
@@ -1975,10 +2116,196 @@ pub(crate) fn call_method(
             expect_arg(args, 0, "sort")?;
             match base {
                 Val::List(mut items) => {
-                    items.sort_by(val_cmp);
+                    let ir = rt.ir;
+                    items.sort_by(|a, b| val_cmp_with_ir(a, b, ir));
                     Ok(Val::List(items))
                 }
                 _ => Err("sort() expects List".to_string()),
+            }
+        }
+        "sort_by" => {
+            expect_arg(args, 1, "sort_by")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("sort_by() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut keyed = Vec::with_capacity(items.len());
+                    for item in items {
+                        let key = call_callable(&f, vec![item.clone()], rt, ctx)?;
+                        keyed.push((key, item));
+                    }
+                    let ir = rt.ir;
+                    keyed.sort_by(|a, b| val_cmp_with_ir(&a.0, &b.0, ir));
+                    Ok(Val::List(keyed.into_iter().map(|(_, item)| item).collect()))
+                }
+                _ => Err("sort_by() expects List".to_string()),
+            }
+        }
+        "enumerate" => {
+            expect_arg(args, 0, "enumerate")?;
+            match base {
+                Val::List(items) => {
+                    let out = items
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, item)| {
+                            pair_value(fixed(IntType::U64, IntValue::Unsigned(index as u128)), item)
+                        })
+                        .collect();
+                    Ok(Val::List(out))
+                }
+                _ => Err("enumerate() expects List".to_string()),
+            }
+        }
+        "zip" => {
+            expect_arg(args, 1, "zip")?;
+            match (base, &args[0]) {
+                (Val::List(left), Val::List(right)) => {
+                    let out = left
+                        .into_iter()
+                        .zip(right.iter().cloned())
+                        .map(|(a, b)| pair_value(a, b))
+                        .collect();
+                    Ok(Val::List(out))
+                }
+                _ => Err("zip() expects List".to_string()),
+            }
+        }
+        "trim" => {
+            expect_arg(args, 0, "trim")?;
+            match base {
+                Val::Str(s) => Ok(str_(s.trim())),
+                _ => Err("trim() expects Utf8".to_string()),
+            }
+        }
+        "trim_indent" => {
+            expect_arg(args, 0, "trim_indent")?;
+            match base {
+                Val::Str(s) => Ok(str_(&trim_indent_text(&s))),
+                _ => Err("trim_indent() expects Utf8".to_string()),
+            }
+        }
+        "lower" => {
+            expect_arg(args, 0, "lower")?;
+            match base {
+                Val::Str(s) => Ok(str_(&s.to_lowercase())),
+                _ => Err("lower() expects Utf8".to_string()),
+            }
+        }
+        "upper" => {
+            expect_arg(args, 0, "upper")?;
+            match base {
+                Val::Str(s) => Ok(str_(&s.to_uppercase())),
+                _ => Err("upper() expects Utf8".to_string()),
+            }
+        }
+        "chars" => {
+            expect_arg(args, 0, "chars")?;
+            match base {
+                Val::Str(s) => Ok(Val::List(
+                    s.chars().map(|ch| str_(&ch.to_string())).collect(),
+                )),
+                _ => Err("chars() expects Utf8".to_string()),
+            }
+        }
+        "slice" => {
+            expect_arg(args, 2, "slice")?;
+            match base {
+                Val::Str(s) => {
+                    let start = numeric_i128(&args[0])
+                        .ok_or_else(|| "slice() start expects Int".to_string())?;
+                    let end = numeric_i128(&args[1])
+                        .ok_or_else(|| "slice() end expects Int".to_string())?;
+                    let chars: Vec<char> = s.chars().collect();
+                    let len = chars.len() as i128;
+                    let mut from = if start < 0 { start + len } else { start };
+                    let mut to = if end < 0 { end + len } else { end };
+                    from = from.clamp(0, len);
+                    to = to.clamp(0, len);
+                    if from > to {
+                        from = to;
+                    }
+                    let out: String = chars[from as usize..to as usize].iter().collect();
+                    Ok(str_(&out))
+                }
+                _ => Err("slice() expects Utf8".to_string()),
+            }
+        }
+        "split" => {
+            expect_arg(args, 1, "split")?;
+            let sep = match &args[0] {
+                Val::Str(s) => s.clone(),
+                _ => return Err("split() expects a Utf8 separator".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    if sep.is_empty() {
+                        Ok(Val::List(
+                            s.chars().map(|ch| str_(&ch.to_string())).collect(),
+                        ))
+                    } else {
+                        Ok(Val::List(s.split(&sep).map(str_).collect()))
+                    }
+                }
+                _ => Err("split() expects Utf8".to_string()),
+            }
+        }
+        "starts_with" | "ends_with" => {
+            expect_arg(args, 1, method)?;
+            let needle = match &args[0] {
+                Val::Str(s) => s.as_str(),
+                _ => return Err(format!("{}() expects Utf8", method)),
+            };
+            match base {
+                Val::Str(s) => Ok(bool_(if method == "starts_with" {
+                    s.starts_with(needle)
+                } else {
+                    s.ends_with(needle)
+                })),
+                _ => Err(format!("{}() expects Utf8", method)),
+            }
+        }
+        "replace" => {
+            expect_arg(args, 2, "replace")?;
+            let (from, to) = match (&args[0], &args[1]) {
+                (Val::Str(a), Val::Str(b)) => (a.clone(), b.clone()),
+                _ => return Err("replace() expects Utf8 arguments".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    let out = if from.is_empty() {
+                        s
+                    } else {
+                        s.replace(&from, &to)
+                    };
+                    Ok(str_(&out))
+                }
+                _ => Err("replace() expects Utf8".to_string()),
+            }
+        }
+        "parse_int" => {
+            expect_arg(args, 0, "parse_int")?;
+            match base {
+                Val::Str(s) => match s.trim().parse::<i64>() {
+                    Ok(n) => Ok(some(fixed(IntType::I64, IntValue::Signed(n as i128)))),
+                    Err(_) => Ok(none()),
+                },
+                _ => Err("parse_int() expects Utf8".to_string()),
+            }
+        }
+        "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => {
+            expect_arg(args, 0, method)?;
+            match base {
+                Val::Str(s) => {
+                    if method == "to_ascii" && s.chars().any(|ch| ch as u32 > 0x7F) {
+                        Ok(none())
+                    } else {
+                        Ok(some(str_(&s)))
+                    }
+                }
+                _ => Err(format!("{}() expects Utf8", method)),
             }
         }
         "map" => {
@@ -2433,18 +2760,27 @@ fn eval_bin(
     match op {
         "==" => Ok(bool_(val_eq(&lv, &rv))),
         "!=" => Ok(bool_(!val_eq(&lv, &rv))),
-        "<" | "<=" | ">" | ">=" => match (numeric_i128(&lv), numeric_i128(&rv)) {
-            (Some(a), Some(b)) => {
-                let ok = match op {
-                    "<" => a < b,
-                    "<=" => a <= b,
-                    ">" => a > b,
-                    ">=" => a >= b,
-                    _ => false,
-                };
-                Ok(bool_(ok))
-            }
-            _ => Err("comparison expects Int".to_string()),
+        "<" | "<=" | ">" | ">=" => match numeric_cmp(&lv, &rv) {
+            Some(ord) => Ok(bool_(match op {
+                "<" => ord.is_lt(),
+                "<=" => ord.is_le(),
+                ">" => ord.is_gt(),
+                ">=" => ord.is_ge(),
+                _ => false,
+            })),
+            None => match (&lv, &rv) {
+                (Val::Str(a), Val::Str(b)) => {
+                    let ord = a.cmp(b);
+                    Ok(bool_(match op {
+                        "<" => ord.is_lt(),
+                        "<=" => ord.is_le(),
+                        ">" => ord.is_gt(),
+                        ">=" => ord.is_ge(),
+                        _ => false,
+                    }))
+                }
+                _ => Err("comparison expects Int".to_string()),
+            },
         },
         "+" | "-" | "*" | "/" | "%" => {
             if let (Val::Str(a), Val::Str(b), "+") = (&lv, &rv, op) {

@@ -169,13 +169,17 @@ fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unkn
     ensures true
   { r.and_then((x) => if x > 0 { Ok(x) } else { Err(NumError.Overflow) }) }
 
-  unsupported_sort_by :: (xs: List<U64>) -> List<U64>
+  implemented_sort_by :: (xs: List<U64>) -> List<U64>
     ensures true
   { xs.sort_by((x) => x) }
 
-  unsupported_utf8_lower :: (s: Utf8) -> Utf8
+  implemented_utf8_lower :: (s: Utf8) -> Utf8
     ensures true
   { s.lower() }
+
+  unsupported_text_bytes :: (s: Utf8) -> Option<Bytes>
+    ensures true
+  { s.to_bytes() }
 }"#;
     let u64v = |n: u128| fixed(IntType::U64, IntValue::Unsigned(n));
     assert_eq!(
@@ -219,24 +223,18 @@ fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unkn
             .unwrap_or_else(|| panic!("missing {}", suffix))
     };
     for id in [
-        "stdlib.unsupported_sort_by#ensures[0]",
-        "stdlib.unsupported_utf8_lower#ensures[0]",
+        "stdlib.implemented_sort_by#ensures[0]",
+        "stdlib.implemented_utf8_lower#ensures[0]",
+        "stdlib.result_map#ensures[0]",
     ] {
         let ob = by(id);
-        assert_eq!(ob.status, Status::Unknown, "{}", id);
-        assert_eq!(
-            ob.reason.as_deref(),
-            Some("unknown: unsupported-construct"),
-            "{}",
-            id
-        );
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", id, ob.reason);
     }
-    let result_map_ob = by("stdlib.result_map#ensures[0]");
+    let unsupported = by("stdlib.unsupported_text_bytes#ensures[0]");
+    assert_eq!(unsupported.status, Status::Unknown);
     assert_eq!(
-        result_map_ob.status,
-        Status::Tested,
-        "reason={:?}",
-        result_map_ob.reason
+        unsupported.reason.as_deref(),
+        Some("unknown: unsupported-construct")
     );
 }
 

@@ -46,6 +46,25 @@ fn int_type_of(kind: FixedInt) -> IntType {
     }
 }
 
+fn try_convert_signed(n: i128, target: IntType) -> Option<IntValue> {
+    if target.is_signed() {
+        target.contains_i128(n).then_some(IntValue::Signed(n))
+    } else if n >= 0 && target.contains_u128(n as u128) {
+        Some(IntValue::Unsigned(n as u128))
+    } else {
+        None
+    }
+}
+
+fn try_convert_unsigned(u: u128, target: IntType) -> Option<IntValue> {
+    if target.is_signed() {
+        let n = i128::try_from(u).ok()?;
+        target.contains_i128(n).then_some(IntValue::Signed(n))
+    } else {
+        target.contains_u128(u).then_some(IntValue::Unsigned(u))
+    }
+}
+
 fn fixed_value(kind: FixedInt, bits: u128) -> Val {
     let ty = int_type_of(kind);
     if kind.signed() {
@@ -68,7 +87,7 @@ fn module_key(ir: &IrProgram, module: usize) -> String {
     }
 }
 
-fn named_tag(ir: &IrProgram, module: usize, name: &str) -> String {
+pub(crate) fn named_tag(ir: &IrProgram, module: usize, name: &str) -> String {
     if module == usize::MAX {
         return name.to_string();
     }
@@ -340,26 +359,93 @@ fn display_value(v: &Val) -> String {
     }
 }
 
+fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
+    match name {
+        "eq" | "equal" => {
+            if args.len() != 2 {
+                return Err(format!("expect.eq expects 2 arguments, got {}", args.len()));
+            }
+            if val_eq(&args[0], &args[1]) {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: {} == {}",
+                    pretty(&args[0]),
+                    pretty(&args[1])
+                ))
+            }
+        }
+        "not_equal" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "expect.not_equal expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            if !val_eq(&args[0], &args[1]) {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: {} != {}",
+                    pretty(&args[0]),
+                    pretty(&args[1])
+                ))
+            }
+        }
+        "true" | "false" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "expect.{} expects 1 argument, got {}",
+                    name,
+                    args.len()
+                ));
+            }
+            let expected = name == "true";
+            match &args[0] {
+                Val::Bool(actual) if *actual == expected => Ok(unit()),
+                Val::Bool(actual) => Err(format!(
+                    "expectation failed: expect.{} got {}",
+                    name, actual
+                )),
+                other => Err(format!(
+                    "expect.{} expects Bool, got {}",
+                    name,
+                    val_kind_local(other)
+                )),
+            }
+        }
+        other => Err(unsupported(format!("expect.{}", other))),
+    }
+}
+
+fn eval_predicate_int_literal(raw: &str, ty: &Ty, negated: bool) -> EvalResult<Val> {
+    let text = if negated {
+        let trimmed = raw.strip_prefix('-').unwrap_or(raw);
+        format!("-{trimmed}")
+    } else {
+        raw.to_string()
+    };
+    let lit = IntLit::parse_decimal(&text)
+        .ok_or_else(|| format!("invalid predicate integer literal `{text}`"))?;
+    if let Ty::Fixed(kind) = ty {
+        let target = int_type_of(*kind);
+        let value = lit
+            .to_typed_value(target)
+            .ok_or_else(|| format!("literal out of range for {}", target.name()))?;
+        Ok(fixed(target, value))
+    } else if let Some(n) = lit.to_i128() {
+        Ok(int128(n))
+    } else if let Some(u) = lit.to_u128() {
+        Ok(fixed(IntType::U128, IntValue::Unsigned(u)))
+    } else {
+        Err("predicate integer out of range".to_string())
+    }
+}
+
 fn eval_predicate(pred: &IrPredicate, env: &Env, ir: &IrProgram) -> EvalResult<Val> {
     match pred {
         IrPredicate::Bool(b) => Ok(bool_(*b)),
-        IrPredicate::Int { raw, ty } => {
-            let lit = IntLit::parse_decimal(raw)
-                .ok_or_else(|| format!("invalid predicate integer literal `{raw}`"))?;
-            if let Ty::Fixed(kind) = ty {
-                let target = int_type_of(*kind);
-                let value = lit
-                    .to_typed_value(target)
-                    .ok_or_else(|| format!("literal out of range for {}", target.name()))?;
-                Ok(fixed(target, value))
-            } else if let Some(n) = lit.to_i128() {
-                Ok(int128(n))
-            } else if let Some(u) = lit.to_u128() {
-                Ok(fixed(IntType::U128, IntValue::Unsigned(u)))
-            } else {
-                Err("predicate integer out of range".to_string())
-            }
-        }
+        IrPredicate::Int { raw, ty } => eval_predicate_int_literal(raw, ty, false),
         IrPredicate::Str { value, .. } => Ok(str_(value)),
         IrPredicate::Var { name, .. } => env
             .get(name)
@@ -393,6 +479,15 @@ fn eval_predicate(pred: &IrPredicate, env: &Env, ir: &IrProgram) -> EvalResult<V
             payload: Vec::new(),
         }),
         IrPredicate::Unary { op, value, .. } => {
+            // Lowering represents a negated numeric literal as `Neg(Int(raw))`.
+            // Parse the combined `-raw` first so signed minimum literals
+            // (`-128` for I8, i64/i128 minima) range-check as the negative
+            // value instead of overflowing the positive literal.
+            if matches!(op, UnOp::Neg) {
+                if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                    return eval_predicate_int_literal(raw, ty, true);
+                }
+            }
             let v = eval_predicate(value, env, ir)?;
             match op {
                 UnOp::Not => match v {
@@ -437,27 +532,18 @@ fn eval_predicate(pred: &IrPredicate, env: &Env, ir: &IrProgram) -> EvalResult<V
                 BinOp::Eq => Ok(bool_(val_eq(&l, &r))),
                 BinOp::Ne => Ok(bool_(!val_eq(&l, &r))),
                 BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    let (a, b) = match (numeric_i128_local(&l), numeric_i128_local(&r)) {
-                        (Some(a), Some(b)) => (a, b),
-                        _ => match (&l, &r) {
-                            (Val::Str(a), Val::Str(b)) => {
-                                let ord = a.cmp(b);
-                                return Ok(bool_(match op {
-                                    BinOp::Lt => ord.is_lt(),
-                                    BinOp::Le => ord.is_le(),
-                                    BinOp::Gt => ord.is_gt(),
-                                    BinOp::Ge => ord.is_ge(),
-                                    _ => unreachable!(),
-                                }));
-                            }
+                    let ord = match numeric_cmp(&l, &r) {
+                        Some(ord) => ord,
+                        None => match (&l, &r) {
+                            (Val::Str(a), Val::Str(b)) => a.cmp(b),
                             _ => return Err("comparison expects Int".to_string()),
                         },
                     };
                     Ok(bool_(match op {
-                        BinOp::Lt => a < b,
-                        BinOp::Le => a <= b,
-                        BinOp::Gt => a > b,
-                        BinOp::Ge => a >= b,
+                        BinOp::Lt => ord.is_lt(),
+                        BinOp::Le => ord.is_le(),
+                        BinOp::Gt => ord.is_gt(),
+                        BinOp::Ge => ord.is_ge(),
                         _ => unreachable!(),
                     }))
                 }
@@ -940,7 +1026,7 @@ fn eval_ir_expr(
         IrExpr::OrdCmp { left, right, .. } => {
             let l = eval_ir_expr(left, env, rt, ir, module, ctx)?;
             let r = eval_ir_expr(right, env, rt, ir, module, ctx)?;
-            let variant = match val_cmp(&l, &r) {
+            let variant = match val_cmp_with_ir(&l, &r, Some(ir)) {
                 std::cmp::Ordering::Less => "Less",
                 std::cmp::Ordering::Equal => "Equal",
                 std::cmp::Ordering::Greater => "Greater",
@@ -1152,11 +1238,12 @@ fn eval_ir_expr(
             }
             eval_builtin(rt, kind, receiver_val, arg_vals, ty, ctx)
         }
-        IrExpr::Expect { args, .. } => {
+        IrExpr::Expect { name, args, .. } => {
+            let mut vals = Vec::with_capacity(args.len());
             for arg in args {
-                eval_ir_expr(arg, env, rt, ir, module, ctx)?;
+                vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
             }
-            Ok(unit())
+            eval_expect(name, &vals)
         }
         IrExpr::Print { value } => {
             eval_ir_expr(value, env, rt, ir, module, ctx)?;
@@ -1359,26 +1446,18 @@ fn eval_ir_bin(
         BinOp::Eq => Ok(bool_(val_eq(&lv, &rv))),
         BinOp::Ne => Ok(bool_(!val_eq(&lv, &rv))),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-            let (Some(a), Some(b)) = (numeric_i128_local(&lv), numeric_i128_local(&rv)) else {
-                return match (&lv, &rv) {
-                    (Val::Str(a), Val::Str(b)) => {
-                        let ord = a.cmp(b);
-                        Ok(bool_(match op {
-                            BinOp::Lt => ord.is_lt(),
-                            BinOp::Le => ord.is_le(),
-                            BinOp::Gt => ord.is_gt(),
-                            BinOp::Ge => ord.is_ge(),
-                            _ => unreachable!(),
-                        }))
-                    }
-                    _ => Err("comparison expects Int".to_string()),
-                };
+            let ord = match numeric_cmp(&lv, &rv) {
+                Some(ord) => ord,
+                None => match (&lv, &rv) {
+                    (Val::Str(a), Val::Str(b)) => a.cmp(b),
+                    _ => return Err("comparison expects Int".to_string()),
+                },
             };
             Ok(bool_(match op {
-                BinOp::Lt => a < b,
-                BinOp::Le => a <= b,
-                BinOp::Gt => a > b,
-                BinOp::Ge => a >= b,
+                BinOp::Lt => ord.is_lt(),
+                BinOp::Le => ord.is_le(),
+                BinOp::Gt => ord.is_gt(),
+                BinOp::Ge => ord.is_ge(),
                 _ => unreachable!(),
             }))
         }
@@ -1459,13 +1538,18 @@ fn eval_builtin(
             };
             wrap_arith_result(ty, result.map(int128))
         }
-        Builtin::FixedTo { from, to } => {
+        Builtin::FixedTo { from: _, to } => {
+            // Wrapping conversion is defined on the target width: a signed
+            // negative source sign-extends (`(n as u128)`), an unsigned source
+            // zero-extends, and the low `to.bits()` bits become the target
+            // pattern.
+            let mask = to.mask();
             let bits = match receiver {
                 Val::Fixed { value, .. } => match value {
-                    IntValue::Signed(n) => (n as u128) & from.mask(),
-                    IntValue::Unsigned(u) => u & from.mask(),
+                    IntValue::Signed(n) => (n as u128) & mask,
+                    IntValue::Unsigned(u) => u & mask,
                 },
-                Val::Int(n) => (n as u128) & from.mask(),
+                Val::Int(n) => (n as u128) & mask,
                 other => {
                     return Err(format!(
                         "fixed cast expects int, got {}",
@@ -1475,31 +1559,20 @@ fn eval_builtin(
             };
             Ok(fixed_value(*to, bits))
         }
-        Builtin::FixedTryTo { from, to } => {
-            let n = match &receiver {
+        Builtin::FixedTryTo { from: _, to } => {
+            let target = int_type_of(*to);
+            let converted = match &receiver {
                 Val::Fixed { value, .. } => match value {
-                    IntValue::Signed(n) => *n,
-                    IntValue::Unsigned(u) => match i128::try_from(*u) {
-                        Ok(n) => n,
-                        Err(_) => return Ok(none()),
-                    },
+                    IntValue::Signed(n) => try_convert_signed(*n, target),
+                    IntValue::Unsigned(u) => try_convert_unsigned(*u, target),
                 },
-                Val::Int(n) => *n,
+                Val::Int(n) => try_convert_signed(*n, target),
                 _ => return Err("fixed try cast expects int".to_string()),
             };
-            let target = int_type_of(*to);
-            let _ = from;
-            if target.is_signed() {
-                if target.contains_i128(n) {
-                    Ok(some(fixed(target, IntValue::Signed(n))))
-                } else {
-                    Ok(none())
-                }
-            } else if n >= 0 && target.contains_u128(n as u128) {
-                Ok(some(fixed(target, IntValue::Unsigned(n as u128))))
-            } else {
-                Ok(none())
-            }
+            Ok(match converted {
+                Some(value) => some(fixed(target, value)),
+                None => none(),
+            })
         }
         Builtin::FixedBitAnd(k)
         | Builtin::FixedBitOr(k)
@@ -1568,6 +1641,22 @@ fn eval_builtin(
             };
             Ok(fixed_value(*k, (!bits) & k.mask()))
         }
+        Builtin::TextConvert { from, to } => match receiver {
+            Val::Str(s) => {
+                let non_ascii = |text: &str| text.chars().any(|ch| ch as u32 > 0x7F);
+                let invalid = (matches!(from, lt_hir::TextType::Ascii) && non_ascii(&s))
+                    || (matches!(to, lt_hir::TextType::Ascii) && non_ascii(&s));
+                if invalid {
+                    Ok(none())
+                } else {
+                    Ok(some(str_(&s)))
+                }
+            }
+            other => Err(format!(
+                "text conversion expects Utf8, got {}",
+                val_kind_local(&other)
+            )),
+        },
         Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => Ok(receiver),
         _ => eval_builtin_method(rt, kind, receiver, args, ctx),
     }
@@ -1684,5 +1773,82 @@ fn call_contains_or_key(
     match receiver {
         Val::Set(_) => call_method(receiver, "contains", args, rt, ctx),
         _ => call_method(receiver, "contains_key", args, rt, ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::parse_program;
+
+    const EXPECT_SRC: &str = r#"wave9_expect :: package {
+  add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
+  pass_eq :: test { expect.eq(add8(1, 2), 3) }
+  fail_eq :: test { expect.eq(1, 2) }
+  fail_eq_from_err :: test { expect.eq(add8(255, 1), 2) }
+  pass_not_equal :: test { expect.not_equal(1, 2) }
+  fail_not_equal :: test { expect.not_equal(1, 1) }
+  pass_true :: test { expect.true(true) }
+  fail_true :: test { expect.true(false) }
+  pass_false :: test { expect.false(false) }
+  fail_false :: test { expect.false(true) }
+}"#;
+
+    fn run_test(pkg: &crate::ast::Package, title: &str) -> EvalResult<Val> {
+        let ir = pkg.ir_program.clone().expect("IR attached");
+        let module = ir
+            .modules
+            .iter()
+            .position(|module| module.name == "wave9_expect")
+            .expect("root module");
+        let test = ir.modules[module]
+            .tests
+            .iter()
+            .find(|test| test.title == title)
+            .unwrap_or_else(|| panic!("missing test {title}"));
+        let mut rt = Runtime::new(pkg);
+        let mut ctx = new_ctx(100_000);
+        let mut env = Env::new();
+        eval_ir_stmts(&test.body.stmts, &mut env, &mut rt, &ir, module, &mut ctx)
+    }
+
+    #[test]
+    fn expect_assertions_pass_and_fail_with_diagnostics() {
+        let pkg = parse_program(EXPECT_SRC).expect("strict parse");
+        for passing in ["pass_eq", "pass_not_equal", "pass_true", "pass_false"] {
+            let out = run_test(&pkg, passing);
+            assert!(out.is_ok(), "{passing} should pass: {out:?}");
+            assert_eq!(canonical(&out.unwrap()), canonical(&unit()));
+        }
+        for failing in [
+            "fail_eq",
+            "fail_eq_from_err",
+            "fail_not_equal",
+            "fail_true",
+            "fail_false",
+        ] {
+            let err = run_test(&pkg, failing).expect_err(failing);
+            assert!(
+                err.contains("expectation failed"),
+                "{failing} should report an expectation failure, got `{err}`"
+            );
+            assert!(
+                !err.contains(UNSUPPORTED_CONSTRUCT),
+                "{failing} must not be reported as unsupported: `{err}`"
+            );
+        }
+    }
+
+    #[test]
+    fn expect_aliases_and_unknown_names() {
+        assert!(eval_expect("equal", &[int128(4), int128(4)]).is_ok());
+        assert!(eval_expect("equal", &[int128(4), int128(5)]).is_err());
+        assert!(eval_expect("true", &[bool_(true)]).is_ok());
+        assert!(eval_expect("false", &[bool_(false)]).is_ok());
+        let err = eval_expect("bogus", &[]).expect_err("unknown expect name");
+        assert!(
+            err.contains(UNSUPPORTED_CONSTRUCT),
+            "unknown expect names must be unsupported-construct: `{err}`"
+        );
     }
 }
