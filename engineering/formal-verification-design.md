@@ -936,7 +936,11 @@ Open before D12 pilot:
       Symbolic execution may still degrade new constructs to
       `unknown: unsupported-construct`; `while` invariants preserved while
       `for` remains runtime-only.
-- [ ] Single Rust interpreter over compiler IR with full D2 semantics (A8).
+- [x] Single Rust interpreter over compiler IR with D2 semantics (A8):
+      Tier 2 models, Tier 1 procedure calls, Tier 4 runtime checks execute
+      compiled `lt-ir` via `ir_interp`; contract/spec/ghost expressions and
+      symbolic solver still use the HIR/AST spec path by design (lt-ir erases
+      ghost forms). Unsupported IR constructs map to `unknown: unsupported-construct`.
 - [x] `spec_sha256` computed from parsed ghost forms only (A3); ordinary body,
       comment, and formatting edits leave the hash unchanged.
 - [x] `unsupported-predicate` / `unsupported-generic` are visible `api`/export

@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Single Rust IR interpreter for verification (A8).** `lt-verify` now
+  lowers checked programs through `lt-ir` and executes compiled IR functions,
+  model callbacks (`init`/`actions`/`step`/`check`), Tier 1 procedure calls,
+  and Tier 4 runtime checks through one interpreter with D2 checked
+  fixed-width semantics (truncating div, dividend-sign rem, MIN/-1, MIN%-1)
+  and generated `check_<type>` constructors. Ghost contract/spec expressions
+  remain on the AST spec evaluator because `lt-ir` erases ghost forms.
+
 - **Native five-target Tier 1 verification harnesses.** `lt-verify` now emits
   native ts/py/go/c/rs harnesses containing the shared PRNG/sampler/shrinker
   logic and calling compiled LT package output directly; harnesses emit
