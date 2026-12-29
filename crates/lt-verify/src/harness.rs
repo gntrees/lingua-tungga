@@ -867,11 +867,22 @@ fn sanitize_ir_predicates(ir: &mut IrProgram) {
             neutralize_unsupported_predicates(&mut refine.predicate);
         }
         for strukt in &mut module.structs {
+            if !strukt.generics.is_empty() {
+                // Generic public invariants are rejected by HIR; when emission
+                // tolerates that diagnostic, drop the invariant rather than
+                // emitting a check function with unsatisfied trait bounds.
+                strukt.invariant = None;
+                continue;
+            }
             if let Some(invariant) = &mut strukt.invariant {
                 neutralize_unsupported_predicates(invariant);
             }
         }
         for enumeration in &mut module.enums {
+            if !enumeration.generics.is_empty() {
+                enumeration.invariant = None;
+                continue;
+            }
             if let Some(invariant) = &mut enumeration.invariant {
                 neutralize_unsupported_predicates(invariant);
             }
