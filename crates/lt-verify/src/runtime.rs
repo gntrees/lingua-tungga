@@ -24,6 +24,11 @@ pub(crate) const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
 #[derive(Debug, Clone)]
 pub(crate) enum Flow {
     Return(Val),
+    /// `?` unwraps Option/Result and propagates `None`/`Err` from the current
+    /// function. Kept distinct from `Return` so contract evaluation can map
+    /// only `?` propagation to a failing clause and reject explicit control
+    /// flow as unsupported.
+    Propagate(Val),
     Break,
     Continue,
 }
@@ -990,7 +995,7 @@ impl<'a> Runtime<'a> {
         ctx.depth -= 1;
         let result = match result {
             Err(e) if is_flow_error(&e) => match ctx.flow.take() {
-                Some(Flow::Return(v)) => Ok(ExecResult { ret: true, v }),
+                Some(Flow::Return(v)) | Some(Flow::Propagate(v)) => Ok(ExecResult { ret: true, v }),
                 Some(Flow::Break) | Some(Flow::Continue) => {
                     Err("break/continue outside loop".to_string())
                 }
@@ -1147,12 +1152,6 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             }
         }
         ExprKind::Try(inner) => {
-            if rt.spec_mode {
-                return Err(format!(
-                    "{}: `?` is not supported in contract/spec expressions",
-                    UNSUPPORTED_CONSTRUCT
-                ));
-            }
             let v = eval_expr(inner, env, rt, ctx)?;
             match v {
                 Val::Variant {
@@ -1167,7 +1166,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                     variant,
                     payload,
                 } if ty == "Option" && variant == "None" => {
-                    ctx.flow = Some(Flow::Return(Val::Variant {
+                    ctx.flow = Some(Flow::Propagate(Val::Variant {
                         ty,
                         variant,
                         payload,
@@ -1186,7 +1185,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
-                    ctx.flow = Some(Flow::Return(Val::Variant {
+                    ctx.flow = Some(Flow::Propagate(Val::Variant {
                         ty,
                         variant,
                         payload,
@@ -1575,6 +1574,31 @@ fn eval_call(
                     payload: args,
                 });
             }
+        }
+        if name == "Entry" {
+            let mut fields = BTreeMap::new();
+            let has_named = call_args.iter().any(|a| a.name.is_some());
+            if has_named {
+                for a in call_args {
+                    let Some(key) = &a.name else {
+                        return Err("Entry mixes named and positional args".to_string());
+                    };
+                    fields.insert(key.clone(), eval_expr(&a.e, env, rt, ctx)?);
+                }
+            } else {
+                if args.len() != 2 {
+                    return Err(format!("Entry expects 2 fields, got {}", args.len()));
+                }
+                fields.insert("key".to_string(), args[0].clone());
+                fields.insert("value".to_string(), args[1].clone());
+            }
+            if !fields.contains_key("key") || !fields.contains_key("value") {
+                return Err("Entry requires key and value fields".to_string());
+            }
+            return Ok(Val::Struct {
+                ty: "Entry".to_string(),
+                fields,
+            });
         }
         if let Some(struct_decl) = rt.pkg.find_struct(&name).cloned() {
             let struct_tag = rt.pkg.struct_tag(&name).unwrap_or_else(|| name.clone());
@@ -2608,10 +2632,32 @@ fn builtin_module_call(
             Val::Set(Vec::new())
         }
         ("map", "from") => {
-            return Err(format!(
-                "{}: builtin `map.from` is not implemented",
-                UNSUPPORTED_CONSTRUCT
-            ));
+            expect_arg(args, 1, "map.from")?;
+            let Val::List(items) = &args[0] else {
+                return Err("map.from expects a list of entries".to_string());
+            };
+            let mut out: Vec<(Val, Val)> = Vec::new();
+            for item in items {
+                let (key, value) = match item {
+                    Val::Struct { fields, .. } => {
+                        let key = fields
+                            .get("key")
+                            .or_else(|| fields.get("first"))
+                            .cloned()
+                            .ok_or_else(|| "map.from entry has no key field".to_string())?;
+                        let value = fields
+                            .get("value")
+                            .or_else(|| fields.get("second"))
+                            .cloned()
+                            .ok_or_else(|| "map.from entry has no value field".to_string())?;
+                        (key, value)
+                    }
+                    Val::List(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
+                    _ => return Err("map.from expects Entry(key, value) values".to_string()),
+                };
+                map_insert(&mut out, key, value, rt.ir);
+            }
+            Val::Map(out)
         }
         ("bytes", _)
         | ("decimal", _)
@@ -2688,7 +2734,7 @@ pub fn call_lambda(
     };
     let result = match result {
         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
-            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Return(v)) | Some(Flow::Propagate(v)) => Ok(v),
             Some(Flow::Break) | Some(Flow::Continue) => {
                 Err("break/continue outside loop".to_string())
             }
@@ -2959,6 +3005,10 @@ pub fn eval_stmts(
                             Some(Flow::Return(v)) => {
                                 return Ok(ExecResult { ret: true, v });
                             }
+                            Some(Flow::Propagate(v)) => {
+                                ctx.flow = Some(Flow::Propagate(v));
+                                return flow_error();
+                            }
                             Some(Flow::Break) => break,
                             Some(Flow::Continue) => continue,
                             None => return Err("internal control-flow error".to_string()),
@@ -3032,6 +3082,10 @@ pub fn eval_stmts(
                             Some(Flow::Return(v)) => {
                                 return Ok(ExecResult { ret: true, v });
                             }
+                            Some(Flow::Propagate(v)) => {
+                                ctx.flow = Some(Flow::Propagate(v));
+                                return flow_error();
+                            }
                             Some(Flow::Break) => break,
                             Some(Flow::Continue) => continue,
                             None => return Err("internal control-flow error".to_string()),
@@ -3067,12 +3121,130 @@ pub fn eval_block_value(
     }
 }
 
+fn contract_control_flow_in_expr(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Num(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Path(_)
+        | ExprKind::Unsupported { .. } => false,
+        ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
+            contract_control_flow_in_expr(e)
+        }
+        ExprKind::Bin { l, r, .. } => {
+            contract_control_flow_in_expr(l) || contract_control_flow_in_expr(r)
+        }
+        ExprKind::Call { callee, args } => {
+            contract_control_flow_in_expr(callee)
+                || args.iter().any(|arg| contract_control_flow_in_expr(&arg.e))
+        }
+        ExprKind::Index { base, index } => {
+            contract_control_flow_in_expr(base) || contract_control_flow_in_expr(index)
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            contract_control_flow_in_expr(scrutinee)
+                || arms.iter().any(|arm| {
+                    arm.guard
+                        .as_ref()
+                        .is_some_and(contract_control_flow_in_expr)
+                        || match &arm.body {
+                            MatchBody::Expr(e) => contract_control_flow_in_expr(e),
+                            MatchBody::Block(stmts) => contract_control_flow_in_stmts(stmts),
+                        }
+                })
+        }
+        ExprKind::List(items) => items.iter().any(contract_control_flow_in_expr),
+        ExprKind::Map(entries) | ExprKind::Dict(entries) => entries
+            .iter()
+            .any(|(k, v)| contract_control_flow_in_expr(k) || contract_control_flow_in_expr(v)),
+        ExprKind::Record(fields) => fields
+            .iter()
+            .any(|(_, value)| contract_control_flow_in_expr(value)),
+        ExprKind::Lambda { body, .. } => match body {
+            LambdaBody::Expr(e) => contract_control_flow_in_expr(e),
+            LambdaBody::Block(stmts) => contract_control_flow_in_stmts(stmts),
+        },
+        ExprKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            contract_control_flow_in_expr(cond)
+                || contract_control_flow_in_stmts(then_body)
+                || else_body
+                    .as_deref()
+                    .is_some_and(contract_control_flow_in_stmts)
+        }
+    }
+}
+
+fn contract_control_flow_in_stmts(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Return(_) | Stmt::Break | Stmt::Continue => true,
+        Stmt::Let { e, .. }
+        | Stmt::LetDestructure { e, .. }
+        | Stmt::Assign { e, .. }
+        | Stmt::Expr(e)
+        | Stmt::Assume(e) => contract_control_flow_in_expr(e),
+        Stmt::For {
+            iter,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            contract_control_flow_in_expr(iter)
+                || invariant
+                    .as_ref()
+                    .is_some_and(contract_control_flow_in_expr)
+                || decreases
+                    .as_ref()
+                    .is_some_and(contract_control_flow_in_expr)
+                || contract_control_flow_in_stmts(body)
+        }
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            contract_control_flow_in_expr(cond)
+                || contract_control_flow_in_stmts(then_body)
+                || else_body
+                    .as_deref()
+                    .is_some_and(contract_control_flow_in_stmts)
+        }
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            contract_control_flow_in_expr(cond)
+                || invariant
+                    .as_ref()
+                    .is_some_and(contract_control_flow_in_expr)
+                || decreases
+                    .as_ref()
+                    .is_some_and(contract_control_flow_in_expr)
+                || contract_control_flow_in_stmts(body)
+        }
+    })
+}
+
 pub fn eval_contract(
     e: &Expr,
     bindings: &[(String, Val)],
     rt: &mut Runtime,
     ctx: &mut CallCtx,
 ) -> EvalResult<bool> {
+    if contract_control_flow_in_expr(e) {
+        ctx.flow = None;
+        return Err(format!(
+            "{}: control flow is not supported in contract expressions",
+            UNSUPPORTED_CONSTRUCT
+        ));
+    }
     let mut env = Env::new();
     for (k, v) in bindings {
         env.declare(k, v.clone(), false);
@@ -3083,7 +3255,10 @@ pub fn eval_contract(
     rt.spec_mode = prev_spec;
     let r = match r_res {
         Err(err) if is_flow_error(&err) => {
-            ctx.flow = None;
+            let flow = ctx.flow.take();
+            if matches!(flow, Some(Flow::Propagate(_))) {
+                return Ok(false);
+            }
             return Err(format!(
                 "{}: control flow is not supported in contract expressions",
                 UNSUPPORTED_CONSTRUCT

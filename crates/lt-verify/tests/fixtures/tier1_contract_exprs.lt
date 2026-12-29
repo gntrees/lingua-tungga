@@ -1,0 +1,97 @@
+contract_exprs :: package {
+  export api Pair :: struct {
+    x: I64
+    y: I64
+  }
+
+  export api Color :: enum {
+    Red
+    Rgb(U8, U8)
+  }
+
+  export api sample :: (o: Option<I64>, r: Result<I64, NumError>, p: Pair, c: Color, s: Ascii) -> I64
+    requires true
+    ensures out == 0
+  { 0 }
+
+  export api map_from_contract :: () -> Bool
+    requires true
+    ensures map.from([Entry(key: 2, value: "b"), Entry(key: 1, value: "a")]) == map.from([Entry(key: 1, value: "a"), Entry(key: 2, value: "b")])
+    ensures map.from([Entry(key: 1, value: "a")]).get(1) == Some("a")
+    ensures map.from([Entry(key: 1, value: "a")]).keys() == [1]
+    ensures map.from([Entry(key: 1, value: "a")]).len() == 1
+  { true }
+
+  export api struct_contract :: (x: I64, y: I64) -> Bool
+    requires true
+    ensures Pair(y: y, x: x) == Pair(x: x, y: y)
+    ensures Pair(x: x, y: y).x == x
+    ensures Pair(x: x, y: y).y == y
+  { true }
+
+  export api match_contract :: (o: Option<I64>, p: Pair, c: Color) -> Bool
+    requires true
+    ensures (match o {
+      Some(v) if v > 0 => v > 0
+      Some(v) => v <= 0
+      None => true
+    })
+    ensures (match p {
+      Pair { x, y } => x >= -1000 && y >= -1000
+    })
+    ensures (match c {
+      Red => true
+      Rgb(r, g) => r <= 255 && g <= 255
+    })
+    ensures (match o {
+      Some(n) => match Pair(x: n, y: 1) {
+        Pair { x, y } => x == n
+      }
+      None => true
+    })
+  { true }
+
+  export api match_guard_value :: (o: Option<I64>) -> I64
+    requires true
+    ensures out == (match o {
+      Some(v) if v > 0 => 1
+      Some(_) => 2
+      None => 3
+    })
+  {
+    match o {
+      Some(v) if v > 0 => 1
+      Some(_) => 2
+      None => 3
+    }
+  }
+
+  export api try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+    requires (r? >= -1000)
+    ensures (match r {
+      Ok(_) => out? == r?
+      Err(_) => true
+    })
+  { r }
+
+  export api try_option :: (o: Option<I64>) -> Option<I64>
+    requires o? >= -1000
+    ensures out == o
+  { o }
+
+  export api ascii_contract :: (s: Ascii) -> Ascii
+    requires s.len() <= 5
+    ensures out == s
+    ensures s.get(0) == s.get(0)
+  { s }
+
+  export api ascii_nul :: () -> Option<Ascii>
+    requires true
+    ensures (match out {
+      Some(a) => a.len() == 3 && a.get(1) == Some(0)
+      None => false
+    })
+  {
+    Some("a\u{0}b".to_ascii()?)
+  }
+}

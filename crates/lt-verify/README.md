@@ -202,7 +202,8 @@ composite subset used by the conformance fixtures:
 - fixed-width integers `U8`..`U128` and `I8`..`I128` (including decimal
   equality/comparison of full-range `I128`/`U128` values without narrowing
   through `i64`), legacy `Int`/`Z`/`Nat`, `Bool`, `Utf8`/`Str`, `Ascii`
-  outside C, and `Unit`;
+  (including length-prefixed C `lt_ascii` values with preserved NUL and
+  `0x00..=0x7F` validation), and `Unit`;
 - `Option<T>`, `Result<T, E>`, `List<T>`, `Map<K, V>`, `Dict<V>`, `Set<T>`,
   concrete non-generic user structs and enums, built-in `NumError`/`Rounding`
   enums, and nested combinations of these (e.g. `Option<List<I64>>`,
@@ -222,19 +223,24 @@ composite subset used by the conformance fixtures:
 - contract expressions over composites: arithmetic/comparison/boolean/`if`,
   equality/inequality, field projections, indexing (including `Option`-typed
   `Map`/`Dict` indexing), `.len()`, list and dict literals, `Some`/`None`,
-  `Ok`/`Err`, user-enum variant constructors/constants, and collection methods
-  `.get`, `.contains`/`.contains_key`, `.keys`, `.values`, `.entries`,
-  `.insert`, `.remove`, set `union`/`intersect`/`difference`, and
+  `Ok`/`Err`, user-enum variant constructors/constants, struct constructors
+  with named or positional fields, `map.from` over empty and `Entry`/pair
+  lists, `match` expressions (Option/Result/enum/struct patterns, pattern
+  bindings, or-patterns, and guards) returning values, `?` Option/Result
+  propagation (Some/Ok unwraps; None/Err propagates a false clause), and
+  collection methods `.get`, `.contains`/`.contains_key`, `.keys`, `.values`,
+  `.entries`, `.insert`, `.remove`, set `union`/`intersect`/`difference`, and
   Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`.
 
 Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned
 from the Rust result rather than turned into a spurious runner error):
-`Ascii` on C, generic instantiations, cross-module named types, recursive
-types, other unsupported non-contract types (`Decimal`, `JsonNumber`,
-`Bytes`, `Utf16`/`Utf32`, arrays, functions/handles), and contract expression
-forms outside the subset above (for example `match`, `?`, `map.from`, or
-struct constructors). `--emit-tests` still emits the harness with only the
+generic instantiations, cross-module named types, recursive types, other
+unsupported non-contract types (`Decimal`, `JsonNumber`, `Bytes`,
+`Utf16`/`Utf32`, arrays, functions/handles), and contract expression forms
+outside the subset above (for example multi-statement `if`/`match` arm blocks,
+lambdas, user/spec-procedure calls, and text/list methods beyond the listed
+collection methods). `--emit-tests` still emits the harness with only the
 supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
@@ -308,9 +314,8 @@ each toolchain only when it is installed.
   propagation, destructuring `let`, indexing, and `let`/assign/return/break/
   continue. Constructs outside the verifier fragment (`Decimal`/`JsonNumber`/
   `Bytes`/`Utf16`/`Utf32`, bitwise/shift, handles, JSX, templates, generics,
-  unsupported types, `?` in contract/spec expressions, etc.) are lowered to
-  explicit unsupported nodes and reported as `unknown: unsupported-construct`
-  instead of failing to parse.
+  unsupported types, etc.) are lowered to explicit unsupported nodes and
+  reported as `unknown: unsupported-construct` instead of failing to parse.
 - The symbolic solver remains the linear fragment: symbolic list/map/dict/
   record/lambda/`if`/field expressions become `unknown` (not `proven`), while
   `match`, `?`, index, destructuring, `for`, `break`, and `continue` are
@@ -340,12 +345,13 @@ each toolchain only when it is installed.
   `unknown: recursion`.
 - Native Tier 1 harnesses cover the composite subset described under
   `--emit-tests` (128-bit integers, `Option`/`Result`/`List`/`Map`/`Dict`/`Set`,
-  concrete user structs/enums, built-in `NumError`/`Rounding`, and nested
-  combinations). `Ascii` on C, generic/cross-module/recursive named types, other
-  unsupported types, and unsupported contract expression forms still use the
-  Rust property engine fallback in runtime `--level contracts` receipts.
-  Harness result lines from Node's TAP reporter are escaped (`\#`) and are
-  normalized by the parser.
+  `Ascii` on all five targets including C `lt_ascii`, concrete user
+  structs/enums, built-in `NumError`/`Rounding`, nested combinations, `match`,
+  `?`, `map.from`, and struct constructors in contracts). Generic/cross-module/
+  recursive named types, other unsupported types, and unsupported contract
+  expression forms still use the Rust property engine fallback in runtime
+  `--level contracts` receipts. Harness result lines from Node's TAP reporter
+  are escaped (`\#`) and are normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a

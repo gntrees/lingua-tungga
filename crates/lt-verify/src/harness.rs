@@ -154,28 +154,25 @@ pub enum ScalarKind {
     Unit,
 }
 
-fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) -> bool {
+fn ty_supported_ast(ty: &TypeExpr, pkg: &Package, depth: usize) -> bool {
     if depth > 8 {
         return false;
     }
     let base = base_type(ty, pkg);
     if scalar_kind(&base.name).is_some() {
-        if target == "c" && base.name == "Ascii" {
-            return false;
-        }
         return true;
     }
     match base.name.as_str() {
         "Option" | "List" | "Dict" | "Set" if base.args.len() == 1 => {
-            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
+            ty_supported_ast(&base.args[0], pkg, depth + 1)
         }
         "Map" if base.args.len() == 2 => {
-            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
-                && ty_supported_ast(target, &base.args[1], pkg, depth + 1)
+            ty_supported_ast(&base.args[0], pkg, depth + 1)
+                && ty_supported_ast(&base.args[1], pkg, depth + 1)
         }
         "Result" if base.args.len() == 2 => {
-            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
-                && ty_supported_ast(target, &base.args[1], pkg, depth + 1)
+            ty_supported_ast(&base.args[0], pkg, depth + 1)
+                && ty_supported_ast(&base.args[1], pkg, depth + 1)
         }
         _ => {
             if let Some(st) = pkg.find_struct(&base.name) {
@@ -184,7 +181,7 @@ fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) ->
                 }
                 st.fields
                     .iter()
-                    .all(|(_, fty)| ty_supported_ast(target, fty, pkg, depth + 1))
+                    .all(|(_, fty)| ty_supported_ast(fty, pkg, depth + 1))
             } else if let Some(en) = pkg.find_enum(&base.name) {
                 if en.generic {
                     return false;
@@ -192,7 +189,7 @@ fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) ->
                 en.variants.iter().all(|(_, payload)| {
                     payload
                         .iter()
-                        .all(|pty| ty_supported_ast(target, pty, pkg, depth + 1))
+                        .all(|pty| ty_supported_ast(pty, pkg, depth + 1))
                 })
             } else {
                 false
@@ -201,8 +198,8 @@ fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) ->
     }
 }
 
-pub fn type_supported(target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
-    ty_supported_ast(target, ty, pkg, 0)
+pub fn type_supported(_target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
+    ty_supported_ast(ty, pkg, 0)
 }
 
 fn target_type_string(
@@ -295,12 +292,7 @@ fn desc_from_ty(
         }
         lt_hir::Ty::Bool => Desc::Bool,
         lt_hir::Ty::Str | lt_hir::Ty::Text(lt_hir::TextType::Utf8) => Desc::Str,
-        lt_hir::Ty::Text(lt_hir::TextType::Ascii) => {
-            if target == "c" {
-                return Err("Ascii unsupported on C".to_string());
-            }
-            Desc::Str
-        }
+        lt_hir::Ty::Text(lt_hir::TextType::Ascii) => Desc::Str,
         lt_hir::Ty::Unit => Desc::Unit,
         lt_hir::Ty::Option(inner) => {
             let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
@@ -481,9 +473,97 @@ fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package)
     }
 }
 
+fn struct_field_order(name: &str, pkg: &Package) -> Option<Vec<String>> {
+    if name == "Entry" {
+        return Some(vec!["key".to_string(), "value".to_string()]);
+    }
+    pkg.find_struct(name)
+        .map(|st| st.fields.iter().map(|(fname, _)| fname.clone()).collect())
+}
+
+fn call_args_match_fields(args: &[crate::ast::CallArg], fields: &[String]) -> bool {
+    let mut used = BTreeSet::new();
+    let mut positional = 0usize;
+    for arg in args {
+        match &arg.name {
+            Some(name) => {
+                if !fields.iter().any(|f| f == name) || !used.insert(name.clone()) {
+                    return false;
+                }
+            }
+            None => positional += 1,
+        }
+    }
+    if positional > 0 {
+        positional == fields.len() && used.is_empty()
+    } else {
+        used.len() == fields.len()
+    }
+}
+
+fn pattern_supported(p: &crate::ast::Pattern) -> bool {
+    match p {
+        crate::ast::Pattern::Wildcard | crate::ast::Pattern::NoneLit => true,
+        crate::ast::Pattern::Struct { fields, .. } => {
+            fields.iter().all(|(_, inner)| pattern_supported(inner))
+        }
+        crate::ast::Pattern::Or(alts) => alts.iter().all(pattern_supported),
+        crate::ast::Pattern::Variant { args, .. } => args.iter().all(pattern_supported),
+    }
+}
+
+fn pattern_bindings(p: &crate::ast::Pattern, out: &mut BTreeSet<String>) {
+    match p {
+        crate::ast::Pattern::Wildcard | crate::ast::Pattern::NoneLit => {}
+        crate::ast::Pattern::Struct { fields, .. } => {
+            for (_, inner) in fields {
+                pattern_bindings(inner, out);
+            }
+        }
+        crate::ast::Pattern::Or(alts) => {
+            for alt in alts {
+                pattern_bindings(alt, out);
+            }
+        }
+        crate::ast::Pattern::Variant { path, args } => {
+            if args.is_empty() && path.len() == 1 {
+                out.insert(path[0].clone());
+            }
+            for arg in args {
+                pattern_bindings(arg, out);
+            }
+        }
+    }
+}
+
+fn match_body_expr(body: &crate::ast::MatchBody) -> Option<&Expr> {
+    match body {
+        crate::ast::MatchBody::Expr(e) => Some(e),
+        crate::ast::MatchBody::Block(stmts) => single_expr_stmt(stmts),
+    }
+}
+
 fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
+        ExprKind::Try(inner) => expr_supported(inner, names, pkg),
+        ExprKind::Match { scrutinee, arms } => {
+            expr_supported(scrutinee, names, pkg)
+                && arms.iter().all(|arm| {
+                    if !pattern_supported(&arm.pattern) {
+                        return false;
+                    }
+                    let mut arm_names = names.clone();
+                    pattern_bindings(&arm.pattern, &mut arm_names);
+                    arm.guard
+                        .as_ref()
+                        .map(|g| expr_supported(g, &arm_names, pkg))
+                        .unwrap_or(true)
+                        && match_body_expr(&arm.body)
+                            .map(|b| expr_supported(b, &arm_names, pkg))
+                            .unwrap_or(false)
+                })
+        }
         ExprKind::Path(parts) => {
             if !parts.is_empty() && names.contains(&parts[0]) {
                 return true;
@@ -542,12 +622,21 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                 {
                     return true;
                 }
+                if parts.len() == 2 && parts[0] == "map" && parts[1] == "from" && args.len() == 1 {
+                    return expr_supported(&args[0].e, names, pkg);
+                }
                 if parts.len() >= 2
                     && (names.contains(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
                         .is_some()
                 {
                     return coll_method_args_supported(e, names, pkg);
+                }
+                if parts.len() == 1 {
+                    if let Some(fields) = struct_field_order(&parts[0], pkg) {
+                        return call_args_match_fields(args, &fields)
+                            && args.iter().all(|a| expr_supported(&a.e, names, pkg));
+                    }
                 }
                 if args.iter().all(|a| expr_supported(&a.e, names, pkg)) {
                     if let Some(last) = parts.last() {
@@ -606,7 +695,6 @@ fn single_expr_stmt(body: &[crate::ast::Stmt]) -> Option<&Expr> {
     }
     match &body[0] {
         crate::ast::Stmt::Expr(e) => Some(e),
-        crate::ast::Stmt::Return(Some(e)) => Some(e),
         _ => None,
     }
 }
@@ -1309,6 +1397,112 @@ pub trait Syntax {
             payload.join(", ")
         )
     }
+    fn str_lit(&self, s: &str) -> String {
+        format!("ltvStr({})", self.quote(s))
+    }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String;
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String;
+    fn clause_eval(&self, code: &str) -> String;
+    fn and_bool(&self, l: &str, r: &str) -> String {
+        format!("({} && {})", l, r)
+    }
+    fn or_bool(&self, l: &str, r: &str) -> String {
+        format!("({} || {})", l, r)
+    }
+}
+
+struct CompiledPattern {
+    cond: String,
+    bindings: Vec<(String, String)>,
+}
+
+fn compile_pattern(
+    syntax: &dyn Syntax,
+    pattern: &crate::ast::Pattern,
+    base: &str,
+) -> CompiledPattern {
+    use crate::ast::Pattern;
+    match pattern {
+        Pattern::Wildcard => CompiledPattern {
+            cond: syntax.bool_lit(true),
+            bindings: Vec::new(),
+        },
+        Pattern::NoneLit => CompiledPattern {
+            cond: format!("ltvPatNone({})", base),
+            bindings: Vec::new(),
+        },
+        Pattern::Struct { fields, .. } => {
+            let mut cond = format!("ltvPatStruct({})", base);
+            let mut bindings = Vec::new();
+            for (fname, inner) in fields {
+                let has = format!("ltvHasField({}, {})", base, syntax.quote(fname));
+                let field_base = format!("ltvPatField({}, {})", base, syntax.quote(fname));
+                let sub = compile_pattern(syntax, inner, &field_base);
+                cond = syntax.and_bool(&syntax.and_bool(&cond, &has), &sub.cond);
+                bindings.extend(sub.bindings);
+            }
+            CompiledPattern { cond, bindings }
+        }
+        Pattern::Or(alts) => {
+            let compiled: Vec<_> = alts
+                .iter()
+                .map(|alt| compile_pattern(syntax, alt, base))
+                .collect();
+            let mut cond = compiled
+                .first()
+                .map(|c| c.cond.clone())
+                .unwrap_or_else(|| syntax.bool_lit(false));
+            for alt in compiled.iter().skip(1) {
+                cond = syntax.or_bool(&cond, &alt.cond);
+            }
+            let mut names: Vec<String> = Vec::new();
+            for alt in &compiled {
+                for (name, _) in &alt.bindings {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
+            let mut bindings = Vec::new();
+            for name in names {
+                let mut selected = "ltvUnit()".to_string();
+                for alt in compiled.iter().rev() {
+                    if let Some((_, value)) = alt.bindings.iter().find(|(n, _)| n == &name) {
+                        selected = syntax.if_expr(&alt.cond, value, &selected);
+                    }
+                }
+                bindings.push((name, selected));
+            }
+            CompiledPattern { cond, bindings }
+        }
+        Pattern::Variant { path, args } => {
+            let name = path.last().cloned().unwrap_or_default();
+            if args.is_empty() {
+                let cond = format!("ltvPatNullary({}, {})", base, syntax.quote(&name));
+                let bindings = if path.len() == 1 {
+                    vec![(name, base.to_string())]
+                } else {
+                    Vec::new()
+                };
+                CompiledPattern { cond, bindings }
+            } else {
+                let mut cond = format!(
+                    "ltvPatVariant({}, {}, {})",
+                    base,
+                    syntax.quote(&name),
+                    args.len()
+                );
+                let mut bindings = Vec::new();
+                for (i, arg) in args.iter().enumerate() {
+                    let payload_base = format!("ltvPatPayload({}, {})", base, i);
+                    let sub = compile_pattern(syntax, arg, &payload_base);
+                    cond = syntax.and_bool(&cond, &sub.cond);
+                    bindings.extend(sub.bindings);
+                }
+                CompiledPattern { cond, bindings }
+            }
+        }
+    }
 }
 
 fn render_expr(
@@ -1317,10 +1511,52 @@ fn render_expr(
     bindings: &BTreeMap<String, String>,
     pkg: &Package,
 ) -> Result<String, String> {
+    let mut fresh = 0usize;
+    render_expr_inner(syntax, e, bindings, pkg, &mut fresh)
+}
+
+fn render_expr_inner(
+    syntax: &dyn Syntax,
+    e: &Expr,
+    bindings: &BTreeMap<String, String>,
+    pkg: &Package,
+    fresh: &mut usize,
+) -> Result<String, String> {
     match &e.kind {
         ExprKind::Num(n) => Ok(format!("ltvIntS({})", syntax.quote(&n.to_string()))),
         ExprKind::Bool(b) => Ok(format!("ltvBool({})", syntax.bool_lit(*b))),
-        ExprKind::Str(s) => Ok(format!("ltvStr({})", syntax.quote(s))),
+        ExprKind::Str(s) => Ok(syntax.str_lit(s)),
+        ExprKind::Try(inner) => {
+            let code = render_expr_inner(syntax, inner, bindings, pkg, fresh)?;
+            Ok(format!("ltvTry({})", code))
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            let temp = format!("__ltv_m{}", *fresh);
+            *fresh += 1;
+            let scrutinee_code = render_expr_inner(syntax, scrutinee, bindings, pkg, fresh)?;
+            let temp_ref = syntax.var_ref(&temp);
+            let mut chain = "ltvMatchFail()".to_string();
+            for arm in arms.iter().rev() {
+                let compiled = compile_pattern(syntax, &arm.pattern, &temp_ref);
+                let mut arm_bindings = bindings.clone();
+                for (name, value) in compiled.bindings {
+                    arm_bindings.insert(name, value);
+                }
+                let mut cond = compiled.cond;
+                if let Some(guard) = &arm.guard {
+                    let g = render_expr_inner(syntax, guard, &arm_bindings, pkg, fresh)?;
+                    cond = syntax.and_bool(&cond, &format!("ltvTruth({})", g));
+                }
+                let body_expr = match &arm.body {
+                    crate::ast::MatchBody::Expr(e) => e,
+                    crate::ast::MatchBody::Block(body) => single_expr_stmt(body)
+                        .ok_or_else(|| "unsupported match arm block in contract".to_string())?,
+                };
+                let body = render_expr_inner(syntax, body_expr, &arm_bindings, pkg, fresh)?;
+                chain = syntax.if_expr(&cond, &body, &chain);
+            }
+            Ok(syntax.let_expr(&temp, &scrutinee_code, &chain))
+        }
         ExprKind::Path(parts) => {
             if !parts.is_empty() {
                 if let Some(v) = bindings.get(&parts[0]) {
@@ -1343,7 +1579,7 @@ fn render_expr(
                                     Ok(format!("ltvIntS({})", syntax.quote(&i.to_string())))
                                 }
                                 ConstVal::Bool(b) => Ok(format!("ltvBool({})", syntax.bool_lit(b))),
-                                ConstVal::Str(s) => Ok(format!("ltvStr({})", syntax.quote(&s))),
+                                ConstVal::Str(s) => Ok(syntax.str_lit(&s)),
                             };
                         }
                     }
@@ -1360,7 +1596,7 @@ fn render_expr(
             Err(format!("unsupported path in contract: {:?}", parts))
         }
         ExprKind::Un { op, e } => {
-            let inner = render_expr(syntax, e, bindings, pkg)?;
+            let inner = render_expr_inner(syntax, e, bindings, pkg, fresh)?;
             match op.as_str() {
                 "-" => Ok(format!("ltvNeg({})", inner)),
                 "!" => Ok(format!("ltvNot({})", inner)),
@@ -1368,8 +1604,8 @@ fn render_expr(
             }
         }
         ExprKind::Bin { op, l, r } => {
-            let left = render_expr(syntax, l, bindings, pkg)?;
-            let right = render_expr(syntax, r, bindings, pkg)?;
+            let left = render_expr_inner(syntax, l, bindings, pkg, fresh)?;
+            let right = render_expr_inner(syntax, r, bindings, pkg, fresh)?;
             match op.as_str() {
                 "+" => Ok(format!("ltvAdd({}, {})", left, right)),
                 "-" => Ok(format!("ltvSub({}, {})", left, right)),
@@ -1396,14 +1632,14 @@ fn render_expr(
         ExprKind::Call { callee, args } => {
             if let ExprKind::Field { base, name } = &callee.kind {
                 if name == "len" && args.is_empty() {
-                    let b = render_expr(syntax, base, bindings, pkg)?;
+                    let b = render_expr_inner(syntax, base, bindings, pkg, fresh)?;
                     return Ok(format!("ltvLen({})", b));
                 }
                 if collection_method_arity(name).is_some() {
-                    let b = render_expr(syntax, base, bindings, pkg)?;
+                    let b = render_expr_inner(syntax, base, bindings, pkg, fresh)?;
                     let rendered: Vec<String> = args
                         .iter()
-                        .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                        .map(|arg| render_expr_inner(syntax, &arg.e, bindings, pkg, fresh))
                         .collect::<Result<_, _>>()?;
                     return Ok(format!(
                         "ltvMethod({}, {}, {})",
@@ -1426,6 +1662,13 @@ fn render_expr(
                     }
                     return Ok(format!("ltvSet({})", empty));
                 }
+                if parts.len() == 2 && parts[0] == "map" && parts[1] == "from" {
+                    if args.len() != 1 {
+                        return Err("map.from expects 1 argument in contract".to_string());
+                    }
+                    let entries = render_expr_inner(syntax, &args[0].e, bindings, pkg, fresh)?;
+                    return Ok(format!("ltvMapFrom({})", entries));
+                }
                 if parts.len() >= 2
                     && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
@@ -1436,10 +1679,10 @@ fn render_expr(
                         line: callee.line,
                     };
                     let method = parts.last().cloned().unwrap_or_default();
-                    let b = render_expr(syntax, &base, bindings, pkg)?;
+                    let b = render_expr_inner(syntax, &base, bindings, pkg, fresh)?;
                     let rendered: Vec<String> = args
                         .iter()
-                        .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                        .map(|arg| render_expr_inner(syntax, &arg.e, bindings, pkg, fresh))
                         .collect::<Result<_, _>>()?;
                     return Ok(format!(
                         "ltvMethod({}, {}, {})",
@@ -1457,12 +1700,48 @@ fn render_expr(
                         kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                         line: callee.line,
                     };
-                    let b = render_expr(syntax, &base, bindings, pkg)?;
+                    let b = render_expr_inner(syntax, &base, bindings, pkg, fresh)?;
                     return Ok(format!("ltvLen({})", b));
+                }
+                if parts.len() == 1 {
+                    if let Some(order) = struct_field_order(&parts[0], pkg) {
+                        let mut by_name = BTreeMap::new();
+                        let mut positional = Vec::new();
+                        for arg in args {
+                            let code = render_expr_inner(syntax, &arg.e, bindings, pkg, fresh)?;
+                            match &arg.name {
+                                Some(name) => {
+                                    if !order.iter().any(|f| f == name)
+                                        || by_name.insert(name.clone(), code).is_some()
+                                    {
+                                        return Err("invalid struct constructor fields".to_string());
+                                    }
+                                }
+                                None => positional.push(code),
+                            }
+                        }
+                        if !positional.is_empty() {
+                            if !by_name.is_empty() || positional.len() != order.len() {
+                                return Err("invalid struct constructor arguments".to_string());
+                            }
+                            for (i, code) in positional.into_iter().enumerate() {
+                                by_name.insert(order[i].clone(), code);
+                            }
+                        }
+                        let mut fields = Vec::new();
+                        for fname in &order {
+                            let code = by_name
+                                .get(fname)
+                                .cloned()
+                                .ok_or_else(|| "missing struct field".to_string())?;
+                            fields.push((fname.clone(), code));
+                        }
+                        return Ok(syntax.struct_lit(&parts[0], &fields));
+                    }
                 }
                 let rendered: Vec<String> = args
                     .iter()
-                    .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                    .map(|arg| render_expr_inner(syntax, &arg.e, bindings, pkg, fresh))
                     .collect::<Result<_, _>>()?;
                 if parts.len() == 1 {
                     if args.len() == 1 {
@@ -1491,26 +1770,26 @@ fn render_expr(
             Err("unsupported call in contract".to_string())
         }
         ExprKind::Field { base, name } => {
-            let b = render_expr(syntax, base, bindings, pkg)?;
+            let b = render_expr_inner(syntax, base, bindings, pkg, fresh)?;
             Ok(format!("ltvField({}, {})", b, syntax.quote(name)))
         }
         ExprKind::Index { base, index } => {
-            let b = render_expr(syntax, base, bindings, pkg)?;
-            let i = render_expr(syntax, index, bindings, pkg)?;
+            let b = render_expr_inner(syntax, base, bindings, pkg, fresh)?;
+            let i = render_expr_inner(syntax, index, bindings, pkg, fresh)?;
             Ok(format!("ltvIndex({}, {})", b, i))
         }
         ExprKind::List(items) => {
             let rendered: Vec<String> = items
                 .iter()
-                .map(|item| render_expr(syntax, item, bindings, pkg))
+                .map(|item| render_expr_inner(syntax, item, bindings, pkg, fresh))
                 .collect::<Result<_, _>>()?;
             Ok(syntax.list_lit(&rendered))
         }
         ExprKind::Map(entries) | ExprKind::Dict(entries) => {
             let mut pairs = Vec::new();
             for (k, v) in entries {
-                let key = render_expr(syntax, k, bindings, pkg)?;
-                let value = render_expr(syntax, v, bindings, pkg)?;
+                let key = render_expr_inner(syntax, k, bindings, pkg, fresh)?;
+                let value = render_expr_inner(syntax, v, bindings, pkg, fresh)?;
                 pairs.push(syntax.list_lit(&[key, value]));
             }
             let list = syntax.list_lit(&pairs);
@@ -1525,15 +1804,15 @@ fn render_expr(
             then_body,
             else_body,
         } => {
-            let c = render_expr(syntax, cond, bindings, pkg)?;
+            let c = render_expr_inner(syntax, cond, bindings, pkg, fresh)?;
             let t = single_expr_stmt(then_body)
                 .ok_or_else(|| "unsupported if branch in contract".to_string())?;
             let f = else_body
                 .as_deref()
                 .and_then(single_expr_stmt)
                 .ok_or_else(|| "unsupported if branch in contract".to_string())?;
-            let te = render_expr(syntax, t, bindings, pkg)?;
-            let fe = render_expr(syntax, f, bindings, pkg)?;
+            let te = render_expr_inner(syntax, t, bindings, pkg, fresh)?;
+            let fe = render_expr_inner(syntax, f, bindings, pkg, fresh)?;
             Ok(syntax.if_expr(&format!("ltvTruth({})", c), &te, &fe))
         }
         _ => Err("unsupported expression in contract".to_string()),

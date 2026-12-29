@@ -5,7 +5,6 @@ use lt_verify::obligation::Status;
 use lt_verify::property::{tier1_options, verify_contracts};
 use lt_verify::runtime::{
     canonical, err, eval_contract, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
-    UNSUPPORTED_CONSTRUCT,
 };
 use lt_verify::solver::Verifier;
 use std::collections::BTreeMap;
@@ -938,7 +937,7 @@ fn spec_sha256_tracks_decimal_and_template_payloads() {
 }
 
 #[test]
-fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
+fn try_in_contract_propagates_option_result_false_without_flow_leak() {
     let src = r#"contract_try :: package {
   export api guarded :: (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires (r? > 0)
@@ -949,23 +948,17 @@ fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
     let clause = pkg.functions[0].clauses[0].e.clone();
     let mut rt = Runtime::new(&pkg);
     let mut ctx = new_ctx(200000);
-    let err = eval_contract(
+    let failed = eval_contract(
         &clause,
         &[("r".to_string(), err(num_error(NumError::Overflow)))],
         &mut rt,
         &mut ctx,
     )
-    .expect_err("`?` in a contract must be rejected");
-    assert!(
-        err.starts_with(UNSUPPORTED_CONSTRUCT),
-        "expected unsupported-construct, got {:?}",
-        err
-    );
-    assert!(
-        !err.contains('\u{0}'),
-        "internal flow sentinel leaked into contract error: {:?}",
-        err
-    );
+    .expect("`?` propagation is evaluated in contracts");
+    assert!(!failed, "Err propagation must make the clause false");
+    let passed = eval_contract(&clause, &[("r".to_string(), ok(int(5)))], &mut rt, &mut ctx)
+        .expect("Ok unwrap in contract");
+    assert!(passed, "Ok value must satisfy r? > 0");
 
     let mut rt = Runtime::new(&pkg);
     let opts = tier1_options(Some(50), false, "ts");
@@ -975,8 +968,7 @@ fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
         .iter()
         .find(|o| o.id == "contract_try.guarded#requires[0]")
         .expect("requires obligation");
-    assert_eq!(ob.status, Status::Unknown, "reason={:?}", ob.reason);
-    assert_eq!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+    assert_eq!(ob.status, Status::Tested, "reason={:?}", ob.reason);
 }
 
 #[test]
@@ -1064,5 +1056,98 @@ fn dict_ord_sorts_entries_by_key_and_preserves_iteration_order() {
             Val::Str("b".to_string()),
             Val::Str("a".to_string())
         ]))
+    );
+}
+
+#[test]
+fn contract_block_returns_are_unsupported_with_and_without_try() {
+    use lt_verify::ast::ClauseKind;
+    let src = r#"block_return_contracts :: package {
+  export api match_return :: (o: Option<I64>) -> Bool
+    requires true
+    ensures (match o {
+      Some(v) => { return true }
+      None => true
+    })
+  { true }
+
+  export api if_return :: (b: Bool) -> Bool
+    requires true
+    ensures (if b { return true } else { false })
+  { true }
+
+  export api match_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+    requires true
+    ensures (match r {
+      Ok(_) => { return Ok(r? > 0) }
+      Err(_) => true
+    })
+  { Ok(true) }
+
+  export api if_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+    requires true
+    ensures (if true { return Ok(r? > 0) } else { false })
+  { Ok(true) }
+
+  export api plain_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+    requires true
+    ensures (r? > 0)
+  { Ok(true) }
+}"#;
+    let pkg = parse_program(src).expect("strict block-return contract package");
+    let ensures_clause = |name: &str| {
+        pkg.functions
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| f.clauses.iter().find(|c| c.kind == ClauseKind::Ensures))
+            .map(|c| c.e.clone())
+            .unwrap_or_else(|| panic!("missing ensures for {name}"))
+    };
+
+    let cases: Vec<(&str, Vec<(String, Val)>)> = vec![
+        ("match_return", vec![("o".to_string(), some(int(1)))]),
+        ("match_return", vec![("o".to_string(), none())]),
+        ("if_return", vec![("b".to_string(), Val::Bool(true))]),
+        ("if_return", vec![("b".to_string(), Val::Bool(false))]),
+        ("match_return_try", vec![("r".to_string(), ok(int(5)))]),
+        (
+            "match_return_try",
+            vec![("r".to_string(), err(num_error(NumError::Overflow)))],
+        ),
+        ("if_return_try", vec![("r".to_string(), ok(int(5)))]),
+        (
+            "if_return_try",
+            vec![("r".to_string(), err(num_error(NumError::Overflow)))],
+        ),
+    ];
+    for (name, bindings) in cases {
+        let clause = ensures_clause(name);
+        let mut rt = Runtime::new(&pkg);
+        let mut ctx = new_ctx(200000);
+        let err = eval_contract(&clause, &bindings, &mut rt, &mut ctx)
+            .expect_err("contract block return must be unsupported");
+        assert!(
+            err.contains(lt_verify::runtime::UNSUPPORTED_CONSTRUCT),
+            "{name}: unexpected error {err}"
+        );
+    }
+
+    let plain = ensures_clause("plain_try");
+    let mut rt = Runtime::new(&pkg);
+    let mut ctx = new_ctx(200000);
+    assert!(
+        !eval_contract(
+            &plain,
+            &[("r".to_string(), err(num_error(NumError::Overflow)),)],
+            &mut rt,
+            &mut ctx
+        )
+        .expect("`?` propagation stays supported in contracts"),
+        "Err propagation must still make the clause false"
+    );
+    assert!(
+        eval_contract(&plain, &[("r".to_string(), ok(int(5)))], &mut rt, &mut ctx)
+            .expect("Ok unwrap stays supported in contracts"),
+        "Ok value must satisfy r? > 0"
     );
 }

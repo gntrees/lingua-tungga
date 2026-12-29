@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Native Tier 1 contract expressions and C Ascii.** All five target
+  harnesses now evaluate `match` (guards/bindings/nested/or patterns), `?`
+  Option/Result propagation in contracts, `map.from`, struct constructors,
+  field access and enum variants; C harnesses support `Ascii` with length-aware
+  NUL-preserving strings and 0x00..=0x7F validation. Fixture
+  `tier1_contract_exprs.lt` covers golden candidates, cross-target statuses,
+  shrinking and native staging; remaining fallback gaps (generic/cross-module/
+  recursive types, unsupported IR types, complex contract blocks/lambdas) are
+  documented in README.
+
 - **Native Map/Dict/Set Tier 1 harness coverage.** All five target harnesses
   now sample/shrink/compare/format/order Map, Dict, and Set (Map/Set by LT
   declaration-order Ord, Dict insertion order) and support collection contract

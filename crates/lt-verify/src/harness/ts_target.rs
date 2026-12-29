@@ -22,6 +22,20 @@ impl Syntax for TsSyntax {
     fn if_expr(&self, c: &str, t: &str, f: &str) -> String {
         format!("({} ? ({}) : ({}))", c, t, f)
     }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String {
+        let fields = fields
+            .iter()
+            .map(|(fname, val)| format!("[{}, {}]", double_quote(fname), val))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ltvStruct({}, [{}])", self.quote(name), fields)
+    }
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String {
+        format!("(() => {{ const {name}: LVal = {value}; return {body}; }})()")
+    }
+    fn clause_eval(&self, code: &str) -> String {
+        format!("ltvClause(() => ({code}))")
+    }
 }
 
 const LIB: &str = r#"
@@ -97,6 +111,63 @@ const ltvDict = (items: LVal): LVal => {
 const ltvSet = (items: LVal): LVal => {
   if (items.k !== "list") throw new Error("expected list for set literal");
   return ltvSetOf(items.items);
+};
+const ltvMapFrom = (items: LVal): LVal => {
+  if (items.k !== "list") throw new Error("map.from expects a list of entries");
+  const entries: [LVal, LVal][] = [];
+  for (const item of items.items) {
+    if (item.k === "struct") {
+      const key = item.fields.find(([n]) => n === "key") ?? item.fields.find(([n]) => n === "first");
+      const value = item.fields.find(([n]) => n === "value") ?? item.fields.find(([n]) => n === "second");
+      if (key === undefined || value === undefined) throw new Error("map.from entry is missing key/value");
+      entries.push([key[1], value[1]]);
+    } else if (item.k === "list" && item.items.length === 2) {
+      entries.push([item.items[0], item.items[1]]);
+    } else {
+      throw new Error("map.from expects Entry(key, value) values");
+    }
+  }
+  return ltvMapOf(entries);
+};
+const ltvPatNullary = (v: LVal, name: string): boolean =>
+  !(v.k === "variant" && ltvEnumOrder(v.name, name) >= 0) || v.tag === name;
+const ltvPatVariant = (v: LVal, tag: string, argc: number): boolean =>
+  v.k === "variant" && v.tag === tag && v.payload.length === argc;
+const ltvPatNone = (v: LVal): boolean =>
+  v.k === "variant" && v.name === "Option" && v.tag === "None";
+const ltvPatStruct = (v: LVal): boolean => v.k === "struct";
+const ltvHasField = (v: LVal, name: string): boolean =>
+  v.k === "struct" && v.fields.some(([fname]) => fname === name);
+const ltvPatField = (v: LVal, name: string): LVal => ltvField(v, name);
+const ltvPatPayload = (v: LVal, index: number): LVal => {
+  if (v.k !== "variant" || index < 0 || index >= v.payload.length) {
+    throw new Error("expected variant payload");
+  }
+  return v.payload[index];
+};
+const ltvMatchFail = (): LVal => { throw new Error("non-exhaustive match in contract"); };
+class LtvPropagate {
+  value: LVal;
+  constructor(value: LVal) { this.value = value; }
+}
+const ltvTry = (v: LVal): LVal => {
+  if (v.k === "variant") {
+    if ((v.name === "Option" && v.tag === "Some") || (v.name === "Result" && v.tag === "Ok")) {
+      return v.payload[0];
+    }
+    if ((v.name === "Option" && v.tag === "None") || (v.name === "Result" && v.tag === "Err")) {
+      throw new LtvPropagate(v);
+    }
+  }
+  throw new Error("`?` expects Option or Result");
+};
+const ltvClause = (fn: () => LVal): boolean => {
+  try {
+    return ltvTruth(fn());
+  } catch (e) {
+    if (e instanceof LtvPropagate) return false;
+    throw e;
+  }
 };
 
 const ltvNum = (v: LVal): bigint => {
@@ -1121,16 +1192,16 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "  if (!ltvTruth({})) return {{ ok: true, req: false }};\n",
-                code
+                "  if (!{}) return {{ ok: true, req: false }};\n",
+                syntax.clause_eval(&code)
             ));
         }
     }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "  if (!ltvTruth({})) return {{ ok: true, req: false }};\n",
-            code
+            "  if (!{}) return {{ ok: true, req: false }};\n",
+            syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
@@ -1157,7 +1228,7 @@ fn render_proc(
             .collect::<Result<_, _>>()?;
         let expr = checks
             .iter()
-            .map(|c| format!("ltvTruth({})", c))
+            .map(|c| syntax.clause_eval(c))
             .collect::<Vec<_>>()
             .join(" && ");
         out.push_str(&format!("  return {{ ok: {}, req: true }};\n}}\n", expr));
