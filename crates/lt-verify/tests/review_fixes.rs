@@ -525,3 +525,235 @@ fn imported_refined_return_and_api_param_obligations() {
     assert_eq!(param.status, Status::Failed);
     assert_eq!(param.reason.as_deref(), Some("refined_param_rejected"));
 }
+
+#[test]
+fn nested_ok() {
+    let src = r#"nested_ok :: package {
+  export nested_ok :: (o: Option<U8?>) -> Bool
+    requires o.is_some()
+    ensures out
+  {
+    inner := o.unwrap_or(None)
+    inner == None || inner.is_some()
+  }
+}"#;
+    let pkg = parse_program(src).expect("nested optional package parses");
+    let ty = &pkg.functions[0].params[0].1;
+    assert_eq!(ty.name, "Option");
+    assert_eq!(ty.args.len(), 1);
+    assert_eq!(ty.args[0].name, "Option");
+    assert_eq!(ty.args[0].args.len(), 1);
+    assert_eq!(ty.args[0].args[0].name, "U8");
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(200), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "nested_ok.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "nested_ok.nested_ok#ensures[0]")
+        .expect("nested_ok ensures obligation");
+    assert_eq!(ob.status, Status::Tested, "reason={:?}", ob.reason);
+}
+
+#[test]
+fn implemented_builtin_methods_execute() {
+    let src = r#"builtins :: package {
+  list_any :: (xs: List<I64>) -> Bool
+    ensures true
+  { xs.any((x) => x > 1) }
+
+  list_all :: (xs: List<I64>) -> Bool
+    ensures true
+  { xs.all((x) => x > 1) }
+
+  list_concat :: () -> List<I64>
+    ensures true
+  { [1, 2].concat([3, 4]) }
+
+  list_join :: () -> Utf8
+    ensures true
+  { ["a", "b"].join(",") }
+
+  list_sort :: () -> List<I64>
+    ensures true
+  { [3, 1, 2].sort() }
+
+  str_contains :: (s: Utf8) -> Bool
+    ensures true
+  { s.contains("ell") }
+
+  set_union_ok :: () -> Bool
+    ensures true
+  {
+    left := set.empty().insert(1)
+    right := set.empty().insert(2)
+    left.union(right).len() == 2 && left.union(right).contains(2)
+  }
+
+  set_intersect_ok :: () -> Bool
+    ensures true
+  {
+    left := set.empty().insert(1).insert(2)
+    right := set.empty().insert(2).insert(3)
+    left.intersect(right).len() == 1 && left.intersect(right).contains(2)
+  }
+
+  set_difference_ok :: () -> Bool
+    ensures true
+  {
+    left := set.empty().insert(1).insert(2)
+    right := set.empty().insert(2)
+    left.difference(right).len() == 1 && left.difference(right).contains(1)
+  }
+}"#;
+    let list = |xs: Vec<i64>| Val::List(xs.into_iter().map(int).collect());
+    assert_eq!(
+        canonical(&call(src, "list_any", vec![list(vec![1, 2])]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_any", vec![list(vec![1])]).unwrap()),
+        canonical(&Val::Bool(false))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_all", vec![list(vec![2, 3])]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_all", vec![list(vec![1, 3])]).unwrap()),
+        canonical(&Val::Bool(false))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_concat", vec![]).unwrap()),
+        canonical(&list(vec![1, 2, 3, 4]))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_join", vec![]).unwrap()),
+        canonical(&Val::Str("a,b".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "list_sort", vec![]).unwrap()),
+        canonical(&list(vec![1, 2, 3]))
+    );
+    assert_eq!(
+        canonical(&call(src, "str_contains", vec![Val::Str("hello".to_string())]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&call(src, "str_contains", vec![Val::Str("world".to_string())]).unwrap()),
+        canonical(&Val::Bool(false))
+    );
+    assert_eq!(
+        canonical(&call(src, "set_union_ok", vec![]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&call(src, "set_intersect_ok", vec![]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&call(src, "set_difference_ok", vec![]).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+}
+
+#[test]
+fn solver_and_property_resolve_imported_function_and_refine_owners() {
+    let dir = temp_dir("owner-shadow");
+    let base = write(
+        &dir,
+        "base.lt",
+        r#"base :: package {
+  helper :: (x: I64) -> I64
+    ensures true
+  { 1 }
+
+  pred :: (n: U8) -> Bool
+    ensures true
+  { true }
+
+  export call :: (x: I64) -> I64
+    requires x >= 0
+    ensures out == 1
+  { helper(x) }
+
+  export Good :: refine U8 where pred(self)
+}
+"#,
+    );
+    let app = write(
+        &dir,
+        "app.lt",
+        r#"app :: package {
+  b :: import base
+
+  helper :: (x: I64) -> I64
+    ensures true
+  { 2 }
+
+  pred :: (n: U8) -> Bool
+    ensures true
+  { false }
+
+  export run :: (x: I64) -> I64
+    requires x >= 0
+    ensures out == 1
+  { b.call(x) }
+
+  export take :: (m: b.Good) -> U8
+    requires m <= 10
+    ensures true
+  { m }
+
+  export api mk_good :: (n: U8) -> b.Good
+    requires n <= 10
+    ensures true
+  { n }
+}
+"#,
+    );
+    let app_pkg = parse_files(&[base, app]).expect("strict owner-shadow parse");
+    let app_pkg = app_pkg.iter().find(|f| f.pkg.name == "app").unwrap();
+
+    let verifier = Verifier::new(&app_pkg.pkg, "app.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    for id in [
+        "app.run#requires[0]",
+        "app.run#ensures[0]",
+        "app.take#requires[0]",
+        "app.take#ensures[0]",
+        "app.mk_good#requires[0]",
+        "app.mk_good#refine[ret]",
+    ] {
+        let ob = obs
+            .get(id)
+            .unwrap_or_else(|| panic!("missing solver obligation {}", id));
+        assert_eq!(ob.status, Status::Proven, "{}: {:?}", id, ob.reason);
+    }
+
+    let mut rt = Runtime::new(&app_pkg.pkg);
+    let opts = tier1_options(Some(200), false, "ts");
+    let outcome = verify_contracts(&app_pkg.pkg, &mut rt, "app.lt", &opts);
+    let by_id = |id: &str| {
+        outcome
+            .obligations
+            .iter()
+            .find(|o| o.id == id)
+            .unwrap_or_else(|| panic!("missing property obligation {}", id))
+    };
+    for id in [
+        "app.run#requires[0]",
+        "app.run#ensures[0]",
+        "app.take#requires[0]",
+        "app.take#ensures[0]",
+        "app.mk_good#requires[0]",
+        "app.mk_good#ensures[0]",
+    ] {
+        let ob = by_id(id);
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", id, ob.reason);
+    }
+}

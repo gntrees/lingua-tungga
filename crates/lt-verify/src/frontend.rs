@@ -334,7 +334,7 @@ impl<'a> LowerCtx<'a> {
                     let mut bad = false;
                     let mut args = Vec::new();
                     for arg in &ty.args {
-                        let (converted, arg_bad) = self.convert_type_inner(arg, seen);
+                        let (converted, arg_bad) = self.convert_type(arg);
                         bad |= arg_bad;
                         args.push(converted);
                     }
@@ -369,7 +369,7 @@ impl<'a> LowerCtx<'a> {
         let mut bad = true;
         let mut args = Vec::new();
         for arg in &ty.args {
-            let (converted, arg_bad) = self.convert_type_inner(arg, seen);
+            let (converted, arg_bad) = self.convert_type(arg);
             bad |= arg_bad;
             args.push(converted);
         }

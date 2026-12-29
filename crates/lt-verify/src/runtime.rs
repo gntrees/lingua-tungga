@@ -1350,6 +1350,11 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "map"
                 | "filter"
                 | "fold"
+                | "any"
+                | "all"
+                | "sort"
+                | "concat"
+                | "join"
                 | "reverse"
                 | "contains"
                 | "index_of"
@@ -1366,8 +1371,11 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "contains_key"
                 | "contains"
         ),
-        Val::Set(_) => matches!(method, "len" | "insert" | "remove" | "contains"),
-        Val::Str(_) => matches!(method, "len" | "get"),
+        Val::Set(_) => matches!(
+            method,
+            "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
+        ),
+        Val::Str(_) => matches!(method, "len" | "get" | "contains"),
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,

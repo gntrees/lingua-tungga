@@ -317,8 +317,6 @@ struct VC {
 
 struct SymCtx<'a> {
     pkg: &'a Package,
-    fns: HashMap<String, &'a FnDecl>,
-    structs: HashMap<String, &'a StructDecl>,
     stack: Vec<String>,
     inlining: i32,
     loop_count: i32,
@@ -329,74 +327,14 @@ struct SymCtx<'a> {
 
 impl<'a> SymCtx<'a> {
     fn new(pkg: &'a Package) -> Self {
-        let mut fns = HashMap::new();
-        collect_fns(pkg, "", &mut fns, true);
-        let mut structs = HashMap::new();
-        collect_structs(pkg, "", &mut structs, true);
         SymCtx {
             pkg,
-            fns,
-            structs,
             stack: Vec::new(),
             inlining: 50,
             loop_count: 0,
             overflow_counts: HashMap::new(),
             vcs: Vec::new(),
             ret_fixed: None,
-        }
-    }
-}
-
-fn collect_fns<'a>(
-    pkg: &'a Package,
-    prefix: &str,
-    out: &mut HashMap<String, &'a FnDecl>,
-    include_unqualified_imports: bool,
-) {
-    for f in &pkg.functions {
-        let key = if prefix.is_empty() {
-            f.name.clone()
-        } else {
-            format!("{}.{}", prefix, f.name)
-        };
-        out.entry(key).or_insert(f);
-    }
-    for (binding, dep) in &pkg.imports {
-        let child = if prefix.is_empty() {
-            binding.clone()
-        } else {
-            format!("{}.{}", prefix, binding)
-        };
-        collect_fns(dep, &child, out, false);
-        if include_unqualified_imports {
-            collect_fns(dep, "", out, true);
-        }
-    }
-}
-
-fn collect_structs<'a>(
-    pkg: &'a Package,
-    prefix: &str,
-    out: &mut HashMap<String, &'a StructDecl>,
-    include_unqualified_imports: bool,
-) {
-    for s in &pkg.structs {
-        let key = if prefix.is_empty() {
-            s.name.clone()
-        } else {
-            format!("{}.{}", prefix, s.name)
-        };
-        out.entry(key).or_insert(s);
-    }
-    for (binding, dep) in &pkg.imports {
-        let child = if prefix.is_empty() {
-            binding.clone()
-        } else {
-            format!("{}.{}", prefix, binding)
-        };
-        collect_structs(dep, &child, out, false);
-        if include_unqualified_imports {
-            collect_structs(dep, "", out, true);
         }
     }
 }
@@ -898,7 +836,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 }
                 return Err(Unknown::new("unsupported_spec_expr"));
             }
-            if ctx.structs.contains_key(&name) {
+            if ctx.pkg.find_struct_owner(&name).is_some() {
                 let mut fields = BTreeMap::new();
                 for a in args {
                     match &a.name {
@@ -910,8 +848,8 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 }
                 return Ok(SV::Struct { fields });
             }
-            let fn_decl = match ctx.fns.get(&name) {
-                Some(f) => (*f).clone(),
+            let (owner, fn_decl) = match ctx.pkg.find_fn_owner(&name) {
+                Some((owner, f)) => (owner, f.clone()),
                 None => {
                     if is_unimplemented_builtin_call(parts) {
                         return Err(Unknown::new("unsupported-construct"));
@@ -923,7 +861,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             for a in args {
                 eval_args.push(eval_sym(&a.e, env, ctx, mode)?);
             }
-            inline_call(&fn_decl, eval_args, ctx, mode)
+            inline_call(owner, &fn_decl, eval_args, ctx, mode)
         }
         ExprKind::Unsupported { .. } => Err(Unknown::new("unsupported-construct")),
         ExprKind::Map(_)
@@ -936,14 +874,23 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
     }
 }
 
-fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
-    if ctx.stack.iter().any(|s| s == &fn_decl.name) {
+fn inline_call<'a>(
+    owner: &'a Package,
+    fn_decl: &FnDecl,
+    args: Vec<SV>,
+    ctx: &mut SymCtx<'a>,
+    mode: &mut EvalMode,
+) -> UR<SV> {
+    let stack_id = format!("{}::{}", owner.key, fn_decl.name);
+    if ctx.stack.iter().any(|s| s == &stack_id) {
         return Err(Unknown::new("recursion"));
     }
     if ctx.inlining <= 0 {
         return Err(Unknown::new("inlining"));
     }
     ctx.inlining -= 1;
+    let previous_pkg = ctx.pkg;
+    ctx.pkg = owner;
     let result = (|| -> UR<SV> {
         if fn_decl.params.len() != args.len() {
             return Err(Unknown::new("arity"));
@@ -972,7 +919,7 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
             .ret
             .as_ref()
             .and_then(|t| fixed_int_type(t, ctx.pkg));
-        ctx.stack.push(fn_decl.name.clone());
+        ctx.stack.push(stack_id);
         let outs_res = exec_block(&fn_decl.body, pre, fenv, ctx, mode.checked);
         ctx.stack.pop();
         ctx.ret_fixed = old_ret;
@@ -1002,6 +949,7 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
         }
         Ok(sv)
     })();
+    ctx.pkg = previous_pkg;
     ctx.inlining += 1;
     result
 }
@@ -1926,12 +1874,15 @@ impl<'a> Verifier<'a> {
                         param_pre.push(mk_cmp(">=", &lv, &lin_num_i128(0))?);
                     }
                 }
-                if let Some(ref_decl) = self.pkg.find_refine(&pty.name) {
+                if let Some((ref_owner, ref_decl)) = self.pkg.find_refine_owner(&pty.name) {
                     let mut env_ref = param_env.clone();
                     let self_val = param_env.get(pname).cloned().unwrap();
                     env_ref.insert("self".to_string(), self_val);
-                    let f = eval_spec_bool(&ref_decl.predicate, &env_ref, &mut ctx0)?;
-                    param_pre.push(f);
+                    let previous_pkg = ctx0.pkg;
+                    ctx0.pkg = ref_owner;
+                    let f_res = eval_spec_bool(&ref_decl.predicate, &env_ref, &mut ctx0);
+                    ctx0.pkg = previous_pkg;
+                    param_pre.push(f_res?);
                 }
             }
             for c in &assumes {
@@ -2208,7 +2159,11 @@ impl<'a> Verifier<'a> {
         // Tier 4: refined return type construction obligation.
         if let Some(ret) = &fn_decl.ret {
             if is_refined_type_name(ret, self.pkg) {
-                let ref_decl = self.pkg.find_refine(&ret.name).unwrap().clone();
+                let (ref_owner, ref_decl) = self
+                    .pkg
+                    .find_refine_owner(&ret.name)
+                    .map(|(p, d)| (p, d.clone()))
+                    .unwrap();
                 let id = format!("{}#refine[ret]", qual);
                 if let Some(reason) = &body_error {
                     let mut ob = Obligation::base(
@@ -2248,7 +2203,11 @@ impl<'a> Verifier<'a> {
                                 env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
                             }
                             env.insert("self".to_string(), out_val.clone());
-                            let post = eval_spec_bool(&ref_decl.predicate, &env, &mut ctx)?;
+                            let previous_pkg = ctx.pkg;
+                            ctx.pkg = ref_owner;
+                            let post_res = eval_spec_bool(&ref_decl.predicate, &env, &mut ctx);
+                            ctx.pkg = previous_pkg;
+                            let post = post_res?;
                             Ok(check_vc_with(&self.backend, out_conds, post))
                         })();
                         match eval_post {

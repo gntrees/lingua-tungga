@@ -573,7 +573,8 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
     let inner = (|| -> Result<RunResult, String> {
         // Refined/invariant parameter values must satisfy their predicates.
         for (pname, pty) in &fn_decl.params {
-            if let Some(ref_decl) = rt.pkg.find_refine(&pty.name).cloned() {
+            if let Some((ref_owner, ref_decl)) = rt.pkg.find_refine_owner(&pty.name) {
+                let ref_decl = ref_decl.clone();
                 let ref_bind = vec![(
                     "self".to_string(),
                     bindings
@@ -582,7 +583,11 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                         .map(|(_, v)| v.clone())
                         .unwrap(),
                 )];
-                if !eval_contract(&ref_decl.predicate, &ref_bind, rt, &mut ctx)? {
+                let previous_pkg = rt.pkg;
+                rt.pkg = ref_owner;
+                let pred_res = eval_contract(&ref_decl.predicate, &ref_bind, rt, &mut ctx);
+                rt.pkg = previous_pkg;
+                if !pred_res? {
                     return Ok(RunResult {
                         ok: true,
                         requires_ok: false,
