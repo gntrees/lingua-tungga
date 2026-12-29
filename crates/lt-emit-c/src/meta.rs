@@ -60,6 +60,7 @@ impl<'a> Ctx<'a> {
                     self.emit_function_by_index(module_id, index, None);
                 }
             }
+            self.emit_runtime_checks(module_id);
             if self.with_tests {
                 let test_count = self
                     .find_module(module_id)

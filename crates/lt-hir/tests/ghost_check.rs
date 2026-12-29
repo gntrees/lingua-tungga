@@ -37,6 +37,14 @@ fn assert_has(name: &str, body: &str, needle: &str) -> (CheckOutput, String) {
     (out, source)
 }
 
+fn check_files(files: &[(&str, &str)], entry: &str) -> CheckOutput {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    check_entries(&[PathBuf::from(entry)], &mut loader)
+}
+
 #[test]
 fn valid_contract_types_and_out_resolve() {
     let out = assert_ok(
@@ -325,5 +333,298 @@ export f :: (x: I64) -> I64 {
 }
 "#,
         "unknown function or type `helper`",
+    );
+}
+
+#[test]
+fn generated_checks_typecheck_with_expected_signatures() {
+    let body = r#"
+export Month :: refine U8 where self >= 1 && self <= 12
+
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+
+export as_month :: (n: U8) -> Option<Month> {
+  check_month(n)
+}
+
+export as_range :: (lo: I64, hi: I64) -> Option<Range> {
+  check_range(lo, hi)
+}
+
+export as_color :: (c: Color) -> Option<Color> {
+  check_color(c)
+}
+"#;
+    let (out, source) = check("generated_checks_ok", body);
+    assert!(out.diagnostics.is_empty(), "{:#?}", messages(&out));
+
+    let module = &out.program.modules[0];
+    let month = module
+        .functions
+        .iter()
+        .find(|function| function.name == "check_month")
+        .expect("generated refine check");
+    assert_eq!(month.params.len(), 1);
+    assert_eq!(month.params[0].1, Ty::Fixed(FixedInt::U8));
+    assert_eq!(month.ret, Ty::option(Ty::Fixed(FixedInt::U8)));
+
+    let range = module
+        .functions
+        .iter()
+        .find(|function| function.name == "check_range")
+        .expect("generated struct check");
+    assert_eq!(
+        range
+            .params
+            .iter()
+            .map(|(name, ty, _)| (name.as_str(), ty.clone()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("lo", Ty::Fixed(FixedInt::I64)),
+            ("hi", Ty::Fixed(FixedInt::I64)),
+        ]
+    );
+    assert!(matches!(
+        &range.ret,
+        Ty::Option(inner)
+            if matches!(inner.as_ref(), Ty::Named(name, _) if name.name == "Range")
+    ));
+
+    let color = module
+        .functions
+        .iter()
+        .find(|function| function.name == "check_color")
+        .expect("generated enum check");
+    assert_eq!(color.params.len(), 1);
+    assert!(matches!(
+        &color.params[0].1,
+        Ty::Named(name, _) if name.name == "Color"
+    ));
+    assert!(matches!(
+        &color.ret,
+        Ty::Option(inner)
+            if matches!(inner.as_ref(), Ty::Named(name, _) if name.name == "Color")
+    ));
+
+    // Calls resolve to the generated declaration, for go-to-definition.
+    let call_offset = source.find("check_month(n)").unwrap() + 4;
+    let (decl_module, decl_span) = out.refs.at(0, call_offset).expect("check_month ref");
+    assert_eq!(decl_module, 0);
+    assert_eq!(decl_span, module.refines[0].span);
+}
+
+#[test]
+fn generated_check_rejects_wrong_argument_types() {
+    assert_has(
+        "bad_refine_check_arg",
+        r#"
+Month :: refine U8 where self >= 1 && self <= 12
+
+export f :: (s: Utf8) -> Option<Month> {
+  check_month(s)
+}
+"#,
+        "expected `U8` for `n`, found `Utf8`",
+    );
+    assert_has(
+        "bad_struct_check_arg",
+        r#"
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export f :: (lo: I64, hi: Utf8) -> Option<Range> {
+  check_range(lo, hi)
+}
+"#,
+        "expected `I64` for `hi`, found `Utf8`",
+    );
+    assert_has(
+        "bad_enum_check_arg",
+        r#"
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red
+
+export f :: (n: I64) -> Option<Color> {
+  check_color(n)
+}
+"#,
+        "expected `Color` for `value`, found `I64`",
+    );
+}
+
+#[test]
+fn generated_check_rejects_wrong_arity() {
+    assert_has(
+        "bad_refine_check_arity",
+        r#"
+Month :: refine U8 where self >= 1 && self <= 12
+
+export f :: () -> Option<Month> {
+  check_month(1, 2)
+}
+"#,
+        "`check_month` expects 1 argument(s), found 2",
+    );
+    assert_has(
+        "bad_struct_check_arity",
+        r#"
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export f :: (lo: I64) -> Option<Range> {
+  check_range(lo)
+}
+"#,
+        "`check_range` expects 2 argument(s), found 1",
+    );
+    assert_has(
+        "bad_enum_check_arity",
+        r#"
+export api Color :: enum {
+  Red
+} invariant self == Color.Red
+
+export f :: () -> Option<Color> {
+  check_color()
+}
+"#,
+        "`check_color` expects 1 argument(s), found 0",
+    );
+}
+
+#[test]
+fn unknown_generated_check_name_is_rejected() {
+    assert_has(
+        "unknown_check",
+        r#"
+export f :: (n: I64) -> I64 {
+  check_missing(n)
+}
+"#,
+        "unknown function or type `check_missing`",
+    );
+    // Structs without an invariant have no generated constructor.
+    assert_has(
+        "no_invariant_check",
+        r#"
+export Plain :: struct {
+  n: I64
+}
+
+export f :: (n: I64) -> Option<Plain> {
+  check_plain(n)
+}
+"#,
+        "unknown function or type `check_plain`",
+    );
+}
+
+#[test]
+fn generated_checks_are_importable_and_reexportable() {
+    let checks = r#"
+checks :: package {
+  export Month :: refine U8 where self >= 1 && self <= 12
+
+  export api Range :: struct {
+    lo: I64
+    hi: I64
+  } invariant lo <= hi
+
+  export api Color :: enum {
+    Red
+    Green
+  } invariant self == Color.Red || self == Color.Green
+
+  export mk :: (n: U8) -> Option<Month> {
+    check_month(n)
+  }
+}
+"#;
+    let facade = r#"
+facade :: package {
+  export checks { check_month, check_range, check_color } :: import
+}
+"#;
+    let app = r#"
+app :: package {
+  checks { check_month, Month } :: import
+  facade { check_range, check_color } :: import
+
+  export via_import :: (n: U8) -> Option<Month> {
+    check_month(n)
+  }
+
+  export via_reexport :: (lo: I64, hi: I64) -> Option<checks.Range> {
+    check_range(lo, hi)
+  }
+
+  export via_qualified :: (c: checks.Color) -> Option<checks.Color> {
+    checks.check_color(c)
+  }
+}
+"#;
+    let out = check_files(
+        &[
+            ("checks.lt", checks),
+            ("facade.lt", facade),
+            ("app.lt", app),
+        ],
+        "app.lt",
+    );
+    assert!(out.diagnostics.is_empty(), "{:#?}", messages(&out));
+}
+
+#[test]
+fn private_generated_checks_are_not_importable() {
+    let checks = r#"
+checks :: package {
+  Month :: refine U8 where self >= 1 && self <= 12
+}
+"#;
+    let app = r#"
+app :: package {
+  checks { check_month } :: import
+
+  export f :: (n: U8) -> Option<U8> {
+    check_month(n)
+  }
+}
+"#;
+    let out = check_files(&[("checks.lt", checks), ("app.lt", app)], "app.lt");
+    let diagnostics = messages(&out);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|message| message.contains("private to package `checks`")),
+        "expected private check diagnostic, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn generated_check_name_collision_is_reported() {
+    assert_has(
+        "check_collision",
+        r#"
+Month :: refine U8 where self >= 1 && self <= 12
+
+check_month :: (n: U8) -> Option<U8> {
+  Some(n)
+}
+"#,
+        "declared more than once",
     );
 }

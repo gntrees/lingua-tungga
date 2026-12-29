@@ -7,8 +7,8 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo, ImportInfo, ModelInfo,
-    ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
+    builtin_enum, runtime_check_name, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo,
+    ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
     contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
@@ -1009,6 +1009,20 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             span: decl.span,
                             ast_index: index,
                         });
+                        if decl.invariant.is_some() {
+                            let derived = runtime_check_name(&decl.name);
+                            reserve_derived_name(
+                                &mut taken,
+                                &mut local,
+                                source,
+                                decl.span,
+                                &derived,
+                                format!(
+                                    "invariant struct `{}` (generated check `{derived}`)",
+                                    decl.name
+                                ),
+                            );
+                        }
                     }
                     ast::PackageItem::Enum(decl) => {
                         check_type_name(
@@ -1053,6 +1067,20 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             span: decl.span,
                             ast_index: index,
                         });
+                        if decl.invariant.is_some() {
+                            let derived = runtime_check_name(&decl.name);
+                            reserve_derived_name(
+                                &mut taken,
+                                &mut local,
+                                source,
+                                decl.span,
+                                &derived,
+                                format!(
+                                    "invariant enum `{}` (generated check `{derived}`)",
+                                    decl.name
+                                ),
+                            );
+                        }
                     }
                     ast::PackageItem::Handle(decl) => {
                         check_type_name(
@@ -1147,6 +1175,15 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             span: decl.span,
                             ast_index: index,
                         });
+                        let derived = runtime_check_name(&decl.name);
+                        reserve_derived_name(
+                            &mut taken,
+                            &mut local,
+                            source,
+                            decl.span,
+                            &derived,
+                            format!("refined type `{}` (generated check `{derived}`)", decl.name),
+                        );
                     }
                     ast::PackageItem::VerifyModel(decl) => {
                         check_value_name(&mut local, source, decl.span, &decl.name, "model");
@@ -1461,8 +1498,107 @@ fn resolve_declarations(
         program.modules[module_id].ghost_functions = ghost_functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].models = models;
+        let existing: HashSet<String> = program.modules[module_id]
+            .functions
+            .iter()
+            .map(|function| function.name.clone())
+            .collect();
+        let generated: Vec<FnInfo> = generated_check_functions(program, module_id)
+            .into_iter()
+            .filter(|function| !existing.contains(&function.name))
+            .collect();
+        program.modules[module_id].functions.extend(generated);
     }
     check_declared_collection_keys(program, diagnostics);
+}
+
+/// Synthesize the package-level runtime constructors emitted for refinements
+/// and invariant-bearing structs/enums. They are ordinary callable procedures
+/// in HIR, but have no user AST item of their own and are never lowered as
+/// declared functions; emitters render them from IR metadata.
+fn generated_check_functions(program: &Program, module_id: ModuleId) -> Vec<FnInfo> {
+    let module = &program.modules[module_id];
+    let mut generated = Vec::new();
+    for refine in &module.refines {
+        generated.push(FnInfo {
+            name: runtime_check_name(&refine.name),
+            is_export: refine.is_export,
+            is_api: refine.is_api,
+            boundary: None,
+            generics: Vec::new(),
+            params: vec![("n".to_string(), refine.base.clone(), refine.span)],
+            ret: Ty::option(refine.base.clone()),
+            span: refine.span,
+            ast_index: refine.ast_index,
+        });
+    }
+    for strukt in &module.structs {
+        let has_invariant = matches!(
+            module.ast.items.get(strukt.ast_index),
+            Some(ast::PackageItem::Struct(decl)) if decl.invariant.is_some()
+        );
+        if !has_invariant {
+            continue;
+        }
+        let named = Ty::Named(
+            TypeName {
+                module: module_id,
+                name: strukt.name.clone(),
+            },
+            strukt
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        generated.push(FnInfo {
+            name: runtime_check_name(&strukt.name),
+            is_export: strukt.is_export,
+            is_api: strukt.is_api,
+            boundary: None,
+            generics: strukt.generics.clone(),
+            params: strukt
+                .fields
+                .iter()
+                .map(|field| (field.name.clone(), field.ty.clone(), field.span))
+                .collect(),
+            ret: Ty::option(named),
+            span: strukt.span,
+            ast_index: strukt.ast_index,
+        });
+    }
+    for enumeration in &module.enums {
+        let has_invariant = matches!(
+            module.ast.items.get(enumeration.ast_index),
+            Some(ast::PackageItem::Enum(decl)) if decl.invariant.is_some()
+        );
+        if !has_invariant {
+            continue;
+        }
+        let named = Ty::Named(
+            TypeName {
+                module: module_id,
+                name: enumeration.name.clone(),
+            },
+            enumeration
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        generated.push(FnInfo {
+            name: runtime_check_name(&enumeration.name),
+            is_export: enumeration.is_export,
+            is_api: enumeration.is_api,
+            boundary: None,
+            generics: enumeration.generics.clone(),
+            params: vec![("value".to_string(), named.clone(), enumeration.span)],
+            ret: Ty::option(named),
+            span: enumeration.span,
+            ast_index: enumeration.ast_index,
+        });
+    }
+    generated
 }
 
 /// Syntactically allowed D8 refinement bases: fixed-width integers, `Utf8`,
@@ -7449,6 +7585,8 @@ impl<'a> Checker<'a> {
 
         if let Some((owner, decl)) = find_public_fn(self.program, module, name) {
             let decl = decl.clone();
+            let name_span = self.name_token(span, name);
+            self.refs.insert(self.module, name_span, (owner, decl.span));
             return self.call_fn(
                 owner,
                 &decl,

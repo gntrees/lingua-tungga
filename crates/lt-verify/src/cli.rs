@@ -1,4 +1,5 @@
 // Shared CLI entry point for `lt-verify` and `lt verify`.
+use crate::emit::TIER1_TARGETS;
 use crate::external::resolve_backend;
 use crate::verify::{emit_tests, format_human, run_verify, CliOptions, Levels};
 
@@ -14,8 +15,12 @@ options:
   --seeds N                         Tier 1 attempt budget (default 1000)
   --fuzz                            double the Tier 1 budget
   --json                            print the receipt JSON
-  --emit-tests -t ts --out DIR      generate a target TS property test file
-  -t ts                             target for Tier 1 (only ts supported)
+  --emit-tests --out DIR            generate Tier 1 property test harnesses
+                                    under DIR/<target>/ (one of ts|py|go|c|rs)
+  -t ts|py|go|c|rs                  Tier 1 target (repeatable; default ts;
+      |all                         all five; runtime contracts execution
+                                    currently supports only ts, while
+                                    --emit-tests supports all five)
   --out DIR                         output dir (default out/verify)"
     );
     2
@@ -27,6 +32,7 @@ pub fn run(argv: &[String]) -> i32 {
         args.remove(0);
     }
     let mut opts = CliOptions::default();
+    let mut explicit_targets: Vec<String> = Vec::new();
     let mut i = 0usize;
     while i < args.len() {
         let a = args[i].as_str();
@@ -84,9 +90,32 @@ pub fn run(argv: &[String]) -> i32 {
             }
             "-t" => {
                 i += 1;
-                match args.get(i) {
-                    Some(v) => opts.target = v.clone(),
+                let v = match args.get(i) {
+                    Some(v) => v.as_str(),
                     None => return usage(),
+                };
+                for part in v.split(',') {
+                    match part {
+                        "ts" | "py" | "go" | "c" | "rs" => {
+                            if !explicit_targets.contains(&part.to_string()) {
+                                explicit_targets.push(part.to_string());
+                            }
+                        }
+                        "all" => {
+                            for target in TIER1_TARGETS {
+                                if !explicit_targets.contains(&target.to_string()) {
+                                    explicit_targets.push(target.to_string());
+                                }
+                            }
+                        }
+                        _ => {
+                            eprintln!(
+                                "verify: unknown target '{}' (expected ts|py|go|c|rs|all)",
+                                part
+                            );
+                            return 2;
+                        }
+                    }
                 }
             }
             "--out" => {
@@ -109,8 +138,14 @@ pub fn run(argv: &[String]) -> i32 {
         eprintln!("verify: --strict and --allow-unproven are mutually exclusive");
         return 2;
     }
-    if opts.target != "ts" {
-        eprintln!("verify: only -t ts is supported for Tier 1 in this build");
+    if !explicit_targets.is_empty() {
+        opts.targets = explicit_targets;
+    }
+    if !opts.emit_tests && opts.targets.iter().any(|t| t != "ts") {
+        eprintln!(
+            "verify: runtime Tier 1 execution currently supports only -t ts; \
+use --emit-tests for py/go/c/rs harness generation"
+        );
         return 2;
     }
     if opts.levels.smt {

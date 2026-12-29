@@ -96,7 +96,7 @@ fn lt_verify_emitted_ts_test_runs_with_lt_binary() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let generated = dir.join("verify_refine_lt.test.ts");
+    let generated = dir.join("ts").join("verify_refine_lt.test.ts");
     assert!(generated.is_file());
     let node = Command::new("node")
         .args(["--test", generated.to_str().unwrap()])

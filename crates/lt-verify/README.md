@@ -41,12 +41,15 @@ opt-in for Tier 3/4 via `--level smt` / `--level all` and `--solver`.
 
 ```sh
 cargo run --manifest-path crates/lt-verify/Cargo.toml -- [verify] \
-  [-t ts] [--out DIR] [--strict|--allow-unproven] \
+  [-t ts|py|go|c|rs|all]... [--out DIR] [--strict|--allow-unproven] \
   [--level contracts|model|smt|all] [--solver builtin|z3|PATH] \
   [--seeds N] [--fuzz] [--json] [--emit-tests] <file...>
 ```
 
-Defaults: `--level` runs `contracts` + `model`; Tier 1 attempts = 1000;
+Defaults: `--level` runs `contracts` + `model`; `-t` defaults to `ts`
+(repeatable, `all` selects all five; runtime `contracts` execution currently
+supports `ts` only while `--emit-tests` emits harnesses for all five); Tier 1
+attempts = 1000;
 `min_accepted = min(100, max(1, floor(attempts/10)))`. `--level smt`/`all`
 requires `--solver`: `builtin` picks the pure-Rust linear solver, `z3` looks up
 `z3` on `PATH`, and any other value is treated as a path to an executable
@@ -71,18 +74,39 @@ external solver.
 
 ### `--emit-tests`
 
-Writes `out/verify_<sanitized-file>.test.ts` per input. The generated file is a
-`node --test` test that invokes the built `lt-verify` binary with
-`--json --level contracts` (plus any `--seeds`/`--fuzz` flags used at emit
-time) and asserts exit code 0 (so a failing contract makes the generated test
-fail). It defaults to the emitting binary's absolute path; override with
-`LT_VERIFY_BIN=/path/to/lt-verify`.
+Writes one target-native harness per input file under `<out>/<target>/` for
+the selected targets (default `ts`; `-t` is repeatable or `-t all`; all five
+`ts|py|go|c|rs` are accepted). Each harness invokes the built verifier binary
+with `verify --json --level contracts` plus any `--seeds`/`--fuzz` flags used
+at emit time, and fails both on a non-zero exit code and when the JSON receipt
+contains any `failed` obligation (including private warnings that exit 0).
+Harnesses default to the emitting binary's absolute path; override with
+`LT_VERIFY_BIN=/path/to/lt-verify` (or `lt`). Generated files include
+deterministic target/seed comments (`SHA-256(file|procedure|idx)` low 32 bits
+LE → `mulberry32`) and escaped source paths and identifiers.
+
+| target | filename (single input) | runner |
+| --- | --- | --- |
+| `ts` | `verify_<base>.test.ts` | `node --test` |
+| `py` | `test_verify_<base>.py` | `python3` or `pytest` (`unittest` module) |
+| `go` | `verify_<base>_test.go` | `go test <file>` (package `verifytests`) |
+| `c` | `verify_test.c` | `cc verify_test.c -o verify_test && ./verify_test` |
+| `rs` | `verify_test.rs` | `rustc --test verify_test.rs -o verify_test && ./verify_test` |
+
+With multiple input files, `py`/`go` always include the sanitized base and
+`c`/`rs` use `verify_<base>_test.c` / `verify_<base>_test.rs` to avoid
+collisions. Runtime `--level contracts` execution (without `--emit-tests`) is
+still Rust-side only and rejects non-`ts` targets with exit code 2.
 
 ```sh
 cargo build --manifest-path crates/lt-verify/Cargo.toml
-crates/lt-verify/target/debug/lt-verify --emit-tests -t ts --out /tmp/vt \
+crates/lt-verify/target/debug/lt-verify --emit-tests -t all --out /tmp/vt \
   spikes/verify/examples/refine.lt
-node --test /tmp/vt/verify_refine_lt.test.ts
+node --test /tmp/vt/ts/verify_refine_lt.test.ts
+python3 /tmp/vt/py/test_verify_refine_lt.py
+(cd /tmp/vt/go && go test verify_refine_lt_test.go)
+cc /tmp/vt/c/verify_test.c -o /tmp/vt/c/verify_test && /tmp/vt/c/verify_test
+rustc --test /tmp/vt/rs/verify_test.rs -o /tmp/vt/rs/verify_test && /tmp/vt/rs/verify_test
 ```
 
 ## Fixed-width integers and D2 overflow side conditions
@@ -138,8 +162,8 @@ cargo test --manifest-path crates/lt-verify/Cargo.toml
 `tests/fixtures/`; core tests are pure Rust. `tests/external_solver.rs` uses
 temporary executable shell scripts as fake solvers (responding to `--version`
 and reading SMT-LIB from stdin), so those tests need no real `z3` binary. The
-generated-TS test is exercised under `node --test` only when `node` is
-available.
+emitted harness tests exercise `ts`/`py`/`go`/`c`/`rs` under their toolchains
+only when the corresponding executable is available.
 
 ## Deliberate limits (same as the spike)
 
@@ -158,8 +182,10 @@ available.
   `assumed`; private-only enforcement is not type-checked.
 - `decreases` is accepted syntax but not discharged; recursion is
   `unknown: recursion`.
-- `--emit-tests` generates a single TypeScript target invoking the built binary,
-  not five-target source emission.
+- Tier 1 runtime execution inside `lt-verify` remains Rust-side and `ts`-only
+  in the receipt; `--emit-tests` emits all five target harnesses, each invoking
+  the built verifier binary rather than reimplementing the sampler/shrinker in
+  the target language.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a

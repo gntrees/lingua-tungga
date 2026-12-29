@@ -680,7 +680,21 @@ fn run_process_with_timeout(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("solver-spawn: {}", e))?;
+    // ETXTBSY (26) can occur transiently right after a test/script writes a
+    // fresh solver binary; retry briefly instead of treating it as fatal.
+    let mut child = {
+        let mut attempt = 0;
+        loop {
+            match cmd.spawn() {
+                Ok(child) => break child,
+                Err(e) if e.raw_os_error() == Some(26) && attempt < 20 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(format!("solver-spawn: {}", e)),
+            }
+        }
+    };
     let deadline = Instant::now() + timeout;
     let writer_thread = if let Some(data) = input {
         let stdin = child.stdin.take();

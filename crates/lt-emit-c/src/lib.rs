@@ -799,6 +799,27 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn fn_symbol(&mut self, module: ModuleId, name: &str, args: &[IrExpr]) -> String {
+        let m = &self.program.modules[module];
+        let generated_api = m
+            .refines
+            .iter()
+            .find(|r| runtime_check_name(&r.name) == name)
+            .map(|r| r.is_api)
+            .or_else(|| {
+                m.structs
+                    .iter()
+                    .find(|s| s.invariant.is_some() && runtime_check_name(&s.name) == name)
+                    .map(|s| s.is_api)
+            })
+            .or_else(|| {
+                m.enums
+                    .iter()
+                    .find(|e| e.invariant.is_some() && runtime_check_name(&e.name) == name)
+                    .map(|e| e.is_api)
+            });
+        if let Some(is_api) = generated_api {
+            return function_base(&package_of(self.program, module), name, is_api);
+        }
         let Some(function) = self.find_fn(module, name) else {
             return function_base(&package_of(self.program, module), name, false);
         };

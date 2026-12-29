@@ -1856,3 +1856,88 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
         "lt.Utf8"
     );
 }
+
+const RUNTIME_CHECKS: &str = r#"
+check_demo :: package {
+
+export Month :: refine U8 where self >= 1 && self <= 12
+
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export api Small :: struct {
+  n: U8
+} invariant self.n > 0 && n < 10
+
+export api Signed :: struct {
+  n: I64
+} invariant n >= 0
+
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+
+export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+}
+"#;
+
+#[test]
+fn emits_runtime_check_constructors_for_refines_and_invariants() {
+    let files = emit(&[("check_demo.lt", RUNTIME_CHECKS)], "check_demo.lt", false);
+    let module = find(&files, "gen/check_demo/check_demo.go");
+    assert!(
+        module.contains("func Lt_CheckDemoCheckMonth(n uint8) lt.Variant {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if ((n >= uint8(1)) && (n <= uint8(12))) {"),
+        "{module}"
+    );
+    assert!(module.contains("return lt.Some(n)"), "{module}");
+    assert!(
+        module.contains("func CheckRange(lo int64, hi int64) lt.Variant {"),
+        "{module}"
+    );
+    assert!(module.contains("selfValue := NewRange(lo, hi)"), "{module}");
+    assert!(module.contains("if (lo <= hi) {"), "{module}");
+    assert!(
+        module.contains("func CheckSmall(n uint8) lt.Variant {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if ((selfValue.N > uint8(0)) && (n < uint8(10))) {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func CheckSigned(n int64) lt.Variant {"),
+        "{module}"
+    );
+    assert!(module.contains("if (n >= int64(0)) {"), "{module}");
+    assert!(
+        module.contains("func CheckColor(value lt.Variant) lt.Variant {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if (lt.Eq(value, ColorRed) || lt.Eq(value, ColorGreen)) {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_CheckDemoCheckFallback(n uint8) lt.Variant {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("// Unsupported refine predicate for `Fallback`"),
+        "{module}"
+    );
+    let fallback = module
+        .split("func Lt_CheckDemoCheckFallback")
+        .nth(1)
+        .expect("fallback check");
+    let fallback = fallback.split("\n}\n").next().expect("fallback body");
+    assert!(fallback.contains("return lt.None()"), "{fallback}");
+    assert!(!fallback.contains("lt.Some"), "{fallback}");
+}
