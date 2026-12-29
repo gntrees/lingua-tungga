@@ -431,7 +431,7 @@ coerce_demo :: package {
 }
 
 #[test]
-fn fixed_width_assign_and_return_coercions_are_distinct_obligations() {
+fn fixed_width_coercions_emit_distinct_obligations() {
     let src = r#"
 coerce_demo2 :: package {
   assign_case :: (x: I64) -> U8
@@ -449,12 +449,19 @@ coerce_demo2 :: package {
     if x > 0 { return x }
     x
   }
+  fall :: (x: I64) -> U8 { x }
+  call_fall :: (x: I64) -> U8 { fall(x) }
 }
 "#;
     let obs = check_smt(src);
-    assert!(
-        obs.iter()
-            .any(|o| o.kind == "overflow" && o.status == Status::Failed),
-        "{obs:#?}"
-    );
+    for proc in ["assign_case", "return_case", "mixed_return", "call_fall"] {
+        assert!(
+            obs.iter().any(|o| {
+                o.kind == "overflow"
+                    && o.status == Status::Failed
+                    && o.id.contains(&format!("coerce_demo2.{proc}#"))
+            }),
+            "missing failed overflow obligation for {proc}: {obs:#?}"
+        );
+    }
 }
