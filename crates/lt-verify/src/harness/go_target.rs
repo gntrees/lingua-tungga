@@ -445,8 +445,14 @@ func ltvCmp(a, b LVal) int {
 		return 0
 	case ltvKList:
 		return ltvCmpSeq(a.Items, b.Items)
-	case ltvKMap, ltvKDict:
+	case ltvKMap:
 		return ltvCmpPairs(a.Entries, b.Entries)
+	case ltvKDict:
+		left := append([]LtvEntry{}, a.Entries...)
+		right := append([]LtvEntry{}, b.Entries...)
+		sort.SliceStable(left, func(i, j int) bool { return ltvCmp(left[i].Key, left[j].Key) < 0 })
+		sort.SliceStable(right, func(i, j int) bool { return ltvCmp(right[i].Key, right[j].Key) < 0 })
+		return ltvCmpPairs(left, right)
 	case ltvKSet:
 		return ltvCmpSeq(a.Items, b.Items)
 	case ltvKStruct:
@@ -477,6 +483,14 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 	case "len":
 		return ltvLen(base)
 	case "get":
+		if base.K == ltvKStr {
+			n := ltvNum(args[0])
+			if n.Sign() < 0 || !n.IsInt64() { return ltvNone() }
+			chars := []rune(base.S)
+			idx := n.Int64()
+			if idx >= int64(len(chars)) { return ltvNone() }
+			return ltvSome(ltvInt64(int64(chars[idx])))
+		}
 		return ltvIndex(base, args[0])
 	case "contains":
 		switch base.K {
@@ -495,6 +509,9 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 				if ltvEqRaw(base.Items[i], args[0]) { return ltvBool(true) }
 			}
 			return ltvBool(false)
+		case ltvKStr:
+			if args[0].K != ltvKStr { panic("contains expects str") }
+			return ltvBool(strings.Contains(base.S, args[0].S))
 		default:
 			panic("contains unsupported on this value")
 		}
@@ -1886,14 +1903,14 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("package verifytests\n\n");
     body.push_str("import (\n");
     body.push_str(
-        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
+        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
     );
     body.push_str("\tlt \"linguatungga/lt\"\n");
     body.push_str(&imports);
     body.push_str(")\n\n");
     body.push_str(LIB);
     body.push_str("type LtvEnumOrder struct {\n\tName string\n\tVariants []string\n}\n");
-    let table = enum_order_table(spec);
+    let table = enum_order_table(spec, pkg);
     body.push_str("var ltvEnumOrders = []LtvEnumOrder{\n");
     for (name, tags) in &table {
         body.push_str(&format!(

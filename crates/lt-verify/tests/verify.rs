@@ -2381,3 +2381,178 @@ fn verify_contracts_stages_native_collection_harness_instead_of_fallback() {
         "collection procedures must not stay on the fallback: {out}"
     );
 }
+
+fn emit_inline_all_targets(tag: &str, src: &str, seeds: &str) -> PathBuf {
+    let file = temp_file(&format!("{tag}.lt"), src);
+    let dir = temp_dir(&format!("lt-verify-{tag}"));
+    let out = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        seeds,
+        "--out",
+        &dir.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "emit failed for {tag}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+fn assert_obligations_tested_across_targets(dir: &std::path::Path, tag: &str, ids: &[&str]) {
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping {tag}", target);
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, out) = run_target_harness_text(target, &target_dir, None);
+        assert!(
+            out.status.success(),
+            "{target} {tag} harness failed: {text}"
+        );
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for id in ids {
+            assert_eq!(
+                harness_result(&results, id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
+    let src = r#"wave11_native :: package {
+  export api dict_contract_order :: () -> Bool
+    requires true
+    ensures map.empty().insert(["b": 1, "a": 9], 0).insert(["a": 9, "b": 2], 1).keys() == [["b": 1, "a": 9], ["a": 9, "b": 2]]
+    ensures ["a": 1, "b": 2] == ["b": 2, "a": 1]
+  { true }
+
+  export api string_get_param :: (s: Utf8) -> Option<U32>
+    requires true
+    ensures out == s.get(0)
+  { s.get(0) }
+
+  export api string_get_literal :: () -> Bool
+    requires true
+    ensures "ABC".get(0) == Some(65)
+    ensures "é".get(0) == Some(233)
+    ensures "A".get(1) == None
+  { true }
+
+  export api string_contains_param :: (s: Utf8) -> Bool
+    requires true
+    ensures out == s.contains("b")
+  { s.contains("b") }
+
+  export api string_contains_literal :: () -> Bool
+    requires true
+    ensures "abc".contains("bc") == true
+    ensures "abc".contains("zz") == false
+  { true }
+}"#;
+    let dir = emit_inline_all_targets("wave11-native", src, "20");
+    assert_obligations_tested_across_targets(
+        &dir,
+        "wave11 dict/string contracts",
+        &[
+            "wave11_native.dict_contract_order#ensures[0]",
+            "wave11_native.dict_contract_order#ensures[1]",
+            "wave11_native.string_get_param#ensures[0]",
+            "wave11_native.string_get_literal#ensures[0]",
+            "wave11_native.string_get_literal#ensures[1]",
+            "wave11_native.string_get_literal#ensures[2]",
+            "wave11_native.string_contains_param#ensures[0]",
+            "wave11_native.string_contains_literal#ensures[0]",
+            "wave11_native.string_contains_literal#ensures[1]",
+        ],
+    );
+}
+
+#[test]
+fn native_harness_wave11_enum_contract_ordering_across_targets() {
+    let src = r#"wave11_enums :: package {
+  export api ContractOnly :: enum {
+    Zeta
+    Alpha
+  }
+
+  export api result_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(Err(1), 0).insert(Ok(1), 0).keys() == [Ok(1), Err(1)]
+  { true }
+
+  export api option_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(Some(2), 0).insert(None, 0).keys() == [None, Some(2)]
+  { true }
+
+  export api contract_enum_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(ContractOnly.Alpha, 0).insert(ContractOnly.Zeta, 0).keys() == [ContractOnly.Zeta, ContractOnly.Alpha]
+  { true }
+}"#;
+    let dir = emit_inline_all_targets("wave11-enums", src, "20");
+    assert_obligations_tested_across_targets(
+        &dir,
+        "wave11 enum contracts",
+        &[
+            "wave11_enums.result_order#ensures[0]",
+            "wave11_enums.option_order#ensures[0]",
+            "wave11_enums.contract_enum_order#ensures[0]",
+        ],
+    );
+}
+
+#[test]
+fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
+    // Variant names are normally PascalCase, but the harness must not treat a
+    // qualified enum constructor whose last segment matches a collection
+    // method as a method call. Parse leniently so this regression can name the
+    // variant `insert` directly.
+    let src = r#"wave11_ctor :: package {
+  export api Grade :: enum {
+    Low
+    insert(I64)
+  }
+
+  export api make_grade :: (x: I64) -> Grade
+    requires true
+    ensures out == Grade.insert(x)
+  { Grade.insert(x) }
+}"#;
+    let pkg = parse_program_lenient(src).expect("lenient parse for insert variant");
+    let ir = pkg.ir_program.as_ref().expect("compiler IR attached");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, "inline.lt", ir, 20, 2);
+        assert!(
+            spec.supported_ids
+                .iter()
+                .any(|id| id.contains("wave11_ctor.make_grade#ensures[0]")),
+            "{target} must support Grade.insert contract natively; skipped {:?}",
+            spec.skipped_ids
+        );
+        assert!(
+            !spec.skipped_ids.iter().any(|id| id.contains("make_grade")),
+            "{target} unexpectedly skipped Grade.insert contract: {:?}",
+            spec.skipped_ids
+        );
+        let rendered =
+            lt_verify::harness::render_harness(&spec, &pkg).expect("render Grade.insert harness");
+        assert!(
+            rendered
+                .content
+                .contains("ltvVariant(\"Grade\", \"insert\""),
+            "{target} must render Grade.insert as an enum variant constructor"
+        );
+    }
+}

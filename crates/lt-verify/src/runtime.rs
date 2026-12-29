@@ -233,8 +233,13 @@ pub(crate) fn val_cmp_with_ir(
         (Val::Str(x), Val::Str(y)) => x.cmp(y),
         (Val::Unit, Val::Unit) => Ordering::Equal,
         (Val::List(xs), Val::List(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
-        (Val::Map(xs), Val::Map(ys)) | (Val::Dict(xs), Val::Dict(ys)) => {
-            cmp_pairs_with_ir(xs, ys, ir)
+        (Val::Map(xs), Val::Map(ys)) => cmp_pairs_with_ir(xs, ys, ir),
+        (Val::Dict(xs), Val::Dict(ys)) => {
+            let mut left = xs.clone();
+            let mut right = ys.clone();
+            left.sort_by(|a, b| val_cmp_with_ir(&a.0, &b.0, ir));
+            right.sort_by(|a, b| val_cmp_with_ir(&a.0, &b.0, ir));
+            cmp_pairs_with_ir(&left, &right, ir)
         }
         (Val::Set(xs), Val::Set(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
         (Val::Struct { ty: at, fields: af }, Val::Struct { ty: bt, fields: bf }) => {

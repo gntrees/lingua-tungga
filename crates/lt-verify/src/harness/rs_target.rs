@@ -373,7 +373,11 @@ fn ltvCmp(a: LVal, b: LVal) -> i128 {
         (LVal::Unit, LVal::Unit) => 0,
         (LVal::List(x), LVal::List(y)) => ltvCmpSeq(&x, &y),
         (LVal::Map(x), LVal::Map(y)) => ltvCmpPairs(&x, &y),
-        (LVal::Dict(x), LVal::Dict(y)) => ltvCmpPairs(&x, &y),
+        (LVal::Dict(mut x), LVal::Dict(mut y)) => {
+            x.sort_by(|a, b| ltvCmp(a.0.clone(), b.0.clone()).cmp(&0));
+            y.sort_by(|a, b| ltvCmp(a.0.clone(), b.0.clone()).cmp(&0));
+            ltvCmpPairs(&x, &y)
+        }
         (LVal::Set(x), LVal::Set(y)) => ltvCmpSeq(&x, &y),
         (LVal::Struct { name: an, fields: af }, LVal::Struct { name: bn, fields: bf }) => {
             if an < bn { return -1; }
@@ -400,7 +404,18 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
     let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
     match name {
         "len" => ltvLen(base),
-        "get" => ltvIndex(base, args[0].clone()),
+        "get" => match base {
+            LVal::Str(s) => {
+                let n = ltvNum(args[0].clone());
+                let chars: Vec<char> = s.chars().collect();
+                if n.neg || n.mag >= chars.len() as u128 {
+                    ltvNone()
+                } else {
+                    ltvSome(ltvIntN(chars[n.mag as usize] as i128))
+                }
+            }
+            _ => ltvIndex(base, args[0].clone()),
+        },
         "contains" => match base {
             LVal::List(items) => ltvBool(items.iter().any(|item| ltvEqRaw(item, &args[0]))),
             LVal::Map(entries) | LVal::Dict(entries) => ltvBool(entries.iter().any(|(k, _)| ltvEqRaw(k, &args[0]))),
@@ -1541,7 +1556,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("#![allow(dead_code, unused_variables, unused_mut, unused_assignments, unused_parens, non_snake_case, non_camel_case_types, unreachable_patterns, unused_imports, clippy::all)]\n");
     body.push_str(LIB);
     body.push_str("fn ltv_enum_order(name: &str, tag: &str) -> i32 {\n    match (name, tag) {\n");
-    for (name, tags) in enum_order_table(spec) {
+    for (name, tags) in enum_order_table(spec, pkg) {
         for (idx, tag) in tags.iter().enumerate() {
             body.push_str(&format!(
                 "        ({}, {}) => {},\n",

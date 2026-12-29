@@ -249,8 +249,12 @@ def ltvCmp(a, b):
         return 0
     if kind == "list":
         return ltvCmpSeq(a[1], b[1])
-    if kind == "map" or kind == "dict":
+    if kind == "map":
         return ltvCmpPairs(a[1], b[1])
+    if kind == "dict":
+        def sorted_entries(entries):
+            return sorted(entries, key=cmp_to_key(lambda x, y: ltvCmp(x[0], y[0])))
+        return ltvCmpPairs(sorted_entries(a[1]), sorted_entries(b[1]))
     if kind == "set":
         return ltvCmpSeq(a[1], b[1])
     if kind == "struct":
@@ -318,6 +322,12 @@ def ltvMethod(base, name, arg_list):
     if name == "len" and len(args) == 0:
         return ltvLen(base)
     if name == "get" and len(args) == 1:
+        if base[0] == "str":
+            n = ltvNum(args[0])
+            chars = list(base[1])
+            if n < 0 or n >= len(chars):
+                return ltvNone()
+            return ltvSome(ltvIntS(str(ord(chars[n]))))
         return ltvIndex(base, args[0])
     if name == "contains" and len(args) == 1:
         if base[0] == "list":
@@ -1233,7 +1243,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(LIB);
     body.push_str(&format!(
         "ltvEnumOrders = [{}]\ndef ltvEnumOrder(name, tag):\n    for n, tags in ltvEnumOrders:\n        if n == name and tag in tags:\n            return tags.index(tag)\n    return -1\n",
-        enum_order_table(spec)
+        enum_order_table(spec, pkg)
             .iter()
             .map(|(name, tags)| format!(
                 "({}, [{}])",

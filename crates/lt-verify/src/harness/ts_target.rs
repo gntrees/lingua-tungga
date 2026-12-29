@@ -241,8 +241,11 @@ const ltvCmp = (a: LVal, b: LVal): number => {
       return ltvCmpSeq(a.items, (b as any).items);
     case "map":
       return ltvCmpPairs(a.entries, (b as any).entries);
-    case "dict":
-      return ltvCmpPairs(a.entries, (b as any).entries);
+    case "dict": {
+      const sortEntries = (entries: [LVal, LVal][]): [LVal, LVal][] =>
+        [...entries].sort((x, y) => ltvCmp(x[0], y[0]));
+      return ltvCmpPairs(sortEntries(a.entries), sortEntries((b as any).entries));
+    }
     case "set":
       return ltvCmpSeq(a.items, (b as any).items);
     case "struct": {
@@ -292,7 +295,16 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (argList.k !== "list") throw new Error("expected method args");
   const args = argList.items;
   if (name === "len" && args.length === 0) return ltvLen(base);
-  if (name === "get" && args.length === 1) return ltvIndex(base, args[0]);
+  if (name === "get" && args.length === 1) {
+    if (base.k === "str") {
+      const n = ltvNum(args[0]);
+      const chars = [...base.s];
+      if (n < 0n || n >= BigInt(chars.length)) return ltvNone();
+      const cp = chars[Number(n)].codePointAt(0) as number;
+      return ltvSome(ltvIntS(String(cp)));
+    }
+    return ltvIndex(base, args[0]);
+  }
   if (name === "contains" && args.length === 1) {
     if (base.k === "list") return ltvBool(base.items.some((item) => ltvEqRaw(item, args[0])));
     if (base.k === "map" || base.k === "dict") return ltvBool(base.entries.some(([k]) => ltvEqRaw(k, args[0])));
@@ -1318,7 +1330,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(LIB);
     body.push_str(&format!(
         "const ltvEnumOrders: [string, string[]][] = [{}];\n",
-        enum_order_table(spec)
+        enum_order_table(spec, pkg)
             .iter()
             .map(|(name, tags)| format!(
                 "[{}, [{}]]",

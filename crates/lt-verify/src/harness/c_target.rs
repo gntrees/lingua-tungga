@@ -371,6 +371,45 @@ static LVal ltvField(LVal v, const char *name) {
     }
     fprintf(stderr, "field unsupported on this value: %s\n", name); exit(2);
 }
+static bool ltvUtf8CodePointAt(const char *s, ltv_u128 index, uint32_t *out) {
+    const unsigned char *p = (const unsigned char *)s;
+    ltv_u128 count = 0;
+    while (*p) {
+        uint32_t cp;
+        unsigned char c = *p;
+        if (c < 0x80) {
+            cp = c;
+            p += 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            cp = c & 0x1F;
+            p += 1;
+            if ((*p & 0xC0) == 0x80) { cp = (cp << 6) | (*p & 0x3F); p++; }
+        } else if ((c & 0xF0) == 0xE0) {
+            cp = c & 0x0F;
+            p += 1;
+            for (int k = 0; k < 2 && (*p & 0xC0) == 0x80; k++) {
+                cp = (cp << 6) | (*p & 0x3F);
+                p++;
+            }
+        } else if ((c & 0xF8) == 0xF0) {
+            cp = c & 0x07;
+            p += 1;
+            for (int k = 0; k < 3 && (*p & 0xC0) == 0x80; k++) {
+                cp = (cp << 6) | (*p & 0x3F);
+                p++;
+            }
+        } else {
+            cp = 0xFFFD;
+            p += 1;
+        }
+        if (count == index) {
+            if (out != NULL) *out = cp;
+            return true;
+        }
+        count++;
+    }
+    return false;
+}
 static LVal ltvIndex(LVal v, LVal idx) {
     if (v.k == LTV_K_LIST) {
         LtvInt raw = ltvNum(idx);
@@ -506,6 +545,43 @@ static int64_t ltvCmpPairs(const LVal *a, const LVal *b) {
     }
     return a->keys.len < b->keys.len ? -1 : (a->keys.len > b->keys.len ? 1 : 0);
 }
+static int64_t ltvCmpDict(const LVal *a, const LVal *b) {
+    int an = a->keys.len;
+    int bn = b->keys.len;
+    int *ao = an > 0 ? (int *)malloc(sizeof(int) * (size_t)an) : NULL;
+    int *bo = bn > 0 ? (int *)malloc(sizeof(int) * (size_t)bn) : NULL;
+    if ((an > 0 && ao == NULL) || (bn > 0 && bo == NULL)) {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    for (int i = 0; i < an; i++) {
+        ao[i] = i;
+        for (int j = i; j > 0 && ltvCmp(a->keys.items[ao[j - 1]], a->keys.items[ao[j]]) > 0; j--) {
+            int tmp = ao[j - 1];
+            ao[j - 1] = ao[j];
+            ao[j] = tmp;
+        }
+    }
+    for (int i = 0; i < bn; i++) {
+        bo[i] = i;
+        for (int j = i; j > 0 && ltvCmp(b->keys.items[bo[j - 1]], b->keys.items[bo[j]]) > 0; j--) {
+            int tmp = bo[j - 1];
+            bo[j - 1] = bo[j];
+            bo[j] = tmp;
+        }
+    }
+    int n = an < bn ? an : bn;
+    int64_t result = an < bn ? -1 : (an > bn ? 1 : 0);
+    for (int i = 0; i < n; i++) {
+        int64_t k = ltvCmp(a->keys.items[ao[i]], b->keys.items[bo[i]]);
+        if (k != 0) { result = k; break; }
+        int64_t v = ltvCmp(a->vals.items[ao[i]], b->vals.items[bo[i]]);
+        if (v != 0) { result = v; break; }
+    }
+    free(ao);
+    free(bo);
+    return result;
+}
 static int64_t ltvCmp(LVal a, LVal b) {
     int ra = ltvRank(&a), rb = ltvRank(&b);
     if (ra != rb) return ra < rb ? -1 : 1;
@@ -515,8 +591,8 @@ static int64_t ltvCmp(LVal a, LVal b) {
         case LTV_K_STR: return ltvStrCmp(a.s, b.s);
         case LTV_K_UNIT: return 0;
         case LTV_K_LIST: return ltvCmpSeq(&a.items, &b.items);
-        case LTV_K_MAP:
-        case LTV_K_DICT: return ltvCmpPairs(&a, &b);
+        case LTV_K_MAP: return ltvCmpPairs(&a, &b);
+        case LTV_K_DICT: return ltvCmpDict(&a, &b);
         case LTV_K_SET: return ltvCmpSeq(&a.items, &b.items);
         case LTV_K_STRUCT: {
             int64_t c = ltvStrCmp(a.name, b.name);
@@ -548,7 +624,16 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
     LVal *args = argList.items.items;
     int nargs = argList.items.len;
     if (strcmp(name, "len") == 0) return ltvLen(base);
-    if (strcmp(name, "get") == 0) return ltvIndex(base, args[0]);
+    if (strcmp(name, "get") == 0) {
+        if (base.k == LTV_K_STR) {
+            LtvInt raw = ltvNum(args[0]);
+            if (raw.neg) return ltvNone();
+            uint32_t cp = 0;
+            if (!ltvUtf8CodePointAt(base.s, raw.mag, &cp)) return ltvNone();
+            return ltvSome(ltvIntU((ltv_u128)cp));
+        }
+        return ltvIndex(base, args[0]);
+    }
     if (strcmp(name, "contains") == 0) {
         if (base.k == LTV_K_LIST || base.k == LTV_K_SET) {
             for (int i = 0; i < base.items.len; i++)
@@ -559,6 +644,10 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
             for (int i = 0; i < base.keys.len; i++)
                 if (ltvEqRaw(&base.keys.items[i], &args[0])) return ltvBool(true);
             return ltvBool(false);
+        }
+        if (base.k == LTV_K_STR) {
+            if (args[0].k != LTV_K_STR) { fprintf(stderr, "contains expects str\n"); exit(2); }
+            return ltvBool(strstr(base.s, args[0].s) != NULL);
         }
         fprintf(stderr, "contains unsupported on this value\n"); exit(2);
     }
@@ -1900,7 +1989,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("#define _POSIX_C_SOURCE 200809L\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"lt_api.h\"\n\n");
     body.push_str(LIB);
     body.push_str("static int ltvEnumOrder(const char *name, const char *tag) {\n");
-    for (name, tags) in enum_order_table(spec) {
+    for (name, tags) in enum_order_table(spec, pkg) {
         body.push_str(&format!(
             "    if (strcmp(name, {}) == 0) {{\n",
             double_quote(&name)

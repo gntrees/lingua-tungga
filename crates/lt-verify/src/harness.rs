@@ -7,7 +7,7 @@
 //! per obligation. `lt verify --level contracts` runs these harnesses and
 //! parses those lines into the receipt.
 
-use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, TypeExpr};
+use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, Stmt, TypeExpr};
 use crate::hash::seed_for;
 use crate::int::{IntLit, IntType};
 use crate::json::Json;
@@ -543,6 +543,7 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                     return true;
                 }
                 if parts.len() >= 2
+                    && (names.contains(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
                         .is_some()
                 {
@@ -870,8 +871,137 @@ pub fn target_native_key(target: &str, ty: &lt_hir::Ty) -> bool {
 }
 
 /// Ordered enum variant metadata (declaration order) collected from every
-/// type descriptor used by a harness, plus the built-in numeric enums.
-pub fn enum_order_table(spec: &HarnessSpec) -> Vec<(String, Vec<String>)> {
+/// type descriptor used by a harness, contracts (including enums only named in
+/// requires/ensures), and the built-in enums.
+pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<String>)> {
+    fn add_enum(name: &str, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        if let Some(en) = pkg.find_enum(name) {
+            if !out.iter().any(|(n, _)| n == &en.name) {
+                out.push((
+                    en.name.clone(),
+                    en.variants.iter().map(|(v, _)| v.clone()).collect(),
+                ));
+            }
+        }
+    }
+    fn walk_expr(e: &Expr, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        match &e.kind {
+            ExprKind::Path(parts) => {
+                if parts.len() >= 2 {
+                    add_enum(&parts[0], pkg, out);
+                }
+            }
+            ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
+                walk_expr(e, pkg, out)
+            }
+            ExprKind::Bin { l, r, .. } => {
+                walk_expr(l, pkg, out);
+                walk_expr(r, pkg, out);
+            }
+            ExprKind::Call { callee, args } => {
+                walk_expr(callee, pkg, out);
+                for arg in args {
+                    walk_expr(&arg.e, pkg, out);
+                }
+            }
+            ExprKind::Index { base, index } => {
+                walk_expr(base, pkg, out);
+                walk_expr(index, pkg, out);
+            }
+            ExprKind::List(items) => {
+                for item in items {
+                    walk_expr(item, pkg, out);
+                }
+            }
+            ExprKind::Map(entries) | ExprKind::Dict(entries) => {
+                for (k, v) in entries {
+                    walk_expr(k, pkg, out);
+                    walk_expr(v, pkg, out);
+                }
+            }
+            ExprKind::Record(fields) => {
+                for (_, v) in fields {
+                    walk_expr(v, pkg, out);
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                walk_expr(cond, pkg, out);
+                walk_stmts(then_body, pkg, out);
+                if let Some(body) = else_body {
+                    walk_stmts(body, pkg, out);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                walk_expr(scrutinee, pkg, out);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        walk_expr(guard, pkg, out);
+                    }
+                    match &arm.body {
+                        crate::ast::MatchBody::Expr(e) => walk_expr(e, pkg, out),
+                        crate::ast::MatchBody::Block(body) => walk_stmts(body, pkg, out),
+                    }
+                }
+            }
+            ExprKind::Lambda { body, .. } => match body {
+                crate::ast::LambdaBody::Expr(e) => walk_expr(e, pkg, out),
+                crate::ast::LambdaBody::Block(body) => walk_stmts(body, pkg, out),
+            },
+            _ => {}
+        }
+    }
+    fn walk_stmts(stmts: &[Stmt], pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let { e, .. }
+                | Stmt::LetDestructure { e, .. }
+                | Stmt::Assign { e, .. }
+                | Stmt::Expr(e)
+                | Stmt::Assume(e) => walk_expr(e, pkg, out),
+                Stmt::Return(Some(e)) => walk_expr(e, pkg, out),
+                Stmt::For {
+                    iter,
+                    invariant,
+                    body,
+                    ..
+                } => {
+                    walk_expr(iter, pkg, out);
+                    if let Some(inv) = invariant {
+                        walk_expr(inv, pkg, out);
+                    }
+                    walk_stmts(body, pkg, out);
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    walk_expr(cond, pkg, out);
+                    walk_stmts(then_body, pkg, out);
+                    if let Some(body) = else_body {
+                        walk_stmts(body, pkg, out);
+                    }
+                }
+                Stmt::While {
+                    cond,
+                    invariant,
+                    body,
+                    ..
+                } => {
+                    walk_expr(cond, pkg, out);
+                    if let Some(inv) = invariant {
+                        walk_expr(inv, pkg, out);
+                    }
+                    walk_stmts(body, pkg, out);
+                }
+                _ => {}
+            }
+        }
+    }
     fn walk(node: &DescNode, out: &mut Vec<(String, Vec<String>)>) {
         match &node.desc {
             Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
@@ -904,10 +1034,23 @@ pub fn enum_order_table(spec: &HarnessSpec) -> Vec<(String, Vec<String>)> {
     for proc in &spec.procs {
         for p in &proc.params {
             walk(&p.node, &mut out);
+            if let Some(pred) = &p.refine_pred {
+                walk_expr(pred, pkg, &mut out);
+            }
         }
         walk(&proc.ret_node, &mut out);
+        for clause in proc
+            .requires
+            .iter()
+            .chain(proc.guard_clauses.iter())
+            .chain(proc.ensures.iter())
+        {
+            walk_expr(&clause.expr, pkg, &mut out);
+        }
     }
     for (name, tags) in [
+        ("Option", vec!["None", "Some"]),
+        ("Result", vec!["Ok", "Err"]),
         (
             "NumError",
             vec![
@@ -1284,6 +1427,7 @@ fn render_expr(
                     return Ok(format!("ltvSet({})", empty));
                 }
                 if parts.len() >= 2
+                    && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
                         .is_some()
                 {
@@ -1304,7 +1448,11 @@ fn render_expr(
                         syntax.list_lit(&rendered)
                     ));
                 }
-                if parts.len() >= 2 && parts.last().is_some_and(|p| p == "len") && args.is_empty() {
+                if parts.len() >= 2
+                    && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
+                    && parts.last().is_some_and(|p| p == "len")
+                    && args.is_empty()
+                {
                     let base = Expr {
                         kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                         line: callee.line,
