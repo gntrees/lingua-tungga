@@ -409,20 +409,26 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
         generated.contains("let self_value = Range { lo: lo, hi: hi };"),
         "{generated}"
     );
-    assert!(generated.contains("if (lo <= hi) {"), "{generated}");
+    assert!(
+        generated.contains("if (self_value.lo <= self_value.hi) {"),
+        "{generated}"
+    );
     assert!(
         generated.contains("pub fn check_small(n: u8) -> Option<Small> {"),
         "{generated}"
     );
     assert!(
-        generated.contains("if ((self_value.n > 0u8) && (n < 10u8)) {"),
+        generated.contains("if ((self_value.n > 0u8) && (self_value.n < 10u8)) {"),
         "{generated}"
     );
     assert!(
         generated.contains("pub fn check_signed(n: i64) -> Option<Signed> {"),
         "{generated}"
     );
-    assert!(generated.contains("if (n >= 0i64) {"), "{generated}");
+    assert!(
+        generated.contains("if (self_value.n >= 0i64) {"),
+        "{generated}"
+    );
     assert!(
         generated.contains("pub fn check_color(value: Color) -> Option<Color> {"),
         "{generated}"

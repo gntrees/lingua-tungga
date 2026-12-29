@@ -663,14 +663,32 @@ impl<'a> Emitter<'a> {
     }
 
     fn value_target(&self, module: ModuleId, name: &str) -> String {
-        match self.program.modules[module]
-            .functions
-            .iter()
-            .find(|decl| decl.name == name)
-        {
-            Some(decl) => self.value_name(module, name, decl.is_export, decl.is_api),
-            None => self.value_name(module, name, false, false),
+        let m = &self.program.modules[module];
+        if let Some(decl) = m.functions.iter().find(|decl| decl.name == name) {
+            return self.value_name(module, name, decl.is_export, decl.is_api);
         }
+        if let Some(r) = m
+            .refines
+            .iter()
+            .find(|r| runtime_check_name(&r.name) == name)
+        {
+            return self.value_name(module, name, r.is_export, r.is_api);
+        }
+        if let Some(s) = m
+            .structs
+            .iter()
+            .find(|s| s.invariant.is_some() && runtime_check_name(&s.name) == name)
+        {
+            return self.value_name(module, name, s.is_export, s.is_api);
+        }
+        if let Some(e) = m
+            .enums
+            .iter()
+            .find(|e| e.invariant.is_some() && runtime_check_name(&e.name) == name)
+        {
+            return self.value_name(module, name, e.is_export, e.is_api);
+        }
+        self.value_name(module, name, false, false)
     }
 
     /// Reserve every module-level emitted value and type name so a generated

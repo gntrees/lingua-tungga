@@ -2387,13 +2387,18 @@ impl<'a> Emitter<'a> {
             let ty = self.ty(&field.ty);
             params.push(format!("{param}: {ty}"));
             initializers.push(format!("{}: {param}", ident(&field.name)));
-            vars.insert(field.name.clone(), param);
         }
         let mut self_local = "self_value".to_string();
         while used.contains(&self_local) {
             self_local.push('_');
         }
         vars.insert("self".to_string(), self_local.clone());
+        for field in &strukt.fields {
+            vars.insert(
+                field.name.clone(),
+                format!("{}.{}", self_local, ident(&field.name)),
+            );
+        }
         let type_name = type_ident(&strukt.name);
         let constructed = if initializers.is_empty() {
             format!("{type_name} {{}}")

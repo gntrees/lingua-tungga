@@ -847,11 +847,29 @@ impl<'a> Emitter<'a> {
     /// use their runtime implementation, never the public wrapper. A usage
     /// example is outside the package, so it can only call the public wrapper.
     fn fn_target(&self, module: ModuleId, name: &str) -> String {
-        match self.program.modules[module]
-            .functions
+        let m = &self.program.modules[module];
+        if let Some(r) = m
+            .refines
             .iter()
-            .find(|decl| decl.name == name)
+            .find(|r| runtime_check_name(&r.name) == name)
         {
+            return self.check_target(module, &r.name, r.is_export, r.is_api);
+        }
+        if let Some(s) = m
+            .structs
+            .iter()
+            .find(|s| s.invariant.is_some() && runtime_check_name(&s.name) == name)
+        {
+            return self.check_target(module, &s.name, s.is_export, s.is_api);
+        }
+        if let Some(e) = m
+            .enums
+            .iter()
+            .find(|e| e.invariant.is_some() && runtime_check_name(&e.name) == name)
+        {
+            return self.check_target(module, &e.name, e.is_export, e.is_api);
+        }
+        match m.functions.iter().find(|decl| decl.name == name) {
             Some(decl) if decl.is_api => export_name(name),
             Some(decl) if decl.is_export => self.mangle_export(module, name),
             _ => {
