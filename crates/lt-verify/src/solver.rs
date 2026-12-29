@@ -324,6 +324,7 @@ struct SymCtx<'a> {
     loop_count: i32,
     overflow_counts: HashMap<usize, usize>,
     vcs: Vec<VC>,
+    ret_fixed: Option<IntType>,
 }
 
 impl<'a> SymCtx<'a> {
@@ -345,6 +346,7 @@ impl<'a> SymCtx<'a> {
             loop_count: 0,
             overflow_counts: HashMap::new(),
             vcs: Vec::new(),
+            ret_fixed: None,
         }
     }
 }
@@ -826,8 +828,17 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
             return Err(Unknown::new("arity"));
         }
         let mut fenv = BTreeMap::new();
-        for (i, (pname, _)) in fn_decl.params.iter().enumerate() {
-            fenv.insert(pname.clone(), args[i].clone());
+        for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
+            let mut arg = args[i].clone();
+            if let Some(ft) = fixed_int_type(pty, ctx.pkg) {
+                if let SV::Num { lin, .. } = &arg {
+                    if mode.checked {
+                        emit_range_safety(ctx, mode, fn_decl.line, ft, lin)?;
+                    }
+                    arg = sv_num_typed(lin.clone(), Some(ft));
+                }
+            }
+            fenv.insert(pname.clone(), arg);
         }
         let mut pre = mode.conds.clone();
         for c in &fn_decl.clauses {
@@ -835,9 +846,15 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
                 pre.push(eval_spec_bool(&c.e, &fenv, ctx)?);
             }
         }
+        let old_ret = ctx.ret_fixed;
+        ctx.ret_fixed = fn_decl
+            .ret
+            .as_ref()
+            .and_then(|t| fixed_int_type(t, ctx.pkg));
         ctx.stack.push(fn_decl.name.clone());
         let outs_res = exec_block(&fn_decl.body, pre, fenv, ctx, mode.checked);
         ctx.stack.pop();
+        ctx.ret_fixed = old_ret;
         let outs = outs_res?;
         let res = finish_outcomes(&outs);
         if res.len() != 1 {
@@ -849,6 +866,11 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
                 .ret
                 .as_ref()
                 .and_then(|t| fixed_int_type(t, ctx.pkg));
+            if let Some(ft) = ret_ty {
+                if mode.checked {
+                    emit_range_safety(ctx, mode, fn_decl.line, ft, &lin)?;
+                }
+            }
             sv = sv_num_typed(lin, ret_ty);
         }
         Ok(sv)
@@ -958,10 +980,19 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
         }
         Stmt::Return(e) => {
             let mut mode = EvalMode::with_checked(checked, o.conds.clone());
-            let v = match e {
+            let mut v = match e {
                 Some(expr) => eval_sym(expr, &o.env, ctx, &mut mode)?,
                 None => sv_num(lin_num_i128(0)),
             };
+            if checked {
+                if let Some(ft) = ctx.ret_fixed {
+                    if let SV::Num { lin, .. } = &v {
+                        let line = e.as_ref().map(|x| x.line).unwrap_or(0);
+                        emit_range_safety(ctx, &mut mode, line, ft, lin)?;
+                        v = sv_num_typed(lin.clone(), Some(ft));
+                    }
+                }
+            }
             let mut o = o;
             o.conds = mode.conds;
             o.done = true;
@@ -1898,6 +1929,10 @@ impl<'a> Verifier<'a> {
             for r in &requires {
                 pre.push(eval_spec_bool(&r.e, &env, &mut ctx)?);
             }
+            ctx.ret_fixed = fn_decl
+                .ret
+                .as_ref()
+                .and_then(|t| fixed_int_type(t, self.pkg));
             let outs = exec_block(&fn_decl.body, pre, env, &mut ctx, true)?;
             Ok(finish_outcomes(&outs))
         })();
