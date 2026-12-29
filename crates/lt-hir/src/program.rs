@@ -144,6 +144,27 @@ pub struct FieldInfo {
     pub span: Span,
 }
 
+/// Convert a `PascalCase` type name to the `snake_case` stem used by the
+/// generated runtime constructor (`Month` -> `check_month`, `HTTPServer` ->
+/// `check_h_t_t_p_server`).
+pub fn runtime_check_name(type_name: &str) -> String {
+    let mut stem = String::new();
+    for (index, ch) in type_name.chars().enumerate() {
+        if ch.is_uppercase() {
+            if index > 0 && !stem.ends_with('_') {
+                stem.push('_');
+            }
+            stem.extend(ch.to_lowercase());
+        } else {
+            stem.push(ch);
+        }
+    }
+    if stem.is_empty() {
+        stem.push('_');
+    }
+    format!("check_{stem}")
+}
+
 /// A ghost `Name :: refine Base where predicate` declaration. The refinement
 /// is erased: signatures naming `Name` resolve to `base`.
 #[derive(Debug, Clone)]
