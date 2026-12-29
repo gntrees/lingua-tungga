@@ -359,3 +359,91 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
         "crate::lt::Utf8"
     );
 }
+
+const RUNTIME_CHECKS: &str = r#"
+check_demo :: package {
+
+export Month :: refine U8 where self >= 1 && self <= 12
+
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export api Small :: struct {
+  n: U8
+} invariant self.n > 0 && n < 10
+
+export api Signed :: struct {
+  n: I64
+} invariant n >= 0
+
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+
+export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+}
+"#;
+
+#[test]
+fn emits_runtime_check_constructors_for_refines_and_invariants() {
+    let files = emit(&[("check_demo.lt", RUNTIME_CHECKS)], "check_demo.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("pub fn check_month(n: u8) -> Option<u8> {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("if ((n >= 1u8) && (n <= 12u8)) {"),
+        "{generated}"
+    );
+    assert!(generated.contains("Some(n)"), "{generated}");
+    assert!(
+        generated.contains("pub fn check_range(lo: i64, hi: i64) -> Option<Range> {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("let self_value = Range { lo: lo, hi: hi };"),
+        "{generated}"
+    );
+    assert!(generated.contains("if (lo <= hi) {"), "{generated}");
+    assert!(
+        generated.contains("pub fn check_small(n: u8) -> Option<Small> {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("if ((self_value.n > 0u8) && (n < 10u8)) {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("pub fn check_signed(n: i64) -> Option<Signed> {"),
+        "{generated}"
+    );
+    assert!(generated.contains("if (n >= 0i64) {"), "{generated}");
+    assert!(
+        generated.contains("pub fn check_color(value: Color) -> Option<Color> {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("if ((value == Color::Red) || (value == Color::Green)) {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("pub fn check_fallback(n: u8) -> Option<u8> {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("// Unsupported refine predicate for `Fallback`"),
+        "{generated}"
+    );
+    let fallback = generated
+        .split("pub fn check_fallback")
+        .nth(1)
+        .expect("fallback check");
+    let fallback = fallback.split("\n    }\n").next().expect("fallback body");
+    assert!(fallback.contains("None"), "{fallback}");
+    assert!(!fallback.contains("Some("), "{fallback}");
+}

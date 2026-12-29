@@ -1251,6 +1251,8 @@ impl<'a> Emitter<'a> {
             out.push_str(&self.binding(module, binding, index));
         }
         out.push_str(&functions_out);
+        self.current = module.id;
+        out.push_str(&self.runtime_checks(module));
         if module.name == "value" {
             out.push_str(&self.json_module());
         }
@@ -2180,6 +2182,289 @@ impl<'a> Emitter<'a> {
         self.function_bounds.insert((module.id, index), bounds);
         self.fn_generics.clear();
         result
+    }
+
+    /* --- runtime check constructors ----------------------------------- */
+
+    fn predicate_operand_ty(lhs: &IrPredicate, rhs: &IrPredicate) -> Option<Ty> {
+        lhs.ty().or_else(|| rhs.ty()).cloned().or({
+            if matches!(lhs, IrPredicate::Bool(_)) || matches!(rhs, IrPredicate::Bool(_)) {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn check_predicate_code(
+        &self,
+        predicate: &IrPredicate,
+        vars: &HashMap<String, String>,
+    ) -> Result<String, String> {
+        match predicate {
+            IrPredicate::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
+            IrPredicate::Int { raw, ty } => match ty {
+                Ty::Fixed(kind) => {
+                    let bits = kind
+                        .parse_literal(raw, false)
+                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                    Ok(fixed_literal(*kind, bits))
+                }
+                Ty::Int => {
+                    let value = raw
+                        .parse::<i64>()
+                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                    Ok(int_literal(value))
+                }
+                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
+                other => Err(format!("unsupported integer predicate type `{other}`")),
+            },
+            IrPredicate::Str { value, ty } => match ty {
+                Ty::Text(TextType::Ascii) => Ok(format!(
+                    "crate::lt::Ascii(std::string::String::from({}))",
+                    rust_string(value)
+                )),
+                Ty::Text(TextType::Utf8) => Ok(format!(
+                    "crate::lt::Utf8(std::string::String::from({}))",
+                    rust_string(value)
+                )),
+                Ty::Text(TextType::Utf16) => {
+                    let units: std::vec::Vec<String> = value
+                        .encode_utf16()
+                        .map(|unit| format!("{unit}u16"))
+                        .collect();
+                    Ok(format!("crate::lt::Utf16(std::vec![{}])", units.join(", ")))
+                }
+                Ty::Text(TextType::Utf32) => {
+                    let chars: std::vec::Vec<String> =
+                        value.chars().map(|ch| format!("{ch:?}")).collect();
+                    Ok(format!("crate::lt::Utf32(std::vec![{}])", chars.join(", ")))
+                }
+                Ty::Str => Ok(format!("std::string::String::from({})", rust_string(value))),
+                _ => Err(format!(
+                    "unsupported string literal type `{ty}` in predicate"
+                )),
+            },
+            IrPredicate::Var { name, .. } => {
+                Ok(vars.get(name).cloned().unwrap_or_else(|| ident(name)))
+            }
+            IrPredicate::Field { base, name, .. } => {
+                let base = self.check_predicate_code(base, vars)?;
+                Ok(format!("{}.{}", self.paren(base), ident(name)))
+            }
+            IrPredicate::Variant {
+                module,
+                enum_name,
+                variant,
+                ..
+            } => {
+                let payload = self
+                    .program
+                    .modules
+                    .iter()
+                    .find(|item| item.id == *module)
+                    .and_then(|item| item.enums.iter().find(|decl| decl.name == *enum_name))
+                    .and_then(|decl| decl.variants.iter().find(|item| item.name == *variant))
+                    .map(|item| item.payload.len())
+                    .ok_or_else(|| format!("unknown enum variant `{enum_name}.{variant}`"))?;
+                if payload != 0 {
+                    return Err(format!("variant `{enum_name}.{variant}` carries a payload"));
+                }
+                if self.prelude_id() == Some(*module)
+                    && matches!(enum_name.as_str(), "NumError" | "Rounding")
+                {
+                    Ok(format!(
+                        "crate::lt::{}::{}",
+                        type_ident(enum_name),
+                        type_ident(variant)
+                    ))
+                } else {
+                    let prefix = self.module_prefix(*module);
+                    Ok(format!(
+                        "{prefix}{}::{}",
+                        type_ident(enum_name),
+                        type_ident(variant)
+                    ))
+                }
+            }
+            IrPredicate::Unary { op, value, .. } => {
+                let operand = value.ty().cloned();
+                let rendered = self.check_predicate_code(value, vars)?;
+                match op {
+                    UnOp::Not => Ok(format!("(!({rendered}))")),
+                    UnOp::Neg => {
+                        if matches!(operand, Some(Ty::Int)) {
+                            Ok(format!("({rendered}).wrapping_neg()"))
+                        } else {
+                            Ok(format!("(-({rendered}))"))
+                        }
+                    }
+                }
+            }
+            IrPredicate::Binary { op, lhs, rhs, .. } => {
+                let left = self.check_predicate_code(lhs, vars)?;
+                let right = self.check_predicate_code(rhs, vars)?;
+                let operand = Self::predicate_operand_ty(lhs, rhs).unwrap_or(Ty::Error);
+                Ok(self.binary(*op, &left, &right, &operand))
+            }
+            IrPredicate::Unsupported { reason } => Err(reason.clone()),
+        }
+    }
+
+    fn runtime_checks(&self, module: &IrModule) -> String {
+        let mut out = std::string::String::new();
+        for refine in &module.refines {
+            out.push_str(&self.refine_check_decl(refine));
+        }
+        for strukt in &module.structs {
+            if let Some(invariant) = &strukt.invariant {
+                out.push_str(&self.struct_invariant_check_decl(module, strukt, invariant));
+            }
+        }
+        for enumeration in &module.enums {
+            if let Some(invariant) = &enumeration.invariant {
+                out.push_str(&self.enum_invariant_check_decl(module, enumeration, invariant));
+            }
+        }
+        out
+    }
+
+    fn refine_check_decl(&self, refine: &IrRefine) -> String {
+        let name = ident(&runtime_check_name(&refine.name));
+        let param_ty = self.ty(&refine.base);
+        let ret_ty = self.ty(&Ty::Option(Box::new(refine.base.clone())));
+        let mut out = format!("    pub fn {name}(n: {param_ty}) -> {ret_ty} {{\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), "n".to_string());
+        match self.check_predicate_code(&refine.predicate, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "        if {cond} {{\n            Some(n)\n        }} else {{\n            None\n        }}\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "        let _ = n;\n        // Unsupported refine predicate for `{}`: {}; refusing to construct.\n        None\n",
+                    refine.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push_str("    }\n\n");
+        out
+    }
+
+    fn struct_invariant_check_decl(
+        &self,
+        module: &IrModule,
+        strukt: &IrStruct,
+        invariant: &IrPredicate,
+    ) -> String {
+        let name = ident(&runtime_check_name(&strukt.name));
+        let generics = self.generics(&strukt.generics);
+        let named_ty = Ty::Named(
+            TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            },
+            strukt
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let ret_ty = self.ty(&Ty::Option(Box::new(named_ty)));
+        let mut params = Vec::new();
+        let mut used = Vec::new();
+        let mut initializers = Vec::new();
+        let mut vars = HashMap::new();
+        for field in &strukt.fields {
+            let mut param = ident(&field.name);
+            while used.contains(&param) {
+                param.push('_');
+            }
+            used.push(param.clone());
+            let ty = self.ty(&field.ty);
+            params.push(format!("{param}: {ty}"));
+            initializers.push(format!("{}: {param}", ident(&field.name)));
+            vars.insert(field.name.clone(), param);
+        }
+        let mut self_local = "self_value".to_string();
+        while used.contains(&self_local) {
+            self_local.push('_');
+        }
+        vars.insert("self".to_string(), self_local.clone());
+        let type_name = type_ident(&strukt.name);
+        let constructed = if initializers.is_empty() {
+            format!("{type_name} {{}}")
+        } else {
+            format!("{type_name} {{ {} }}", initializers.join(", "))
+        };
+        let mut out = format!(
+            "    pub fn {name}{generics}({}) -> {ret_ty} {{\n",
+            params.join(", ")
+        );
+        match self.check_predicate_code(invariant, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "        let {self_local} = {constructed};\n        if {cond} {{\n            Some({self_local})\n        }} else {{\n            None\n        }}\n"
+                ));
+            }
+            Err(reason) => {
+                if !used.is_empty() {
+                    out.push_str(&format!("        let _ = ({});\n", used.join(", ")));
+                }
+                out.push_str(&format!(
+                    "        // Unsupported struct invariant for `{}`: {}; refusing to construct.\n        None\n",
+                    strukt.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push_str("    }\n\n");
+        out
+    }
+
+    fn enum_invariant_check_decl(
+        &self,
+        module: &IrModule,
+        enumeration: &IrEnum,
+        invariant: &IrPredicate,
+    ) -> String {
+        let name = ident(&runtime_check_name(&enumeration.name));
+        let generics = self.generics(&enumeration.generics);
+        let named_ty = Ty::Named(
+            TypeName {
+                module: module.id,
+                name: enumeration.name.clone(),
+            },
+            enumeration
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let param_ty = self.ty(&named_ty);
+        let ret_ty = self.ty(&Ty::Option(Box::new(named_ty)));
+        let mut out = format!("    pub fn {name}{generics}(value: {param_ty}) -> {ret_ty} {{\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), "value".to_string());
+        match self.check_predicate_code(invariant, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "        if {cond} {{\n            Some(value)\n        }} else {{\n            None\n        }}\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "        let _ = value;\n        // Unsupported enum invariant for `{}`: {}; refusing to construct.\n        None\n",
+                    enumeration.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push_str("    }\n\n");
+        out
     }
 
     fn tests_module(&mut self, module: &IrModule) -> String {

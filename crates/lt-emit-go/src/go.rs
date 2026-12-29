@@ -383,6 +383,28 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
                 .insert(module.native_binding_impl_name(&binding.name));
         }
     }
+    for refine in &module.refines {
+        let target = emitter.check_target(module.id, &refine.name, refine.is_export, refine.is_api);
+        emitter.reserved.insert(target);
+    }
+    for strukt in &module.structs {
+        if strukt.invariant.is_some() {
+            let target =
+                emitter.check_target(module.id, &strukt.name, strukt.is_export, strukt.is_api);
+            emitter.reserved.insert(target);
+        }
+    }
+    for enumeration in &module.enums {
+        if enumeration.invariant.is_some() {
+            let target = emitter.check_target(
+                module.id,
+                &enumeration.name,
+                enumeration.is_export,
+                enumeration.is_api,
+            );
+            emitter.reserved.insert(target);
+        }
+    }
 
     let mut body = String::new();
     for handle in &module.handles {
@@ -404,6 +426,22 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     for function in &module.functions {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
+    }
+    for refine in &module.refines {
+        body.push_str(&emitter.refine_check_decl(refine));
+        body.push('\n');
+    }
+    for strukt in &module.structs {
+        if strukt.invariant.is_some() {
+            body.push_str(&emitter.struct_invariant_check_decl(strukt));
+            body.push('\n');
+        }
+    }
+    for enumeration in &module.enums {
+        if enumeration.invariant.is_some() {
+            body.push_str(&emitter.enum_invariant_check_decl(enumeration));
+            body.push('\n');
+        }
     }
     trim_end(emitter.header(&body))
 }
@@ -824,6 +862,23 @@ impl<'a> Emitter<'a> {
                 }
                 local_name(name)
             }
+        }
+    }
+
+    fn check_target(
+        &self,
+        module: ModuleId,
+        type_name: &str,
+        is_export: bool,
+        is_api: bool,
+    ) -> String {
+        let raw = runtime_check_name(type_name);
+        if is_api {
+            export_name(&raw)
+        } else if is_export {
+            self.mangle_export(module, &raw)
+        } else {
+            local_name(&raw)
         }
     }
 }
@@ -1561,6 +1616,323 @@ impl<'a> Emitter<'a> {
         self.use_module(module);
         let local = self.variant_target(module, enum_name, variant);
         self.qualify(module, &local)
+    }
+
+    fn predicate_operand_ty(lhs: &IrPredicate, rhs: &IrPredicate) -> Option<Ty> {
+        lhs.ty().or_else(|| rhs.ty()).cloned().or({
+            if matches!(lhs, IrPredicate::Bool(_)) || matches!(rhs, IrPredicate::Bool(_)) {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn check_predicate_code(
+        &mut self,
+        predicate: &IrPredicate,
+        vars: &HashMap<String, String>,
+    ) -> Result<String, String> {
+        match predicate {
+            IrPredicate::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
+            IrPredicate::Int { raw, ty } => match ty {
+                Ty::Fixed(kind) => {
+                    let bits = kind
+                        .parse_literal(raw, false)
+                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                    Ok(go_fixed_literal(*kind, bits))
+                }
+                Ty::Int => Ok(format!("int64({raw})")),
+                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
+                other => Err(format!("unsupported integer predicate type `{other}`")),
+            },
+            IrPredicate::Str { value, ty } => match ty {
+                Ty::Text(TextType::Ascii) => Ok(format!("lt.Ascii({})", quote(value))),
+                Ty::Text(TextType::Utf8) => Ok(format!("lt.Utf8({})", quote(value))),
+                Ty::Str => Ok(quote(value)),
+                Ty::Text(TextType::Utf16 | TextType::Utf32) | Ty::Bytes => Err(format!(
+                    "unsupported string literal type `{ty}` in predicate"
+                )),
+                _ => Err(format!(
+                    "unsupported string literal type `{ty}` in predicate"
+                )),
+            },
+            IrPredicate::Var { name, .. } => {
+                Ok(vars.get(name).cloned().unwrap_or_else(|| local_name(name)))
+            }
+            IrPredicate::Field { base, name, .. } => {
+                let base = self.check_predicate_code(base, vars)?;
+                Ok(format!("{base}.{}", field_name(name)))
+            }
+            IrPredicate::Variant {
+                module,
+                enum_name,
+                variant,
+                ..
+            } => {
+                let payload_len = self
+                    .enum_info(*module, enum_name)
+                    .and_then(|decl| decl.variants.iter().find(|item| item.name == *variant))
+                    .map(|item| item.payload.len());
+                match payload_len {
+                    Some(0) => Ok(self.variant_ref(*module, enum_name, variant)),
+                    Some(_) => Err(format!("variant `{enum_name}.{variant}` carries a payload")),
+                    None => Err(format!("unknown enum variant `{enum_name}.{variant}`")),
+                }
+            }
+            IrPredicate::Unary { op, value, .. } => {
+                let operand = value.ty().cloned();
+                let rendered = self.check_predicate_code(value, vars)?;
+                match op {
+                    UnOp::Not => Ok(format!("(!({rendered}))")),
+                    UnOp::Neg => {
+                        if let Some(Ty::Fixed(kind)) = &operand {
+                            if kind.bits() > 64 {
+                                return Err(format!(
+                                    "negation of `{kind:?}` is not supported in a predicate"
+                                ));
+                            }
+                        }
+                        Ok(format!("(-({rendered}))"))
+                    }
+                }
+            }
+            IrPredicate::Binary { op, lhs, rhs, ty } => {
+                let left = self.check_predicate_code(lhs, vars)?;
+                let right = self.check_predicate_code(rhs, vars)?;
+                let operand = Self::predicate_operand_ty(lhs, rhs);
+                let code = match op {
+                    BinOp::And => format!("({left} && {right})"),
+                    BinOp::Or => format!("({left} || {right})"),
+                    BinOp::Eq | BinOp::Ne => {
+                        if go_scalar_eq(&operand) {
+                            let symbol = if matches!(op, BinOp::Eq) { "==" } else { "!=" };
+                            format!("({left} {symbol} {right})")
+                        } else if matches!(op, BinOp::Eq) {
+                            format!("lt.Eq({left}, {right})")
+                        } else {
+                            format!("!lt.Eq({left}, {right})")
+                        }
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        if matches!(operand, Some(Ty::Bool)) {
+                            return Err(
+                                "ordering on `Bool` is not supported in a predicate".to_string()
+                            );
+                        }
+                        if go_scalar_order(&operand) {
+                            let symbol = match op {
+                                BinOp::Lt => "<",
+                                BinOp::Le => "<=",
+                                BinOp::Gt => ">",
+                                _ => ">=",
+                            };
+                            format!("({left} {symbol} {right})")
+                        } else {
+                            let symbol = match op {
+                                BinOp::Lt => "< 0",
+                                BinOp::Le => "<= 0",
+                                BinOp::Gt => "> 0",
+                                _ => ">= 0",
+                            };
+                            format!("(lt.Cmp({left}, {right}) {symbol})")
+                        }
+                    }
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                        let arith_ty = operand.as_ref().unwrap_or(ty);
+                        match arith_ty {
+                            Ty::Fixed(kind) if kind.bits() > 64 => {
+                                return Err(format!(
+                                    "arithmetic on `{}` is not supported in a predicate",
+                                    kind.name()
+                                ));
+                            }
+                            Ty::Int | Ty::Fixed(_) | Ty::Error | Ty::Var(_) | Ty::Generic(_) => {}
+                            other => {
+                                return Err(format!(
+                                    "unsupported arithmetic type `{other}` in predicate"
+                                ));
+                            }
+                        }
+                        let symbol = match op {
+                            BinOp::Add => "+",
+                            BinOp::Sub => "-",
+                            _ => "*",
+                        };
+                        format!("({left} {symbol} {right})")
+                    }
+                    BinOp::Div | BinOp::Rem => {
+                        return Err(
+                            "division/remainder is not supported in a predicate".to_string()
+                        );
+                    }
+                };
+                Ok(code)
+            }
+            IrPredicate::Unsupported { reason } => Err(reason.clone()),
+        }
+    }
+
+    fn refine_check_decl(&mut self, refine: &IrRefine) -> String {
+        let module = self.module.id;
+        let name = self.check_target(module, &refine.name, refine.is_export, refine.is_api);
+        let param_ty = self.type_ref(&refine.base);
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(refine.base.clone())));
+        let mut out = format!("func {name}(n {param_ty}) {ret_ty} {{\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), "n".to_string());
+        match self.check_predicate_code(&refine.predicate, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "\tif {cond} {{\n\t\treturn lt.Some(n)\n\t}}\n\treturn lt.None()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "\t// Unsupported refine predicate for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
+                    refine.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push('}');
+        out
+    }
+
+    fn struct_invariant_check_decl(&mut self, strukt: &IrStruct) -> String {
+        let module = self.module.id;
+        let name = self.check_target(module, &strukt.name, strukt.is_export, strukt.is_api);
+        let decl_generics = if strukt.generics.is_empty() {
+            String::new()
+        } else {
+            format!("[{} any]", strukt.generics.join(", "))
+        };
+        let use_generics = if strukt.generics.is_empty() {
+            String::new()
+        } else {
+            format!("[{}]", strukt.generics.join(", "))
+        };
+        let named_ty = Ty::Named(
+            TypeName {
+                module,
+                name: strukt.name.clone(),
+            },
+            strukt
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let mut params = Vec::new();
+        let mut fields = Vec::new();
+        let mut used = Vec::new();
+        for field in &strukt.fields {
+            let mut local = local_name(&field.name);
+            while used.contains(&local) {
+                local.push('_');
+            }
+            used.push(local.clone());
+            let ty = self.type_ref(&field.ty);
+            params.push(format!("{local} {ty}"));
+            fields.push((field.name.clone(), local));
+        }
+        let mut self_local = "selfValue".to_string();
+        while used.contains(&self_local) {
+            self_local.push('_');
+        }
+        let target = self.struct_target(module, &strukt.name);
+        let constructor = format!("New{target}{use_generics}");
+        let constructed = if fields.is_empty() {
+            format!("{constructor}()")
+        } else {
+            let args: Vec<&str> = fields.iter().map(|(_, local)| local.as_str()).collect();
+            format!("{constructor}({})", args.join(", "))
+        };
+        let mut vars = HashMap::new();
+        for (source, local) in &fields {
+            vars.insert(source.clone(), local.clone());
+        }
+        vars.insert("self".to_string(), self_local.clone());
+        let mut out = format!(
+            "func {name}{decl_generics}({}) {ret_ty} {{\n",
+            params.join(", ")
+        );
+        match self.check_predicate_code(
+            strukt
+                .invariant
+                .as_ref()
+                .expect("struct invariant checked by caller"),
+            &vars,
+        ) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "\t{self_local} := {constructed}\n\tif {cond} {{\n\t\treturn lt.Some({self_local})\n\t}}\n\treturn lt.None()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "\t// Unsupported struct invariant for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
+                    strukt.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push('}');
+        out
+    }
+
+    fn enum_invariant_check_decl(&mut self, enumeration: &IrEnum) -> String {
+        let module = self.module.id;
+        let name = self.check_target(
+            module,
+            &enumeration.name,
+            enumeration.is_export,
+            enumeration.is_api,
+        );
+        let decl_generics = if enumeration.generics.is_empty() {
+            String::new()
+        } else {
+            format!("[{} any]", enumeration.generics.join(", "))
+        };
+        let named_ty = Ty::Named(
+            TypeName {
+                module,
+                name: enumeration.name.clone(),
+            },
+            enumeration
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let param_ty = self.type_ref(&named_ty);
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let mut out = format!("func {name}{decl_generics}(value {param_ty}) {ret_ty} {{\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), "value".to_string());
+        match self.check_predicate_code(
+            enumeration
+                .invariant
+                .as_ref()
+                .expect("enum invariant checked by caller"),
+            &vars,
+        ) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "\tif {cond} {{\n\t\treturn lt.Some(value)\n\t}}\n\treturn lt.None()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "\t// Unsupported enum invariant for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
+                    enumeration.name,
+                    reason.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        out.push('}');
+        out
     }
 
     fn cast(&mut self, ty: &Ty, expr: &str) -> String {

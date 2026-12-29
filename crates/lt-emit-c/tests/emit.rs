@@ -334,3 +334,99 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
         "lt_utf8"
     );
 }
+
+const RUNTIME_CHECKS: &str = r#"
+check_demo :: package {
+
+export Month :: refine U8 where self >= 1 && self <= 12
+
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export api Small :: struct {
+  n: U8
+} invariant self.n > 0 && n < 10
+
+export api Signed :: struct {
+  n: I64
+} invariant n >= 0
+
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+
+export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+}
+"#;
+
+#[test]
+fn emits_runtime_check_constructors_for_refines_and_invariants() {
+    let files = emit(&[("check_demo.lt", RUNTIME_CHECKS)], "check_demo.lt");
+    let header = find(&files, "lt_api.h");
+    let generated = find(&files, "lt_gen.c");
+    assert!(
+        header.contains("Lt_o_u8 Lt_check_demo_check_month(uint8_t l_n);"),
+        "{header}"
+    );
+    assert!(
+        generated.contains("Lt_o_u8 Lt_check_demo_check_month(uint8_t l_n) {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains(
+            "if (((lt_fixed_u8_cmp(l_n, ((uint8_t)UINT64_C(1))) >= 0) && (lt_fixed_u8_cmp(l_n, ((uint8_t)UINT64_C(12))) <= 0))) {"
+        ),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("return (Lt_o_u8){ .tag = 1, .value = l_n };"),
+        "{generated}"
+    );
+    assert!(
+        header.contains(
+            "Lt_o_n_check_demo_Range check_demo_check_range(int64_t l_lo, int64_t l_hi);"
+        ),
+        "{header}"
+    );
+    assert!(
+        generated.contains(
+            "check_demo_Range l_self_value = (check_demo_Range){ .lo = l_lo, .hi = l_hi };"
+        ),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("if ((lt_fixed_i64_cmp(l_lo, l_hi) <= 0)) {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("if ((lt_fixed_i64_cmp(l_n, ((int64_t)0)) >= 0)) {"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("check_demo_check_color(check_demo_Color l_value)"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("(check_demo_Color){ .tag = 0 }"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("Lt_check_demo_check_fallback"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("/* Unsupported refine predicate for `Fallback`"),
+        "{generated}"
+    );
+    let fallback = generated
+        .split("Lt_check_demo_check_fallback")
+        .nth(1)
+        .expect("fallback check");
+    let fallback = fallback.split("\n}\n").next().expect("fallback body");
+    assert!(fallback.contains(".tag = 0"), "{fallback}");
+    assert!(!fallback.contains(".tag = 1"), "{fallback}");
+}

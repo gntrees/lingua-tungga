@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{fixed_int_for, BoundaryMode, DecimalWidth, FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{
+    fixed_int_for, BoundaryMode, DecimalWidth, FixedInt, ModuleId, TextType, Ty, TypeName,
+};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -233,6 +235,354 @@ impl<'a> Ctx<'a> {
         out.push_str("}\n\n");
         self.subst = saved_subst;
         self.body.push_str(&out);
+    }
+
+    /* --- runtime check constructors ----------------------------------- */
+
+    pub(crate) fn emit_runtime_checks(&mut self, module_id: ModuleId) {
+        let Some(module) = self.find_module(module_id).cloned() else {
+            return;
+        };
+        let package = crate::package_name(&module);
+        for refine in &module.refines {
+            self.emit_refine_check(&package, refine);
+        }
+        for strukt in &module.structs {
+            if let Some(invariant) = &strukt.invariant {
+                if !strukt.generics.is_empty() {
+                    continue;
+                }
+                self.emit_struct_invariant_check(&package, module_id, strukt, invariant);
+            }
+        }
+        for enumeration in &module.enums {
+            if let Some(invariant) = &enumeration.invariant {
+                if !enumeration.generics.is_empty() {
+                    continue;
+                }
+                self.emit_enum_invariant_check(&package, module_id, enumeration, invariant);
+            }
+        }
+    }
+
+    fn emit_refine_check(&mut self, package: &str, refine: &IrRefine) {
+        let symbol =
+            crate::function_base(package, &runtime_check_name(&refine.name), refine.is_api);
+        let param_ty = self.type_ref(&refine.base);
+        let option_ty = self.type_ref(&Ty::Option(Box::new(refine.base.clone())));
+        let param = local("n");
+        let signature = format!("{option_ty} {symbol}({param_ty} {param})");
+        self.add_proto(&format!("{signature};"));
+        let mut out = format!("{signature} {{\n    (void){param};\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), param.clone());
+        match self.check_predicate_code(&refine.predicate, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {param} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    /* Unsupported refine predicate for `{}`: {}; refusing to construct. */\n    return ({option_ty}){{ .tag = 0 }};\n",
+                    refine.name,
+                    sanitize_comment(&reason)
+                ));
+            }
+        }
+        out.push_str("}\n\n");
+        self.body.push_str(&out);
+    }
+
+    fn emit_struct_invariant_check(
+        &mut self,
+        package: &str,
+        module_id: ModuleId,
+        strukt: &IrStruct,
+        invariant: &IrPredicate,
+    ) {
+        let symbol =
+            crate::function_base(package, &runtime_check_name(&strukt.name), strukt.is_api);
+        let named_ty = Ty::Named(
+            TypeName {
+                module: module_id,
+                name: strukt.name.clone(),
+            },
+            Vec::new(),
+        );
+        let ctype = self.type_ref(&named_ty);
+        let option_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let mut params = Vec::new();
+        let mut param_names = Vec::new();
+        let mut used = Vec::new();
+        let mut initializers = Vec::new();
+        let mut vars = HashMap::new();
+        for declared_field in &strukt.fields {
+            let mut param = local(&declared_field.name);
+            while used.contains(&param) {
+                param.push('_');
+            }
+            used.push(param.clone());
+            let ty = self.type_ref(&declared_field.ty);
+            params.push(format!("{ty} {param}"));
+            param_names.push(param.clone());
+            initializers.push(format!(".{} = {param}", field(&declared_field.name)));
+            vars.insert(declared_field.name.clone(), param);
+        }
+        let mut self_local = local("self_value");
+        while used.contains(&self_local) {
+            self_local.push('_');
+        }
+        vars.insert("self".to_string(), self_local.clone());
+        let params_text = if params.is_empty() {
+            "void".to_string()
+        } else {
+            params.join(", ")
+        };
+        let signature = format!("{option_ty} {symbol}({params_text})");
+        self.add_proto(&format!("{signature};"));
+        let mut out = format!("{signature} {{\n");
+        for param in &param_names {
+            out.push_str(&format!("    (void){param};\n"));
+        }
+        let constructed = if initializers.is_empty() {
+            format!("({ctype}){{0}}")
+        } else {
+            format!("({ctype}){{ {} }}", initializers.join(", "))
+        };
+        match self.check_predicate_code(invariant, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    {ctype} {self_local} = {constructed};\n    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {self_local} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    /* Unsupported struct invariant for `{}`: {}; refusing to construct. */\n    return ({option_ty}){{ .tag = 0 }};\n",
+                    strukt.name,
+                    sanitize_comment(&reason)
+                ));
+            }
+        }
+        out.push_str("}\n\n");
+        self.body.push_str(&out);
+    }
+
+    fn emit_enum_invariant_check(
+        &mut self,
+        package: &str,
+        module_id: ModuleId,
+        enumeration: &IrEnum,
+        invariant: &IrPredicate,
+    ) {
+        let symbol = crate::function_base(
+            package,
+            &runtime_check_name(&enumeration.name),
+            enumeration.is_api,
+        );
+        let named_ty = Ty::Named(
+            TypeName {
+                module: module_id,
+                name: enumeration.name.clone(),
+            },
+            Vec::new(),
+        );
+        let param_ty = self.type_ref(&named_ty);
+        let option_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let param = local("value");
+        let signature = format!("{option_ty} {symbol}({param_ty} {param})");
+        self.add_proto(&format!("{signature};"));
+        let mut out = format!("{signature} {{\n    (void){param};\n");
+        let mut vars = HashMap::new();
+        vars.insert("self".to_string(), param.clone());
+        match self.check_predicate_code(invariant, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {param} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    /* Unsupported enum invariant for `{}`: {}; refusing to construct. */\n    return ({option_ty}){{ .tag = 0 }};\n",
+                    enumeration.name,
+                    sanitize_comment(&reason)
+                ));
+            }
+        }
+        out.push_str("}\n\n");
+        self.body.push_str(&out);
+    }
+
+    fn predicate_operand_ty(lhs: &IrPredicate, rhs: &IrPredicate) -> Option<Ty> {
+        lhs.ty().or_else(|| rhs.ty()).cloned().or({
+            if matches!(lhs, IrPredicate::Bool(_)) || matches!(rhs, IrPredicate::Bool(_)) {
+                Some(Ty::Bool)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn check_predicate_code(
+        &mut self,
+        predicate: &IrPredicate,
+        vars: &HashMap<String, String>,
+    ) -> Result<String, String> {
+        match predicate {
+            IrPredicate::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
+            IrPredicate::Int { raw, ty } => match ty {
+                Ty::Fixed(kind) => {
+                    let bits = kind
+                        .parse_literal(raw, false)
+                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                    Ok(c_fixed_literal(*kind, bits))
+                }
+                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
+                other => Err(format!("unsupported integer predicate type `{other}`")),
+            },
+            IrPredicate::Str { value, ty } => match ty {
+                Ty::Text(kind @ (TextType::Ascii | TextType::Utf8)) => {
+                    Ok(c_text_literal(value, *kind))
+                }
+                Ty::Text(TextType::Utf16 | TextType::Utf32) | Ty::Bytes => Err(format!(
+                    "unsupported string literal type `{ty}` in predicate"
+                )),
+                Ty::Str => Ok(c_string(value)),
+                _ => Err(format!(
+                    "unsupported string literal type `{ty}` in predicate"
+                )),
+            },
+            IrPredicate::Var { name, .. } => {
+                Ok(vars.get(name).cloned().unwrap_or_else(|| local(name)))
+            }
+            IrPredicate::Field { base, name, .. } => {
+                let base = self.check_predicate_code(base, vars)?;
+                Ok(format!("{base}.{}", field(name)))
+            }
+            IrPredicate::Variant {
+                module,
+                enum_name,
+                variant,
+                ty,
+            } => {
+                let info = self.find_enum(*module, enum_name).and_then(|decl| {
+                    decl.variants
+                        .iter()
+                        .position(|item| item.name == *variant)
+                        .map(|index| (index, decl.variants[index].payload.len()))
+                });
+                let (index, payload) =
+                    info.ok_or_else(|| format!("unknown enum variant `{enum_name}.{variant}`"))?;
+                if payload != 0 {
+                    return Err(format!("variant `{enum_name}.{variant}` carries a payload"));
+                }
+                let ctype = self.type_ref(ty);
+                Ok(format!("({ctype}){{ .tag = {index} }}"))
+            }
+            IrPredicate::Unary { op, value, .. } => {
+                let operand = value.ty().cloned();
+                let rendered = self.check_predicate_code(value, vars)?;
+                match op {
+                    UnOp::Not => Ok(format!("(!({rendered}))")),
+                    UnOp::Neg => match operand {
+                        Some(Ty::Fixed(kind)) if kind.bits() > 64 => Err(format!(
+                            "negation of `{}` is not supported in a predicate",
+                            kind.name()
+                        )),
+                        Some(Ty::Fixed(_)) | Some(Ty::Error) | Some(Ty::Var(_)) => {
+                            Ok(format!("(-({rendered}))"))
+                        }
+                        Some(other) => Err(format!(
+                            "unsupported negation operand `{other}` in predicate"
+                        )),
+                        None => Ok(format!("(-({rendered}))")),
+                    },
+                }
+            }
+            IrPredicate::Binary {
+                op,
+                lhs,
+                rhs,
+                ty: _,
+            } => {
+                let left = self.check_predicate_code(lhs, vars)?;
+                let right = self.check_predicate_code(rhs, vars)?;
+                let operand = Self::predicate_operand_ty(lhs, rhs);
+                let resolved_operand = operand
+                    .as_ref()
+                    .map(|value| self.resolve(value))
+                    .unwrap_or(Ty::Error);
+                match op {
+                    BinOp::And => return Ok(format!("({left} && {right})")),
+                    BinOp::Or => return Ok(format!("({left} || {right})")),
+                    BinOp::Eq | BinOp::Ne => {
+                        if !matches!(
+                            resolved_operand,
+                            Ty::Fixed(_)
+                                | Ty::Bool
+                                | Ty::Bytes
+                                | Ty::Text(_)
+                                | Ty::DecimalFixed { .. }
+                                | Ty::JsonNumber
+                                | Ty::Int
+                                | Ty::Str
+                                | Ty::Decimal
+                                | Ty::Error
+                        ) {
+                            let _ = self.meta_name(&resolved_operand, MetaKind::Eq);
+                        }
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => match resolved_operand {
+                        Ty::Fixed(_)
+                        | Ty::Text(_)
+                        | Ty::Bytes
+                        | Ty::JsonNumber
+                        | Ty::DecimalFixed { .. }
+                        | Ty::Int
+                        | Ty::Str
+                        | Ty::Decimal
+                        | Ty::Bool
+                        | Ty::Error => {}
+                        _ => {
+                            return Err(format!(
+                                "unsupported ordered comparison on `{resolved_operand}` in predicate"
+                            ));
+                        }
+                    },
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => match &resolved_operand {
+                        Ty::Fixed(kind) if kind.bits() > 64 => {
+                            return Err(format!(
+                                "arithmetic on `{}` is not supported in a predicate",
+                                kind.name()
+                            ));
+                        }
+                        Ty::Fixed(_) | Ty::Error => {}
+                        other => {
+                            return Err(format!(
+                                "unsupported arithmetic type `{other}` in predicate"
+                            ));
+                        }
+                    },
+                    BinOp::Div | BinOp::Rem => {
+                        if matches!(resolved_operand, Ty::Fixed(kind) if kind.bits() > 64) {
+                            return Err(
+                                "128-bit arithmetic is not supported in a predicate".to_string()
+                            );
+                        }
+                        if !matches!(
+                            resolved_operand,
+                            Ty::Fixed(_) | Ty::Int | Ty::Str | Ty::Decimal | Ty::Error
+                        ) {
+                            return Err(format!(
+                                "unsupported division on `{resolved_operand}` in predicate"
+                            ));
+                        }
+                    }
+                }
+                Ok(self.binary(*op, &left, &right, &resolved_operand))
+            }
+            IrPredicate::Unsupported { reason } => Err(reason.clone()),
+        }
     }
 
     pub(crate) fn emit_instance(&mut self, instance: &crate::FnInstance) -> String {
@@ -5123,6 +5473,10 @@ impl Frag {
     fn with_ty(self, _ty: Ty) -> Self {
         self
     }
+}
+
+fn sanitize_comment(text: &str) -> String {
+    text.replace(['\n', '\r'], " ").replace("*/", "* /")
 }
 
 fn c_fixed_literal(kind: FixedInt, bits: u128) -> String {
