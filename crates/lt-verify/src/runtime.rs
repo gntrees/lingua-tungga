@@ -295,16 +295,31 @@ pub(crate) fn val_cmp_with_ir(
             if type_cmp != Ordering::Equal {
                 return type_cmp;
             }
-            let variant_cmp = match ir.and_then(|ir| find_ir_enum_variants(ir, at)) {
-                Some(variants) => {
-                    let ai = variants.iter().position(|variant| variant.name == *av);
-                    let bi = variants.iter().position(|variant| variant.name == *bv);
-                    match (ai, bi) {
-                        (Some(ai), Some(bi)) => ai.cmp(&bi),
-                        _ => av.cmp(bv),
-                    }
+            let short = at.rsplit('.').next().unwrap_or(at);
+            let builtin_order = match short {
+                "Option" => Some((["None", "Some"], av.as_str(), bv.as_str())),
+                "Result" => Some((["Ok", "Err"], av.as_str(), bv.as_str())),
+                _ => None,
+            };
+            let variant_cmp = if let Some((order, av, bv)) = builtin_order {
+                let ai = order.iter().position(|v| *v == av);
+                let bi = order.iter().position(|v| *v == bv);
+                match (ai, bi) {
+                    (Some(ai), Some(bi)) => ai.cmp(&bi),
+                    _ => av.cmp(bv),
                 }
-                None => av.cmp(bv),
+            } else {
+                match ir.and_then(|ir| find_ir_enum_variants(ir, at)) {
+                    Some(variants) => {
+                        let ai = variants.iter().position(|variant| variant.name == *av);
+                        let bi = variants.iter().position(|variant| variant.name == *bv);
+                        match (ai, bi) {
+                            (Some(ai), Some(bi)) => ai.cmp(&bi),
+                            _ => av.cmp(bv),
+                        }
+                    }
+                    None => av.cmp(bv),
+                }
             };
             variant_cmp.then_with(|| cmp_seq_with_ir(ap.iter(), bp.iter(), ir))
         }
@@ -3079,5 +3094,23 @@ pub fn eval_contract(
     match r {
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod builtin_order_tests {
+    use super::*;
+
+    #[test]
+    fn result_variant_ordering_matches_native_targets() {
+        let ok = ok(int(0));
+        let err = err(str_("x"));
+        assert_eq!(val_cmp_with_ir(&ok, &err, None), std::cmp::Ordering::Less);
+        let none = none();
+        let some = some(int(1));
+        assert_eq!(
+            val_cmp_with_ir(&none, &some, None),
+            std::cmp::Ordering::Less
+        );
     }
 }
