@@ -815,6 +815,29 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
     }
 }
 
+fn fn_has_return(stmts: &[Stmt]) -> bool {
+    for s in stmts {
+        match s {
+            Stmt::Return(_) => return true,
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                if fn_has_return(then_body) || else_body.as_ref().is_some_and(|b| fn_has_return(b))
+                {
+                    return true;
+                }
+            }
+            Stmt::While { body, .. } => {
+                return fn_has_return(body);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
     if ctx.stack.iter().any(|s| s == &fn_decl.name) {
         return Err(Unknown::new("recursion"));
@@ -830,12 +853,12 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
         let mut fenv = BTreeMap::new();
         for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
             let mut arg = args[i].clone();
-            if let Some(ft) = fixed_int_type(pty, ctx.pkg) {
-                if let SV::Num { lin, .. } = &arg {
-                    if mode.checked {
+            if mode.checked {
+                if let Some(ft) = fixed_int_type(pty, ctx.pkg) {
+                    if let SV::Num { lin, .. } = &arg {
                         emit_range_safety(ctx, mode, fn_decl.line, ft, lin)?;
+                        arg = sv_num_typed(lin.clone(), Some(ft));
                     }
-                    arg = sv_num_typed(lin.clone(), Some(ft));
                 }
             }
             fenv.insert(pname.clone(), arg);
@@ -867,7 +890,7 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut Eva
                 .as_ref()
                 .and_then(|t| fixed_int_type(t, ctx.pkg));
             if let Some(ft) = ret_ty {
-                if mode.checked {
+                if mode.checked && !fn_has_return(&fn_decl.body) {
                     emit_range_safety(ctx, mode, fn_decl.line, ft, &lin)?;
                 }
             }

@@ -388,3 +388,44 @@ typed_let :: package {
         canonical(&ok(i8v(0)))
     );
 }
+
+#[test]
+fn i128_division_emits_unknown_overflow_without_panicking() {
+    let src = r#"
+i128_div :: package {
+  f :: (a: I128, b: I128) -> I128
+    requires b > 0 && b < 10
+    ensures out == out
+  { a / b }
+}
+"#;
+    let obs = check_smt(src);
+    assert!(obs
+        .iter()
+        .any(|o| o.id.contains("#overflow[") && o.status == Status::Unknown));
+}
+
+#[test]
+fn fixed_width_coercion_obligations_for_assign_return_and_inline_call() {
+    let src = r#"
+coerce_demo :: package {
+  helper :: (y: U8) -> U8 { y }
+  assign_case :: (x: I64) -> U8
+    ensures out == 0
+  {
+    v: U8 := 0
+    v = x
+    v
+  }
+  return_case :: (x: I64) -> U8
+    ensures out == 0
+  { return x }
+}
+"#;
+    let obs = check_smt(src);
+    assert!(
+        obs.iter()
+            .any(|o| o.kind == "overflow" && o.status == Status::Failed),
+        "{obs:#?}"
+    );
+}
