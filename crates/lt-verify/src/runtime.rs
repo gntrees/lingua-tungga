@@ -1147,12 +1147,6 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             }
         }
         ExprKind::Try(inner) => {
-            if rt.spec_mode {
-                return Err(format!(
-                    "{}: `?` is not supported in contract/spec expressions",
-                    UNSUPPORTED_CONSTRUCT
-                ));
-            }
             let v = eval_expr(inner, env, rt, ctx)?;
             match v {
                 Val::Variant {
@@ -1575,6 +1569,31 @@ fn eval_call(
                     payload: args,
                 });
             }
+        }
+        if name == "Entry" {
+            let mut fields = BTreeMap::new();
+            let has_named = call_args.iter().any(|a| a.name.is_some());
+            if has_named {
+                for a in call_args {
+                    let Some(key) = &a.name else {
+                        return Err("Entry mixes named and positional args".to_string());
+                    };
+                    fields.insert(key.clone(), eval_expr(&a.e, env, rt, ctx)?);
+                }
+            } else {
+                if args.len() != 2 {
+                    return Err(format!("Entry expects 2 fields, got {}", args.len()));
+                }
+                fields.insert("key".to_string(), args[0].clone());
+                fields.insert("value".to_string(), args[1].clone());
+            }
+            if !fields.contains_key("key") || !fields.contains_key("value") {
+                return Err("Entry requires key and value fields".to_string());
+            }
+            return Ok(Val::Struct {
+                ty: "Entry".to_string(),
+                fields,
+            });
         }
         if let Some(struct_decl) = rt.pkg.find_struct(&name).cloned() {
             let struct_tag = rt.pkg.struct_tag(&name).unwrap_or_else(|| name.clone());
@@ -2608,10 +2627,32 @@ fn builtin_module_call(
             Val::Set(Vec::new())
         }
         ("map", "from") => {
-            return Err(format!(
-                "{}: builtin `map.from` is not implemented",
-                UNSUPPORTED_CONSTRUCT
-            ));
+            expect_arg(args, 1, "map.from")?;
+            let Val::List(items) = &args[0] else {
+                return Err("map.from expects a list of entries".to_string());
+            };
+            let mut out: Vec<(Val, Val)> = Vec::new();
+            for item in items {
+                let (key, value) = match item {
+                    Val::Struct { fields, .. } => {
+                        let key = fields
+                            .get("key")
+                            .or_else(|| fields.get("first"))
+                            .cloned()
+                            .ok_or_else(|| "map.from entry has no key field".to_string())?;
+                        let value = fields
+                            .get("value")
+                            .or_else(|| fields.get("second"))
+                            .cloned()
+                            .ok_or_else(|| "map.from entry has no value field".to_string())?;
+                        (key, value)
+                    }
+                    Val::List(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
+                    _ => return Err("map.from expects Entry(key, value) values".to_string()),
+                };
+                map_insert(&mut out, key, value, rt.ir);
+            }
+            Val::Map(out)
         }
         ("bytes", _)
         | ("decimal", _)
@@ -3084,10 +3125,7 @@ pub fn eval_contract(
     let r = match r_res {
         Err(err) if is_flow_error(&err) => {
             ctx.flow = None;
-            return Err(format!(
-                "{}: control flow is not supported in contract expressions",
-                UNSUPPORTED_CONSTRUCT
-            ));
+            return Ok(false);
         }
         other => other?,
     };

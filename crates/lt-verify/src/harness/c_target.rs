@@ -2,9 +2,26 @@ use super::*;
 
 struct CSyntax;
 
+fn c_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for byte in s.bytes() {
+        match byte {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7e => out.push(byte as char),
+            other => out.push_str(&format!("\\{:03o}", other)),
+        }
+    }
+    out.push('"');
+    out
+}
+
 impl Syntax for CSyntax {
     fn quote(&self, s: &str) -> String {
-        double_quote(s)
+        c_quote(s)
     }
     fn bool_lit(&self, b: bool) -> String {
         if b {
@@ -49,6 +66,40 @@ impl Syntax for CSyntax {
                 payload.len()
             )
         }
+    }
+    fn str_lit(&self, s: &str) -> String {
+        format!("ltvStrLen({}, {})", c_quote(s), s.len())
+    }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String {
+        if fields.is_empty() {
+            format!("ltvStructN({}, NULL, NULL, 0)", self.quote(name))
+        } else {
+            let names = fields
+                .iter()
+                .map(|(fname, _)| c_quote(fname))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let vals = fields
+                .iter()
+                .map(|(_, val)| val.clone())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "ltvStructN({}, (const char *[]){{{}}}, (LVal[]){{{}}}, {})",
+                self.quote(name),
+                names,
+                vals,
+                fields.len()
+            )
+        }
+    }
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String {
+        format!("({{ LVal {name} = {value}; {body}; }})")
+    }
+    fn clause_eval(&self, code: &str) -> String {
+        format!(
+            "({{ volatile bool _ltvOk = false; jmp_buf _ltvJb; jmp_buf *_ltvPrev = ltvPropJmp; ltvPropJmp = &_ltvJb; if (setjmp(_ltvJb) == 0) {{ _ltvOk = ltvTruth({code}); }} ltvPropJmp = _ltvPrev; (bool)_ltvOk; }})"
+        )
     }
 }
 
@@ -163,6 +214,7 @@ struct LVal {
     LtvInt n;
     bool b;
     char *s;
+    size_t slen;
     LValList items;
     LValList keys;
     LValList vals;
@@ -183,13 +235,16 @@ struct LVal {
 #define LTV_K_DICT 8
 #define LTV_K_SET 9
 
+static char *ltvDupN(const char *s, size_t len) {
+    char *out = (char *)malloc(len + 1);
+    if (out == NULL) { fprintf(stderr, "out of memory\n"); exit(2); }
+    if (len > 0 && s != NULL) memcpy(out, s, len);
+    out[len] = '\0';
+    return out;
+}
 static char *ltvDup(const char *s) {
     if (s == NULL) s = "";
-    size_t n = strlen(s) + 1;
-    char *out = (char *)malloc(n);
-    if (out == NULL) { fprintf(stderr, "out of memory\n"); exit(2); }
-    memcpy(out, s, n);
-    return out;
+    return ltvDupN(s, strlen(s));
 }
 static void ltvListAdd(LValList *list, LVal v) {
     if (list->len >= list->cap) {
@@ -234,8 +289,12 @@ static LVal ltvIntS(const char *s) { return ltvIntV(ltvIntParse(s)); }
 static LVal ltvBool(bool b) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_BOOL; v.b = b; return v;
 }
+static LVal ltvStrLen(const char *s, size_t len) {
+    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_STR; v.s = ltvDupN(s, len); v.slen = len; return v;
+}
 static LVal ltvStr(const char *s) {
-    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_STR; v.s = ltvDup(s); return v;
+    if (s == NULL) s = "";
+    return ltvStrLen(s, strlen(s));
 }
 static LVal ltvUnit(void) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_UNIT; return v;
@@ -245,6 +304,11 @@ static LVal ltvList(void) {
 }
 static LVal ltvStruct(const char *name) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_STRUCT; v.name = ltvDup(name); return v;
+}
+static LVal ltvStructN(const char *name, const char *const *names, const LVal *vals, int n) {
+    LVal v = ltvStruct(name);
+    for (int i = 0; i < n; i++) ltvFieldsAdd(&v.fields, names[i], vals[i]);
+    return v;
 }
 static LVal ltvVariant(const char *name, const char *tag) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_VARIANT; v.name = ltvDup(name); v.tag = ltvDup(tag); return v;
@@ -335,6 +399,31 @@ static LVal ltvSet(LVal items) {
     for (int i = 0; i < items.items.len; i++) ltvSetAdd(&out, items.items.items[i]);
     return out;
 }
+static LVal ltvMapFrom(LVal items) {
+    if (items.k != LTV_K_LIST) { fprintf(stderr, "map.from expects a list of entries\n"); exit(2); }
+    LVal out = ltvMapNew();
+    for (int i = 0; i < items.items.len; i++) {
+        LVal item = items.items.items[i];
+        LVal key, value;
+        bool hasKey = false, hasValue = false;
+        if (item.k == LTV_K_STRUCT) {
+            for (int j = 0; j < item.fields.len; j++) {
+                if ((strcmp(item.fields.names[j], "key") == 0 || (strcmp(item.fields.names[j], "first") == 0 && !hasKey)) && !hasKey) {
+                    key = item.fields.vals[j]; hasKey = true;
+                } else if (strcmp(item.fields.names[j], "value") == 0 || (strcmp(item.fields.names[j], "second") == 0 && !hasValue)) {
+                    value = item.fields.vals[j]; hasValue = true;
+                }
+            }
+            if (!hasKey || !hasValue) { fprintf(stderr, "map.from entry is missing key/value\n"); exit(2); }
+        } else if (item.k == LTV_K_LIST && item.items.len == 2) {
+            key = item.items.items[0]; value = item.items.items[1];
+        } else {
+            fprintf(stderr, "map.from expects Entry(key, value) values\n"); exit(2);
+        }
+        ltvMapInsert(&out, key, value);
+    }
+    return out;
+}
 
 static LtvInt ltvNum(LVal v) {
     if (v.k != LTV_K_INT) { fprintf(stderr, "expected int LVal\n"); exit(2); }
@@ -348,11 +437,34 @@ static const char *ltvStrVal(const LVal *v) {
     if (v->k != LTV_K_STR) { fprintf(stderr, "expected str LVal\n"); exit(2); }
     return v->s;
 }
+static lt_utf8 ltvToUtf8(LVal v) {
+    if (v.k != LTV_K_STR) { fprintf(stderr, "expected str LVal\n"); exit(2); }
+    lt_utf8 out = { (const uint8_t *)v.s, v.slen };
+    return out;
+}
+static lt_ascii ltvToAscii(LVal v) {
+    if (v.k != LTV_K_STR) { fprintf(stderr, "expected str LVal\n"); exit(2); }
+    for (size_t i = 0; i < v.slen; i++) {
+        if ((unsigned char)v.s[i] > 0x7F) { fprintf(stderr, "invalid Ascii byte\n"); exit(2); }
+    }
+    lt_ascii out = { (const uint8_t *)v.s, v.slen };
+    return out;
+}
+static LVal ltvFromUtf8(lt_utf8 v) {
+    return ltvStrLen(v.data == NULL ? "" : (const char *)v.data, v.len);
+}
+static LVal ltvFromAscii(lt_ascii v) {
+    for (size_t i = 0; i < v.len; i++) {
+        if (v.data[i] > 0x7F) { fprintf(stderr, "invalid Ascii byte\n"); exit(2); }
+    }
+    return ltvStrLen(v.data == NULL ? "" : (const char *)v.data, v.len);
+}
 static LVal ltvLen(LVal v) {
     if (v.k == LTV_K_STR) {
         size_t n = 0;
         const unsigned char *p = (const unsigned char *)v.s;
-        while (*p) {
+        const unsigned char *end = p + v.slen;
+        while (p < end) {
             if ((*p & 0xC0) != 0x80) n++;
             p++;
         }
@@ -371,44 +483,46 @@ static LVal ltvField(LVal v, const char *name) {
     }
     fprintf(stderr, "field unsupported on this value: %s\n", name); exit(2);
 }
-static bool ltvUtf8CodePointAt(const char *s, ltv_u128 index, uint32_t *out) {
-    const unsigned char *p = (const unsigned char *)s;
+static bool ltvUtf8Span(const unsigned char *data, size_t len, ltv_u128 index, size_t *start, size_t *blen) {
+    size_t i = 0;
     ltv_u128 count = 0;
-    while (*p) {
-        uint32_t cp;
-        unsigned char c = *p;
-        if (c < 0x80) {
-            cp = c;
-            p += 1;
-        } else if ((c & 0xE0) == 0xC0) {
-            cp = c & 0x1F;
-            p += 1;
-            if ((*p & 0xC0) == 0x80) { cp = (cp << 6) | (*p & 0x3F); p++; }
-        } else if ((c & 0xF0) == 0xE0) {
-            cp = c & 0x0F;
-            p += 1;
-            for (int k = 0; k < 2 && (*p & 0xC0) == 0x80; k++) {
-                cp = (cp << 6) | (*p & 0x3F);
-                p++;
-            }
-        } else if ((c & 0xF8) == 0xF0) {
-            cp = c & 0x07;
-            p += 1;
-            for (int k = 0; k < 3 && (*p & 0xC0) == 0x80; k++) {
-                cp = (cp << 6) | (*p & 0x3F);
-                p++;
-            }
-        } else {
-            cp = 0xFFFD;
-            p += 1;
+    while (i < len) {
+        size_t begin = i;
+        unsigned char c = data[i++];
+        if (c >= 0x80) {
+            int extra = (c & 0xE0) == 0xC0 ? 1 : ((c & 0xF0) == 0xE0 ? 2 : ((c & 0xF8) == 0xF0 ? 3 : 0));
+            while (extra > 0 && i < len && (data[i] & 0xC0) == 0x80) { i++; extra--; }
         }
         if (count == index) {
-            if (out != NULL) *out = cp;
+            if (start != NULL) *start = begin;
+            if (blen != NULL) *blen = i - begin;
             return true;
         }
         count++;
     }
     return false;
+}
+static bool ltvUtf8CodePointAt(const char *s, size_t slen, ltv_u128 index, uint32_t *out) {
+    size_t start = 0, blen = 0;
+    const unsigned char *data = (const unsigned char *)s;
+    if (!ltvUtf8Span(data, slen, index, &start, &blen)) return false;
+    const unsigned char *p = data + start;
+    size_t n = blen;
+    unsigned char c = p[0];
+    uint32_t cp;
+    if (c < 0x80) {
+        cp = c;
+    } else if ((c & 0xE0) == 0xC0 && n >= 2) {
+        cp = ((uint32_t)(c & 0x1F) << 6) | (uint32_t)(p[1] & 0x3F);
+    } else if ((c & 0xF0) == 0xE0 && n >= 3) {
+        cp = ((uint32_t)(c & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (uint32_t)(p[2] & 0x3F);
+    } else if ((c & 0xF8) == 0xF0 && n >= 4) {
+        cp = ((uint32_t)(c & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) | ((uint32_t)(p[2] & 0x3F) << 6) | (uint32_t)(p[3] & 0x3F);
+    } else {
+        cp = 0xFFFD;
+    }
+    if (out != NULL) *out = cp;
+    return true;
 }
 static LVal ltvIndex(LVal v, LVal idx) {
     if (v.k == LTV_K_LIST) {
@@ -420,25 +534,9 @@ static LVal ltvIndex(LVal v, LVal idx) {
     if (v.k == LTV_K_STR) {
         LtvInt raw = ltvNum(idx);
         if (raw.neg) return ltvNone();
-        const unsigned char *p = (const unsigned char *)v.s;
-        ltv_u128 count = 0;
-        while (*p) {
-            if (count == raw.mag) {
-                const unsigned char *start = p;
-                p++;
-                while ((*p & 0xC0) == 0x80) p++;
-                size_t len = (size_t)(p - start);
-                char buf[8];
-                if (len >= sizeof(buf)) len = sizeof(buf) - 1;
-                memcpy(buf, start, len);
-                buf[len] = '\0';
-                return ltvSome(ltvStr(buf));
-            }
-            p++;
-            while ((*p & 0xC0) == 0x80) p++;
-            count++;
-        }
-        return ltvNone();
+        size_t start = 0, blen = 0;
+        if (!ltvUtf8Span((const unsigned char *)v.s, v.slen, raw.mag, &start, &blen)) return ltvNone();
+        return ltvSome(ltvStrLen(v.s + start, blen));
     }
     if (v.k == LTV_K_MAP || v.k == LTV_K_DICT) {
         for (int i = 0; i < v.keys.len; i++) {
@@ -451,16 +549,22 @@ static LVal ltvIndex(LVal v, LVal idx) {
     fprintf(stderr, "index unsupported on this value\n"); exit(2);
 }
 static int ltvEnumOrder(const char *name, const char *tag);
+static int ltvStrCmpL(const char *a, size_t alen, const char *b, size_t blen) {
+    size_t n = alen < blen ? alen : blen;
+    int c = n > 0 ? memcmp(a, b, n) : 0;
+    if (c != 0) return c < 0 ? -1 : 1;
+    if (alen == blen) return 0;
+    return alen < blen ? -1 : 1;
+}
 static int ltvStrCmp(const char *a, const char *b) {
-    int c = strcmp(a, b);
-    return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    return ltvStrCmpL(a, strlen(a), b, strlen(b));
 }
 static bool ltvEqRaw(const LVal *a, const LVal *b) {
     if (a->k != b->k) return false;
     switch (a->k) {
         case LTV_K_INT: return ltvIntCmp(a->n, b->n) == 0;
         case LTV_K_BOOL: return a->b == b->b;
-        case LTV_K_STR: return strcmp(a->s, b->s) == 0;
+        case LTV_K_STR: return a->slen == b->slen && (a->slen == 0 || memcmp(a->s, b->s, a->slen) == 0);
         case LTV_K_UNIT: return true;
         case LTV_K_LIST:
             if (a->items.len != b->items.len) return false;
@@ -588,7 +692,7 @@ static int64_t ltvCmp(LVal a, LVal b) {
     switch (a.k) {
         case LTV_K_INT: return (int64_t)ltvIntCmp(a.n, b.n);
         case LTV_K_BOOL: return a.b == b.b ? 0 : (a.b ? 1 : -1);
-        case LTV_K_STR: return ltvStrCmp(a.s, b.s);
+        case LTV_K_STR: return ltvStrCmpL(a.s, a.slen, b.s, b.slen);
         case LTV_K_UNIT: return 0;
         case LTV_K_LIST: return ltvCmpSeq(&a.items, &b.items);
         case LTV_K_MAP: return ltvCmpPairs(&a, &b);
@@ -629,7 +733,7 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
             LtvInt raw = ltvNum(args[0]);
             if (raw.neg) return ltvNone();
             uint32_t cp = 0;
-            if (!ltvUtf8CodePointAt(base.s, raw.mag, &cp)) return ltvNone();
+            if (!ltvUtf8CodePointAt(base.s, base.slen, raw.mag, &cp)) return ltvNone();
             return ltvSome(ltvIntU((ltv_u128)cp));
         }
         return ltvIndex(base, args[0]);
@@ -647,7 +751,14 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
         }
         if (base.k == LTV_K_STR) {
             if (args[0].k != LTV_K_STR) { fprintf(stderr, "contains expects str\n"); exit(2); }
-            return ltvBool(strstr(base.s, args[0].s) != NULL);
+            const char *hay = base.s, *needle = args[0].s;
+            size_t hlen = base.slen, nlen = args[0].slen;
+            if (nlen == 0) return ltvBool(true);
+            if (nlen > hlen) return ltvBool(false);
+            for (size_t i = 0; i + nlen <= hlen; i++) {
+                if (memcmp(hay + i, needle, nlen) == 0) return ltvBool(true);
+            }
+            return ltvBool(false);
         }
         fprintf(stderr, "contains unsupported on this value\n"); exit(2);
     }
@@ -763,6 +874,49 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
         return args[0];
     }
     fprintf(stderr, "unsupported method %s\n", name); exit(2);
+}
+static bool ltvPatNullary(LVal v, const char *name) {
+    if (v.k != LTV_K_VARIANT || ltvEnumOrder(v.name, name) < 0) return true;
+    return strcmp(v.tag, name) == 0;
+}
+static bool ltvPatVariant(LVal v, const char *tag, int argc) {
+    return v.k == LTV_K_VARIANT && strcmp(v.tag, tag) == 0 && v.payload.len == argc;
+}
+static bool ltvPatNone(LVal v) {
+    return v.k == LTV_K_VARIANT && strcmp(v.name, "Option") == 0 && strcmp(v.tag, "None") == 0;
+}
+static bool ltvPatStruct(LVal v) { return v.k == LTV_K_STRUCT; }
+static bool ltvHasField(LVal v, const char *name) {
+    if (v.k != LTV_K_STRUCT) return false;
+    for (int i = 0; i < v.fields.len; i++) {
+        if (strcmp(v.fields.names[i], name) == 0) return true;
+    }
+    return false;
+}
+static LVal ltvPatField(LVal v, const char *name) { return ltvField(v, name); }
+static LVal ltvPatPayload(LVal v, int index) {
+    if (v.k != LTV_K_VARIANT || index < 0 || index >= v.payload.len) {
+        fprintf(stderr, "expected variant payload\n"); exit(2);
+    }
+    return v.payload.items[index];
+}
+static LVal ltvMatchFail(void) {
+    fprintf(stderr, "non-exhaustive match in contract\n"); exit(2);
+}
+static jmp_buf *ltvPropJmp = NULL;
+static LVal ltvTry(LVal v) {
+    if (v.k == LTV_K_VARIANT) {
+        if ((strcmp(v.name, "Option") == 0 && strcmp(v.tag, "Some") == 0) ||
+            (strcmp(v.name, "Result") == 0 && strcmp(v.tag, "Ok") == 0)) {
+            return v.payload.items[0];
+        }
+        if ((strcmp(v.name, "Option") == 0 && strcmp(v.tag, "None") == 0) ||
+            (strcmp(v.name, "Result") == 0 && strcmp(v.tag, "Err") == 0)) {
+            if (ltvPropJmp != NULL) longjmp(*ltvPropJmp, 1);
+            fprintf(stderr, "contract propagation outside clause\n"); exit(2);
+        }
+    }
+    fprintf(stderr, "`?` expects Option or Result\n"); exit(2);
 }
 static LVal ltvLt(LVal a, LVal b) { return ltvBool(ltvCmp(a, b) < 0); }
 static LVal ltvLe(LVal a, LVal b) { return ltvBool(ltvCmp(a, b) <= 0); }
@@ -946,13 +1100,13 @@ static LValList ltvShrinkValue(LVal v, const LtvDesc *d) {
             if (v.k == LTV_K_BOOL && v.b) ltvListAdd(&out, ltvBool(false));
             break;
         case 2:
-            if (v.k == LTV_K_STR && v.s[0] != '\0') {
+            if (v.k == LTV_K_STR && v.slen > 0) {
                 ltvListAdd(&out, ltvStr(""));
-                size_t len = strlen(v.s);
-                if (len > 1) {
-                    char *trunc = ltvDup(v.s);
-                    trunc[len - 1] = '\0';
-                    ltvListAdd(&out, ltvStr(trunc));
+                size_t len = v.slen;
+                while (len > 1 && ((unsigned char)v.s[len - 1] & 0xC0) == 0x80) len--;
+                if (len > 1) len--;
+                if (len > 0 && len < v.slen) {
+                    ltvListAdd(&out, ltvStrLen(v.s, len));
                 }
             }
             break;
@@ -1110,10 +1264,10 @@ static void ltvBufAppendN(LtvBuf *b, const char *s, size_t n) {
     b->data[b->len] = '\0';
 }
 static void ltvBufAppend(LtvBuf *b, const char *s) { ltvBufAppendN(b, s, strlen(s)); }
-static void ltvBufQuote(LtvBuf *b, const char *s) {
+static void ltvBufQuoteN(LtvBuf *b, const char *s, size_t len) {
     ltvBufAppend(b, "\"");
-    for (const char *p = s; *p; p++) {
-        unsigned char c = (unsigned char)*p;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
         char tmp[8];
         if (c == '"') ltvBufAppend(b, "\\\"");
         else if (c == '\\') ltvBufAppend(b, "\\\\");
@@ -1130,6 +1284,9 @@ static void ltvBufQuote(LtvBuf *b, const char *s) {
     }
     ltvBufAppend(b, "\"");
 }
+static void ltvBufQuote(LtvBuf *b, const char *s) {
+    ltvBufQuoteN(b, s, s == NULL ? 0 : strlen(s));
+}
 static void ltvJsonAppend(LtvBuf *b, const LVal *v, const LtvDesc *d) {
     switch (d->kind) {
         case 0: {
@@ -1139,7 +1296,7 @@ static void ltvJsonAppend(LtvBuf *b, const LVal *v, const LtvDesc *d) {
             break;
         }
         case 1: ltvBufAppend(b, v->b ? "true" : "false"); break;
-        case 2: ltvBufQuote(b, v->s); break;
+        case 2: ltvBufQuoteN(b, v->s, v->slen); break;
         case 3: ltvBufAppend(b, "null"); break;
         case 4:
             if (strcmp(v->tag, "None") == 0 || strcmp(v->tag, "none") == 0) ltvBufAppend(b, "null");
@@ -1461,13 +1618,13 @@ fn c_to_body(nodes: &[DescNode], id: usize, idx: usize, prefix: &str) -> String 
             }
         }
         Desc::Bool => format!("return ltvTruth(*{v});"),
-        Desc::Str => {
-            if node.target_ty == "lt_utf8" {
-                format!("return lt_utf8_from_cstr(ltvStrVal({v}));")
-            } else {
-                format!("return ltvStrVal({v});")
-            }
-        }
+        Desc::Str => match &node.ty {
+            lt_hir::Ty::Text(lt_hir::TextType::Ascii) => format!("return ltvToAscii(*{v});"),
+            lt_hir::Ty::Text(lt_hir::TextType::Utf8) => format!("return ltvToUtf8(*{v});"),
+            _ if node.target_ty == "lt_ascii" => format!("return ltvToAscii(*{v});"),
+            _ if node.target_ty == "lt_utf8" => format!("return ltvToUtf8(*{v});"),
+            _ => format!("return ltvStrVal({v});"),
+        },
         Desc::Unit => "return;".to_string(),
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
@@ -1490,7 +1647,7 @@ fn c_to_body(nodes: &[DescNode], id: usize, idx: usize, prefix: &str) -> String 
             let vid = child_id(nodes, value);
             let vty = value.target_ty.clone();
             format!(
-                "if ({v}->k != LTV_K_DICT) {{ fprintf(stderr, \"expected dict\\n\"); exit(2); }}\n    lt_dict out = lt_dict_new(sizeof({vty}));\n    for (int i = 0; i < {v}->keys.len; i++) {{\n        lt_utf8 k = lt_utf8_from_cstr(ltvStrVal(&{v}->keys.items[i]));\n        {vty} val = {prefix}{vid}(&{v}->vals.items[i]);\n        out = lt_dict_insert(out, k, &val);\n    }}\n    return out;"
+                "if ({v}->k != LTV_K_DICT) {{ fprintf(stderr, \"expected dict\\n\"); exit(2); }}\n    lt_dict out = lt_dict_new(sizeof({vty}));\n    for (int i = 0; i < {v}->keys.len; i++) {{\n        lt_utf8 k = ltvToUtf8({v}->keys.items[i]);\n        {vty} val = {prefix}{vid}(&{v}->vals.items[i]);\n        out = lt_dict_insert(out, k, &val);\n    }}\n    return out;"
             )
         }
         Desc::Set(inner) => {
@@ -1593,13 +1750,13 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             _ => format!("return ltvIntN((ltv_i128){x});"),
         },
         Desc::Bool => format!("return ltvBool({x});"),
-        Desc::Str => {
-            if node.target_ty == "lt_utf8" {
-                format!("return ltvStr(lt_utf8_to_cstr({x}));")
-            } else {
-                format!("return ltvStr({x});")
-            }
-        }
+        Desc::Str => match &node.ty {
+            lt_hir::Ty::Text(lt_hir::TextType::Ascii) => format!("return ltvFromAscii({x});"),
+            lt_hir::Ty::Text(lt_hir::TextType::Utf8) => format!("return ltvFromUtf8({x});"),
+            _ if node.target_ty == "lt_ascii" => format!("return ltvFromAscii({x});"),
+            _ if node.target_ty == "lt_utf8" => format!("return ltvFromUtf8({x});"),
+            _ => format!("return ltvStr({x});"),
+        },
         Desc::Unit => "return ltvUnit();".to_string(),
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
@@ -1621,7 +1778,7 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             let vid = child_id(nodes, value);
             let vty = value.target_ty.clone();
             format!(
-                "LVal out = ltvDictNew();\n    lt_dict dx = {x};\n    for (size_t i = 0; i < dx.len; i++) {{\n        {vty} val;\n        memcpy(&val, dx.vals + i * dx.vsize, sizeof(val));\n        ltvDictInsert(&out, ltvStr(lt_utf8_to_cstr(dx.keys[i])), {prefix}{vid}(val));\n    }}\n    return out;"
+                "LVal out = ltvDictNew();\n    lt_dict dx = {x};\n    for (size_t i = 0; i < dx.len; i++) {{\n        {vty} val;\n        memcpy(&val, dx.vals + i * dx.vsize, sizeof(val));\n        ltvDictInsert(&out, ltvFromUtf8(dx.keys[i]), {prefix}{vid}(val));\n    }}\n    return out;"
             )
         }
         Desc::Set(inner) => {
@@ -1795,16 +1952,16 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if (!ltvTruth({})) {{ *okOut = true; *reqOut = false; return; }}\n",
-                code
+                "    if (!{}) {{ *okOut = true; *reqOut = false; return; }}\n",
+                syntax.clause_eval(&code)
             ));
         }
     }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if (!ltvTruth({})) {{ *okOut = true; *reqOut = false; return; }}\n",
-            code
+            "    if (!{}) {{ *okOut = true; *reqOut = false; return; }}\n",
+            syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
@@ -1837,7 +1994,7 @@ fn render_proc(
             .collect::<Result<_, _>>()?;
         let expr = checks
             .iter()
-            .map(|c| format!("ltvTruth({})", c))
+            .map(|c| syntax.clause_eval(c))
             .collect::<Vec<_>>()
             .join(" && ");
         out.push_str(&format!("    *okOut = {}; *reqOut = true;\n}}\n", expr));
@@ -1986,7 +2143,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     );
     let mut body = String::new();
     body.push_str(&header);
-    body.push_str("#define _POSIX_C_SOURCE 200809L\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"lt_api.h\"\n\n");
+    body.push_str("#define _POSIX_C_SOURCE 200809L\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <setjmp.h>\n#include <string.h>\n#include \"lt_api.h\"\n\n");
     body.push_str(LIB);
     body.push_str("static int ltvEnumOrder(const char *name, const char *tag) {\n");
     for (name, tags) in enum_order_table(spec, pkg) {

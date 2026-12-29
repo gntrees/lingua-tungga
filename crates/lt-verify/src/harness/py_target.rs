@@ -22,6 +22,26 @@ impl Syntax for PySyntax {
     fn if_expr(&self, c: &str, t: &str, f: &str) -> String {
         format!("(({}) if {} else ({}))", t, c, f)
     }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String {
+        let fields = fields
+            .iter()
+            .map(|(fname, val)| format!("({}, {})", double_quote(fname), val))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ltvStruct({}, [{}])", self.quote(name), fields)
+    }
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String {
+        format!("(lambda {name}: ({body}))({value})")
+    }
+    fn clause_eval(&self, code: &str) -> String {
+        format!("ltvClause(lambda: ({code}))")
+    }
+    fn and_bool(&self, l: &str, r: &str) -> String {
+        format!("(({}) and ({}))", l, r)
+    }
+    fn or_bool(&self, l: &str, r: &str) -> String {
+        format!("(({}) or ({}))", l, r)
+    }
 }
 
 const LIB: &str = r#"
@@ -126,6 +146,68 @@ def ltvSet(items):
     if items[0] != "list":
         raise ValueError("expected list for set literal")
     return ltvSetOf(items[1])
+
+def ltvMapFrom(items):
+    if items[0] != "list":
+        raise ValueError("map.from expects a list of entries")
+    entries = []
+    for item in items[1]:
+        if item[0] == "struct":
+            fields = dict(item[2])
+            key = fields["key"] if "key" in fields else fields.get("first")
+            value = fields["value"] if "value" in fields else fields.get("second")
+            if key is None or value is None:
+                raise ValueError("map.from entry is missing key/value")
+            entries.append((key, value))
+        elif item[0] == "list" and len(item[1]) == 2:
+            entries.append((item[1][0], item[1][1]))
+        else:
+            raise ValueError("map.from expects Entry(key, value) values")
+    return ltvMapOf(entries)
+
+def ltvPatNullary(v, name):
+    return not (v[0] == "variant" and ltvEnumOrder(v[1], name) >= 0) or v[2] == name
+
+def ltvPatVariant(v, tag, argc):
+    return v[0] == "variant" and v[2] == tag and len(v[3]) == argc
+
+def ltvPatNone(v):
+    return v[0] == "variant" and v[1] == "Option" and v[2] == "None"
+
+def ltvPatStruct(v):
+    return v[0] == "struct"
+
+def ltvHasField(v, name):
+    return v[0] == "struct" and any(fname == name for fname, _ in v[2])
+
+def ltvPatField(v, name):
+    return ltvField(v, name)
+
+def ltvPatPayload(v, index):
+    if v[0] != "variant" or index < 0 or index >= len(v[3]):
+        raise ValueError("expected variant payload")
+    return v[3][index]
+
+def ltvMatchFail():
+    raise ValueError("non-exhaustive match in contract")
+
+class LtvPropagate(Exception):
+    def __init__(self, value):
+        self.value = value
+
+def ltvTry(v):
+    if v[0] == "variant":
+        if (v[1] == "Option" and v[2] == "Some") or (v[1] == "Result" and v[2] == "Ok"):
+            return v[3][0]
+        if (v[1] == "Option" and v[2] == "None") or (v[1] == "Result" and v[2] == "Err"):
+            raise LtvPropagate(v)
+    raise ValueError("`?` expects Option or Result")
+
+def ltvClause(fn):
+    try:
+        return ltvTruth(fn())
+    except LtvPropagate:
+        return False
 
 def ltvNum(v):
     if v[0] != "int":
@@ -1062,16 +1144,16 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if not ltvTruth({}):\n        return (True, False)\n",
-                code
+                "    if not {}:\n        return (True, False)\n",
+                syntax.clause_eval(&code)
             ));
         }
     }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if not ltvTruth({}):\n        return (True, False)\n",
-            code
+            "    if not {}:\n        return (True, False)\n",
+            syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
@@ -1098,7 +1180,7 @@ fn render_proc(
             .collect::<Result<_, _>>()?;
         let expr = checks
             .iter()
-            .map(|c| format!("ltvTruth({})", c))
+            .map(|c| syntax.clause_eval(c))
             .collect::<Vec<_>>()
             .join(" and ");
         out.push_str(&format!("    return ({}, True)\n", expr));

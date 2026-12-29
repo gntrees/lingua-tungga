@@ -1884,11 +1884,7 @@ fn native_harness_composite_fallback_for_remaining_gaps() {
             .skipped_ids
             .iter()
             .any(|id| id.contains("fallback_probe.ascii_echo"));
-        if target == "c" {
-            assert!(ascii_skipped, "C must keep Ascii on fallback");
-        } else {
-            assert!(!ascii_skipped, "{target} supports Ascii");
-        }
+        assert!(!ascii_skipped, "{target} supports Ascii");
     }
     // Map/Dict/Set are staged natively; only genuinely unsupported types stay
     // on the Rust engine fallback with `unknown: unsupported-construct`.
@@ -2555,4 +2551,297 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
             "{target} must render Grade.insert as an enum variant constructor"
         );
     }
+}
+
+#[test]
+fn native_harness_contract_expression_conformance_candidates_and_statuses() {
+    let rel = "tests/fixtures/tier1_contract_exprs.lt";
+    let expected = [
+        r#"[null,"7",{"x":"5","y":"-1"},{"Rgb":["2","255"]},"abc"]"#,
+        r#"["-6",{"Err":"NumError.DivisionByZero"},{"x":"255","y":"-7"},{"Rgb":["7","3"]},"ab"]"#,
+        r#"[null,"3",{"x":"4","y":"-1"},{"Rgb":["20","7"]},""]"#,
+        r#"["2","7",{"x":"1","y":"3"},{"Rgb":["2","3"]},""]"#,
+    ];
+    let fixture_path = fixture("tier1_contract_exprs.lt");
+    let src = fs::read_to_string(&fixture_path).unwrap();
+    let pkg = parse_program(&src).expect("parse contract expression fixture");
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&fixture_path))
+        .expect("compile contract expression fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, rel, &ir, 30, 3);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must stage every contract-expression procedure natively: {:?}",
+            spec.skipped_ids
+        );
+    }
+    let golden = lt_verify::property::candidate_sequence(&pkg, "sample", rel, 4)
+        .expect("rust candidate sequence");
+    let golden = golden
+        .into_iter()
+        .map(|args| {
+            let vals: Vec<String> = args
+                .iter()
+                .map(|v| lt_verify::runtime::value_to_json(v).to_string())
+                .collect();
+            format!("[{}]", vals.join(","))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        golden,
+        expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        "golden contract-expression candidate sequence drifted"
+    );
+
+    let dir = temp_dir("lt-verify-contract-exprs");
+    let out = Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+        .args([
+            "--emit-tests",
+            "-t",
+            "all",
+            "--seeds",
+            "30",
+            "--out",
+            &dir.to_string_lossy(),
+            rel,
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "emit failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected_ids = [
+        "contract_exprs.map_from_contract#requires[0]",
+        "contract_exprs.map_from_contract#ensures[0]",
+        "contract_exprs.map_from_contract#ensures[1]",
+        "contract_exprs.map_from_contract#ensures[2]",
+        "contract_exprs.map_from_contract#ensures[3]",
+        "contract_exprs.struct_contract#requires[0]",
+        "contract_exprs.struct_contract#ensures[0]",
+        "contract_exprs.struct_contract#ensures[1]",
+        "contract_exprs.struct_contract#ensures[2]",
+        "contract_exprs.match_contract#requires[0]",
+        "contract_exprs.match_contract#ensures[0]",
+        "contract_exprs.match_contract#ensures[1]",
+        "contract_exprs.match_contract#ensures[2]",
+        "contract_exprs.match_contract#ensures[3]",
+        "contract_exprs.match_guard_value#requires[0]",
+        "contract_exprs.match_guard_value#ensures[0]",
+        "contract_exprs.try_result#requires[0]",
+        "contract_exprs.try_result#ensures[0]",
+        "contract_exprs.try_option#requires[0]",
+        "contract_exprs.try_option#ensures[0]",
+        "contract_exprs.ascii_contract#requires[0]",
+        "contract_exprs.ascii_contract#ensures[0]",
+        "contract_exprs.ascii_contract#ensures[1]",
+        "contract_exprs.ascii_nul#requires[0]",
+        "contract_exprs.ascii_nul#ensures[0]",
+    ];
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping contract expression conformance",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "4")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} contract-expression dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} contract-expression candidates diverged: {dump_text}"
+        );
+
+        let (text, run) = run_target_harness_text(target, &target_dir, None);
+        assert!(
+            run.status.success(),
+            "{target} contract-expression harness failed: {text}"
+        );
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for id in expected_ids {
+            assert_eq!(
+                harness_result(&results, id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+        let try_result = harness_result(&results, "contract_exprs.try_result#requires[0]");
+        assert!(
+            try_result.accepted > 0 && try_result.accepted < 30,
+            "{target} `?` propagation must reject failing Option/Result values: {text}"
+        );
+        let ascii = harness_result(&results, "contract_exprs.ascii_contract#ensures[0]");
+        assert_eq!(ascii.status, "tested", "{target}: {text}");
+    }
+}
+
+#[test]
+fn native_harness_contract_expression_failing_shrink_case() {
+    let src = r#"shrink_contract_exprs :: package {
+  export api Pair :: struct {
+    x: I64
+    y: I64
+  }
+
+  export api bad_match :: (p: Pair) -> I64
+    requires (match p {
+      Pair { x, y } => x >= 0 && y >= 0
+    })
+    ensures Pair(x: 0, y: 0).x == 1
+  { 0 }
+
+  export api bad_map_from :: () -> I64
+    requires true
+    ensures map.from([Entry(key: 1, value: "a")]).len() == 2
+  { 0 }
+
+  export api bad_try :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+    requires r? >= 0
+    ensures r? >= 100
+  { r }
+
+  export api bad_ascii :: (s: Ascii) -> I64
+    requires s.len() >= 1
+    ensures s.len() == 99
+  { 0 }
+}
+"#;
+    let file = temp_file("shrink-contract-exprs.lt", src);
+    let dir = temp_dir("lt-verify-contract-exprs-shrink");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let mut ascii_shrunk_reference: Option<String> = None;
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping contract-expression shrink check",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for (proc, expected) in [
+            ("bad_match", "{\"p\":{\"x\":\"0\",\"y\":\"0\"}}"),
+            ("bad_map_from", "{}"),
+            ("bad_try", "{\"r\":\"0\"}"),
+        ] {
+            let id = format!("shrink_contract_exprs.{proc}#ensures[0]");
+            let res = harness_result(&results, &id);
+            assert_eq!(res.status, "failed", "{target} {id}: {text}");
+            assert_eq!(
+                res.shrunk_input.as_ref().map(|j| j.to_string()).as_deref(),
+                Some(expected),
+                "{target} {id} shrunk input: {text}"
+            );
+        }
+        let ascii = harness_result(&results, "shrink_contract_exprs.bad_ascii#ensures[0]");
+        assert_eq!(ascii.status, "failed", "{target}: {text}");
+        let shrunk = ascii
+            .shrunk_input
+            .as_ref()
+            .map(|j| j.to_string())
+            .expect("ascii shrunk input");
+        let parsed = lt_verify::harness::parse_json(&shrunk).expect("parse shrunk json");
+        let sval = match &parsed {
+            Json::Obj(fields) => fields
+                .iter()
+                .find(|(k, _)| k == "s")
+                .and_then(|(_, v)| match v {
+                    Json::Str(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .expect("s field"),
+            _ => panic!("expected object: {shrunk}"),
+        };
+        assert_eq!(
+            sval.chars().count(),
+            1,
+            "{target} bad_ascii shrunk input: {text}"
+        );
+        if let Some(reference) = &ascii_shrunk_reference {
+            assert_eq!(
+                reference, &shrunk,
+                "{target} bad_ascii shrink diverged: {text}"
+            );
+        } else {
+            ascii_shrunk_reference = Some(shrunk);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_contracts_stages_native_contract_expressions_instead_of_fallback() {
+    let empty = temp_dir("lt-verify-contract-exprs-no-tools");
+    let fixture = fixture("tier1_contract_exprs.lt");
+    let out = Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+        .args([
+            "--json",
+            "--level",
+            "contracts",
+            "--seeds",
+            "20",
+            "-t",
+            "py",
+            "-t",
+            "c",
+            &fixture,
+        ])
+        .env("PATH", &empty)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(out.contains("\"status\": \"unknown\""), "{out}");
+    assert!(out.contains("unknown: runner-unavailable"), "{out}");
+    for id in [
+        "contract_exprs.map_from_contract#ensures[0]",
+        "contract_exprs.struct_contract#ensures[0]",
+        "contract_exprs.match_contract#ensures[0]",
+        "contract_exprs.match_guard_value#ensures[0]",
+        "contract_exprs.try_result#ensures[0]",
+        "contract_exprs.try_option#ensures[0]",
+        "contract_exprs.ascii_contract#ensures[0]",
+        "contract_exprs.ascii_nul#ensures[0]",
+    ] {
+        assert!(out.contains(id), "{out}");
+    }
+    assert!(out.contains("\"target\": \"py\""), "{out}");
+    assert!(out.contains("\"target\": \"c\""), "{out}");
+    assert!(
+        !out.contains("unknown: unsupported-construct"),
+        "contract expressions and C Ascii must not stay on the Rust fallback: {out}"
+    );
 }

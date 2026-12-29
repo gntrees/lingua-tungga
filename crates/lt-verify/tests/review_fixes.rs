@@ -5,7 +5,6 @@ use lt_verify::obligation::Status;
 use lt_verify::property::{tier1_options, verify_contracts};
 use lt_verify::runtime::{
     canonical, err, eval_contract, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
-    UNSUPPORTED_CONSTRUCT,
 };
 use lt_verify::solver::Verifier;
 use std::collections::BTreeMap;
@@ -938,7 +937,7 @@ fn spec_sha256_tracks_decimal_and_template_payloads() {
 }
 
 #[test]
-fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
+fn try_in_contract_propagates_option_result_false_without_flow_leak() {
     let src = r#"contract_try :: package {
   export api guarded :: (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires (r? > 0)
@@ -949,23 +948,17 @@ fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
     let clause = pkg.functions[0].clauses[0].e.clone();
     let mut rt = Runtime::new(&pkg);
     let mut ctx = new_ctx(200000);
-    let err = eval_contract(
+    let failed = eval_contract(
         &clause,
         &[("r".to_string(), err(num_error(NumError::Overflow)))],
         &mut rt,
         &mut ctx,
     )
-    .expect_err("`?` in a contract must be rejected");
-    assert!(
-        err.starts_with(UNSUPPORTED_CONSTRUCT),
-        "expected unsupported-construct, got {:?}",
-        err
-    );
-    assert!(
-        !err.contains('\u{0}'),
-        "internal flow sentinel leaked into contract error: {:?}",
-        err
-    );
+    .expect("`?` propagation is evaluated in contracts");
+    assert!(!failed, "Err propagation must make the clause false");
+    let passed = eval_contract(&clause, &[("r".to_string(), ok(int(5)))], &mut rt, &mut ctx)
+        .expect("Ok unwrap in contract");
+    assert!(passed, "Ok value must satisfy r? > 0");
 
     let mut rt = Runtime::new(&pkg);
     let opts = tier1_options(Some(50), false, "ts");
@@ -975,8 +968,7 @@ fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
         .iter()
         .find(|o| o.id == "contract_try.guarded#requires[0]")
         .expect("requires obligation");
-    assert_eq!(ob.status, Status::Unknown, "reason={:?}", ob.reason);
-    assert_eq!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+    assert_eq!(ob.status, Status::Tested, "reason={:?}", ob.reason);
 }
 
 #[test]

@@ -4,7 +4,20 @@ struct RsSyntax;
 
 impl Syntax for RsSyntax {
     fn quote(&self, s: &str) -> String {
-        double_quote(s)
+        let mut out = String::from("\"");
+        for ch in s.chars() {
+            match ch {
+                '\\' => out.push_str("\\\\"),
+                '"' => out.push_str("\\\""),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
     }
     fn bool_lit(&self, b: bool) -> String {
         if b {
@@ -35,6 +48,20 @@ impl Syntax for RsSyntax {
             self.quote(tag),
             payload.join(", ")
         )
+    }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String {
+        let fields = fields
+            .iter()
+            .map(|(fname, val)| format!("({}, {})", double_quote(fname), val))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ltvStruct({}, vec![{}])", self.quote(name), fields)
+    }
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String {
+        format!("{{ let {name}: LVal = {value}; {body} }}")
+    }
+    fn clause_eval(&self, code: &str) -> String {
+        format!("ltvClause(|| {{ {code} }})")
     }
 }
 
@@ -207,6 +234,95 @@ fn ltvSetOf(items: Vec<LVal>) -> LVal {
     }
     out.sort_by(|a, b| ltvCmp(a.clone(), b.clone()).cmp(&0));
     LVal::Set(out)
+}
+fn ltvMapFrom(items: LVal) -> LVal {
+    let LVal::List(items) = items else { panic!("map.from expects a list of entries") };
+    let mut entries: Vec<(LVal, LVal)> = Vec::new();
+    for item in items {
+        match item {
+            LVal::Struct { fields, .. } => {
+                let mut key: Option<LVal> = None;
+                let mut value: Option<LVal> = None;
+                for (name, val) in fields {
+                    if name == "key" || (name == "first" && key.is_none()) { key = Some(val); }
+                    else if name == "value" || (name == "second" && value.is_none()) { value = Some(val); }
+                }
+                let (Some(k), Some(v)) = (key, value) else {
+                    panic!("map.from entry is missing key/value")
+                };
+                entries.push((k, v));
+            }
+            LVal::List(pair) if pair.len() == 2 => {
+                entries.push((pair[0].clone(), pair[1].clone()));
+            }
+            _ => panic!("map.from expects Entry(key, value) values"),
+        }
+    }
+    ltvMapOf(entries)
+}
+fn ltvPatNullary(v: LVal, name: &str) -> bool {
+    match &v {
+        LVal::Variant { name: en, tag, .. } => ltv_enum_order(en, name) < 0 || tag == name,
+        _ => true,
+    }
+}
+fn ltvPatVariant(v: LVal, tag: &str, argc: usize) -> bool {
+    matches!(&v, LVal::Variant { tag: t, payload, .. } if t == tag && payload.len() == argc)
+}
+fn ltvPatNone(v: LVal) -> bool {
+    matches!(&v, LVal::Variant { name, tag, .. } if name == "Option" && tag == "None")
+}
+fn ltvPatStruct(v: LVal) -> bool { matches!(&v, LVal::Struct { .. }) }
+fn ltvHasField(v: LVal, name: &str) -> bool {
+    matches!(&v, LVal::Struct { fields, .. } if fields.iter().any(|(f, _)| f == name))
+}
+fn ltvPatField(v: LVal, name: &str) -> LVal { ltvField(v, name) }
+fn ltvPatPayload(v: LVal, index: usize) -> LVal {
+    match &v {
+        LVal::Variant { payload, .. } if index < payload.len() => payload[index].clone(),
+        _ => panic!("expected variant payload"),
+    }
+}
+fn ltvMatchFail() -> LVal { panic!("non-exhaustive match in contract") }
+struct LtvPropagate;
+static LTV_PANIC_HOOK: std::sync::Once = std::sync::Once::new();
+fn ltvInitPanicHook() {
+    LTV_PANIC_HOOK.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().downcast_ref::<LtvPropagate>().is_none() {
+                prev(info);
+            }
+        }));
+    });
+}
+fn ltvTry(v: LVal) -> LVal {
+    match &v {
+        LVal::Variant { name, tag, payload }
+            if (name == "Option" && tag == "Some") || (name == "Result" && tag == "Ok") =>
+        {
+            payload[0].clone()
+        }
+        LVal::Variant { name, tag, .. }
+            if (name == "Option" && tag == "None") || (name == "Result" && tag == "Err") =>
+        {
+            std::panic::panic_any(LtvPropagate)
+        }
+        _ => panic!("`?` expects Option or Result"),
+    }
+}
+fn ltvClause<F: FnOnce() -> LVal>(f: F) -> bool {
+    ltvInitPanicHook();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => ltvTruth(v),
+        Err(e) => {
+            if e.downcast_ref::<LtvPropagate>().is_some() {
+                false
+            } else {
+                std::panic::resume_unwind(e)
+            }
+        }
+    }
 }
 fn ltvMap(items: LVal) -> LVal {
     let items = match items { LVal::List(items) => items, _ => panic!("expected list for map literal") };
@@ -1374,16 +1490,16 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if !ltvTruth({}) {{ return (true, false); }}\n",
-                code
+                "    if !{} {{ return (true, false); }}\n",
+                syntax.clause_eval(&code)
             ));
         }
     }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if !ltvTruth({}) {{ return (true, false); }}\n",
-            code
+            "    if !{} {{ return (true, false); }}\n",
+            syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
@@ -1416,7 +1532,7 @@ fn render_proc(
             .collect::<Result<_, _>>()?;
         let expr = checks
             .iter()
-            .map(|c| format!("ltvTruth({})", c))
+            .map(|c| syntax.clause_eval(c))
             .collect::<Vec<_>>()
             .join(" && ");
         out.push_str(&format!("    ({}, true)\n}}\n", expr));

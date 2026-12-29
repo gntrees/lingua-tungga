@@ -36,6 +36,20 @@ impl Syntax for GoSyntax {
             payload.join(", ")
         )
     }
+    fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String {
+        let fields = fields
+            .iter()
+            .map(|(fname, val)| format!("ltvPair({}, {})", double_quote(fname), val))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ltvStruct({}, []LtvPair{{{}}})", self.quote(name), fields)
+    }
+    fn let_expr(&self, name: &str, value: &str, body: &str) -> String {
+        format!("func({name} LVal) LVal {{ return {body} }}({value})")
+    }
+    fn clause_eval(&self, code: &str) -> String {
+        format!("ltvClause(func() LVal {{ return {code} }})")
+    }
 }
 
 const LIB: &str = r#"
@@ -185,6 +199,88 @@ func ltvSet(items LVal) LVal {
 		panic("expected list for set literal")
 	}
 	return ltvSetOf(items.Items)
+}
+
+func ltvMapFrom(items LVal) LVal {
+	if items.K != ltvKList {
+		panic("map.from expects a list of entries")
+	}
+	entries := make([]LtvEntry, 0, len(items.Items))
+	for _, item := range items.Items {
+		if item.K == ltvKStruct {
+			var key, value LVal
+			hasKey, hasValue := false, false
+			for _, f := range item.Fields {
+				if f.Name == "key" || (f.Name == "first" && !hasKey) {
+					key, hasKey = f.Val, true
+				}
+				if f.Name == "value" || (f.Name == "second" && !hasValue) {
+					value, hasValue = f.Val, true
+				}
+			}
+			if !hasKey || !hasValue {
+				panic("map.from entry is missing key/value")
+			}
+			entries = append(entries, LtvEntry{Key: key, Val: value})
+		} else if item.K == ltvKList && len(item.Items) == 2 {
+			entries = append(entries, LtvEntry{Key: item.Items[0], Val: item.Items[1]})
+		} else {
+			panic("map.from expects Entry(key, value) values")
+		}
+	}
+	return ltvMapOf(entries)
+}
+
+func ltvPatNullary(v LVal, name string) bool {
+	return !(v.K == ltvKVariant && ltvEnumOrder(v.Name, name) >= 0) || v.Tag == name
+}
+func ltvPatVariant(v LVal, tag string, argc int) bool {
+	return v.K == ltvKVariant && v.Tag == tag && len(v.Payload) == argc
+}
+func ltvPatNone(v LVal) bool {
+	return v.K == ltvKVariant && v.Name == "Option" && v.Tag == "None"
+}
+func ltvPatStruct(v LVal) bool { return v.K == ltvKStruct }
+func ltvHasField(v LVal, name string) bool {
+	if v.K != ltvKStruct { return false }
+	for _, f := range v.Fields {
+		if f.Name == name { return true }
+	}
+	return false
+}
+func ltvPatField(v LVal, name string) LVal { return ltvField(v, name) }
+func ltvPatPayload(v LVal, index int) LVal {
+	if v.K != ltvKVariant || index < 0 || index >= len(v.Payload) {
+		panic("expected variant payload")
+	}
+	return v.Payload[index]
+}
+func ltvMatchFail() LVal { panic("non-exhaustive match in contract") }
+
+type LtvPropagate struct{ Value LVal }
+
+func ltvTry(v LVal) LVal {
+	if v.K == ltvKVariant {
+		if (v.Name == "Option" && v.Tag == "Some") || (v.Name == "Result" && v.Tag == "Ok") {
+			return v.Payload[0]
+		}
+		if (v.Name == "Option" && v.Tag == "None") || (v.Name == "Result" && v.Tag == "Err") {
+			panic(LtvPropagate{Value: v})
+		}
+	}
+	panic("`?` expects Option or Result")
+}
+func ltvClause(fn func() LVal) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if _, isProp := r.(LtvPropagate); isProp {
+				ok = false
+				return
+			}
+			panic(r)
+		}
+	}()
+	return ltvTruth(fn())
 }
 
 func ltvNum(v LVal) *big.Int {
@@ -1708,16 +1804,16 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "\tif !ltvTruth({}) {{\n\t\treturn true, false\n\t}}\n",
-                code
+                "\tif !{} {{\n\t\treturn true, false\n\t}}\n",
+                syntax.clause_eval(&code)
             ));
         }
     }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "\tif !ltvTruth({}) {{\n\t\treturn true, false\n\t}}\n",
-            code
+            "\tif !{} {{\n\t\treturn true, false\n\t}}\n",
+            syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
@@ -1744,7 +1840,7 @@ fn render_proc(
             .collect::<Result<_, _>>()?;
         let expr = checks
             .iter()
-            .map(|c| format!("ltvTruth({})", c))
+            .map(|c| syntax.clause_eval(c))
             .collect::<Vec<_>>()
             .join(" && ");
         out.push_str(&format!("\treturn {}, true\n}}\n", expr));
