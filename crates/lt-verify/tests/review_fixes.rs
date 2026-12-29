@@ -1,10 +1,11 @@
 use lt_verify::ast::TypeExpr;
-use lt_verify::frontend::{parse_files, parse_program, parse_program_lenient};
+use lt_verify::frontend::{parse_files, parse_program, parse_program_lenient, spec_sha256};
 use lt_verify::int::{IntType, IntValue, NumError};
 use lt_verify::obligation::Status;
 use lt_verify::property::{tier1_options, verify_contracts};
 use lt_verify::runtime::{
-    canonical, err, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
+    canonical, err, eval_contract, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
+    UNSUPPORTED_CONSTRUCT,
 };
 use lt_verify::solver::Verifier;
 use std::collections::BTreeMap;
@@ -756,4 +757,271 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
         let ob = by_id(id);
         assert_eq!(ob.status, Status::Tested, "{}: {:?}", id, ob.reason);
     }
+}
+
+#[test]
+fn match_unqualified_prelude_enum_variant_is_not_a_binding() {
+    let src = r#"prelude_match :: package {
+  export classify_result :: (r: Result<I64, NumError>) -> I64
+    requires true
+    ensures true
+  {
+    match r {
+      Ok(v) => v
+      Err(Overflow) => 1
+      Err(DivisionByZero) => 2
+      Err(_) => 3
+    }
+  }
+
+  export classify_error :: (e: NumError) -> I64
+    requires true
+    ensures true
+  {
+    match e {
+      Overflow => 1
+      DivisionByZero => 2
+      _ => 3
+    }
+  }
+}"#;
+    assert_eq!(
+        canonical(&call(src, "classify_result", vec![ok(int(7))]).unwrap()),
+        canonical(&int(7))
+    );
+    assert_eq!(
+        canonical(
+            &call(
+                src,
+                "classify_result",
+                vec![err(num_error(NumError::Overflow))]
+            )
+            .unwrap()
+        ),
+        canonical(&int(1))
+    );
+    assert_eq!(
+        canonical(
+            &call(
+                src,
+                "classify_result",
+                vec![err(num_error(NumError::DivisionByZero))]
+            )
+            .unwrap()
+        ),
+        canonical(&int(2)),
+        "DivisionByZero must not match the bare Overflow arm"
+    );
+    assert_eq!(
+        canonical(
+            &call(
+                src,
+                "classify_result",
+                vec![err(Val::Variant {
+                    ty: "NumError".to_string(),
+                    variant: "ScaleOverflow".to_string(),
+                    payload: Vec::new(),
+                })]
+            )
+            .unwrap()
+        ),
+        canonical(&int(3))
+    );
+    assert_eq!(
+        canonical(
+            &call(
+                src,
+                "classify_error",
+                vec![Val::Variant {
+                    ty: "NumError".to_string(),
+                    variant: "DivisionByZero".to_string(),
+                    payload: Vec::new(),
+                }]
+            )
+            .unwrap()
+        ),
+        canonical(&int(2)),
+        "bare DivisionByZero must not bind the payload"
+    );
+}
+
+#[test]
+fn struct_valued_package_binding_field_projection_runtime_and_solver() {
+    let src = r#"binding_projection :: package {
+  export Point :: struct {
+    x: I64
+    y: I64
+  }
+
+  B: Point :: Point(x: 3, y: 4)
+
+  export read_x :: () -> I64
+    requires true
+    ensures out == B.x
+  { B.x }
+
+  export read_y :: () -> I64
+    requires true
+    ensures out == B.y
+  { B.y }
+}"#;
+    assert_eq!(
+        canonical(&call(src, "read_x", vec![]).unwrap()),
+        canonical(&int(3))
+    );
+    assert_eq!(
+        canonical(&call(src, "read_y", vec![]).unwrap()),
+        canonical(&int(4))
+    );
+
+    let pkg = parse_program(src).expect("strict binding projection package");
+    let verifier = Verifier::new(&pkg, "binding_projection.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    for id in [
+        "binding_projection.read_x#requires[0]",
+        "binding_projection.read_x#ensures[0]",
+        "binding_projection.read_y#requires[0]",
+        "binding_projection.read_y#ensures[0]",
+    ] {
+        let ob = obs
+            .get(id)
+            .unwrap_or_else(|| panic!("missing solver obligation {}", id));
+        assert_eq!(ob.status, Status::Proven, "{}: {:?}", id, ob.reason);
+    }
+}
+
+#[test]
+fn spec_sha256_tracks_decimal_and_template_payloads() {
+    let base_src = r#"hash_payload :: package {
+  export api decimal_guard :: (x: Decimal<1>) -> Bool
+    requires x > 1.5
+    ensures true
+  { true }
+
+  export api template_guard :: (name: Utf8, tag: Utf8) -> Bool
+    requires `hello ${name}` == tag
+    ensures true
+  { true }
+}"#;
+    let base_pkg = parse_program(base_src).expect("strict hash payload package");
+    let base = spec_sha256(&base_pkg);
+
+    let decimal_changed = base_src.replace("requires x > 1.5", "requires x > 2.5");
+    assert_ne!(decimal_changed, base_src);
+    let decimal_pkg = parse_program(&decimal_changed).expect("decimal mutation parses");
+    assert_ne!(
+        spec_sha256(&decimal_pkg),
+        base,
+        "changing an unsupported decimal literal must change spec_sha256"
+    );
+
+    let template_content_changed = base_src.replace("`hello ${name}`", "`hi ${name}`");
+    assert_ne!(template_content_changed, base_src);
+    let content_pkg =
+        parse_program(&template_content_changed).expect("template content mutation parses");
+    assert_ne!(
+        spec_sha256(&content_pkg),
+        base,
+        "changing template content must change spec_sha256"
+    );
+
+    let template_expr_changed = base_src.replace("`hello ${name}`", "`hello ${tag}`");
+    assert_ne!(template_expr_changed, base_src);
+    let expr_pkg = parse_program(&template_expr_changed).expect("template expr mutation parses");
+    assert_ne!(
+        spec_sha256(&expr_pkg),
+        base,
+        "changing a template interpolation expression must change spec_sha256"
+    );
+}
+
+#[test]
+fn try_in_contract_is_explicit_unsupported_not_flow_failure() {
+    let src = r#"contract_try :: package {
+  export api guarded :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+    requires (r? > 0)
+    ensures true
+  { Ok(0) }
+}"#;
+    let pkg = parse_program(src).expect("strict contract try package");
+    let clause = pkg.functions[0].clauses[0].e.clone();
+    let mut rt = Runtime::new(&pkg);
+    let mut ctx = new_ctx(200000);
+    let err = eval_contract(
+        &clause,
+        &[("r".to_string(), err(num_error(NumError::Overflow)))],
+        &mut rt,
+        &mut ctx,
+    )
+    .expect_err("`?` in a contract must be rejected");
+    assert!(
+        err.starts_with(UNSUPPORTED_CONSTRUCT),
+        "expected unsupported-construct, got {:?}",
+        err
+    );
+    assert!(
+        !err.contains('\u{0}'),
+        "internal flow sentinel leaked into contract error: {:?}",
+        err
+    );
+
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(50), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "contract_try.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "contract_try.guarded#requires[0]")
+        .expect("requires obligation");
+    assert_eq!(ob.status, Status::Unknown, "reason={:?}", ob.reason);
+    assert_eq!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+}
+
+#[test]
+fn spec_sha256_loop_ghosts_include_position_and_loop_header() {
+    let base_src = r#"loop_hash :: package {
+  two_loops :: (x: I64) -> Result<I64, NumError>
+    requires true
+    ensures true
+  {
+    n: I64 := x
+    while n < 10 invariant n >= 0 {
+      n = (n + 1)?
+    }
+    while n < 20 {
+      n = (n + 1)?
+    }
+    Ok(n)
+  }
+}"#;
+    let base_kind = parse_program(base_src).expect("strict loop hash package");
+    let base = spec_sha256(&base_kind);
+
+    let moved = base_src.replace(
+        "while n < 10 invariant n >= 0 {\n      n = (n + 1)?\n    }\n    while n < 20 {",
+        "while n < 10 {\n      n = (n + 1)?\n    }\n    while n < 20 invariant n >= 0 {",
+    );
+    assert_ne!(moved, base_src, "invariant move mutation did not apply");
+    let moved_pkg = parse_program(&moved).expect("moved invariant parses");
+    assert_ne!(
+        spec_sha256(&moved_pkg),
+        base,
+        "moving a loop invariant between loops must change spec_sha256"
+    );
+
+    let condition_changed = base_src.replace(
+        "while n < 10 invariant n >= 0",
+        "while n < 11 invariant n >= 0",
+    );
+    assert_ne!(condition_changed, base_src);
+    let condition_pkg = parse_program(&condition_changed).expect("loop condition mutation parses");
+    assert_ne!(
+        spec_sha256(&condition_pkg),
+        base,
+        "changing the guarded loop condition must change spec_sha256"
+    );
 }

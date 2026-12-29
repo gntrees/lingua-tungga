@@ -534,109 +534,133 @@ fn put_stmt(out: &mut String, stmt: &Stmt) {
     }
 }
 
-fn put_loop_ghosts_stmts(stmts: &[Stmt], out: &mut String) {
+fn put_loop_ghosts_stmts(stmts: &[Stmt], out: &mut String, next_loop: &mut usize) {
     for stmt in stmts {
         match stmt {
             Stmt::While {
-                invariant,
-                decreases,
-                body,
-                ..
-            }
-            | Stmt::For {
+                cond,
                 invariant,
                 decreases,
                 body,
                 ..
             } => {
+                let index = *next_loop;
+                *next_loop += 1;
                 if invariant.is_some() || decreases.is_some() {
-                    out.push_str(" (loop-contract (invariant ");
+                    out.push_str(" (loop-contract ");
+                    out.push_str(&format!("(idx {}) (kind while) (cond ", index));
+                    put_expr(out, cond);
+                    out.push_str(") (invariant ");
                     put_opt_expr(out, invariant);
                     out.push_str(") (decreases ");
                     put_opt_expr(out, decreases);
                     out.push_str("))");
                 }
-                put_loop_ghosts_stmts(body, out);
+                put_loop_ghosts_stmts(body, out, next_loop);
+            }
+            Stmt::For {
+                var,
+                iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                let index = *next_loop;
+                *next_loop += 1;
+                if invariant.is_some() || decreases.is_some() {
+                    out.push_str(" (loop-contract ");
+                    out.push_str(&format!("(idx {}) (kind for) (var ", index));
+                    out.push_str(&quote(var));
+                    out.push_str(") (iter ");
+                    put_expr(out, iter);
+                    out.push_str(") (invariant ");
+                    put_opt_expr(out, invariant);
+                    out.push_str(") (decreases ");
+                    put_opt_expr(out, decreases);
+                    out.push_str("))");
+                }
+                put_loop_ghosts_stmts(body, out, next_loop);
             }
             Stmt::If {
                 then_body,
                 else_body,
                 ..
             } => {
-                put_loop_ghosts_stmts(then_body, out);
+                put_loop_ghosts_stmts(then_body, out, next_loop);
                 if let Some(els) = else_body {
-                    put_loop_ghosts_stmts(els, out);
+                    put_loop_ghosts_stmts(els, out, next_loop);
                 }
             }
             Stmt::Let { e, .. }
             | Stmt::LetDestructure { e, .. }
             | Stmt::Assign { e, .. }
             | Stmt::Return(Some(e))
-            | Stmt::Expr(e) => put_loop_ghosts_expr(e, out),
+            | Stmt::Expr(e) => put_loop_ghosts_expr(e, out, next_loop),
             Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Assume(_) => {}
         }
     }
 }
 
-fn put_loop_ghosts_expr(e: &Expr, out: &mut String) {
+fn put_loop_ghosts_expr(e: &Expr, out: &mut String, next_loop: &mut usize) {
     match &e.kind {
-        ExprKind::Un { e, .. } | ExprKind::Try(e) => put_loop_ghosts_expr(e, out),
+        ExprKind::Un { e, .. } | ExprKind::Try(e) => put_loop_ghosts_expr(e, out, next_loop),
         ExprKind::Bin { l, r, .. } => {
-            put_loop_ghosts_expr(l, out);
-            put_loop_ghosts_expr(r, out);
+            put_loop_ghosts_expr(l, out, next_loop);
+            put_loop_ghosts_expr(r, out, next_loop);
         }
         ExprKind::Call { callee, args } => {
-            put_loop_ghosts_expr(callee, out);
+            put_loop_ghosts_expr(callee, out, next_loop);
             for a in args {
-                put_loop_ghosts_expr(&a.e, out);
+                put_loop_ghosts_expr(&a.e, out, next_loop);
             }
         }
         ExprKind::Index { base, index } => {
-            put_loop_ghosts_expr(base, out);
-            put_loop_ghosts_expr(index, out);
+            put_loop_ghosts_expr(base, out, next_loop);
+            put_loop_ghosts_expr(index, out, next_loop);
         }
         ExprKind::Match { scrutinee, arms } => {
-            put_loop_ghosts_expr(scrutinee, out);
+            put_loop_ghosts_expr(scrutinee, out, next_loop);
             for arm in arms {
                 if let Some(g) = &arm.guard {
-                    put_loop_ghosts_expr(g, out);
+                    put_loop_ghosts_expr(g, out, next_loop);
                 }
                 match &arm.body {
-                    MatchBody::Expr(inner) => put_loop_ghosts_expr(inner, out),
-                    MatchBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out),
+                    MatchBody::Expr(inner) => put_loop_ghosts_expr(inner, out, next_loop),
+                    MatchBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out, next_loop),
                 }
             }
         }
         ExprKind::List(items) => {
             for item in items {
-                put_loop_ghosts_expr(item, out);
+                put_loop_ghosts_expr(item, out, next_loop);
             }
         }
         ExprKind::Map(entries) | ExprKind::Dict(entries) => {
             for (k, v) in entries {
-                put_loop_ghosts_expr(k, out);
-                put_loop_ghosts_expr(v, out);
+                put_loop_ghosts_expr(k, out, next_loop);
+                put_loop_ghosts_expr(v, out, next_loop);
             }
         }
         ExprKind::Record(fields) => {
             for (_, v) in fields {
-                put_loop_ghosts_expr(v, out);
+                put_loop_ghosts_expr(v, out, next_loop);
             }
         }
-        ExprKind::Field { base, .. } => put_loop_ghosts_expr(base, out),
+        ExprKind::Field { base, .. } => put_loop_ghosts_expr(base, out, next_loop),
         ExprKind::Lambda { body, .. } => match body {
-            LambdaBody::Expr(inner) => put_loop_ghosts_expr(inner, out),
-            LambdaBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out),
+            LambdaBody::Expr(inner) => put_loop_ghosts_expr(inner, out, next_loop),
+            LambdaBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out, next_loop),
         },
         ExprKind::If {
             cond,
             then_body,
             else_body,
         } => {
-            put_loop_ghosts_expr(cond, out);
-            put_loop_ghosts_stmts(then_body, out);
+            put_loop_ghosts_expr(cond, out, next_loop);
+            put_loop_ghosts_stmts(then_body, out, next_loop);
             if let Some(els) = else_body {
-                put_loop_ghosts_stmts(els, out);
+                put_loop_ghosts_stmts(els, out, next_loop);
             }
         }
         ExprKind::Num(_)
@@ -708,7 +732,8 @@ pub fn ghost_spec_hash(pkg: &Package) -> String {
                 out.push(')');
             }
             let mut loop_ghosts = String::new();
-            put_loop_ghosts_stmts(&f.body, &mut loop_ghosts);
+            let mut next_loop = 0usize;
+            put_loop_ghosts_stmts(&f.body, &mut loop_ghosts, &mut next_loop);
             if !loop_ghosts.is_empty() {
                 out.push_str(" (fn-loop-contracts ");
                 out.push_str(&quote(&f.name));

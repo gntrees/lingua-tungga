@@ -880,7 +880,16 @@ impl<'a> Runtime<'a> {
         let okv_res = eval_expr(&ref_decl.predicate, &env, self, ctx);
         self.spec_mode = prev_spec;
         self.pkg = previous_pkg;
-        let okv = okv_res?;
+        let okv = match okv_res {
+            Err(e) if is_flow_error(&e) => {
+                ctx.flow = None;
+                return Err(format!(
+                    "{}: control flow is not supported in contract expressions",
+                    UNSUPPORTED_CONSTRUCT
+                ));
+            }
+            other => other?,
+        };
         match okv {
             Val::Bool(true) => Ok(some(args[0].clone())),
             Val::Bool(false) => Ok(none()),
@@ -984,6 +993,12 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             }
         }
         ExprKind::Try(inner) => {
+            if rt.spec_mode {
+                return Err(format!(
+                    "{}: `?` is not supported in contract/spec expressions",
+                    UNSUPPORTED_CONSTRUCT
+                ));
+            }
             let v = eval_expr(inner, env, rt, ctx)?;
             match v {
                 Val::Variant {
@@ -1128,6 +1143,13 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
     }
 }
 
+fn builtin_variant_name_known(ty: &str, name: &str) -> bool {
+    let base = ty.rsplit("::").next().unwrap_or(ty);
+    lt_hir::builtin_enum(base)
+        .map(|variants| variants.iter().any(|(variant, _)| *variant == name))
+        .unwrap_or(false)
+}
+
 fn variant_name_known(rt: &Runtime, value: &Val, name: &str) -> bool {
     match value {
         Val::Variant { ty, .. } => {
@@ -1140,7 +1162,7 @@ fn variant_name_known(rt: &Runtime, value: &Val, name: &str) -> bool {
             if let Some(en) = rt.pkg.find_enum(ty) {
                 return en.variants.iter().any(|(variant, _)| variant == name);
             }
-            false
+            builtin_variant_name_known(ty, name)
         }
         _ => false,
     }
@@ -1210,6 +1232,26 @@ fn match_pattern(
     }
 }
 
+fn project_fields(mut cur: Val, parts: &[String]) -> EvalResult<Val> {
+    for part in parts {
+        cur = match cur {
+            Val::Struct { ty, fields } => match fields.get(part) {
+                Some(v) => v.clone(),
+                None => return Err(format!("no field '{}' on {}", part, ty)),
+            },
+            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()))
+                .ok_or_else(|| format!("no map entry for '{}'", part))?,
+            Val::Dict(entries) => dict_get(&entries, &Val::Str(part.clone()))
+                .ok_or_else(|| format!("no map entry for '{}'", part))?,
+            other => {
+                let k = val_kind(&other);
+                return Err(format!("cannot access .{} on {}", part, k));
+            }
+        };
+    }
+    Ok(cur)
+}
+
 fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
     if parts.len() == 1 {
         let name = &parts[0];
@@ -1231,23 +1273,15 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
         return Err(format!("unknown identifier '{}'", name));
     }
     if let Some(first) = env.get(&parts[0]) {
-        let mut cur = first;
-        for part in &parts[1..] {
-            match cur {
-                Val::Struct { ty, fields } => match fields.get(part) {
-                    Some(v) => cur = v.clone(),
-                    None => return Err(format!("no field '{}' on {}", part, ty)),
-                },
-                other => {
-                    let k = val_kind(&other);
-                    return Err(format!("cannot access .{} on {}", part, k));
-                }
-            }
-        }
-        return Ok(cur);
+        return project_fields(first, &parts[1..]);
     }
-    if let Some(v) = rt.eval_binding(&parts.join("."), ctx)? {
-        return Ok(v);
+    // Resolve the longest package-binding prefix and project remaining fields.
+    // If any prefix is a binding, never reinterpret the path as an enum value.
+    for cut in (1..=parts.len()).rev() {
+        let prefix = parts[..cut].join(".");
+        if let Some(v) = rt.eval_binding(&prefix, ctx)? {
+            return project_fields(v, &parts[cut..]);
+        }
     }
     if parts.len() == 2 {
         let ty = rt
@@ -2620,7 +2654,16 @@ pub fn eval_contract(
     rt.spec_mode = true;
     let r_res = eval_expr(e, &env, rt, ctx);
     rt.spec_mode = prev_spec;
-    let r = r_res?;
+    let r = match r_res {
+        Err(err) if is_flow_error(&err) => {
+            ctx.flow = None;
+            return Err(format!(
+                "{}: control flow is not supported in contract expressions",
+                UNSUPPORTED_CONSTRUCT
+            ));
+        }
+        other => other?,
+    };
     match r {
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),

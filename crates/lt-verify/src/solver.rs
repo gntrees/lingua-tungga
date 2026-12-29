@@ -689,20 +689,14 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 return Err(Unknown::owned(format!("unbound:{}", parts[0])));
             }
             if let Some(first) = env.get(&parts[0]) {
-                let mut cur = first.clone();
-                for part in &parts[1..] {
-                    cur = match cur {
-                        SV::Struct { ref fields, .. } => match fields.get(part) {
-                            Some(f) => f.clone(),
-                            None => return Err(Unknown::owned(format!("unknown_field:{}", part))),
-                        },
-                        _ => return Err(Unknown::new("non_struct_field")),
-                    };
-                }
-                return Ok(cur);
+                return project_sv_fields(first.clone(), &parts[1..]);
             }
-            if let Some(v) = eval_binding_sym(&parts.join("."), ctx, mode)? {
-                return Ok(v);
+            // Resolve the longest package-binding prefix, then project fields.
+            for cut in (1..=parts.len()).rev() {
+                let prefix = parts[..cut].join(".");
+                if let Some(v) = eval_binding_sym(&prefix, ctx, mode)? {
+                    return project_sv_fields(v, &parts[cut..]);
+                }
             }
             Err(Unknown::owned(format!("unbound:{}", parts[0])))
         }
@@ -885,6 +879,19 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         | ExprKind::Lambda { .. }
         | ExprKind::If { .. } => Err(Unknown::new("unsupported_spec_expr")),
     }
+}
+
+fn project_sv_fields(mut cur: SV, parts: &[String]) -> UR<SV> {
+    for part in parts {
+        cur = match cur {
+            SV::Struct { fields, .. } => match fields.get(part) {
+                Some(v) => v.clone(),
+                None => return Err(Unknown::owned(format!("unknown_field:{}", part))),
+            },
+            _ => return Err(Unknown::new("non_struct_field")),
+        };
+    }
+    Ok(cur)
 }
 
 fn eval_binding_sym(name: &str, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<Option<SV>> {
