@@ -930,13 +930,19 @@ Open before D12 pilot:
       `lt-cli` is the only entry point); subset parser deleted; existing tests
       migrated (#230 follow-up). Note: A7 constructs not yet lowered (`match`,
       `?`, package bindings) still map to `unknown: unsupported-construct`.
-- [ ] Minimum language scope A7 supported; unsupported constructs map to
-      `unknown: unsupported-construct` (not parse error).
+- [x] Minimum language scope A7 supported at frontend/runtime (match, `?`,
+      package bindings, for/break/continue, indexing, destructuring; unsupported
+      constructs map to `unknown: unsupported-construct`, not parse error).
+      Symbolic execution may still degrade new constructs to
+      `unknown: unsupported-construct`; `while` invariants preserved while
+      `for` remains runtime-only.
 - [ ] Single Rust interpreter over compiler IR with full D2 semantics (A8).
-- [ ] `spec_sha256` computed from ghost forms only (A3).
-- [ ] `unsupported-predicate` / `unsupported-generic` are visible `api`/export
+- [x] `spec_sha256` computed from parsed ghost forms only (A3); ordinary body,
+      comment, and formatting edits leave the hash unchanged.
+- [x] `unsupported-predicate` / `unsupported-generic` are visible `api`/export
       errors; no silent `None` stubs (A4); generic refine/invariant rejected
-      for `api`.
+      for `api`. Private items keep the documented defensive stub (no private
+      warning plumbing yet).
 - [ ] Generic procedure contracts report `unknown: generic` (D11) until
       post-pilot; no guessing of trait axioms.
 - [ ] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses

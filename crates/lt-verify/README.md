@@ -171,19 +171,30 @@ only when the corresponding executable is available.
 
 - Real `.lt` parsing/type-checking goes through `lt-syntax`/`lt-hir`
   (including package-qualified imports resolved from provided files). The
-  verifier models structs/enums, Option/Result constructors, fixed-width ints,
-  `Utf8`, List/Map literals and common methods (`.len`, `.get`, `.insert`,
-  `.map`, `.filter`, …), lambdas, and if/while/let/assign/return. Unsupported
-  constructs (`match`, `?`, Decimal/JsonNumber, bitwise/shift, handles, JSX,
-  templates, generics, destructuring/for/break/continue, etc.) are lowered to
-  explicit unsupported nodes and reported as
-  `unknown: unsupported-construct` instead of failing to parse.
-- The symbolic solver remains the linear fragment: symbolic list/map/lambda/
-  Option/Result expressions become `unknown` (not `proven`), bitwise/shift
-  operators and explicit `int.*` calls inside specs are not modeled, and
-  128-bit extreme symbolic bounds degrade to `unknown`.
-- `spec_sha256` hashes the whole file with `//` comments and whitespace collapsed
-  (conservative, matching the spike).
+  runtime interpreter supports structs/enums, Option/Result constructors,
+  fixed-width ints, `Utf8`, List/Map/Dict/Set literals and common methods
+  (`.len`, `.get`, `.insert`, `.map`, `.filter`, …), lambdas, `if`/`while`/
+  `for`, `match` (guards, or-patterns, struct/variant patterns), `?`
+  propagation, destructuring `let`, indexing, and `let`/assign/return/break/
+  continue. Constructs outside the verifier fragment (`Decimal`/`JsonNumber`/
+  `Bytes`/`Utf16`/`Utf32`, bitwise/shift, handles, JSX, templates, generics,
+  unsupported types, `?` in contract/spec expressions, etc.) are lowered to
+  explicit unsupported nodes and reported as `unknown: unsupported-construct`
+  instead of failing to parse.
+- The symbolic solver remains the linear fragment: symbolic list/map/dict/
+  record/lambda/`if`/field expressions become `unknown` (not `proven`), while
+  `match`, `?`, index, destructuring, `for`, `break`, and `continue` are
+  reported as `unknown: unsupported-construct`; bitwise/shift operators and
+  explicit `int.*` calls inside specs are not modeled, and 128-bit extreme
+  symbolic bounds degrade to `unknown`.
+- `spec_sha256` is a ghost-only hash (A3): it hashes contract clauses
+  (`requires`/`ensures`/`assume`), `decreases`, loop invariants/decreases with
+  loop kind/condition/iterator and position, struct/enum invariants,
+  `refine` predicates, `verify.model`, and `spec` helper signatures/bodies.
+  Ordinary implementation bodies, signatures, formatting, and comments are
+  excluded; changes inside ghost forms (including unsupported literals,
+  templates, and type text) change the hash. The receipt's `sha256` remains the
+  whole-file hash.
 - Symbolic narrowing of `check_<type>` calls is not modeled (only parameter
   predicates and path conditions); struct/enum construction-site obligations are
   not emitted separately.

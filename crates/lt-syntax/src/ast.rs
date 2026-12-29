@@ -227,6 +227,7 @@ pub struct RefineDecl {
     pub is_export: bool,
     pub is_api: bool,
     pub name: String,
+    pub generics: Vec<String>,
     pub base: Type,
     pub predicate: Expr,
     pub span: Span,

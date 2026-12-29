@@ -137,6 +137,668 @@ pub fn seed_for(file: &str, proc_name: &str, idx: usize) -> u32 {
     u32::from_le_bytes([h[0], h[1], h[2], h[3]])
 }
 
+// ---------- canonical ghost-only spec hash (A3) ----------
+
+use crate::ast::*;
+use crate::json::quote;
+
+fn put_type(out: &mut String, ty: &TypeExpr) {
+    out.push_str("(type ");
+    out.push_str(&quote(&ty.name));
+    for arg in &ty.args {
+        out.push(' ');
+        put_type(out, arg);
+    }
+    out.push(')');
+}
+
+fn put_opt_expr(out: &mut String, e: &Option<Expr>) {
+    match e {
+        Some(expr) => put_expr(out, expr),
+        None => out.push_str("none"),
+    }
+}
+
+fn put_expr(out: &mut String, e: &Expr) {
+    match &e.kind {
+        ExprKind::Num(v) => {
+            out.push_str("(num ");
+            out.push_str(&v.to_string());
+            out.push(')');
+        }
+        ExprKind::Bool(b) => {
+            out.push_str("(bool ");
+            out.push_str(if *b { "true" } else { "false" });
+            out.push(')');
+        }
+        ExprKind::Str(s) => {
+            out.push_str("(str ");
+            out.push_str(&quote(s));
+            out.push(')');
+        }
+        ExprKind::Path(parts) => {
+            out.push_str("(path");
+            for p in parts {
+                out.push(' ');
+                out.push_str(&quote(p));
+            }
+            out.push(')');
+        }
+        ExprKind::Un { op, e: inner } => {
+            out.push_str("(un ");
+            out.push_str(&quote(op));
+            out.push(' ');
+            put_expr(out, inner);
+            out.push(')');
+        }
+        ExprKind::Bin { op, l, r } => {
+            out.push_str("(bin ");
+            out.push_str(&quote(op));
+            out.push(' ');
+            put_expr(out, l);
+            out.push(' ');
+            put_expr(out, r);
+            out.push(')');
+        }
+        ExprKind::Call { callee, args } => {
+            out.push_str("(call ");
+            put_expr(out, callee);
+            for a in args {
+                out.push_str(" (arg ");
+                match &a.name {
+                    Some(n) => out.push_str(&quote(n)),
+                    None => out.push('-'),
+                }
+                out.push(' ');
+                put_expr(out, &a.e);
+                out.push(')');
+            }
+            out.push(')');
+        }
+        ExprKind::Index { base, index } => {
+            out.push_str("(index ");
+            put_expr(out, base);
+            out.push(' ');
+            put_expr(out, index);
+            out.push(')');
+        }
+        ExprKind::Try(inner) => {
+            out.push_str("(try ");
+            put_expr(out, inner);
+            out.push(')');
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            out.push_str("(match ");
+            put_expr(out, scrutinee);
+            for arm in arms {
+                out.push_str(" (arm ");
+                put_pattern(out, &arm.pattern);
+                if let Some(g) = &arm.guard {
+                    out.push_str(" (guard ");
+                    put_expr(out, g);
+                    out.push(')');
+                }
+                out.push(' ');
+                match &arm.body {
+                    MatchBody::Expr(expr) => put_expr(out, expr),
+                    MatchBody::Block(stmts) => {
+                        out.push_str("(block");
+                        for s in stmts {
+                            out.push(' ');
+                            put_stmt(out, s);
+                        }
+                        out.push(')');
+                    }
+                }
+                out.push(')');
+            }
+            out.push(')');
+        }
+        ExprKind::List(items) => {
+            out.push_str("(list");
+            for item in items {
+                out.push(' ');
+                put_expr(out, item);
+            }
+            out.push(')');
+        }
+        ExprKind::Map(entries) => {
+            out.push_str("(map");
+            for (k, v) in entries {
+                out.push_str(" (entry ");
+                put_expr(out, k);
+                out.push(' ');
+                put_expr(out, v);
+                out.push(')');
+            }
+            out.push(')');
+        }
+        ExprKind::Dict(entries) => {
+            out.push_str("(dict");
+            for (k, v) in entries {
+                out.push_str(" (entry ");
+                put_expr(out, k);
+                out.push(' ');
+                put_expr(out, v);
+                out.push(')');
+            }
+            out.push(')');
+        }
+        ExprKind::Record(fields) => {
+            out.push_str("(record");
+            for (name, value) in fields {
+                out.push_str(" (field ");
+                out.push_str(&quote(name));
+                out.push(' ');
+                put_expr(out, value);
+                out.push(')');
+            }
+            out.push(')');
+        }
+        ExprKind::Field { base, name } => {
+            out.push_str("(field ");
+            put_expr(out, base);
+            out.push(' ');
+            out.push_str(&quote(name));
+            out.push(')');
+        }
+        ExprKind::Unsupported { what } => {
+            out.push_str("(unsupported ");
+            out.push_str(&quote(what));
+            out.push(')');
+        }
+        ExprKind::Lambda { params, body } => {
+            out.push_str("(lambda (");
+            for (i, p) in params.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(&quote(p));
+            }
+            out.push_str(") ");
+            match body {
+                LambdaBody::Expr(expr) => put_expr(out, expr),
+                LambdaBody::Block(stmts) => {
+                    out.push_str("(block");
+                    for s in stmts {
+                        out.push(' ');
+                        put_stmt(out, s);
+                    }
+                    out.push(')');
+                }
+            }
+            out.push(')');
+        }
+        ExprKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            out.push_str("(if ");
+            put_expr(out, cond);
+            out.push_str(" (then");
+            for s in then_body {
+                out.push(' ');
+                put_stmt(out, s);
+            }
+            out.push(')');
+            if let Some(stmts) = else_body {
+                out.push_str(" (else");
+                for s in stmts {
+                    out.push(' ');
+                    put_stmt(out, s);
+                }
+                out.push(')');
+            }
+            out.push(')');
+        }
+    }
+}
+
+fn put_pattern(out: &mut String, pattern: &Pattern) {
+    match pattern {
+        Pattern::Wildcard => out.push_str("(p-wild)"),
+        Pattern::NoneLit => out.push_str("(p-none)"),
+        Pattern::Struct { path, fields } => {
+            out.push_str("(p-struct (");
+            for (i, p) in path.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(&quote(p));
+            }
+            out.push(')');
+            for (name, inner) in fields {
+                out.push_str(" (field ");
+                out.push_str(&quote(name));
+                out.push(' ');
+                put_pattern(out, inner);
+                out.push(')');
+            }
+            out.push(')');
+        }
+        Pattern::Or(patterns) => {
+            out.push_str("(p-or");
+            for p in patterns {
+                out.push(' ');
+                put_pattern(out, p);
+            }
+            out.push(')');
+        }
+        Pattern::Variant { path, args } => {
+            out.push_str("(p-variant (");
+            for (i, p) in path.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                out.push_str(&quote(p));
+            }
+            out.push(')');
+            for arg in args {
+                out.push(' ');
+                put_pattern(out, arg);
+            }
+            out.push(')');
+        }
+    }
+}
+
+fn put_stmt(out: &mut String, stmt: &Stmt) {
+    match stmt {
+        Stmt::Let {
+            name,
+            ty,
+            mutable,
+            e,
+        } => {
+            out.push_str("(let ");
+            out.push_str(&quote(name));
+            out.push(' ');
+            out.push_str(if *mutable { "mut" } else { "imm" });
+            out.push(' ');
+            match ty {
+                Some(t) => put_type(out, t),
+                None => out.push_str("none"),
+            }
+            out.push(' ');
+            put_expr(out, e);
+            out.push(')');
+        }
+        Stmt::LetDestructure { mutable, fields, e } => {
+            out.push_str("(destructure ");
+            out.push_str(if *mutable { "mut" } else { "imm" });
+            for (field, alias) in fields {
+                out.push_str(" (field ");
+                out.push_str(&quote(field));
+                out.push(' ');
+                match alias {
+                    Some(a) => out.push_str(&quote(a)),
+                    None => out.push_str("none"),
+                }
+                out.push(')');
+            }
+            out.push(' ');
+            put_expr(out, e);
+            out.push(')');
+        }
+        Stmt::Assign { name, e } => {
+            out.push_str("(assign ");
+            out.push_str(&quote(name));
+            out.push(' ');
+            put_expr(out, e);
+            out.push(')');
+        }
+        Stmt::Return(e) => {
+            out.push_str("(return ");
+            put_opt_expr(out, e);
+            out.push(')');
+        }
+        Stmt::Break => out.push_str("(break)"),
+        Stmt::Continue => out.push_str("(continue)"),
+        Stmt::For {
+            var,
+            iter,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            out.push_str("(for ");
+            out.push_str(&quote(var));
+            out.push(' ');
+            put_expr(out, iter);
+            out.push_str(" (invariant ");
+            put_opt_expr(out, invariant);
+            out.push_str(") (decreases ");
+            put_opt_expr(out, decreases);
+            out.push_str(") (body");
+            for s in body {
+                out.push(' ');
+                put_stmt(out, s);
+            }
+            out.push_str("))");
+        }
+        Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            out.push_str("(while ");
+            put_expr(out, cond);
+            out.push_str(" (invariant ");
+            put_opt_expr(out, invariant);
+            out.push_str(") (decreases ");
+            put_opt_expr(out, decreases);
+            out.push_str(") (body");
+            for s in body {
+                out.push(' ');
+                put_stmt(out, s);
+            }
+            out.push_str("))");
+        }
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            out.push_str("(stmt-if ");
+            put_expr(out, cond);
+            out.push_str(" (then");
+            for s in then_body {
+                out.push(' ');
+                put_stmt(out, s);
+            }
+            out.push(')');
+            if let Some(else_stmts) = else_body {
+                out.push_str(" (else");
+                for s in else_stmts {
+                    out.push(' ');
+                    put_stmt(out, s);
+                }
+                out.push(')');
+            }
+            out.push(')');
+        }
+        Stmt::Expr(e) => {
+            out.push_str("(expr ");
+            put_expr(out, e);
+            out.push(')');
+        }
+        Stmt::Assume(e) => {
+            out.push_str("(assume-stmt ");
+            put_expr(out, e);
+            out.push(')');
+        }
+    }
+}
+
+fn put_loop_ghosts_stmts(stmts: &[Stmt], out: &mut String, next_loop: &mut usize) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::While {
+                cond,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                let index = *next_loop;
+                *next_loop += 1;
+                if invariant.is_some() || decreases.is_some() {
+                    out.push_str(" (loop-contract ");
+                    out.push_str(&format!("(idx {}) (kind while) (cond ", index));
+                    put_expr(out, cond);
+                    out.push_str(") (invariant ");
+                    put_opt_expr(out, invariant);
+                    out.push_str(") (decreases ");
+                    put_opt_expr(out, decreases);
+                    out.push_str("))");
+                }
+                put_loop_ghosts_stmts(body, out, next_loop);
+            }
+            Stmt::For {
+                var,
+                iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                let index = *next_loop;
+                *next_loop += 1;
+                if invariant.is_some() || decreases.is_some() {
+                    out.push_str(" (loop-contract ");
+                    out.push_str(&format!("(idx {}) (kind for) (var ", index));
+                    out.push_str(&quote(var));
+                    out.push_str(") (iter ");
+                    put_expr(out, iter);
+                    out.push_str(") (invariant ");
+                    put_opt_expr(out, invariant);
+                    out.push_str(") (decreases ");
+                    put_opt_expr(out, decreases);
+                    out.push_str("))");
+                }
+                put_loop_ghosts_stmts(body, out, next_loop);
+            }
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                put_loop_ghosts_stmts(then_body, out, next_loop);
+                if let Some(els) = else_body {
+                    put_loop_ghosts_stmts(els, out, next_loop);
+                }
+            }
+            Stmt::Let { e, .. }
+            | Stmt::LetDestructure { e, .. }
+            | Stmt::Assign { e, .. }
+            | Stmt::Return(Some(e))
+            | Stmt::Expr(e) => put_loop_ghosts_expr(e, out, next_loop),
+            Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Assume(_) => {}
+        }
+    }
+}
+
+fn put_loop_ghosts_expr(e: &Expr, out: &mut String, next_loop: &mut usize) {
+    match &e.kind {
+        ExprKind::Un { e, .. } | ExprKind::Try(e) => put_loop_ghosts_expr(e, out, next_loop),
+        ExprKind::Bin { l, r, .. } => {
+            put_loop_ghosts_expr(l, out, next_loop);
+            put_loop_ghosts_expr(r, out, next_loop);
+        }
+        ExprKind::Call { callee, args } => {
+            put_loop_ghosts_expr(callee, out, next_loop);
+            for a in args {
+                put_loop_ghosts_expr(&a.e, out, next_loop);
+            }
+        }
+        ExprKind::Index { base, index } => {
+            put_loop_ghosts_expr(base, out, next_loop);
+            put_loop_ghosts_expr(index, out, next_loop);
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            put_loop_ghosts_expr(scrutinee, out, next_loop);
+            for arm in arms {
+                if let Some(g) = &arm.guard {
+                    put_loop_ghosts_expr(g, out, next_loop);
+                }
+                match &arm.body {
+                    MatchBody::Expr(inner) => put_loop_ghosts_expr(inner, out, next_loop),
+                    MatchBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out, next_loop),
+                }
+            }
+        }
+        ExprKind::List(items) => {
+            for item in items {
+                put_loop_ghosts_expr(item, out, next_loop);
+            }
+        }
+        ExprKind::Map(entries) | ExprKind::Dict(entries) => {
+            for (k, v) in entries {
+                put_loop_ghosts_expr(k, out, next_loop);
+                put_loop_ghosts_expr(v, out, next_loop);
+            }
+        }
+        ExprKind::Record(fields) => {
+            for (_, v) in fields {
+                put_loop_ghosts_expr(v, out, next_loop);
+            }
+        }
+        ExprKind::Field { base, .. } => put_loop_ghosts_expr(base, out, next_loop),
+        ExprKind::Lambda { body, .. } => match body {
+            LambdaBody::Expr(inner) => put_loop_ghosts_expr(inner, out, next_loop),
+            LambdaBody::Block(stmts) => put_loop_ghosts_stmts(stmts, out, next_loop),
+        },
+        ExprKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            put_loop_ghosts_expr(cond, out, next_loop);
+            put_loop_ghosts_stmts(then_body, out, next_loop);
+            if let Some(els) = else_body {
+                put_loop_ghosts_stmts(els, out, next_loop);
+            }
+        }
+        ExprKind::Num(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Str(_)
+        | ExprKind::Path(_)
+        | ExprKind::Unsupported { .. } => {}
+    }
+}
+
+/// Canonical SHA-256 over parsed ghost forms only (A3): contract clauses
+/// (`requires`/`ensures`/`assume`), `decreases`, struct/enum invariants,
+/// `refine`, `verify.model`, and `spec` helper bodies. Ordinary implementation
+/// body, signature, formatting, and comment edits are intentionally excluded.
+pub fn ghost_spec_hash(pkg: &Package) -> String {
+    let mut out = String::from("lt-spec-v1");
+    for f in &pkg.functions {
+        if f.ghost {
+            out.push_str(" (spec-fn ");
+            out.push_str(&quote(&f.name));
+            out.push_str(" (params");
+            for (name, ty) in &f.params {
+                out.push_str(" (param ");
+                out.push_str(&quote(name));
+                out.push(' ');
+                put_type(&mut out, ty);
+                out.push(')');
+            }
+            out.push_str(") (ret ");
+            match &f.ret {
+                Some(ty) => put_type(&mut out, ty),
+                None => out.push_str("none"),
+            }
+            out.push(')');
+            for c in &f.clauses {
+                out.push_str(" (");
+                out.push_str(c.kind.as_str());
+                out.push(' ');
+                put_expr(&mut out, &c.e);
+                out.push(')');
+            }
+            if let Some(d) = &f.decreases {
+                out.push_str(" (decreases ");
+                put_expr(&mut out, d);
+                out.push(')');
+            }
+            out.push_str(" (body");
+            for s in &f.body {
+                out.push(' ');
+                put_stmt(&mut out, s);
+            }
+            out.push_str("))");
+        } else {
+            if !f.clauses.is_empty() || f.decreases.is_some() {
+                out.push_str(" (contract ");
+                out.push_str(&quote(&f.name));
+                for c in &f.clauses {
+                    out.push_str(" (");
+                    out.push_str(c.kind.as_str());
+                    out.push(' ');
+                    put_expr(&mut out, &c.e);
+                    out.push(')');
+                }
+                if let Some(d) = &f.decreases {
+                    out.push_str(" (decreases ");
+                    put_expr(&mut out, d);
+                    out.push(')');
+                }
+                out.push(')');
+            }
+            let mut loop_ghosts = String::new();
+            let mut next_loop = 0usize;
+            put_loop_ghosts_stmts(&f.body, &mut loop_ghosts, &mut next_loop);
+            if !loop_ghosts.is_empty() {
+                out.push_str(" (fn-loop-contracts ");
+                out.push_str(&quote(&f.name));
+                out.push_str(&loop_ghosts);
+                out.push(')');
+            }
+        }
+    }
+    for s in &pkg.structs {
+        if let Some(inv) = &s.invariant {
+            out.push_str(" (struct-invariant ");
+            out.push_str(&quote(&s.name));
+            out.push(' ');
+            put_expr(&mut out, inv);
+            out.push(')');
+        }
+    }
+    for e in &pkg.enums {
+        if let Some(inv) = &e.invariant {
+            out.push_str(" (enum-invariant ");
+            out.push_str(&quote(&e.name));
+            out.push(' ');
+            put_expr(&mut out, inv);
+            out.push(')');
+        }
+    }
+    for r in &pkg.refines {
+        out.push_str(" (refine ");
+        out.push_str(&quote(&r.name));
+        out.push(' ');
+        put_type(&mut out, &r.base);
+        out.push(' ');
+        put_expr(&mut out, &r.predicate);
+        out.push(')');
+    }
+    for m in &pkg.models {
+        out.push_str(" (model ");
+        out.push_str(&quote(&m.name));
+        out.push(' ');
+        put_type(&mut out, &m.state);
+        out.push(' ');
+        put_type(&mut out, &m.action);
+        out.push_str(" (init ");
+        put_expr(&mut out, &m.init);
+        out.push_str(") (actions ");
+        put_expr(&mut out, &m.actions);
+        out.push_str(") (step ");
+        put_expr(&mut out, &m.step);
+        out.push_str(") (check ");
+        put_expr(&mut out, &m.check);
+        out.push_str(") (max_states ");
+        match m.max_states {
+            Some(v) => out.push_str(&v.to_string()),
+            None => out.push_str("none"),
+        }
+        out.push_str(") (max_depth ");
+        match m.max_depth {
+            Some(v) => out.push_str(&v.to_string()),
+            None => out.push_str("none"),
+        }
+        out.push_str("))");
+    }
+    sha256_hex(out.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

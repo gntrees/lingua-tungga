@@ -9,6 +9,27 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// fragment; callers translate it to `unknown: unsupported-construct`.
 pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
 
+/// Internal sentinel propagated through `EvalResult` for non-local control
+/// flow (`return`, `break`, `continue`) escaping an expression. The actual
+/// control payload lives in `CallCtx::flow` until a function/lambda/loop
+/// boundary consumes it.
+const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
+
+#[derive(Debug, Clone)]
+enum Flow {
+    Return(Val),
+    Break,
+    Continue,
+}
+
+fn flow_error<T>() -> EvalResult<T> {
+    Err(FLOW_SENTINEL.to_string())
+}
+
+fn is_flow_error(e: &str) -> bool {
+    e == FLOW_SENTINEL
+}
+
 #[derive(Debug, Clone)]
 pub enum Val {
     Int(i128),
@@ -506,6 +527,7 @@ pub struct CallCtx {
     pub fuel: i64,
     pub depth: i64,
     pub stack: Vec<String>,
+    flow: Option<Flow>,
 }
 
 pub fn new_ctx(fuel: i64) -> CallCtx {
@@ -513,6 +535,7 @@ pub fn new_ctx(fuel: i64) -> CallCtx {
         fuel,
         depth: 0,
         stack: Vec::new(),
+        flow: None,
     }
 }
 
@@ -708,6 +731,8 @@ pub struct Runtime<'a> {
     /// True while evaluating contract/spec expressions: integer arithmetic is
     /// mathematical and ignores runtime fixed-width overflow checks.
     pub spec_mode: bool,
+    binding_cache: HashMap<String, Val>,
+    binding_stack: Vec<String>,
 }
 
 impl<'a> Runtime<'a> {
@@ -717,6 +742,52 @@ impl<'a> Runtime<'a> {
             collecting: false,
             called: BTreeSet::new(),
             spec_mode: false,
+            binding_cache: HashMap::new(),
+            binding_stack: Vec::new(),
+        }
+    }
+
+    /// Evaluate a package-level binding by resolved path (`NAME`, `pkg.NAME`,
+    /// or a destructured imported item). Returns `None` when the path does not
+    /// name a package binding. Results are cached per package+binding and
+    /// cycles are rejected instead of recursing forever.
+    fn eval_binding(&mut self, name: &str, ctx: &mut CallCtx) -> EvalResult<Option<Val>> {
+        let Some((owner, decl)) = self.pkg.find_binding_owner(name) else {
+            return Ok(None);
+        };
+        let decl = decl.clone();
+        let cache_key = format!("{}::{}", owner.key, decl.name);
+        if let Some(v) = self.binding_cache.get(&cache_key) {
+            return Ok(Some(v.clone()));
+        }
+        if self.binding_stack.iter().any(|k| k == &cache_key) {
+            return Err(format!("binding cycle at '{}'", decl.name));
+        }
+        let Some(value_expr) = decl.value.as_ref() else {
+            return Err(format!(
+                "{}: binding '{}' has no initializer",
+                UNSUPPORTED_CONSTRUCT, decl.name
+            ));
+        };
+        self.binding_stack.push(cache_key.clone());
+        let previous_pkg = self.pkg;
+        self.pkg = owner;
+        let result = (|| -> EvalResult<Val> {
+            let env = Env::new();
+            let value = eval_expr(value_expr, &env, self, ctx)?;
+            match &decl.ty {
+                Some(ty) => coerce_value_to_type(value, ty, owner),
+                None => Ok(value),
+            }
+        })();
+        self.pkg = previous_pkg;
+        self.binding_stack.pop();
+        match result {
+            Ok(v) => {
+                self.binding_cache.insert(cache_key, v.clone());
+                Ok(Some(v))
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -765,6 +836,16 @@ impl<'a> Runtime<'a> {
         let result = eval_stmts(&fn_decl.body, &mut env, self, ctx);
         ctx.stack.pop();
         ctx.depth -= 1;
+        let result = match result {
+            Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+                Some(Flow::Return(v)) => Ok(ExecResult { ret: true, v }),
+                Some(Flow::Break) | Some(Flow::Continue) => {
+                    Err("break/continue outside loop".to_string())
+                }
+                None => Err("internal control-flow error".to_string()),
+            },
+            other => other,
+        };
         let out = match result {
             Ok(r) => match &fn_decl.ret {
                 Some(ret_ty) => coerce_value_to_type(r.v, ret_ty, owner),
@@ -799,7 +880,16 @@ impl<'a> Runtime<'a> {
         let okv_res = eval_expr(&ref_decl.predicate, &env, self, ctx);
         self.spec_mode = prev_spec;
         self.pkg = previous_pkg;
-        let okv = okv_res?;
+        let okv = match okv_res {
+            Err(e) if is_flow_error(&e) => {
+                ctx.flow = None;
+                return Err(format!(
+                    "{}: control flow is not supported in contract expressions",
+                    UNSUPPORTED_CONSTRUCT
+                ));
+            }
+            other => other?,
+        };
         match okv {
             Val::Bool(true) => Ok(some(args[0].clone())),
             Val::Bool(false) => Ok(none()),
@@ -872,6 +962,120 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                 other => Err(format!("cannot access .{} on {}", name, val_kind(&other))),
             }
         }
+        ExprKind::Index { base, index } => {
+            let base_val = eval_expr(base, env, rt, ctx)?;
+            let idx_val = eval_expr(index, env, rt, ctx)?;
+            match base_val {
+                Val::List(items) => {
+                    let idx = numeric_i128(&idx_val).unwrap_or(-1);
+                    if idx >= 0 && (idx as usize) < items.len() {
+                        Ok(some(items[idx as usize].clone()))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                Val::Map(entries) => Ok(map_get(&entries, &idx_val).map(some).unwrap_or_else(none)),
+                Val::Dict(entries) => {
+                    Ok(dict_get(&entries, &idx_val).map(some).unwrap_or_else(none))
+                }
+                Val::Str(s) => {
+                    let idx = numeric_i128(&idx_val).unwrap_or(-1);
+                    if idx >= 0 {
+                        Ok(s.chars()
+                            .nth(idx as usize)
+                            .map(|c| some(str_(&c.to_string())))
+                            .unwrap_or_else(none))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                _ => Err("indexing expects List, Map, Dict, or Utf8".to_string()),
+            }
+        }
+        ExprKind::Try(inner) => {
+            if rt.spec_mode {
+                return Err(format!(
+                    "{}: `?` is not supported in contract/spec expressions",
+                    UNSUPPORTED_CONSTRUCT
+                ));
+            }
+            let v = eval_expr(inner, env, rt, ctx)?;
+            match v {
+                Val::Variant {
+                    ref ty,
+                    ref variant,
+                    ref payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "None" => {
+                    ctx.flow = Some(Flow::Return(Val::Variant {
+                        ty,
+                        variant,
+                        payload,
+                    }));
+                    flow_error()
+                }
+                Val::Variant {
+                    ref ty,
+                    ref variant,
+                    ref payload,
+                } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    ctx.flow = Some(Flow::Return(Val::Variant {
+                        ty,
+                        variant,
+                        payload,
+                    }));
+                    flow_error()
+                }
+                _ => Err("`?` expects Option or Result".to_string()),
+            }
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            let value = eval_expr(scrutinee, env, rt, ctx)?;
+            let mut matched = false;
+            let mut result = Ok(unit());
+            'arms: for arm in arms {
+                let mut bindings: Vec<(String, Val)> = Vec::new();
+                if !match_pattern(&arm.pattern, &value, rt, &mut bindings) {
+                    continue;
+                }
+                let mut arm_env = Env::from_parent(env);
+                arm_env.push();
+                for (name, v) in bindings {
+                    arm_env.declare(&name, v, false);
+                }
+                if let Some(guard) = &arm.guard {
+                    match eval_expr(guard, &arm_env, rt, ctx)? {
+                        Val::Bool(true) => {}
+                        Val::Bool(false) => continue,
+                        _ => return Err("match guard is not Bool".to_string()),
+                    }
+                }
+                matched = true;
+                result = match &arm.body {
+                    MatchBody::Expr(e) => eval_expr(e, &arm_env, rt, ctx),
+                    MatchBody::Block(stmts) => eval_block_value(stmts, &arm_env, rt, ctx),
+                };
+                break 'arms;
+            }
+            if !matched {
+                Err("non-exhaustive match at runtime".to_string())
+            } else {
+                result
+            }
+        }
         ExprKind::Unsupported { what } => Err(format!("{}: {}", UNSUPPORTED_CONSTRUCT, what)),
         ExprKind::Path(parts) => eval_path(parts, env, rt, ctx),
         ExprKind::Lambda { params, body } => Ok(Val::Fn(FnVal {
@@ -939,7 +1143,116 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
     }
 }
 
-fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, _ctx: &mut CallCtx) -> EvalResult<Val> {
+fn builtin_variant_name_known(ty: &str, name: &str) -> bool {
+    let base = ty.rsplit("::").next().unwrap_or(ty);
+    lt_hir::builtin_enum(base)
+        .map(|variants| variants.iter().any(|(variant, _)| *variant == name))
+        .unwrap_or(false)
+}
+
+fn variant_name_known(rt: &Runtime, value: &Val, name: &str) -> bool {
+    match value {
+        Val::Variant { ty, .. } => {
+            if ty == "Option" {
+                return name == "Some" || name == "None";
+            }
+            if ty == "Result" {
+                return name == "Ok" || name == "Err";
+            }
+            if let Some(en) = rt.pkg.find_enum(ty) {
+                return en.variants.iter().any(|(variant, _)| variant == name);
+            }
+            builtin_variant_name_known(ty, name)
+        }
+        _ => false,
+    }
+}
+
+fn match_pattern(
+    pattern: &Pattern,
+    value: &Val,
+    rt: &Runtime,
+    bindings: &mut Vec<(String, Val)>,
+) -> bool {
+    match pattern {
+        Pattern::Wildcard => true,
+        Pattern::NoneLit => matches!(
+            value,
+            Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None"
+        ),
+        Pattern::Or(alternatives) => {
+            for alt in alternatives {
+                let mut tmp = Vec::new();
+                if match_pattern(alt, value, rt, &mut tmp) {
+                    bindings.extend(tmp);
+                    return true;
+                }
+            }
+            false
+        }
+        Pattern::Struct { fields, .. } => {
+            let Val::Struct { fields: actual, .. } = value else {
+                return false;
+            };
+            for (fname, fpat) in fields {
+                let Some(fval) = actual.get(fname) else {
+                    return false;
+                };
+                if !match_pattern(fpat, fval, rt, bindings) {
+                    return false;
+                }
+            }
+            true
+        }
+        Pattern::Variant { path, args } => {
+            if path.is_empty() {
+                return false;
+            }
+            let name = path.last().unwrap().as_str();
+            if path.len() == 1 && args.is_empty() && !variant_name_known(rt, value, name) {
+                bindings.push((name.to_string(), value.clone()));
+                return true;
+            }
+            let Val::Variant {
+                variant, payload, ..
+            } = value
+            else {
+                return false;
+            };
+            if variant != name || payload.len() != args.len() {
+                return false;
+            }
+            for (arg_pat, payload_val) in args.iter().zip(payload.iter()) {
+                if !match_pattern(arg_pat, payload_val, rt, bindings) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+fn project_fields(mut cur: Val, parts: &[String]) -> EvalResult<Val> {
+    for part in parts {
+        cur = match cur {
+            Val::Struct { ty, fields } => match fields.get(part) {
+                Some(v) => v.clone(),
+                None => return Err(format!("no field '{}' on {}", part, ty)),
+            },
+            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()))
+                .ok_or_else(|| format!("no map entry for '{}'", part))?,
+            Val::Dict(entries) => dict_get(&entries, &Val::Str(part.clone()))
+                .ok_or_else(|| format!("no map entry for '{}'", part))?,
+            other => {
+                let k = val_kind(&other);
+                return Err(format!("cannot access .{} on {}", part, k));
+            }
+        };
+    }
+    Ok(cur)
+}
+
+fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
     if parts.len() == 1 {
         let name = &parts[0];
         if let Some(local) = env.get(name) {
@@ -954,23 +1267,21 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, _ctx: &mut CallCtx) 
         if name == "false" {
             return Ok(bool_(false));
         }
+        if let Some(v) = rt.eval_binding(name, ctx)? {
+            return Ok(v);
+        }
         return Err(format!("unknown identifier '{}'", name));
     }
     if let Some(first) = env.get(&parts[0]) {
-        let mut cur = first;
-        for part in &parts[1..] {
-            match cur {
-                Val::Struct { ty, fields } => match fields.get(part) {
-                    Some(v) => cur = v.clone(),
-                    None => return Err(format!("no field '{}' on {}", part, ty)),
-                },
-                other => {
-                    let k = val_kind(&other);
-                    return Err(format!("cannot access .{} on {}", part, k));
-                }
-            }
+        return project_fields(first, &parts[1..]);
+    }
+    // Resolve the longest package-binding prefix and project remaining fields.
+    // If any prefix is a binding, never reinterpret the path as an enum value.
+    for cut in (1..=parts.len()).rev() {
+        let prefix = parts[..cut].join(".");
+        if let Some(v) = rt.eval_binding(&prefix, ctx)? {
+            return project_fields(v, &parts[cut..]);
         }
-        return Ok(cur);
     }
     if parts.len() == 2 {
         let ty = rt
@@ -1957,6 +2268,16 @@ pub fn call_lambda(
         LambdaBody::Block(stmts) => eval_stmts(stmts, &mut env, rt, ctx).map(|r| r.v),
         LambdaBody::Expr(e) => eval_expr(e, &env, rt, ctx),
     };
+    let result = match result {
+        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Break) | Some(Flow::Continue) => {
+                Err("break/continue outside loop".to_string())
+            }
+            None => Err("internal control-flow error".to_string()),
+        },
+        other => other,
+    };
     ctx.depth -= 1;
     result
 }
@@ -2146,6 +2467,21 @@ pub fn eval_stmts(
                 env.declare(name, v.clone(), *mutable);
                 last = v;
             }
+            Stmt::LetDestructure { mutable, fields, e } => {
+                let v = eval_expr(e, env, rt, ctx)?;
+                let (ty, values) = match &v {
+                    Val::Struct { ty, fields } => (ty.clone(), fields.clone()),
+                    _ => return Err("destructuring needs a struct value".to_string()),
+                };
+                for (field, alias) in fields {
+                    let Some(fv) = values.get(field) else {
+                        return Err(format!("no field '{}' on {}", field, ty));
+                    };
+                    let binding = alias.as_deref().unwrap_or(field);
+                    env.declare(binding, fv.clone(), *mutable);
+                }
+                last = v;
+            }
             Stmt::Assign { name, e } => {
                 let v = eval_expr(e, env, rt, ctx)?;
                 env.assign(name, v.clone())?;
@@ -2157,6 +2493,53 @@ pub fn eval_stmts(
                     None => unit(),
                 };
                 return Ok(ExecResult { ret: true, v });
+            }
+            Stmt::Break => {
+                ctx.flow = Some(Flow::Break);
+                return flow_error();
+            }
+            Stmt::Continue => {
+                ctx.flow = Some(Flow::Continue);
+                return flow_error();
+            }
+            Stmt::For {
+                var, iter, body, ..
+            } => {
+                let iter_val = eval_expr(iter, env, rt, ctx)?;
+                let items: Vec<Val> = match iter_val {
+                    Val::List(items) | Val::Set(items) => items,
+                    Val::Map(entries) | Val::Dict(entries) => {
+                        entries.into_iter().map(|(k, _)| k).collect()
+                    }
+                    _ => {
+                        return Err("for expects a List, Set, Map, or Dict".to_string());
+                    }
+                };
+                let mut steps = 0i64;
+                for item in items {
+                    steps += 1;
+                    if steps > 100000 {
+                        return Err("loop step limit exceeded".to_string());
+                    }
+                    env.push();
+                    env.declare(var, item, false);
+                    let r = eval_stmts(body, env, rt, ctx);
+                    env.pop();
+                    match r {
+                        Ok(r) if r.ret => return Ok(r),
+                        Ok(_) => {}
+                        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+                            Some(Flow::Return(v)) => {
+                                return Ok(ExecResult { ret: true, v });
+                            }
+                            Some(Flow::Break) => break,
+                            Some(Flow::Continue) => continue,
+                            None => return Err("internal control-flow error".to_string()),
+                        },
+                        Err(e) => return Err(e),
+                    }
+                }
+                last = unit();
             }
             Stmt::Expr(e) => {
                 last = eval_expr(e, env, rt, ctx)?;
@@ -2215,9 +2598,18 @@ pub fn eval_stmts(
                     env.push();
                     let r = eval_stmts(body, env, rt, ctx);
                     env.pop();
-                    let r = r?;
-                    if r.ret {
-                        return Ok(r);
+                    match r {
+                        Ok(r) if r.ret => return Ok(r),
+                        Ok(_) => {}
+                        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+                            Some(Flow::Return(v)) => {
+                                return Ok(ExecResult { ret: true, v });
+                            }
+                            Some(Flow::Break) => break,
+                            Some(Flow::Continue) => continue,
+                            None => return Err("internal control-flow error".to_string()),
+                        },
+                        Err(e) => return Err(e),
                     }
                 }
                 last = unit();
@@ -2238,7 +2630,14 @@ pub fn eval_block_value(
 ) -> EvalResult<Val> {
     let mut e = Env::from_parent(env);
     e.push();
-    eval_stmts(stmts, &mut e, rt, ctx).map(|r| r.v)
+    match eval_stmts(stmts, &mut e, rt, ctx) {
+        Ok(r) if r.ret => {
+            ctx.flow = Some(Flow::Return(r.v));
+            flow_error()
+        }
+        Ok(r) => Ok(r.v),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn eval_contract(
@@ -2255,7 +2654,16 @@ pub fn eval_contract(
     rt.spec_mode = true;
     let r_res = eval_expr(e, &env, rt, ctx);
     rt.spec_mode = prev_spec;
-    let r = r_res?;
+    let r = match r_res {
+        Err(err) if is_flow_error(&err) => {
+            ctx.flow = None;
+            return Err(format!(
+                "{}: control flow is not supported in contract expressions",
+                UNSUPPORTED_CONSTRUCT
+            ));
+        }
+        other => other?,
+    };
     match r {
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),

@@ -26,6 +26,19 @@ fn line_of(src: &str, offset: usize) -> usize {
     line_col_at(src, offset).line as usize
 }
 
+fn span_source(src: &str, span: lt_syntax::Span) -> &str {
+    src.get(span.start..span.end).map(str::trim).unwrap_or("")
+}
+
+fn unsupported_detail(src: &str, span: lt_syntax::Span, label: &str) -> String {
+    let raw = span_source(src, span);
+    if raw.is_empty() {
+        label.to_string()
+    } else {
+        format!("{}: {}", label, raw)
+    }
+}
+
 fn unsupported(src: &str, span: lt_syntax::Span, what: &str) -> Expr {
     Expr {
         kind: ExprKind::Unsupported {
@@ -101,8 +114,12 @@ fn convert_module(
     stack.push(id);
     let module = &program.modules[id];
     let mut imports: Vec<(String, Rc<Package>)> = Vec::new();
+    let mut imported_bindings: Vec<(String, Rc<Package>, String)> = Vec::new();
     for imp in &module.imports {
         let dep = convert_module(program, keys, imp.module, memo, stack)?;
+        for item in &imp.items {
+            imported_bindings.push((item.binding.clone(), dep.clone(), item.name.clone()));
+        }
         imports.push((imp.binding.clone(), dep));
     }
     stack.pop();
@@ -112,7 +129,7 @@ fn convert_module(
         module_id: id,
         src: &module.source,
     };
-    let pkg = ctx.convert_package(&module.ast, imports)?;
+    let pkg = ctx.convert_package(&module.ast, imports, imported_bindings)?;
     let pkg = Rc::new(pkg);
     memo.insert(id, pkg.clone());
     Ok(pkg)
@@ -265,6 +282,16 @@ impl<'a> LowerCtx<'a> {
         }
     }
 
+    fn unsupported_type_name(&self, ty: &sast::Type) -> String {
+        let raw = span_source(self.src, ty.span);
+        let shown = if raw.is_empty() {
+            ty.name()
+        } else {
+            raw.to_string()
+        };
+        format!("Unsupported:{}", shown)
+    }
+
     fn convert_type(&self, ty: &sast::Type) -> (TypeExpr, bool) {
         let mut seen = BTreeSet::new();
         let (base, bad) = self.convert_type_inner(ty, &mut seen);
@@ -299,7 +326,7 @@ impl<'a> LowerCtx<'a> {
         if !ty.decimal_args.is_empty() || shown == "Decimal" {
             return (
                 TypeExpr {
-                    name: format!("Unsupported:{shown}"),
+                    name: self.unsupported_type_name(ty),
                     args: Vec::new(),
                 },
                 true,
@@ -308,7 +335,7 @@ impl<'a> LowerCtx<'a> {
         if !ty.array_dims.is_empty() {
             return (
                 TypeExpr {
-                    name: format!("Unsupported:{shown}[]"),
+                    name: self.unsupported_type_name(ty),
                     args: Vec::new(),
                 },
                 true,
@@ -324,7 +351,7 @@ impl<'a> LowerCtx<'a> {
                 "Decimal" | "JsonNumber" | "Bytes" | "Set" | "Dict" | "Utf16" | "Utf32" => {
                     return (
                         TypeExpr {
-                            name: format!("Unsupported:{name}"),
+                            name: self.unsupported_type_name(ty),
                             args: Vec::new(),
                         },
                         true,
@@ -375,7 +402,7 @@ impl<'a> LowerCtx<'a> {
         }
         (
             TypeExpr {
-                name: format!("Unsupported:{shown}"),
+                name: self.unsupported_type_name(ty),
                 args,
             },
             bad,
@@ -386,6 +413,7 @@ impl<'a> LowerCtx<'a> {
         &self,
         pkg_decl: &sast::PackageDecl,
         imports: Vec<(String, Rc<Package>)>,
+        imported_bindings: Vec<(String, Rc<Package>, String)>,
     ) -> Result<Package, String> {
         let mut pkg = Package {
             name: pkg_decl.name.clone(),
@@ -395,6 +423,8 @@ impl<'a> LowerCtx<'a> {
             enums: Vec::new(),
             refines: Vec::new(),
             models: Vec::new(),
+            bindings: Vec::new(),
+            imported_bindings,
             imports,
         };
         for item in &pkg_decl.items {
@@ -438,10 +468,38 @@ impl<'a> LowerCtx<'a> {
                     // have no user-visible declaration body; references through
                     // handle values become unsupported expressions.
                 }
-                sast::PackageItem::Binding(_) => {
-                    // Package-level bindings are not part of the verifier's
-                    // package declaration subset yet; expressions that reference
-                    // them fail visibly as unknown at runtime/solver time.
+                sast::PackageItem::Binding(decl) => {
+                    let (ty, bad_ty) = match &decl.ty {
+                        Some(ty) => {
+                            let (converted, bad) = self.convert_type(ty);
+                            (Some(converted), bad)
+                        }
+                        None => (None, false),
+                    };
+                    let value = match &decl.value {
+                        Some(_) if bad_ty => {
+                            let detail = decl
+                                .ty
+                                .as_ref()
+                                .map(|ty| span_source(self.src, ty.span))
+                                .unwrap_or("");
+                            let label = if detail.is_empty() {
+                                "unsupported-type".to_string()
+                            } else {
+                                format!("unsupported-type: {}", detail)
+                            };
+                            Some(unsupported(self.src, decl.span, &label))
+                        }
+                        Some(value) => Some(self.convert_expr(value)),
+                        None => None,
+                    };
+                    pkg.bindings.push(BindingDecl {
+                        name: decl.name.clone(),
+                        exported: decl.is_export,
+                        ty,
+                        value,
+                        line: line_of(self.src, decl.span.start),
+                    });
                 }
                 sast::PackageItem::Test(_) => {}
                 sast::PackageItem::Refine(decl) => {
@@ -463,7 +521,15 @@ impl<'a> LowerCtx<'a> {
                     let step = self.convert_expr(&decl.step);
                     let check = self.convert_expr(&decl.check);
                     if state_unsupported || action_unsupported {
-                        init = unsupported(self.src, decl.init.span(), "unsupported-type");
+                        let mut bad_types = Vec::new();
+                        if state_unsupported {
+                            bad_types.push(span_source(self.src, decl.state.span));
+                        }
+                        if action_unsupported {
+                            bad_types.push(span_source(self.src, decl.action.span));
+                        }
+                        let label = format!("unsupported-type: {}", bad_types.join(", "));
+                        init = unsupported(self.src, decl.init.span(), &label);
                     }
                     let (max_states, max_depth) = decl
                         .limits
@@ -485,17 +551,35 @@ impl<'a> LowerCtx<'a> {
                 }
                 sast::PackageItem::Fn(decl) => {
                     let mut unsupported_sig = !decl.generics.is_empty();
+                    let mut unsupported_details = Vec::new();
+                    if !decl.generics.is_empty() {
+                        unsupported_details.push(format!("generic<{}>", decl.generics.join(", ")));
+                    }
                     let mut params = Vec::new();
                     for param in &decl.params {
                         let (ty, bad) = self.convert_type(&param.ty);
                         unsupported_sig |= bad;
+                        if bad {
+                            unsupported_details.push(format!(
+                                "param {}: {}",
+                                param.name,
+                                span_source(self.src, param.ty.span)
+                            ));
+                        }
                         params.push((param.name.clone(), ty));
                     }
-                    let ret = decl.ret.as_ref().map(|ty| {
-                        let (converted, bad) = self.convert_type(ty);
-                        unsupported_sig |= bad;
-                        converted
-                    });
+                    let ret = match &decl.ret {
+                        Some(ty) => {
+                            let (converted, bad) = self.convert_type(ty);
+                            unsupported_sig |= bad;
+                            if bad {
+                                unsupported_details
+                                    .push(format!("ret: {}", span_source(self.src, ty.span)));
+                            }
+                            Some(converted)
+                        }
+                        None => None,
+                    };
                     let clauses = decl
                         .clauses
                         .iter()
@@ -516,12 +600,12 @@ impl<'a> LowerCtx<'a> {
                         .map(|b| self.convert_block(b))
                         .unwrap_or_default();
                     if unsupported_sig {
-                        let what = if !decl.generics.is_empty() {
-                            "generic"
+                        let what = if unsupported_details.is_empty() {
+                            "unsupported-type".to_string()
                         } else {
-                            "unsupported-type"
+                            format!("unsupported-signature: {}", unsupported_details.join("; "))
                         };
-                        body.insert(0, unsupported_stmt(self.src, decl.span, what));
+                        body.insert(0, unsupported_stmt(self.src, decl.span, &what));
                     }
                     pkg.functions.push(FnDecl {
                         name: decl.name.clone(),
@@ -547,11 +631,11 @@ impl<'a> LowerCtx<'a> {
             sast::Expr::Int { raw, .. } => match IntLit::parse_decimal(&raw.replace('_', "")) {
                 Some(v) => ExprKind::Num(v),
                 None => ExprKind::Unsupported {
-                    what: "integer-literal".to_string(),
+                    what: unsupported_detail(self.src, expr.span(), "integer-literal"),
                 },
             },
             sast::Expr::Decimal { .. } => ExprKind::Unsupported {
-                what: "decimal".to_string(),
+                what: unsupported_detail(self.src, expr.span(), "decimal"),
             },
             sast::Expr::Str { value, .. } => ExprKind::Str(value.clone()),
             sast::Expr::Bool { value, .. } => ExprKind::Bool(*value),
@@ -566,8 +650,9 @@ impl<'a> LowerCtx<'a> {
                     .map(|(k, v)| (self.convert_expr(k), self.convert_expr(v)))
                     .collect(),
             ),
-            sast::Expr::Index { .. } => ExprKind::Unsupported {
-                what: "index".to_string(),
+            sast::Expr::Index { base, index, .. } => ExprKind::Index {
+                base: Box::new(self.convert_expr(base)),
+                index: Box::new(self.convert_expr(index)),
             },
             sast::Expr::Call { callee, args, .. } => {
                 let converted_callee = if let Some(parts) = flatten_path(callee) {
@@ -613,17 +698,15 @@ impl<'a> LowerCtx<'a> {
                     }
                 }
             }
-            sast::Expr::Try { .. } => ExprKind::Unsupported {
-                what: "try".to_string(),
-            },
+            sast::Expr::Try { value, .. } => ExprKind::Try(Box::new(self.convert_expr(value))),
             sast::Expr::Template { .. } => ExprKind::Unsupported {
-                what: "template".to_string(),
+                what: unsupported_detail(self.src, expr.span(), "template"),
             },
             sast::Expr::TaggedTemplate { .. } => ExprKind::Unsupported {
-                what: "tagged-template".to_string(),
+                what: unsupported_detail(self.src, expr.span(), "tagged-template"),
             },
             sast::Expr::Jsx(_) => ExprKind::Unsupported {
-                what: "jsx".to_string(),
+                what: unsupported_detail(self.src, expr.span(), "jsx"),
             },
             sast::Expr::Lambda { params, body, .. } => {
                 let names = params.iter().map(|p| p.name.clone()).collect();
@@ -652,8 +735,22 @@ impl<'a> LowerCtx<'a> {
                     else_body,
                 }
             }
-            sast::Expr::Match { .. } => ExprKind::Unsupported {
-                what: "match".to_string(),
+            sast::Expr::Match {
+                scrutinee, arms, ..
+            } => ExprKind::Match {
+                scrutinee: Box::new(self.convert_expr(scrutinee)),
+                arms: arms
+                    .iter()
+                    .map(|arm| MatchArm {
+                        pattern: self.convert_pattern(&arm.pattern),
+                        guard: arm.guard.as_ref().map(|g| self.convert_expr(g)),
+                        body: match &arm.body {
+                            sast::MatchBody::Expr(e) => MatchBody::Expr(self.convert_expr(e)),
+                            sast::MatchBody::Block(b) => MatchBody::Block(self.convert_block(b)),
+                        },
+                        line: line_of(self.src, arm.span.start),
+                    })
+                    .collect(),
             },
             sast::Expr::Binary { op, lhs, rhs, .. } => match convert_binop(*op) {
                 Some(op) => ExprKind::Bin {
@@ -662,10 +759,14 @@ impl<'a> LowerCtx<'a> {
                     r: Box::new(self.convert_expr(rhs)),
                 },
                 None => ExprKind::Unsupported {
-                    what: match op {
-                        sast::BinOp::Shl | sast::BinOp::Shr => "shift".to_string(),
-                        _ => "bitwise".to_string(),
-                    },
+                    what: unsupported_detail(
+                        self.src,
+                        expr.span(),
+                        match op {
+                            sast::BinOp::Shl | sast::BinOp::Shr => "shift",
+                            _ => "bitwise",
+                        },
+                    ),
                 },
             },
             sast::Expr::Unary { op, value, .. } => match op {
@@ -695,11 +796,32 @@ impl<'a> LowerCtx<'a> {
                     }
                 }
                 sast::UnOp::BitNot => ExprKind::Unsupported {
-                    what: "bitwise".to_string(),
+                    what: unsupported_detail(self.src, expr.span(), "bitwise"),
                 },
             },
         };
         Expr { kind, line }
+    }
+
+    fn convert_pattern(&self, pattern: &sast::Pattern) -> Pattern {
+        match pattern {
+            sast::Pattern::Wildcard { .. } => Pattern::Wildcard,
+            sast::Pattern::NoneLit { .. } => Pattern::NoneLit,
+            sast::Pattern::Struct { path, fields, .. } => Pattern::Struct {
+                path: path.clone(),
+                fields: fields
+                    .iter()
+                    .map(|(name, inner)| (name.clone(), self.convert_pattern(inner)))
+                    .collect(),
+            },
+            sast::Pattern::Or { patterns, .. } => {
+                Pattern::Or(patterns.iter().map(|p| self.convert_pattern(p)).collect())
+            }
+            sast::Pattern::Variant { path, args, .. } => Pattern::Variant {
+                path: path.clone(),
+                args: args.iter().map(|p| self.convert_pattern(p)).collect(),
+            },
+        }
     }
 
     fn convert_if_stmt(&self, expr: &sast::Expr) -> Stmt {
@@ -745,7 +867,16 @@ impl<'a> LowerCtx<'a> {
                     None => (None, false),
                 };
                 if bad {
-                    return unsupported_stmt(self.src, *span, "unsupported-type");
+                    let detail = ty
+                        .as_ref()
+                        .map(|t| span_source(self.src, t.span))
+                        .unwrap_or("");
+                    let label = if detail.is_empty() {
+                        "unsupported-type".to_string()
+                    } else {
+                        format!("unsupported-type: {}", detail)
+                    };
+                    return unsupported_stmt(self.src, *span, &label);
                 }
                 Stmt::Let {
                     name: name.clone(),
@@ -754,9 +885,16 @@ impl<'a> LowerCtx<'a> {
                     e: self.convert_expr(value),
                 }
             }
-            sast::Stmt::LetDestructure { span, .. } => {
-                unsupported_stmt(self.src, *span, "destructure")
-            }
+            sast::Stmt::LetDestructure {
+                mutable,
+                fields,
+                value,
+                ..
+            } => Stmt::LetDestructure {
+                mutable: *mutable,
+                fields: fields.clone(),
+                e: self.convert_expr(value),
+            },
             sast::Stmt::Assign { name, value, .. } => Stmt::Assign {
                 name: name.clone(),
                 e: self.convert_expr(value),
@@ -764,9 +902,23 @@ impl<'a> LowerCtx<'a> {
             sast::Stmt::Return { value, .. } => {
                 Stmt::Return(value.as_ref().map(|e| self.convert_expr(e)))
             }
-            sast::Stmt::Break { span } => unsupported_stmt(self.src, *span, "break"),
-            sast::Stmt::Continue { span } => unsupported_stmt(self.src, *span, "continue"),
-            sast::Stmt::For { span, .. } => unsupported_stmt(self.src, *span, "for"),
+            sast::Stmt::Break { .. } => Stmt::Break,
+            sast::Stmt::Continue { .. } => Stmt::Continue,
+            sast::Stmt::For {
+                var,
+                iter,
+                invariant,
+                decreases,
+                body,
+                span,
+            } => Stmt::For {
+                var: var.clone(),
+                iter: self.convert_expr(iter),
+                invariant: invariant.as_ref().map(|e| self.convert_expr(e)),
+                decreases: decreases.as_ref().map(|e| self.convert_expr(e)),
+                body: self.convert_block(body),
+                line: line_of(self.src, span.start),
+            },
             sast::Stmt::While {
                 cond,
                 invariant,
@@ -963,4 +1115,10 @@ pub fn parse_program_lenient(src: &str) -> Result<Package, String> {
 /// Parse a single package from a source string, without an enclosing file.
 pub fn parse_source(src: &str) -> Result<Package, String> {
     parse_program(src)
+}
+
+/// Canonical ghost-only spec hash for a parsed package (A3). Exposed for
+/// receipts and tests; ordinary implementation edits do not change this hash.
+pub fn spec_sha256(pkg: &Package) -> String {
+    crate::hash::ghost_spec_hash(pkg)
 }
