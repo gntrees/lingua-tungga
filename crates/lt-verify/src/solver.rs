@@ -374,7 +374,7 @@ fn merge_int_type(a: Option<IntType>, b: Option<IntType>, checked: bool) -> UR<O
     match (a, b) {
         (Some(x), Some(y)) if x != y => Err(Unknown::new("mixed_fixed_width")),
         (Some(x), _) | (_, Some(x)) => Ok(Some(x)),
-        (None, None) => Ok(if checked { Some(IntType::I64) } else { None }),
+        (None, None) => Ok(None),
     }
 }
 
@@ -627,11 +627,32 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         ExprKind::Bin { op, l, r } => {
             if op == "&&" || op == "||" {
                 let lv = eval_sym(l, env, ctx, mode)?;
-                let rv = eval_sym(r, env, ctx, mode)?;
-                let (lf, rf) = match (lv, rv) {
-                    (SV::Bool(lf), SV::Bool(rf)) => (lf, rf),
+                let lf = match lv {
+                    SV::Bool(lf) => lf,
                     _ => return Err(Unknown::new("logic_on_non_bool")),
                 };
+                let base_len = mode.conds.len();
+                mode.conds.push(if op == "&&" {
+                    lf.clone()
+                } else {
+                    f_not(lf.clone())
+                });
+                let mut rmode = mode.clone();
+                let rv = eval_sym(r, env, ctx, &mut rmode)?;
+                let rf = match rv {
+                    SV::Bool(rf) => rf,
+                    _ => return Err(Unknown::new("logic_on_non_bool")),
+                };
+                let extra: Vec<F> = rmode.conds[base_len + 1..].to_vec();
+                mode.conds.truncate(base_len);
+                for c in extra {
+                    let guard = if op == "&&" {
+                        f_not(lf.clone())
+                    } else {
+                        lf.clone()
+                    };
+                    mode.conds.push(f_or(vec![guard, c]));
+                }
                 return Ok(sv_bool(if op == "&&" {
                     f_and(vec![lf, rf])
                 } else {
