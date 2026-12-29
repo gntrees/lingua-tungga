@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Verification completion: five-target Tier 1 harness emission and all-target
+  runtime checks.** `lt verify --emit-tests` now accepts repeatable `-t
+  ts|py|go|c|rs` / `-t all` and writes per-target harnesses under
+  `<out>/<target>/` invoking the verifier and failing on failed obligations;
+  Go/C/Rust emitters now emit runtime `check_<type>` constructors for
+  refinements and invariant structs/enums (matching TS/Python, with safe stubs
+  for unsupported predicates and documented generic/C limits); HIR resolves
+  generated `check_<type>` calls (signatures, imports/re-exports, qualified
+  calls, collision reservation). All emitters/verifier tests pass.
+
 - **Verification fixed-width semantics and runtime check constructors.**
   `crates/lt-verify` now models fixed-width `U8…I128` checked arithmetic
   (`int.add/sub/mul/div/rem/neg` returning Result, truncating division,
