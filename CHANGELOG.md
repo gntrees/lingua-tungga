@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Generic procedure contracts report `unknown: generic` (D11).**
+  `lt-verify` detects generic procedures and contract contexts calling them
+  (including helper bodies/decreases), emits `unknown` obligations with
+  normalized reason `unknown: generic` for every requires/ensures clause on
+  all levels, and skips Tier 1/SMT/native harness verification for them
+  without guessing trait axioms; `--strict` escalates as unknown. Added D11
+  regression tests plus wave-13 same-named enum differing variant/payload
+  contract regression coverage.
+
 - **Native Tier 1 generics, cross-module, recursive types and contract
   blocks.** Five-target harness generators now support monomorphized generic
   type instantiations, imported cross-module named types/refines, depth-bounded
