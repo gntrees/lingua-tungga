@@ -143,6 +143,9 @@ enum LVal {
     Str(String),
     Unit,
     List(Vec<LVal>),
+    Map(Vec<(LVal, LVal)>),
+    Dict(Vec<(LVal, LVal)>),
+    Set(Vec<LVal>),
     Struct { name: String, fields: Vec<(String, LVal)> },
     Variant { name: String, tag: String, payload: Vec<LVal> },
 }
@@ -167,6 +170,75 @@ fn ltvSome(v: LVal) -> LVal { ltvVariant("Option", "Some", vec![v]) }
 fn ltvNone() -> LVal { ltvVariant("Option", "None", Vec::new()) }
 fn ltvOk(v: LVal) -> LVal { ltvVariant("Result", "Ok", vec![v]) }
 fn ltvErr(v: LVal) -> LVal { ltvVariant("Result", "Err", vec![v]) }
+fn ltvMapInsert(entries: &mut Vec<(LVal, LVal)>, key: LVal, value: LVal) {
+    if let Some(index) = entries.iter().position(|(k, _)| ltvEqRaw(k, &key)) {
+        entries[index] = (key, value);
+        return;
+    }
+    let mut index = 0;
+    while index < entries.len() && ltvCmp(entries[index].0.clone(), key.clone()) < 0 {
+        index += 1;
+    }
+    entries.insert(index, (key, value));
+}
+fn ltvDictInsert(entries: &mut Vec<(LVal, LVal)>, key: LVal, value: LVal) {
+    if let Some(index) = entries.iter().position(|(k, _)| ltvEqRaw(k, &key)) {
+        entries[index] = (key, value);
+    } else {
+        entries.push((key, value));
+    }
+}
+fn ltvMapOf(entries: Vec<(LVal, LVal)>) -> LVal {
+    let mut out = Vec::new();
+    for (key, value) in entries { ltvMapInsert(&mut out, key, value); }
+    LVal::Map(out)
+}
+fn ltvDictOf(entries: Vec<(LVal, LVal)>) -> LVal {
+    let mut out = Vec::new();
+    for (key, value) in entries { ltvDictInsert(&mut out, key, value); }
+    LVal::Dict(out)
+}
+fn ltvSetOf(items: Vec<LVal>) -> LVal {
+    let mut out: Vec<LVal> = Vec::new();
+    for item in items {
+        if !out.iter().any(|existing| ltvEqRaw(existing, &item)) {
+            out.push(item);
+        }
+    }
+    out.sort_by(|a, b| ltvCmp(a.clone(), b.clone()).cmp(&0));
+    LVal::Set(out)
+}
+fn ltvMap(items: LVal) -> LVal {
+    let items = match items { LVal::List(items) => items, _ => panic!("expected list for map literal") };
+    let entries: Vec<(LVal, LVal)> = items.into_iter().map(|pair| {
+        match pair {
+            LVal::List(mut parts) if parts.len() == 2 => {
+                let value = parts.pop().unwrap();
+                let key = parts.pop().unwrap();
+                (key, value)
+            }
+            _ => panic!("expected map entry pair"),
+        }
+    }).collect();
+    ltvMapOf(entries)
+}
+fn ltvDict(items: LVal) -> LVal {
+    let items = match items { LVal::List(items) => items, _ => panic!("expected list for dict literal") };
+    let entries: Vec<(LVal, LVal)> = items.into_iter().map(|pair| {
+        match pair {
+            LVal::List(mut parts) if parts.len() == 2 => {
+                let value = parts.pop().unwrap();
+                let key = parts.pop().unwrap();
+                (key, value)
+            }
+            _ => panic!("expected dict entry pair"),
+        }
+    }).collect();
+    ltvDictOf(entries)
+}
+fn ltvSet(items: LVal) -> LVal {
+    match items { LVal::List(items) => ltvSetOf(items), _ => panic!("expected list for set literal") }
+}
 
 fn ltvNum(v: LVal) -> LtvInt {
     match v {
@@ -190,6 +262,8 @@ fn ltvLen(v: LVal) -> LVal {
     match v {
         LVal::Str(s) => ltvIntN(s.chars().count() as i128),
         LVal::List(items) => ltvIntN(items.len() as i128),
+        LVal::Map(entries) | LVal::Dict(entries) => ltvIntN(entries.len() as i128),
+        LVal::Set(items) => ltvIntN(items.len() as i128),
         _ => panic!("len unsupported on this value"),
     }
 }
@@ -204,20 +278,27 @@ fn ltvField(v: LVal, name: &str) -> LVal {
     panic!("field unsupported on this value: {}", name);
 }
 fn ltvIndex(v: LVal, idx: LVal) -> LVal {
-    let n = ltvNum(idx);
     match v {
         LVal::List(items) => {
+            let n = ltvNum(idx);
             if n.neg || n.mag >= items.len() as u128 {
                 return ltvNone();
             }
             ltvSome(items[n.mag as usize].clone())
         }
         LVal::Str(s) => {
+            let n = ltvNum(idx);
             let chars: Vec<char> = s.chars().collect();
             if n.neg || n.mag >= chars.len() as u128 {
                 return ltvNone();
             }
             ltvSome(ltvStr(chars[n.mag as usize].to_string()))
+        }
+        LVal::Map(entries) | LVal::Dict(entries) => {
+            for (key, value) in entries {
+                if ltvEqRaw(&key, &idx) { return ltvSome(value); }
+            }
+            ltvNone()
         }
         _ => panic!("index unsupported on this value"),
     }
@@ -231,6 +312,15 @@ fn ltvEqRaw(a: &LVal, b: &LVal) -> bool {
         (LVal::List(x), LVal::List(y)) => {
             x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| ltvEqRaw(a, b))
         }
+        (LVal::Map(x), LVal::Map(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|((ak, av), (bk, bv))| ltvEqRaw(ak, bk) && ltvEqRaw(av, bv))
+        }
+        (LVal::Dict(x), LVal::Dict(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(ok, ov)| ltvEqRaw(k, ok) && ltvEqRaw(v, ov)))
+        }
+        (LVal::Set(x), LVal::Set(y)) => {
+            x.len() == y.len() && x.iter().all(|item| y.iter().any(|other| ltvEqRaw(item, other)))
+        }
         (LVal::Struct { name: an, fields: af }, LVal::Struct { name: bn, fields: bf }) => {
             an == bn && af.len() == bf.len() && af.iter().zip(bf.iter()).all(|((an, av), (bn, bv))| an == bn && ltvEqRaw(av, bv))
         }
@@ -242,16 +332,164 @@ fn ltvEqRaw(a: &LVal, b: &LVal) -> bool {
 }
 fn ltvEq(a: LVal, b: LVal) -> LVal { ltvBool(ltvEqRaw(&a, &b)) }
 fn ltvNe(a: LVal, b: LVal) -> LVal { ltvBool(!ltvEqRaw(&a, &b)) }
+fn ltvRank(v: &LVal) -> i32 {
+    match v {
+        LVal::Int(_) => 0,
+        LVal::Bool(_) => 1,
+        LVal::Str(_) => 2,
+        LVal::Unit => 3,
+        LVal::List(_) => 4,
+        LVal::Map(_) => 5,
+        LVal::Dict(_) => 6,
+        LVal::Set(_) => 7,
+        LVal::Struct { .. } => 8,
+        LVal::Variant { .. } => 9,
+    }
+}
+fn ltvCmpSeq(xs: &[LVal], ys: &[LVal]) -> i128 {
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        let c = ltvCmp(x.clone(), y.clone());
+        if c != 0 { return c; }
+    }
+    if xs.len() < ys.len() { -1 } else if xs.len() > ys.len() { 1 } else { 0 }
+}
+fn ltvCmpPairs(xs: &[(LVal, LVal)], ys: &[(LVal, LVal)]) -> i128 {
+    for ((ak, av), (bk, bv)) in xs.iter().zip(ys.iter()) {
+        let k = ltvCmp(ak.clone(), bk.clone());
+        if k != 0 { return k; }
+        let v = ltvCmp(av.clone(), bv.clone());
+        if v != 0 { return v; }
+    }
+    if xs.len() < ys.len() { -1 } else if xs.len() > ys.len() { 1 } else { 0 }
+}
 fn ltvCmp(a: LVal, b: LVal) -> i128 {
+    let ra = ltvRank(&a);
+    let rb = ltvRank(&b);
+    if ra != rb { return if ra < rb { -1 } else { 1 }; }
     match (a, b) {
         (LVal::Int(x), LVal::Int(y)) => x.cmp_val(&y),
-        (LVal::Str(x), LVal::Str(y)) => {
-            if x < y { -1 } else if x > y { 1 } else { 0 }
+        (LVal::Bool(x), LVal::Bool(y)) => if x == y { 0 } else if x { 1 } else { -1 },
+        (LVal::Str(x), LVal::Str(y)) => if x < y { -1 } else if x > y { 1 } else { 0 },
+        (LVal::Unit, LVal::Unit) => 0,
+        (LVal::List(x), LVal::List(y)) => ltvCmpSeq(&x, &y),
+        (LVal::Map(x), LVal::Map(y)) => ltvCmpPairs(&x, &y),
+        (LVal::Dict(mut x), LVal::Dict(mut y)) => {
+            x.sort_by(|a, b| ltvCmp(a.0.clone(), b.0.clone()).cmp(&0));
+            y.sort_by(|a, b| ltvCmp(a.0.clone(), b.0.clone()).cmp(&0));
+            ltvCmpPairs(&x, &y)
         }
-        (LVal::Bool(x), LVal::Bool(y)) => {
-            if x == y { 0 } else if x { 1 } else { -1 }
+        (LVal::Set(x), LVal::Set(y)) => ltvCmpSeq(&x, &y),
+        (LVal::Struct { name: an, fields: af }, LVal::Struct { name: bn, fields: bf }) => {
+            if an < bn { return -1; }
+            if an > bn { return 1; }
+            let av: Vec<LVal> = af.into_iter().map(|(_, v)| v).collect();
+            let bv: Vec<LVal> = bf.into_iter().map(|(_, v)| v).collect();
+            ltvCmpSeq(&av, &bv)
+        }
+        (LVal::Variant { name: an, tag: at, payload: ap }, LVal::Variant { name: bn, tag: bt, payload: bp }) => {
+            if an < bn { return -1; }
+            if an > bn { return 1; }
+            let ao = ltv_enum_order(&an, &at);
+            let bo = ltv_enum_order(&bn, &bt);
+            let ord = if ao >= 0 && bo >= 0 {
+                if ao < bo { -1 } else if ao > bo { 1 } else { 0 }
+            } else if at < bt { -1 } else if at > bt { 1 } else { 0 };
+            if ord != 0 { return ord; }
+            ltvCmpSeq(&ap, &bp)
         }
         _ => 0,
+    }
+}
+fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
+    let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
+    match name {
+        "len" => ltvLen(base),
+        "get" => match base {
+            LVal::Str(s) => {
+                let n = ltvNum(args[0].clone());
+                let chars: Vec<char> = s.chars().collect();
+                if n.neg || n.mag >= chars.len() as u128 {
+                    ltvNone()
+                } else {
+                    ltvSome(ltvIntN(chars[n.mag as usize] as i128))
+                }
+            }
+            _ => ltvIndex(base, args[0].clone()),
+        },
+        "contains" => match base {
+            LVal::List(items) => ltvBool(items.iter().any(|item| ltvEqRaw(item, &args[0]))),
+            LVal::Map(entries) | LVal::Dict(entries) => ltvBool(entries.iter().any(|(k, _)| ltvEqRaw(k, &args[0]))),
+            LVal::Set(items) => ltvBool(items.iter().any(|item| ltvEqRaw(item, &args[0]))),
+            LVal::Str(s) => match &args[0] {
+                LVal::Str(needle) => ltvBool(s.contains(needle)),
+                _ => panic!("contains expects str"),
+            },
+            _ => panic!("contains unsupported on this value"),
+        },
+        "contains_key" => match base {
+            LVal::Map(entries) | LVal::Dict(entries) => ltvBool(entries.iter().any(|(k, _)| ltvEqRaw(k, &args[0]))),
+            _ => panic!("contains_key expects Map or Dict"),
+        },
+        "keys" => match base {
+            LVal::Map(entries) | LVal::Dict(entries) => ltvList(entries.into_iter().map(|(k, _)| k).collect()),
+            _ => panic!("keys expects Map or Dict"),
+        },
+        "values" => match base {
+            LVal::Map(entries) | LVal::Dict(entries) => ltvList(entries.into_iter().map(|(_, v)| v).collect()),
+            _ => panic!("values expects Map or Dict"),
+        },
+        "entries" => match base {
+            LVal::Map(entries) | LVal::Dict(entries) => ltvList(entries.into_iter().map(|(k, v)| {
+                ltvStruct("Pair", vec![("first", k), ("second", v)])
+            }).collect()),
+            _ => panic!("entries expects Map or Dict"),
+        },
+        "insert" => match base {
+            LVal::Map(entries) if args.len() == 2 => {
+                let mut next = entries.clone();
+                ltvMapInsert(&mut next, args[0].clone(), args[1].clone());
+                ltvMapOf(next)
+            }
+            LVal::Dict(entries) if args.len() == 2 => {
+                let mut next = entries;
+                ltvDictInsert(&mut next, args[0].clone(), args[1].clone());
+                ltvDictOf(next)
+            }
+            LVal::Set(items) if args.len() == 1 => {
+                let mut next = items;
+                next.push(args[0].clone());
+                ltvSetOf(next)
+            }
+            _ => panic!("insert unsupported on this value"),
+        },
+        "remove" => match base {
+            LVal::Map(entries) => ltvMapOf(entries.into_iter().filter(|(k, _)| !ltvEqRaw(k, &args[0])).collect()),
+            LVal::Dict(entries) => ltvDictOf(entries.into_iter().filter(|(k, _)| !ltvEqRaw(k, &args[0])).collect()),
+            LVal::Set(items) => ltvSetOf(items.into_iter().filter(|item| !ltvEqRaw(item, &args[0])).collect()),
+            _ => panic!("remove unsupported on this value"),
+        },
+        "union" | "intersect" | "difference" => match base {
+            LVal::Set(items) => {
+                let right = match &args[0] { LVal::Set(r) => r.clone(), _ => panic!("set operation expects Set") };
+                match name {
+                    "union" => ltvSetOf(items.into_iter().chain(right).collect()),
+                    "intersect" => ltvSetOf(items.into_iter().filter(|item| right.iter().any(|o| ltvEqRaw(item, o))).collect()),
+                    _ => ltvSetOf(items.into_iter().filter(|item| !right.iter().any(|o| ltvEqRaw(item, o))).collect()),
+                }
+            }
+            _ => panic!("set operation expects Set"),
+        },
+        "is_some" => match base { LVal::Variant { name, tag, .. } => ltvBool(name == "Option" && tag == "Some"), _ => ltvBool(false) },
+        "is_none" => match base { LVal::Variant { name, tag, .. } => ltvBool(name == "Option" && tag == "None"), _ => ltvBool(false) },
+        "is_ok" => match base { LVal::Variant { name, tag, .. } => ltvBool(name == "Result" && tag == "Ok"), _ => ltvBool(false) },
+        "is_err" => match base { LVal::Variant { name, tag, .. } => ltvBool(name == "Result" && tag == "Err"), _ => ltvBool(false) },
+        "unwrap_or" => match base {
+            LVal::Variant { name, tag, payload } => {
+                if (name == "Option" && tag == "Some") || (name == "Result" && tag == "Ok") { payload[0].clone() } else { args[0].clone() }
+            }
+            _ => panic!("unwrap_or expects Option or Result"),
+        },
+        _ => panic!("unsupported method {}", name),
     }
 }
 fn ltvLt(a: LVal, b: LVal) -> LVal { ltvBool(ltvCmp(a, b) < 0) }
@@ -287,6 +525,9 @@ enum LtvDesc {
     Option(Box<LtvDesc>),
     Result(Box<LtvDesc>, Box<LtvDesc>),
     List(Box<LtvDesc>),
+    Map(Box<LtvDesc>, Box<LtvDesc>),
+    Dict(Box<LtvDesc>),
+    Set(Box<LtvDesc>),
     Struct { name: String, fields: Vec<(String, LtvDesc)> },
     Enum { name: String, variants: Vec<(String, Vec<LtvDesc>)> },
 }
@@ -337,6 +578,31 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             let mut items = Vec::with_capacity(n);
             for _ in 0..n { items.push(ltvGen(rng, inner)); }
             ltvList(items)
+        }
+        LtvDesc::Map(key, value) => {
+            let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
+            let mut entries = Vec::new();
+            for _ in 0..n {
+                let k = ltvGen(rng, key);
+                let v = ltvGen(rng, value);
+                entries.push((k, v));
+            }
+            ltvMapOf(entries)
+        }
+        LtvDesc::Dict(value) => {
+            let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
+            let mut entries = Vec::new();
+            for i in 0..n {
+                let v = ltvGen(rng, value);
+                entries.push((ltvStr(format!("k{}", i)), v));
+            }
+            ltvDictOf(entries)
+        }
+        LtvDesc::Set(inner) => {
+            let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
+            let mut items = Vec::with_capacity(n);
+            for _ in 0..n { items.push(ltvGen(rng, inner)); }
+            ltvSetOf(items)
         }
         LtvDesc::Struct { name, fields } => {
             let mut out = Vec::with_capacity(fields.len());
@@ -449,6 +715,73 @@ fn ltvShrinkDesc(v: &LVal, d: &LtvDesc) -> Vec<LVal> {
                 }
             }
         }
+        LtvDesc::Map(key, value) => {
+            if let LVal::Map(entries) = v {
+                if !entries.is_empty() {
+                    out.push(ltvMapOf(Vec::new()));
+                    for i in 0..entries.len() {
+                        let mut removed = entries.clone();
+                        removed.remove(i);
+                        out.push(ltvMapOf(removed));
+                        for cand in ltvShrinkDesc(&entries[i].0, key) {
+                            let mut next = Vec::new();
+                            for (j, (k, val)) in entries.iter().enumerate() {
+                                if j == i { next.push((cand.clone(), val.clone())); }
+                                else { next.push((k.clone(), val.clone())); }
+                            }
+                            out.push(ltvMapOf(next));
+                        }
+                        for cand in ltvShrinkDesc(&entries[i].1, value) {
+                            let mut next = entries.clone();
+                            next[i].1 = cand;
+                            out.push(ltvMapOf(next));
+                        }
+                    }
+                }
+            }
+        }
+        LtvDesc::Dict(value) => {
+            if let LVal::Dict(entries) = v {
+                if !entries.is_empty() {
+                    out.push(ltvDictOf(Vec::new()));
+                    for i in 0..entries.len() {
+                        let mut removed = entries.clone();
+                        removed.remove(i);
+                        out.push(LVal::Dict(removed));
+                        for cand in ltvShrinkDesc(&entries[i].0, &LtvDesc::Str) {
+                            let mut next = entries.clone();
+                            next[i].0 = cand;
+                            out.push(LVal::Dict(next));
+                        }
+                        for cand in ltvShrinkDesc(&entries[i].1, value) {
+                            let mut next = entries.clone();
+                            next[i].1 = cand;
+                            out.push(LVal::Dict(next));
+                        }
+                    }
+                }
+            }
+        }
+        LtvDesc::Set(inner) => {
+            if let LVal::Set(items) = v {
+                if !items.is_empty() {
+                    out.push(ltvSetOf(Vec::new()));
+                    for i in 0..items.len() {
+                        let mut removed = items.clone();
+                        removed.remove(i);
+                        out.push(ltvSetOf(removed));
+                        for cand in ltvShrinkDesc(&items[i], inner) {
+                            let mut next = Vec::new();
+                            for (j, item) in items.iter().enumerate() {
+                                if j == i { next.push(cand.clone()); }
+                                else { next.push(item.clone()); }
+                            }
+                            out.push(ltvSetOf(next));
+                        }
+                    }
+                }
+            }
+        }
         LtvDesc::Struct { fields, .. } => {
             if let LVal::Struct { name, fields: vals } = v {
                 for i in 0..vals.len() {
@@ -504,12 +837,36 @@ fn ltvJsonVal(v: &LVal, d: &LtvDesc) -> String {
                 if tag == "Ok" { ltvJsonVal(&payload[0], ok) } else { format!("{{\"Err\":{}}}", ltvJsonVal(&payload[0], err)) }
             } else { panic!("expected result LVal"); }
         }
+        LtvDesc::Map(key, value) => {
+            if let LVal::Map(entries) = v {
+                let parts: Vec<String> = entries.iter().map(|(k, val)| {
+                    format!("[{},{}]", ltvJsonVal(k, key), ltvJsonVal(val, value))
+                }).collect();
+                format!("[{}]", parts.join(","))
+            } else { panic!("expected map LVal"); }
+        }
+        LtvDesc::Dict(value) => {
+            if let LVal::Dict(entries) = v {
+                let parts: Vec<String> = entries.iter().map(|(k, val)| {
+                    format!("[{},{}]", ltvJsonVal(k, &LtvDesc::Str), ltvJsonVal(val, value))
+                }).collect();
+                format!("[{}]", parts.join(","))
+            } else { panic!("expected dict LVal"); }
+        }
+        LtvDesc::Set(inner) => {
+            if let LVal::Set(items) = v {
+                let parts: Vec<String> = items.iter().map(|item| ltvJsonVal(item, inner)).collect();
+                format!("[{}]", parts.join(","))
+            } else { panic!("expected set LVal"); }
+        }
         LtvDesc::Struct { fields, .. } => {
             if let LVal::Struct { fields: vals, .. } = v {
-                let mut parts = Vec::new();
+                let mut pairs: Vec<(String, String)> = Vec::new();
                 for i in 0..fields.len().min(vals.len()) {
-                    parts.push(format!("{}:{}", ltvJsonQuote(&fields[i].0), ltvJsonVal(&vals[i].1, &fields[i].1)));
+                    pairs.push((fields[i].0.clone(), ltvJsonVal(&vals[i].1, &fields[i].1)));
                 }
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                let parts: Vec<String> = pairs.into_iter().map(|(name, val)| format!("{}:{}", ltvJsonQuote(&name), val)).collect();
                 format!("{{{}}}", parts.join(","))
             } else { panic!("expected struct LVal"); }
         }
@@ -599,6 +956,13 @@ fn rs_desc_lit(n: &DescNode) -> String {
             rs_desc_lit(err)
         ),
         Desc::List(inner) => format!("LtvDesc::List(Box::new({}))", rs_desc_lit(inner)),
+        Desc::Map(key, value) => format!(
+            "LtvDesc::Map(Box::new({}), Box::new({}))",
+            rs_desc_lit(key),
+            rs_desc_lit(value)
+        ),
+        Desc::Dict(value) => format!("LtvDesc::Dict(Box::new({}))", rs_desc_lit(value)),
+        Desc::Set(inner) => format!("LtvDesc::Set(Box::new({}))", rs_desc_lit(inner)),
         Desc::Struct { name, fields, .. } => {
             let fields = fields
                 .iter()
@@ -670,6 +1034,13 @@ fn rs_ty(node: &DescNode, root: &str) -> String {
         },
         Desc::Unit => "()".to_string(),
         Desc::List(inner) => format!("std::vec::Vec<{}>", rs_ty(inner, root)),
+        Desc::Map(key, value) => format!(
+            "std::collections::BTreeMap<{}, {}>",
+            rs_ty(key, root),
+            rs_ty(value, root)
+        ),
+        Desc::Dict(value) => format!("{}::lt::LtDict<{}>", root, rs_ty(value, root)),
+        Desc::Set(inner) => format!("std::collections::BTreeSet<{}>", rs_ty(inner, root)),
         Desc::Option(inner) => format!("Option<{}>", rs_ty(inner, root)),
         Desc::Result(ok, err) => format!("Result<{}, {}>", rs_ty(ok, root), rs_ty(err, root)),
         Desc::Struct {
@@ -694,10 +1065,10 @@ fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
     let id = nodes.len();
     nodes.push(node.clone());
     match &node.desc {
-        Desc::Option(inner) | Desc::List(inner) => {
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
             collect_nodes(inner, nodes);
         }
-        Desc::Result(ok, err) => {
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
             collect_nodes(ok, nodes);
             collect_nodes(err, nodes);
         }
@@ -752,6 +1123,25 @@ fn rs_to_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> String
             let cid = child_id(nodes, inner);
             format!(
                 "match {v} {{ LVal::List(items) => items.iter().map(|item| {prefix}{cid}(item)).collect(), _ => panic!(\"expected list\") }}"
+            )
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            format!(
+                "match {v} {{ LVal::Map(entries) => {{ let mut out = std::collections::BTreeMap::new(); for (k, val) in entries.iter() {{ out.insert({prefix}{kid}(k), {prefix}{vid}(val)); }} out }}, _ => panic!(\"expected map\") }}"
+            )
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "match {v} {{ LVal::Dict(entries) => {{ let mut out = {root}::lt::LtDict::new(); for (k, val) in entries.iter() {{ out = out.insert({root}::lt::Utf8(ltvStrVal(k.clone())), {prefix}{vid}(val)); }} out }}, _ => panic!(\"expected dict\") }}"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            format!(
+                "match {v} {{ LVal::Set(items) => items.iter().map(|item| {prefix}{iid}(item)).collect(), _ => panic!(\"expected set\") }}"
             )
         }
         Desc::Option(inner) => {
@@ -839,6 +1229,23 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
             format!("ltvList({x}.into_iter().map(|item| {prefix}{cid}(item)).collect())")
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            format!(
+                "ltvMapOf({x}.into_iter().map(|(k, v)| ({prefix}{kid}(k), {prefix}{vid}(v))).collect())"
+            )
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            format!(
+                "ltvDictOf({x}.entries.into_iter().map(|(k, v)| (ltvStr(k.0), {prefix}{vid}(v))).collect())"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            format!("ltvSetOf({x}.into_iter().map(|item| {prefix}{iid}(item)).collect())")
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
@@ -1148,6 +1555,18 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&header);
     body.push_str("#![allow(dead_code, unused_variables, unused_mut, unused_assignments, unused_parens, non_snake_case, non_camel_case_types, unreachable_patterns, unused_imports, clippy::all)]\n");
     body.push_str(LIB);
+    body.push_str("fn ltv_enum_order(name: &str, tag: &str) -> i32 {\n    match (name, tag) {\n");
+    for (name, tags) in enum_order_table(spec, pkg) {
+        for (idx, tag) in tags.iter().enumerate() {
+            body.push_str(&format!(
+                "        ({}, {}) => {},\n",
+                double_quote(&name),
+                double_quote(tag),
+                idx
+            ));
+        }
+    }
+    body.push_str("        _ => -1,\n    }\n}\n");
     for (idx, proc) in spec.procs.iter().enumerate() {
         body.push_str(&render_proc(&syntax, spec, proc, pkg, idx)?);
     }

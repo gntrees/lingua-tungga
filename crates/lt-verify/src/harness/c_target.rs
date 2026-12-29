@@ -164,6 +164,8 @@ struct LVal {
     bool b;
     char *s;
     LValList items;
+    LValList keys;
+    LValList vals;
     char *name;
     LValFields fields;
     char *tag;
@@ -177,6 +179,9 @@ struct LVal {
 #define LTV_K_LIST 4
 #define LTV_K_STRUCT 5
 #define LTV_K_VARIANT 6
+#define LTV_K_MAP 7
+#define LTV_K_DICT 8
+#define LTV_K_SET 9
 
 static char *ltvDup(const char *s) {
     if (s == NULL) s = "";
@@ -194,6 +199,12 @@ static void ltvListAdd(LValList *list, LVal v) {
         list->cap = cap;
     }
     list->items[list->len++] = v;
+}
+static void ltvListInsertAt(LValList *list, int index, LVal v) {
+    int old_len = list->len;
+    ltvListAdd(list, v);
+    for (int i = old_len; i > index; i--) list->items[i] = list->items[i - 1];
+    list->items[index] = v;
 }
 static void ltvFieldsAdd(LValFields *fields, const char *name, LVal v) {
     if (fields->len >= fields->cap) {
@@ -247,6 +258,83 @@ static LVal ltvSome(LVal x) { LVal v = ltvVariant("Option", "Some"); ltvListAdd(
 static LVal ltvNone(void) { return ltvVariant("Option", "None"); }
 static LVal ltvOk(LVal x) { LVal v = ltvVariant("Result", "Ok"); ltvListAdd(&v.payload, x); return v; }
 static LVal ltvErr(LVal x) { LVal v = ltvVariant("Result", "Err"); ltvListAdd(&v.payload, x); return v; }
+static bool ltvEqRaw(const LVal *a, const LVal *b);
+static int64_t ltvCmp(LVal a, LVal b);
+static LVal ltvMapNew(void) {
+    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_MAP; return v;
+}
+static LVal ltvDictNew(void) {
+    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_DICT; return v;
+}
+static LVal ltvSetNew(void) {
+    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_SET; return v;
+}
+static void ltvMapInsert(LVal *map, LVal key, LVal value) {
+    for (int i = 0; i < map->keys.len; i++) {
+        if (ltvEqRaw(&map->keys.items[i], &key)) {
+            map->keys.items[i] = key;
+            map->vals.items[i] = value;
+            return;
+        }
+    }
+    int index = 0;
+    while (index < map->keys.len && ltvCmp(map->keys.items[index], key) < 0) index++;
+    ltvListInsertAt(&map->keys, index, key);
+    ltvListInsertAt(&map->vals, index, value);
+}
+static void ltvDictInsert(LVal *dict, LVal key, LVal value) {
+    for (int i = 0; i < dict->keys.len; i++) {
+        if (ltvEqRaw(&dict->keys.items[i], &key)) {
+            dict->keys.items[i] = key;
+            dict->vals.items[i] = value;
+            return;
+        }
+    }
+    ltvListAdd(&dict->keys, key);
+    ltvListAdd(&dict->vals, value);
+}
+static void ltvDictAppend(LVal *dict, LVal key, LVal value) {
+    ltvListAdd(&dict->keys, key);
+    ltvListAdd(&dict->vals, value);
+}
+static void ltvSetAdd(LVal *set, LVal item) {
+    for (int i = 0; i < set->items.len; i++) {
+        if (ltvEqRaw(&set->items.items[i], &item)) return;
+    }
+    int index = 0;
+    while (index < set->items.len && ltvCmp(set->items.items[index], item) < 0) index++;
+    ltvListInsertAt(&set->items, index, item);
+}
+static LVal ltvMap(LVal items) {
+    if (items.k != LTV_K_LIST) { fprintf(stderr, "expected list for map literal\n"); exit(2); }
+    LVal out = ltvMapNew();
+    for (int i = 0; i < items.items.len; i++) {
+        LVal pair = items.items.items[i];
+        if (pair.k != LTV_K_LIST || pair.items.len != 2) {
+            fprintf(stderr, "expected entry pair\n"); exit(2);
+        }
+        ltvMapInsert(&out, pair.items.items[0], pair.items.items[1]);
+    }
+    return out;
+}
+static LVal ltvDict(LVal items) {
+    if (items.k != LTV_K_LIST) { fprintf(stderr, "expected list for dict literal\n"); exit(2); }
+    LVal out = ltvDictNew();
+    for (int i = 0; i < items.items.len; i++) {
+        LVal pair = items.items.items[i];
+        if (pair.k != LTV_K_LIST || pair.items.len != 2) {
+            fprintf(stderr, "expected entry pair\n"); exit(2);
+        }
+        ltvDictInsert(&out, pair.items.items[0], pair.items.items[1]);
+    }
+    return out;
+}
+static LVal ltvSet(LVal items) {
+    if (items.k != LTV_K_LIST) { fprintf(stderr, "expected list for set literal\n"); exit(2); }
+    LVal out = ltvSetNew();
+    for (int i = 0; i < items.items.len; i++) ltvSetAdd(&out, items.items.items[i]);
+    return out;
+}
 
 static LtvInt ltvNum(LVal v) {
     if (v.k != LTV_K_INT) { fprintf(stderr, "expected int LVal\n"); exit(2); }
@@ -271,6 +359,8 @@ static LVal ltvLen(LVal v) {
         return ltvIntN((ltv_i128)n);
     }
     if (v.k == LTV_K_LIST) return ltvIntN((ltv_i128)v.items.len);
+    if (v.k == LTV_K_MAP || v.k == LTV_K_DICT) return ltvIntN((ltv_i128)v.keys.len);
+    if (v.k == LTV_K_SET) return ltvIntN((ltv_i128)v.items.len);
     fprintf(stderr, "len unsupported on this value\n"); exit(2);
 }
 static LVal ltvField(LVal v, const char *name) {
@@ -281,14 +371,55 @@ static LVal ltvField(LVal v, const char *name) {
     }
     fprintf(stderr, "field unsupported on this value: %s\n", name); exit(2);
 }
+static bool ltvUtf8CodePointAt(const char *s, ltv_u128 index, uint32_t *out) {
+    const unsigned char *p = (const unsigned char *)s;
+    ltv_u128 count = 0;
+    while (*p) {
+        uint32_t cp;
+        unsigned char c = *p;
+        if (c < 0x80) {
+            cp = c;
+            p += 1;
+        } else if ((c & 0xE0) == 0xC0) {
+            cp = c & 0x1F;
+            p += 1;
+            if ((*p & 0xC0) == 0x80) { cp = (cp << 6) | (*p & 0x3F); p++; }
+        } else if ((c & 0xF0) == 0xE0) {
+            cp = c & 0x0F;
+            p += 1;
+            for (int k = 0; k < 2 && (*p & 0xC0) == 0x80; k++) {
+                cp = (cp << 6) | (*p & 0x3F);
+                p++;
+            }
+        } else if ((c & 0xF8) == 0xF0) {
+            cp = c & 0x07;
+            p += 1;
+            for (int k = 0; k < 3 && (*p & 0xC0) == 0x80; k++) {
+                cp = (cp << 6) | (*p & 0x3F);
+                p++;
+            }
+        } else {
+            cp = 0xFFFD;
+            p += 1;
+        }
+        if (count == index) {
+            if (out != NULL) *out = cp;
+            return true;
+        }
+        count++;
+    }
+    return false;
+}
 static LVal ltvIndex(LVal v, LVal idx) {
-    LtvInt raw = ltvNum(idx);
-    if (raw.neg) return ltvNone();
     if (v.k == LTV_K_LIST) {
+        LtvInt raw = ltvNum(idx);
+        if (raw.neg) return ltvNone();
         if (raw.mag >= (ltv_u128)v.items.len) return ltvNone();
         return ltvSome(v.items.items[(size_t)raw.mag]);
     }
     if (v.k == LTV_K_STR) {
+        LtvInt raw = ltvNum(idx);
+        if (raw.neg) return ltvNone();
         const unsigned char *p = (const unsigned char *)v.s;
         ltv_u128 count = 0;
         while (*p) {
@@ -309,7 +440,20 @@ static LVal ltvIndex(LVal v, LVal idx) {
         }
         return ltvNone();
     }
+    if (v.k == LTV_K_MAP || v.k == LTV_K_DICT) {
+        for (int i = 0; i < v.keys.len; i++) {
+            if (ltvEqRaw(&v.keys.items[i], &idx)) {
+                return ltvSome(v.vals.items[i]);
+            }
+        }
+        return ltvNone();
+    }
     fprintf(stderr, "index unsupported on this value\n"); exit(2);
+}
+static int ltvEnumOrder(const char *name, const char *tag);
+static int ltvStrCmp(const char *a, const char *b) {
+    int c = strcmp(a, b);
+    return c < 0 ? -1 : (c > 0 ? 1 : 0);
 }
 static bool ltvEqRaw(const LVal *a, const LVal *b) {
     if (a->k != b->k) return false;
@@ -322,6 +466,35 @@ static bool ltvEqRaw(const LVal *a, const LVal *b) {
             if (a->items.len != b->items.len) return false;
             for (int i = 0; i < a->items.len; i++)
                 if (!ltvEqRaw(&a->items.items[i], &b->items.items[i])) return false;
+            return true;
+        case LTV_K_MAP:
+            if (a->keys.len != b->keys.len) return false;
+            for (int i = 0; i < a->keys.len; i++)
+                if (!ltvEqRaw(&a->keys.items[i], &b->keys.items[i]) ||
+                    !ltvEqRaw(&a->vals.items[i], &b->vals.items[i])) return false;
+            return true;
+        case LTV_K_DICT:
+            if (a->keys.len != b->keys.len) return false;
+            for (int i = 0; i < a->keys.len; i++) {
+                bool found = false;
+                for (int j = 0; j < b->keys.len; j++) {
+                    if (ltvEqRaw(&a->keys.items[i], &b->keys.items[j]) &&
+                        ltvEqRaw(&a->vals.items[i], &b->vals.items[j])) {
+                        found = true; break;
+                    }
+                }
+                if (!found) return false;
+            }
+            return true;
+        case LTV_K_SET:
+            if (a->items.len != b->items.len) return false;
+            for (int i = 0; i < a->items.len; i++) {
+                bool found = false;
+                for (int j = 0; j < b->items.len; j++) {
+                    if (ltvEqRaw(&a->items.items[i], &b->items.items[j])) { found = true; break; }
+                }
+                if (!found) return false;
+            }
             return true;
         case LTV_K_STRUCT:
             if (strcmp(a->name, b->name) != 0 || a->fields.len != b->fields.len) return false;
@@ -340,16 +513,256 @@ static bool ltvEqRaw(const LVal *a, const LVal *b) {
 static LVal ltvEq(LVal a, LVal b) { return ltvBool(ltvEqRaw(&a, &b)); }
 static LVal ltvNot(LVal a) { return ltvBool(!ltvTruth(a)); }
 static LVal ltvNe(LVal a, LVal b) { return ltvNot(ltvEq(a, b)); }
+static int ltvRank(const LVal *v) {
+    switch (v->k) {
+        case LTV_K_INT: return 0;
+        case LTV_K_BOOL: return 1;
+        case LTV_K_STR: return 2;
+        case LTV_K_UNIT: return 3;
+        case LTV_K_LIST: return 4;
+        case LTV_K_MAP: return 5;
+        case LTV_K_DICT: return 6;
+        case LTV_K_SET: return 7;
+        case LTV_K_STRUCT: return 8;
+        default: return 9;
+    }
+}
+static int64_t ltvCmpSeq(const LValList *xs, const LValList *ys) {
+    int n = xs->len < ys->len ? xs->len : ys->len;
+    for (int i = 0; i < n; i++) {
+        int64_t c = ltvCmp(xs->items[i], ys->items[i]);
+        if (c != 0) return c;
+    }
+    return xs->len < ys->len ? -1 : (xs->len > ys->len ? 1 : 0);
+}
+static int64_t ltvCmpPairs(const LVal *a, const LVal *b) {
+    int n = a->keys.len < b->keys.len ? a->keys.len : b->keys.len;
+    for (int i = 0; i < n; i++) {
+        int64_t k = ltvCmp(a->keys.items[i], b->keys.items[i]);
+        if (k != 0) return k;
+        int64_t v = ltvCmp(a->vals.items[i], b->vals.items[i]);
+        if (v != 0) return v;
+    }
+    return a->keys.len < b->keys.len ? -1 : (a->keys.len > b->keys.len ? 1 : 0);
+}
+static int64_t ltvCmpDict(const LVal *a, const LVal *b) {
+    int an = a->keys.len;
+    int bn = b->keys.len;
+    int *ao = an > 0 ? (int *)malloc(sizeof(int) * (size_t)an) : NULL;
+    int *bo = bn > 0 ? (int *)malloc(sizeof(int) * (size_t)bn) : NULL;
+    if ((an > 0 && ao == NULL) || (bn > 0 && bo == NULL)) {
+        fprintf(stderr, "out of memory\n");
+        exit(2);
+    }
+    for (int i = 0; i < an; i++) {
+        ao[i] = i;
+        for (int j = i; j > 0 && ltvCmp(a->keys.items[ao[j - 1]], a->keys.items[ao[j]]) > 0; j--) {
+            int tmp = ao[j - 1];
+            ao[j - 1] = ao[j];
+            ao[j] = tmp;
+        }
+    }
+    for (int i = 0; i < bn; i++) {
+        bo[i] = i;
+        for (int j = i; j > 0 && ltvCmp(b->keys.items[bo[j - 1]], b->keys.items[bo[j]]) > 0; j--) {
+            int tmp = bo[j - 1];
+            bo[j - 1] = bo[j];
+            bo[j] = tmp;
+        }
+    }
+    int n = an < bn ? an : bn;
+    int64_t result = an < bn ? -1 : (an > bn ? 1 : 0);
+    for (int i = 0; i < n; i++) {
+        int64_t k = ltvCmp(a->keys.items[ao[i]], b->keys.items[bo[i]]);
+        if (k != 0) { result = k; break; }
+        int64_t v = ltvCmp(a->vals.items[ao[i]], b->vals.items[bo[i]]);
+        if (v != 0) { result = v; break; }
+    }
+    free(ao);
+    free(bo);
+    return result;
+}
 static int64_t ltvCmp(LVal a, LVal b) {
-    if (a.k == LTV_K_INT && b.k == LTV_K_INT) return (int64_t)ltvIntCmp(a.n, b.n);
-    if (a.k == LTV_K_STR && b.k == LTV_K_STR) {
-        int c = strcmp(a.s, b.s);
-        return c < 0 ? -1 : (c > 0 ? 1 : 0);
+    int ra = ltvRank(&a), rb = ltvRank(&b);
+    if (ra != rb) return ra < rb ? -1 : 1;
+    switch (a.k) {
+        case LTV_K_INT: return (int64_t)ltvIntCmp(a.n, b.n);
+        case LTV_K_BOOL: return a.b == b.b ? 0 : (a.b ? 1 : -1);
+        case LTV_K_STR: return ltvStrCmp(a.s, b.s);
+        case LTV_K_UNIT: return 0;
+        case LTV_K_LIST: return ltvCmpSeq(&a.items, &b.items);
+        case LTV_K_MAP: return ltvCmpPairs(&a, &b);
+        case LTV_K_DICT: return ltvCmpDict(&a, &b);
+        case LTV_K_SET: return ltvCmpSeq(&a.items, &b.items);
+        case LTV_K_STRUCT: {
+            int64_t c = ltvStrCmp(a.name, b.name);
+            if (c != 0) return c;
+            int n = a.fields.len < b.fields.len ? a.fields.len : b.fields.len;
+            for (int i = 0; i < n; i++) {
+                c = ltvCmp(a.fields.vals[i], b.fields.vals[i]);
+                if (c != 0) return c;
+            }
+            return a.fields.len < b.fields.len ? -1 : (a.fields.len > b.fields.len ? 1 : 0);
+        }
+        default: {
+            int64_t c = ltvStrCmp(a.name, b.name);
+            if (c != 0) return c;
+            int ao = ltvEnumOrder(a.name, a.tag);
+            int bo = ltvEnumOrder(b.name, b.tag);
+            if (ao >= 0 && bo >= 0) {
+                if (ao != bo) return ao < bo ? -1 : 1;
+            } else {
+                c = ltvStrCmp(a.tag, b.tag);
+                if (c != 0) return c;
+            }
+            return ltvCmpSeq(&a.payload, &b.payload);
+        }
     }
-    if (a.k == LTV_K_BOOL && b.k == LTV_K_BOOL) {
-        return a.b == b.b ? 0 : (a.b ? 1 : -1);
+}
+static LVal ltvMethod(LVal base, const char *name, LVal argList) {
+    if (argList.k != LTV_K_LIST) { fprintf(stderr, "expected method args\n"); exit(2); }
+    LVal *args = argList.items.items;
+    int nargs = argList.items.len;
+    if (strcmp(name, "len") == 0) return ltvLen(base);
+    if (strcmp(name, "get") == 0) {
+        if (base.k == LTV_K_STR) {
+            LtvInt raw = ltvNum(args[0]);
+            if (raw.neg) return ltvNone();
+            uint32_t cp = 0;
+            if (!ltvUtf8CodePointAt(base.s, raw.mag, &cp)) return ltvNone();
+            return ltvSome(ltvIntU((ltv_u128)cp));
+        }
+        return ltvIndex(base, args[0]);
     }
-    return 0;
+    if (strcmp(name, "contains") == 0) {
+        if (base.k == LTV_K_LIST || base.k == LTV_K_SET) {
+            for (int i = 0; i < base.items.len; i++)
+                if (ltvEqRaw(&base.items.items[i], &args[0])) return ltvBool(true);
+            return ltvBool(false);
+        }
+        if (base.k == LTV_K_MAP || base.k == LTV_K_DICT) {
+            for (int i = 0; i < base.keys.len; i++)
+                if (ltvEqRaw(&base.keys.items[i], &args[0])) return ltvBool(true);
+            return ltvBool(false);
+        }
+        if (base.k == LTV_K_STR) {
+            if (args[0].k != LTV_K_STR) { fprintf(stderr, "contains expects str\n"); exit(2); }
+            return ltvBool(strstr(base.s, args[0].s) != NULL);
+        }
+        fprintf(stderr, "contains unsupported on this value\n"); exit(2);
+    }
+    if (strcmp(name, "contains_key") == 0) {
+        if (base.k == LTV_K_MAP || base.k == LTV_K_DICT) {
+            for (int i = 0; i < base.keys.len; i++)
+                if (ltvEqRaw(&base.keys.items[i], &args[0])) return ltvBool(true);
+            return ltvBool(false);
+        }
+        fprintf(stderr, "contains_key expects Map or Dict\n"); exit(2);
+    }
+    if (strcmp(name, "keys") == 0) {
+        if (base.k == LTV_K_MAP || base.k == LTV_K_DICT) {
+            LVal out = ltvList();
+            for (int i = 0; i < base.keys.len; i++) ltvListAdd(&out.items, base.keys.items[i]);
+            return out;
+        }
+        fprintf(stderr, "keys expects Map or Dict\n"); exit(2);
+    }
+    if (strcmp(name, "values") == 0) {
+        if (base.k == LTV_K_MAP || base.k == LTV_K_DICT) {
+            LVal out = ltvList();
+            for (int i = 0; i < base.vals.len; i++) ltvListAdd(&out.items, base.vals.items[i]);
+            return out;
+        }
+        fprintf(stderr, "values expects Map or Dict\n"); exit(2);
+    }
+    if (strcmp(name, "entries") == 0) {
+        if (base.k == LTV_K_MAP || base.k == LTV_K_DICT) {
+            LVal out = ltvList();
+            for (int i = 0; i < base.keys.len; i++) {
+                LVal pair = ltvStruct("Pair");
+                ltvFieldsAdd(&pair.fields, "first", base.keys.items[i]);
+                ltvFieldsAdd(&pair.fields, "second", base.vals.items[i]);
+                ltvListAdd(&out.items, pair);
+            }
+            return out;
+        }
+        fprintf(stderr, "entries expects Map or Dict\n"); exit(2);
+    }
+    if (strcmp(name, "insert") == 0) {
+        if (base.k == LTV_K_MAP && nargs == 2) {
+            LVal out = ltvMapNew();
+            for (int i = 0; i < base.keys.len; i++) ltvMapInsert(&out, base.keys.items[i], base.vals.items[i]);
+            ltvMapInsert(&out, args[0], args[1]);
+            return out;
+        }
+        if (base.k == LTV_K_DICT && nargs == 2) {
+            LVal out = ltvDictNew();
+            for (int i = 0; i < base.keys.len; i++) ltvDictInsert(&out, base.keys.items[i], base.vals.items[i]);
+            ltvDictInsert(&out, args[0], args[1]);
+            return out;
+        }
+        if (base.k == LTV_K_SET && nargs == 1) {
+            LVal out = ltvSetNew();
+            for (int i = 0; i < base.items.len; i++) ltvSetAdd(&out, base.items.items[i]);
+            ltvSetAdd(&out, args[0]);
+            return out;
+        }
+        fprintf(stderr, "insert unsupported on this value\n"); exit(2);
+    }
+    if (strcmp(name, "remove") == 0) {
+        if (base.k == LTV_K_MAP) {
+            LVal out = ltvMapNew();
+            for (int i = 0; i < base.keys.len; i++)
+                if (!ltvEqRaw(&base.keys.items[i], &args[0])) ltvMapInsert(&out, base.keys.items[i], base.vals.items[i]);
+            return out;
+        }
+        if (base.k == LTV_K_DICT) {
+            LVal out = ltvDictNew();
+            for (int i = 0; i < base.keys.len; i++)
+                if (!ltvEqRaw(&base.keys.items[i], &args[0])) ltvDictInsert(&out, base.keys.items[i], base.vals.items[i]);
+            return out;
+        }
+        if (base.k == LTV_K_SET) {
+            LVal out = ltvSetNew();
+            for (int i = 0; i < base.items.len; i++)
+                if (!ltvEqRaw(&base.items.items[i], &args[0])) ltvSetAdd(&out, base.items.items[i]);
+            return out;
+        }
+        fprintf(stderr, "remove unsupported on this value\n"); exit(2);
+    }
+    if (strcmp(name, "union") == 0 || strcmp(name, "intersect") == 0 || strcmp(name, "difference") == 0) {
+        if (base.k == LTV_K_SET && args[0].k == LTV_K_SET) {
+            LVal out = ltvSetNew();
+            if (strcmp(name, "union") == 0) {
+                for (int i = 0; i < base.items.len; i++) ltvSetAdd(&out, base.items.items[i]);
+                for (int i = 0; i < args[0].items.len; i++) ltvSetAdd(&out, args[0].items.items[i]);
+                return out;
+            }
+            for (int i = 0; i < base.items.len; i++) {
+                bool found = false;
+                for (int j = 0; j < args[0].items.len; j++)
+                    if (ltvEqRaw(&base.items.items[i], &args[0].items.items[j])) { found = true; break; }
+                if ((strcmp(name, "intersect") == 0 && found) ||
+                    (strcmp(name, "difference") == 0 && !found)) {
+                    ltvSetAdd(&out, base.items.items[i]);
+                }
+            }
+            return out;
+        }
+        fprintf(stderr, "set operation expects Set\n"); exit(2);
+    }
+    if (strcmp(name, "is_some") == 0) return ltvBool(base.k == LTV_K_VARIANT && strcmp(base.name, "Option") == 0 && strcmp(base.tag, "Some") == 0);
+    if (strcmp(name, "is_none") == 0) return ltvBool(base.k == LTV_K_VARIANT && strcmp(base.name, "Option") == 0 && strcmp(base.tag, "None") == 0);
+    if (strcmp(name, "is_ok") == 0) return ltvBool(base.k == LTV_K_VARIANT && strcmp(base.name, "Result") == 0 && strcmp(base.tag, "Ok") == 0);
+    if (strcmp(name, "is_err") == 0) return ltvBool(base.k == LTV_K_VARIANT && strcmp(base.name, "Result") == 0 && strcmp(base.tag, "Err") == 0);
+    if (strcmp(name, "unwrap_or") == 0 && base.k == LTV_K_VARIANT) {
+        if ((strcmp(base.name, "Option") == 0 && strcmp(base.tag, "Some") == 0) ||
+            (strcmp(base.name, "Result") == 0 && strcmp(base.tag, "Ok") == 0)) {
+            return base.payload.items[0];
+        }
+        return args[0];
+    }
+    fprintf(stderr, "unsupported method %s\n", name); exit(2);
 }
 static LVal ltvLt(LVal a, LVal b) { return ltvBool(ltvCmp(a, b) < 0); }
 static LVal ltvLe(LVal a, LVal b) { return ltvBool(ltvCmp(a, b) <= 0); }
@@ -386,6 +799,8 @@ struct LtvDesc {
     const LtvDesc *item;
     const LtvDesc *ok;
     const LtvDesc *err;
+    const LtvDesc *key;
+    const LtvDesc *value;
     const char *name;
     const LtvFieldDesc *fields;
     int field_count;
@@ -433,6 +848,39 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
             if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
             LVal out = ltvList();
             for (int i = 0; i < n; i++) ltvListAdd(&out.items, ltvGen(r, d->item));
+            return out;
+        }
+        case 9: {
+            int n = 0;
+            if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
+            LVal out = ltvMapNew();
+            for (int i = 0; i < n; i++) {
+                LVal k = ltvGen(r, d->key);
+                LVal v = ltvGen(r, d->value);
+                ltvMapInsert(&out, k, v);
+            }
+            return out;
+        }
+        case 10: {
+            int n = 0;
+            if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
+            LVal out = ltvDictNew();
+            for (int i = 0; i < n; i++) {
+                char keybuf[32];
+                snprintf(keybuf, sizeof(keybuf), "k%d", i);
+                LVal v = ltvGen(r, d->value);
+                ltvDictInsert(&out, ltvStr(keybuf), v);
+            }
+            return out;
+        }
+        case 11: {
+            int n = 0;
+            if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
+            LVal out = ltvSetNew();
+            for (int i = 0; i < n; i++) {
+                LVal item = ltvGen(r, d->item);
+                ltvSetAdd(&out, item);
+            }
             return out;
         }
         case 7: {
@@ -560,6 +1008,75 @@ static LValList ltvShrinkValue(LVal v, const LtvDesc *d) {
                 }
             }
             break;
+        case 9:
+            if (v.k == LTV_K_MAP && v.keys.len > 0) {
+                ltvListAdd(&out, ltvMapNew());
+                for (int i = 0; i < v.keys.len; i++) {
+                    LVal removed = ltvMapNew();
+                    for (int j = 0; j < v.keys.len; j++)
+                        if (j != i) ltvMapInsert(&removed, v.keys.items[j], v.vals.items[j]);
+                    ltvListAdd(&out, removed);
+                    LValList inner = ltvShrinkValue(v.keys.items[i], d->key);
+                    for (int ci = 0; ci < inner.len; ci++) {
+                        LVal nxt = ltvMapNew();
+                        for (int j = 0; j < v.keys.len; j++)
+                            ltvMapInsert(&nxt, j == i ? inner.items[ci] : v.keys.items[j], v.vals.items[j]);
+                        ltvListAdd(&out, nxt);
+                    }
+                    inner = ltvShrinkValue(v.vals.items[i], d->value);
+                    for (int ci = 0; ci < inner.len; ci++) {
+                        LVal nxt = ltvMapNew();
+                        for (int j = 0; j < v.keys.len; j++)
+                            ltvMapInsert(&nxt, v.keys.items[j], j == i ? inner.items[ci] : v.vals.items[j]);
+                        ltvListAdd(&out, nxt);
+                    }
+                }
+            }
+            break;
+        case 10:
+            if (v.k == LTV_K_DICT && v.keys.len > 0) {
+                ltvListAdd(&out, ltvDictNew());
+                for (int i = 0; i < v.keys.len; i++) {
+                    LVal removed = ltvDictNew();
+                    for (int j = 0; j < v.keys.len; j++)
+                        if (j != i) ltvDictAppend(&removed, v.keys.items[j], v.vals.items[j]);
+                    ltvListAdd(&out, removed);
+                    LtvDesc strdesc; memset(&strdesc, 0, sizeof(strdesc)); strdesc.kind = 2;
+                    LValList inner = ltvShrinkValue(v.keys.items[i], &strdesc);
+                    for (int ci = 0; ci < inner.len; ci++) {
+                        LVal nxt = ltvDictNew();
+                        for (int j = 0; j < v.keys.len; j++)
+                            ltvDictAppend(&nxt, j == i ? inner.items[ci] : v.keys.items[j], v.vals.items[j]);
+                        ltvListAdd(&out, nxt);
+                    }
+                    inner = ltvShrinkValue(v.vals.items[i], d->value);
+                    for (int ci = 0; ci < inner.len; ci++) {
+                        LVal nxt = ltvDictNew();
+                        for (int j = 0; j < v.keys.len; j++)
+                            ltvDictAppend(&nxt, v.keys.items[j], j == i ? inner.items[ci] : v.vals.items[j]);
+                        ltvListAdd(&out, nxt);
+                    }
+                }
+            }
+            break;
+        case 11:
+            if (v.k == LTV_K_SET && v.items.len > 0) {
+                ltvListAdd(&out, ltvSetNew());
+                for (int i = 0; i < v.items.len; i++) {
+                    LVal removed = ltvSetNew();
+                    for (int j = 0; j < v.items.len; j++)
+                        if (j != i) ltvSetAdd(&removed, v.items.items[j]);
+                    ltvListAdd(&out, removed);
+                    LValList inner = ltvShrinkValue(v.items.items[i], d->item);
+                    for (int ci = 0; ci < inner.len; ci++) {
+                        LVal nxt = ltvSetNew();
+                        for (int j = 0; j < v.items.len; j++)
+                            ltvSetAdd(&nxt, j == i ? inner.items[ci] : v.items.items[j]);
+                        ltvListAdd(&out, nxt);
+                    }
+                }
+            }
+            break;
         case 7:
             if (v.k == LTV_K_STRUCT) {
                 for (int i = 0; i < v.fields.len; i++) {
@@ -645,15 +1162,62 @@ static void ltvJsonAppend(LtvBuf *b, const LVal *v, const LtvDesc *d) {
             }
             ltvBufAppend(b, "]");
             break;
-        case 7:
+        case 7: {
+            int n = d->field_count < v->fields.len ? d->field_count : v->fields.len;
+            int *order = (int *)malloc(sizeof(int) * (size_t)(n > 0 ? n : 1));
+            if (order == NULL) { fprintf(stderr, "out of memory\n"); exit(2); }
+            for (int i = 0; i < n; i++) order[i] = i;
+            for (int i = 1; i < n; i++) {
+                for (int j = i; j > 0 && strcmp(d->fields[order[j]].name, d->fields[order[j - 1]].name) < 0; j--) {
+                    int tmp = order[j]; order[j] = order[j - 1]; order[j - 1] = tmp;
+                }
+            }
             ltvBufAppend(b, "{");
-            for (int i = 0; i < d->field_count && i < v->fields.len; i++) {
+            for (int i = 0; i < n; i++) {
+                int idx = order[i];
                 if (i > 0) ltvBufAppend(b, ",");
-                ltvBufQuote(b, d->fields[i].name);
+                ltvBufQuote(b, d->fields[idx].name);
                 ltvBufAppend(b, ":");
-                ltvJsonAppend(b, &v->fields.vals[i], d->fields[i].desc);
+                ltvJsonAppend(b, &v->fields.vals[idx], d->fields[idx].desc);
             }
             ltvBufAppend(b, "}");
+            free(order);
+            break;
+        }
+        case 9: {
+            ltvBufAppend(b, "[");
+            for (int i = 0; i < v->keys.len; i++) {
+                if (i > 0) ltvBufAppend(b, ",");
+                ltvBufAppend(b, "[");
+                ltvJsonAppend(b, &v->keys.items[i], d->key);
+                ltvBufAppend(b, ",");
+                ltvJsonAppend(b, &v->vals.items[i], d->value);
+                ltvBufAppend(b, "]");
+            }
+            ltvBufAppend(b, "]");
+            break;
+        }
+        case 10: {
+            LtvDesc strdesc; memset(&strdesc, 0, sizeof(strdesc)); strdesc.kind = 2;
+            ltvBufAppend(b, "[");
+            for (int i = 0; i < v->keys.len; i++) {
+                if (i > 0) ltvBufAppend(b, ",");
+                ltvBufAppend(b, "[");
+                ltvJsonAppend(b, &v->keys.items[i], &strdesc);
+                ltvBufAppend(b, ",");
+                ltvJsonAppend(b, &v->vals.items[i], d->value);
+                ltvBufAppend(b, "]");
+            }
+            ltvBufAppend(b, "]");
+            break;
+        }
+        case 11:
+            ltvBufAppend(b, "[");
+            for (int i = 0; i < v->items.len; i++) {
+                if (i > 0) ltvBufAppend(b, ",");
+                ltvJsonAppend(b, &v->items.items[i], d->item);
+            }
+            ltvBufAppend(b, "]");
             break;
         default:
             if (v->payload.len == 0) {
@@ -768,6 +1332,13 @@ fn c_desc_lit(n: &DescNode) -> String {
             c_desc_lit(err)
         ),
         Desc::List(inner) => format!("(LtvDesc){{ .kind = 6, .item = &{} }}", c_desc_lit(inner)),
+        Desc::Map(key, value) => format!(
+            "(LtvDesc){{ .kind = 9, .key = &{}, .value = &{} }}",
+            c_desc_lit(key),
+            c_desc_lit(value)
+        ),
+        Desc::Dict(value) => format!("(LtvDesc){{ .kind = 10, .value = &{} }}", c_desc_lit(value)),
+        Desc::Set(inner) => format!("(LtvDesc){{ .kind = 11, .item = &{} }}", c_desc_lit(inner)),
         Desc::Struct { name, fields, .. } => {
             let field_lits: Vec<String> = fields
                 .iter()
@@ -837,10 +1408,10 @@ fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
     let id = nodes.len();
     nodes.push(node.clone());
     match &node.desc {
-        Desc::Option(inner) | Desc::List(inner) => {
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
             collect_nodes(inner, nodes);
         }
-        Desc::Result(ok, err) => {
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
             collect_nodes(ok, nodes);
             collect_nodes(err, nodes);
         }
@@ -868,7 +1439,7 @@ fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
         .expect("interned child")
 }
 
-fn c_to_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
+fn c_to_body(nodes: &[DescNode], id: usize, idx: usize, prefix: &str) -> String {
     let node = &nodes[id];
     let v = "v";
     match &node.desc {
@@ -904,6 +1475,29 @@ fn c_to_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             let out_ty = node.target_ty.clone();
             format!(
                 "if ({v}->k != LTV_K_LIST) {{ fprintf(stderr, \"expected list\\n\"); exit(2); }}\n    {out_ty} out = lt_list_new(sizeof({ety}));\n    for (int i = 0; i < {v}->items.len; i++) {{\n        {ety} item = {prefix}{cid}(&{v}->items.items[i]);\n        out = lt_list_push(out, &item);\n    }}\n    return out;"
+            )
+        }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            let kty = key.target_ty.clone();
+            let vty = value.target_ty.clone();
+            format!(
+                "if ({v}->k != LTV_K_MAP) {{ fprintf(stderr, \"expected map\\n\"); exit(2); }}\n    lt_map out = lt_map_new(sizeof({kty}), sizeof({vty}), &ltvKeyEq_{idx}_{kid}, &ltvKeyCmp_{idx}_{kid});\n    for (int i = 0; i < {v}->keys.len; i++) {{\n        {kty} k = {prefix}{kid}(&{v}->keys.items[i]);\n        {vty} val = {prefix}{vid}(&{v}->vals.items[i]);\n        out = lt_map_insert(out, &k, &val);\n    }}\n    return out;"
+            )
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            let vty = value.target_ty.clone();
+            format!(
+                "if ({v}->k != LTV_K_DICT) {{ fprintf(stderr, \"expected dict\\n\"); exit(2); }}\n    lt_dict out = lt_dict_new(sizeof({vty}));\n    for (int i = 0; i < {v}->keys.len; i++) {{\n        lt_utf8 k = lt_utf8_from_cstr(ltvStrVal(&{v}->keys.items[i]));\n        {vty} val = {prefix}{vid}(&{v}->vals.items[i]);\n        out = lt_dict_insert(out, k, &val);\n    }}\n    return out;"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            let ity = inner.target_ty.clone();
+            format!(
+                "if ({v}->k != LTV_K_SET) {{ fprintf(stderr, \"expected set\\n\"); exit(2); }}\n    lt_set out = lt_set_new(sizeof({ity}), &ltvKeyCmp_{idx}_{iid});\n    for (int i = 0; i < {v}->items.len; i++) {{\n        {ity} item = {prefix}{iid}(&{v}->items.items[i]);\n        out = lt_set_insert(out, &item);\n    }}\n    return out;"
             )
         }
         Desc::Option(inner) => {
@@ -1014,6 +1608,29 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                 "LVal out = ltvList();\n    lt_list lx = {x};\n    for (size_t i = 0; i < lt_list_len(&lx); i++) {{\n        {ety} item;\n        memcpy(&item, lt_list_at(&lx, i), sizeof(item));\n        ltvListAdd(&out.items, {prefix}{cid}(item));\n    }}\n    return out;"
             )
         }
+        Desc::Map(key, value) => {
+            let kid = child_id(nodes, key);
+            let vid = child_id(nodes, value);
+            let kty = key.target_ty.clone();
+            let vty = value.target_ty.clone();
+            format!(
+                "LVal out = ltvMapNew();\n    lt_map mx = {x};\n    for (size_t i = 0; i < mx.len; i++) {{\n        {kty} k;\n        {vty} val;\n        memcpy(&k, mx.keys + i * mx.ksize, sizeof(k));\n        memcpy(&val, mx.vals + i * mx.vsize, sizeof(val));\n        ltvMapInsert(&out, {prefix}{kid}(k), {prefix}{vid}(val));\n    }}\n    return out;"
+            )
+        }
+        Desc::Dict(value) => {
+            let vid = child_id(nodes, value);
+            let vty = value.target_ty.clone();
+            format!(
+                "LVal out = ltvDictNew();\n    lt_dict dx = {x};\n    for (size_t i = 0; i < dx.len; i++) {{\n        {vty} val;\n        memcpy(&val, dx.vals + i * dx.vsize, sizeof(val));\n        ltvDictInsert(&out, ltvStr(lt_utf8_to_cstr(dx.keys[i])), {prefix}{vid}(val));\n    }}\n    return out;"
+            )
+        }
+        Desc::Set(inner) => {
+            let iid = child_id(nodes, inner);
+            let ity = inner.target_ty.clone();
+            format!(
+                "LVal out = ltvSetNew();\n    lt_set sx = {x};\n    for (size_t i = 0; i < sx.len; i++) {{\n        {ity} item;\n        memcpy(&item, sx.data + i * sx.elem_size, sizeof(item));\n        ltvSetAdd(&out, {prefix}{iid}(item));\n    }}\n    return out;"
+            )
+        }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
             format!(
@@ -1099,6 +1716,18 @@ fn render_proc(
         collect_nodes(&p.node, &mut nodes);
     }
     collect_nodes(&proc.ret_node, &mut nodes);
+    let mut cb_nodes: BTreeSet<usize> = BTreeSet::new();
+    for node in &nodes {
+        match &node.desc {
+            Desc::Map(key, _) => {
+                cb_nodes.insert(child_id(&nodes, key));
+            }
+            Desc::Set(inner) => {
+                cb_nodes.insert(child_id(&nodes, inner));
+            }
+            _ => {}
+        }
+    }
     for (nid, node) in nodes.iter().enumerate() {
         let ty = if matches!(node.desc, Desc::Unit) {
             "void".to_string()
@@ -1107,6 +1736,26 @@ fn render_proc(
         };
         out.push_str(&format!("static {ty} ltvTo_{idx}_{nid}(const LVal *v);\n"));
         out.push_str(&format!("static LVal ltvFrom_{idx}_{nid}({ty} x);\n"));
+    }
+    for cid in &cb_nodes {
+        out.push_str(&format!(
+            "static bool ltvKeyEq_{idx}_{cid}(const void *pa, const void *pb);\n"
+        ));
+        out.push_str(&format!(
+            "static int ltvKeyCmp_{idx}_{cid}(const void *pa, const void *pb);\n"
+        ));
+    }
+    for cid in &cb_nodes {
+        let ty = nodes[*cid].target_ty.clone();
+        if ty == "void" {
+            out.push_str(&format!(
+                "static bool ltvKeyEq_{idx}_{cid}(const void *pa, const void *pb) {{ (void)pa; (void)pb; return true; }}\nstatic int ltvKeyCmp_{idx}_{cid}(const void *pa, const void *pb) {{ (void)pa; (void)pb; return 0; }}\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "static bool ltvKeyEq_{idx}_{cid}(const void *pa, const void *pb) {{\n    {ty} a; {ty} b;\n    memcpy(&a, pa, sizeof({ty}));\n    memcpy(&b, pb, sizeof({ty}));\n    LVal la = ltvFrom_{idx}_{cid}(a);\n    LVal lb = ltvFrom_{idx}_{cid}(b);\n    return ltvEqRaw(&la, &lb);\n}}\nstatic int ltvKeyCmp_{idx}_{cid}(const void *pa, const void *pb) {{\n    {ty} a; {ty} b;\n    memcpy(&a, pa, sizeof({ty}));\n    memcpy(&b, pb, sizeof({ty}));\n    LVal la = ltvFrom_{idx}_{cid}(a);\n    LVal lb = ltvFrom_{idx}_{cid}(b);\n    return (int)ltvCmp(la, lb);\n}}\n"
+            ));
+        }
     }
     for nid in 0..nodes.len() {
         let ty = if matches!(nodes[nid].desc, Desc::Unit) {
@@ -1125,7 +1774,7 @@ fn render_proc(
         }
         out.push_str(&format!(
             "static {ty} ltvTo_{idx}_{nid}(const LVal *v) {{\n    {}\n}}\n",
-            c_to_body(&nodes, nid, &format!("ltvTo_{idx}_"))
+            c_to_body(&nodes, nid, idx, &format!("ltvTo_{idx}_"))
         ));
         out.push_str(&format!(
             "static LVal ltvFrom_{idx}_{nid}({ty} x) {{\n    {}\n}}\n",
@@ -1339,6 +1988,22 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&header);
     body.push_str("#define _POSIX_C_SOURCE 200809L\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"lt_api.h\"\n\n");
     body.push_str(LIB);
+    body.push_str("static int ltvEnumOrder(const char *name, const char *tag) {\n");
+    for (name, tags) in enum_order_table(spec, pkg) {
+        body.push_str(&format!(
+            "    if (strcmp(name, {}) == 0) {{\n",
+            double_quote(&name)
+        ));
+        for (idx, tag) in tags.iter().enumerate() {
+            body.push_str(&format!(
+                "        if (strcmp(tag, {}) == 0) return {};\n",
+                double_quote(tag),
+                idx
+            ));
+        }
+        body.push_str("    }\n");
+    }
+    body.push_str("    return -1;\n}\n");
     for (idx, proc) in spec.procs.iter().enumerate() {
         let c_sym = proc.target_symbol.clone();
         body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &c_sym)?);

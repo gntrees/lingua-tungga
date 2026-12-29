@@ -1837,6 +1837,10 @@ fn native_harness_composite_fallback_for_remaining_gaps() {
     ensures true
   { 0 }
 
+  export api dec_echo :: (d: Decimal<1>) -> I64
+    ensures true
+  { 0 }
+
   export api ascii_echo :: (s: Ascii) -> Ascii
     ensures out == s
   { s }
@@ -1857,12 +1861,25 @@ fn native_harness_composite_fallback_for_remaining_gaps() {
         );
         for name in ["map_echo", "dict_echo", "set_echo"] {
             assert!(
-                spec.skipped_ids
+                spec.supported_ids
                     .iter()
                     .any(|id| id.contains(&format!("fallback_probe.{name}"))),
-                "{target} should keep {name} on fallback"
+                "{target} should now support native public {name}: skipped {:?}",
+                spec.skipped_ids
+            );
+            assert!(
+                !spec
+                    .skipped_ids
+                    .iter()
+                    .any(|id| id.contains(&format!("fallback_probe.{name}"))),
+                "{target} should not keep {name} on fallback"
             );
         }
+        let dec_skipped = spec
+            .skipped_ids
+            .iter()
+            .any(|id| id.contains("fallback_probe.dec_echo"));
+        assert!(dec_skipped, "{target} must keep Decimal on fallback");
         let ascii_skipped = spec
             .skipped_ids
             .iter()
@@ -1873,23 +1890,33 @@ fn native_harness_composite_fallback_for_remaining_gaps() {
             assert!(!ascii_skipped, "{target} supports Ascii");
         }
     }
-    // Runtime contracts still report fallback results for Map/Dict/Set
-    // instead of turning them into native runner errors.
+    // Map/Dict/Set are staged natively; only genuinely unsupported types stay
+    // on the Rust engine fallback with `unknown: unsupported-construct`.
     let run = run_levels(&file_s, contracts_only(), Some(10), false);
     for name in ["map_echo", "dict_echo", "set_echo"] {
         let ob = by_id(
             &run.receipt.obligations,
             &format!("fallback_probe.{name}#ensures[0]"),
         );
-        if ob.status == Status::Unknown {
-            assert_eq!(
-                ob.reason.as_deref(),
-                Some("unknown: unsupported-construct"),
-                "{name} must stay on the Rust fallback, not a native runner error"
-            );
-        }
+        assert_ne!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{name} must be staged natively, not kept on the Rust fallback"
+        );
         assert!(ob.targets.as_ref().is_some_and(|t| !t.is_empty()));
     }
+    let dec = by_id(
+        &run.receipt.obligations,
+        "fallback_probe.dec_echo#ensures[0]",
+    );
+    if dec.status == Status::Unknown {
+        assert_eq!(
+            dec.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "Decimal must stay on the Rust fallback"
+        );
+    }
+    assert!(dec.targets.as_ref().is_some_and(|t| !t.is_empty()));
 }
 
 #[cfg(unix)]
@@ -2146,6 +2173,386 @@ fn native_harness_u64_candidate_sequence_is_golden() {
             candidates,
             expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             "{target} U64 candidates diverged: {text}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_collection_conformance_candidates_and_statuses() {
+    let rel = "tests/fixtures/tier1_collections.lt";
+    let expected = [
+        r#"[[["Grade.Mid","10"]],[["k0",false]],[]]"#,
+        r#"[[["Grade.Mid","4"]],[["k0",false]],[{"a":"5","z":"1"},{"a":"3","z":"2"}]]"#,
+        r#"[[["Grade.Low","10"],["Grade.Mid","1"]],[["k0",true],["k1",false]],[]]"#,
+        r#"[[["Grade.Low","2"]],[],[]]"#,
+    ];
+    let src = fs::read_to_string(fixture("tier1_collections.lt")).unwrap();
+    let pkg = parse_program(&src).expect("parse collection fixture");
+    let golden = lt_verify::property::candidate_sequence(&pkg, "combo", rel, 4)
+        .expect("rust collection candidate sequence");
+    let golden = golden
+        .into_iter()
+        .map(|args| {
+            let vals: Vec<String> = args
+                .iter()
+                .map(|v| lt_verify::runtime::value_to_json(v).to_string())
+                .collect();
+            format!("[{}]", vals.join(","))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        golden,
+        expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        "golden collection candidate sequence drifted"
+    );
+
+    let dir = emit_fixture_all_targets("tier1_collections.lt", "30");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping collection conformance",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "4")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} collection dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} collection candidates diverged: {dump_text}"
+        );
+
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in [
+            "echo_map",
+            "echo_dict",
+            "echo_set",
+            "nested",
+            "combo",
+            "map_order",
+            "dict_order",
+            "set_order",
+            "key_order",
+            "contract_ops",
+        ] {
+            let ids: Vec<String> = results
+                .iter()
+                .filter(|r| r.obligation_id.starts_with(&format!("collections.{proc}#")))
+                .map(|r| r.obligation_id.clone())
+                .collect();
+            assert!(
+                !ids.is_empty(),
+                "{target} missing obligations for {proc}: {text}"
+            );
+            for id in ids {
+                assert_eq!(
+                    harness_result(&results, &id).status,
+                    "tested",
+                    "{target} {id}: {text}"
+                );
+            }
+        }
+        for id in [
+            "collections.guarded#requires[0]",
+            "collections.guarded#ensures[0]",
+        ] {
+            assert_eq!(
+                harness_result(&results, id).status,
+                "assumed",
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_collection_failing_shrink_case() {
+    let src = r#"shrink_collections :: package {
+  export api bad_map :: (m: Map<I64, I64>) -> I64
+    requires m.len() >= 1
+    ensures out == 99
+  { 0 }
+
+  export api bad_dict :: (d: Dict<I64>) -> I64
+    requires d.len() >= 1
+    ensures out == 99
+  { 0 }
+
+  export api bad_set :: (s: Set<I64>) -> I64
+    requires s.len() >= 1
+    ensures out == 99
+  { 0 }
+
+  export api bad_nested :: (m: Map<I64, List<I64>>) -> I64
+    requires m.len() >= 1
+    ensures out == 99
+  { 0 }
+}
+"#;
+    let file = temp_file("shrink-collections.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-collection-shrink");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping collection shrink check",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for (proc, expected) in [
+            ("bad_map", "{\"m\":[[\"0\",\"0\"]]}"),
+            ("bad_dict", "{\"d\":[[\"\",\"0\"]]}"),
+            ("bad_set", "{\"s\":[\"0\"]}"),
+            ("bad_nested", "{\"m\":[[\"0\",[]]]}"),
+        ] {
+            let id = format!("shrink_collections.{proc}#ensures[0]");
+            let res = harness_result(&results, &id);
+            assert_eq!(res.status, "failed", "{target} {id}: {text}");
+            assert_eq!(
+                res.shrunk_input.as_ref().map(|j| j.to_string()).as_deref(),
+                Some(expected),
+                "{target} {id} shrunk input: {text}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_contracts_stages_native_collection_harness_instead_of_fallback() {
+    let empty = temp_dir("lt-verify-collection-no-tools");
+    let fixture = fixture("tier1_collections.lt");
+    let out = Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+        .args([
+            "--json",
+            "--level",
+            "contracts",
+            "--seeds",
+            "20",
+            "-t",
+            "py",
+            &fixture,
+        ])
+        .env("PATH", &empty)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&out.stdout);
+    assert!(out.contains("\"status\": \"unknown\""), "{out}");
+    assert!(out.contains("unknown: runner-unavailable"), "{out}");
+    assert!(out.contains("collections.echo_map#ensures[0]"), "{out}");
+    assert!(out.contains("collections.contract_ops#ensures[9]"), "{out}");
+    assert!(out.contains("\"target\": \"py\""), "{out}");
+    assert!(
+        !out.contains("unknown: unsupported-construct"),
+        "collection procedures must not stay on the fallback: {out}"
+    );
+}
+
+fn emit_inline_all_targets(tag: &str, src: &str, seeds: &str) -> PathBuf {
+    let file = temp_file(&format!("{tag}.lt"), src);
+    let dir = temp_dir(&format!("lt-verify-{tag}"));
+    let out = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        seeds,
+        "--out",
+        &dir.to_string_lossy(),
+        &file.to_string_lossy(),
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "emit failed for {tag}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+fn assert_obligations_tested_across_targets(dir: &std::path::Path, tag: &str, ids: &[&str]) {
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping {tag}", target);
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, out) = run_target_harness_text(target, &target_dir, None);
+        assert!(
+            out.status.success(),
+            "{target} {tag} harness failed: {text}"
+        );
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for id in ids {
+            assert_eq!(
+                harness_result(&results, id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
+    let src = r#"wave11_native :: package {
+  export api dict_contract_order :: () -> Bool
+    requires true
+    ensures map.empty().insert(["b": 1, "a": 9], 0).insert(["a": 9, "b": 2], 1).keys() == [["b": 1, "a": 9], ["a": 9, "b": 2]]
+    ensures ["a": 1, "b": 2] == ["b": 2, "a": 1]
+  { true }
+
+  export api string_get_param :: (s: Utf8) -> Option<U32>
+    requires true
+    ensures out == s.get(0)
+  { s.get(0) }
+
+  export api string_get_literal :: () -> Bool
+    requires true
+    ensures "ABC".get(0) == Some(65)
+    ensures "é".get(0) == Some(233)
+    ensures "A".get(1) == None
+  { true }
+
+  export api string_contains_param :: (s: Utf8) -> Bool
+    requires true
+    ensures out == s.contains("b")
+  { s.contains("b") }
+
+  export api string_contains_literal :: () -> Bool
+    requires true
+    ensures "abc".contains("bc") == true
+    ensures "abc".contains("zz") == false
+  { true }
+}"#;
+    let dir = emit_inline_all_targets("wave11-native", src, "20");
+    assert_obligations_tested_across_targets(
+        &dir,
+        "wave11 dict/string contracts",
+        &[
+            "wave11_native.dict_contract_order#ensures[0]",
+            "wave11_native.dict_contract_order#ensures[1]",
+            "wave11_native.string_get_param#ensures[0]",
+            "wave11_native.string_get_literal#ensures[0]",
+            "wave11_native.string_get_literal#ensures[1]",
+            "wave11_native.string_get_literal#ensures[2]",
+            "wave11_native.string_contains_param#ensures[0]",
+            "wave11_native.string_contains_literal#ensures[0]",
+            "wave11_native.string_contains_literal#ensures[1]",
+        ],
+    );
+}
+
+#[test]
+fn native_harness_wave11_enum_contract_ordering_across_targets() {
+    let src = r#"wave11_enums :: package {
+  export api ContractOnly :: enum {
+    Zeta
+    Alpha
+  }
+
+  export api result_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(Err(1), 0).insert(Ok(1), 0).keys() == [Ok(1), Err(1)]
+  { true }
+
+  export api option_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(Some(2), 0).insert(None, 0).keys() == [None, Some(2)]
+  { true }
+
+  export api contract_enum_order :: (x: I64) -> Bool
+    requires true
+    ensures map.empty().insert(ContractOnly.Alpha, 0).insert(ContractOnly.Zeta, 0).keys() == [ContractOnly.Zeta, ContractOnly.Alpha]
+  { true }
+}"#;
+    let dir = emit_inline_all_targets("wave11-enums", src, "20");
+    assert_obligations_tested_across_targets(
+        &dir,
+        "wave11 enum contracts",
+        &[
+            "wave11_enums.result_order#ensures[0]",
+            "wave11_enums.option_order#ensures[0]",
+            "wave11_enums.contract_enum_order#ensures[0]",
+        ],
+    );
+}
+
+#[test]
+fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
+    // Variant names are normally PascalCase, but the harness must not treat a
+    // qualified enum constructor whose last segment matches a collection
+    // method as a method call. Parse leniently so this regression can name the
+    // variant `insert` directly.
+    let src = r#"wave11_ctor :: package {
+  export api Grade :: enum {
+    Low
+    insert(I64)
+  }
+
+  export api make_grade :: (x: I64) -> Grade
+    requires true
+    ensures out == Grade.insert(x)
+  { Grade.insert(x) }
+}"#;
+    let pkg = parse_program_lenient(src).expect("lenient parse for insert variant");
+    let ir = pkg.ir_program.as_ref().expect("compiler IR attached");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, "inline.lt", ir, 20, 2);
+        assert!(
+            spec.supported_ids
+                .iter()
+                .any(|id| id.contains("wave11_ctor.make_grade#ensures[0]")),
+            "{target} must support Grade.insert contract natively; skipped {:?}",
+            spec.skipped_ids
+        );
+        assert!(
+            !spec.skipped_ids.iter().any(|id| id.contains("make_grade")),
+            "{target} unexpectedly skipped Grade.insert contract: {:?}",
+            spec.skipped_ids
+        );
+        let rendered =
+            lt_verify::harness::render_harness(&spec, &pkg).expect("render Grade.insert harness");
+        assert!(
+            rendered
+                .content
+                .contains("ltvVariant(\"Grade\", \"insert\""),
+            "{target} must render Grade.insert as an enum variant constructor"
         );
     }
 }

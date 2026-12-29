@@ -7,7 +7,7 @@
 //! per obligation. `lt verify --level contracts` runs these harnesses and
 //! parses those lines into the receipt.
 
-use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, TypeExpr};
+use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, Stmt, TypeExpr};
 use crate::hash::seed_for;
 use crate::int::{IntLit, IntType};
 use crate::json::Json;
@@ -41,6 +41,9 @@ pub enum Desc {
     Option(Box<DescNode>),
     Result(Box<DescNode>, Box<DescNode>),
     List(Box<DescNode>),
+    Map(Box<DescNode>, Box<DescNode>),
+    Dict(Box<DescNode>),
+    Set(Box<DescNode>),
     Struct {
         name: String,
         module_name: String,
@@ -163,8 +166,12 @@ fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) ->
         return true;
     }
     match base.name.as_str() {
-        "Option" | "List" if base.args.len() == 1 => {
+        "Option" | "List" | "Dict" | "Set" if base.args.len() == 1 => {
             ty_supported_ast(target, &base.args[0], pkg, depth + 1)
+        }
+        "Map" if base.args.len() == 2 => {
+            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
+                && ty_supported_ast(target, &base.args[1], pkg, depth + 1)
         }
         "Result" if base.args.len() == 2 => {
             ty_supported_ast(target, &base.args[0], pkg, depth + 1)
@@ -308,6 +315,19 @@ fn desc_from_ty(
             let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
             Desc::List(Box::new(child))
         }
+        lt_hir::Ty::Map(key, value) => {
+            let key_node = desc_from_ty(target, ir, module, key, depth + 1, stack)?;
+            let value_node = desc_from_ty(target, ir, module, value, depth + 1, stack)?;
+            Desc::Map(Box::new(key_node), Box::new(value_node))
+        }
+        lt_hir::Ty::Dict(value) => {
+            let value_node = desc_from_ty(target, ir, module, value, depth + 1, stack)?;
+            Desc::Dict(Box::new(value_node))
+        }
+        lt_hir::Ty::Set(inner) => {
+            let item_node = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            Desc::Set(Box::new(item_node))
+        }
         lt_hir::Ty::Named(name, args) => {
             if !args.is_empty() {
                 return Err(format!("unsupported generic named type {}", name.name));
@@ -413,6 +433,54 @@ fn desc_from_ty(
     })
 }
 
+fn collection_method_arity(method: &str) -> Option<&'static [usize]> {
+    match method {
+        "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err" => {
+            Some(&[0])
+        }
+        "get" | "contains" | "contains_key" | "remove" | "union" | "intersect" | "difference"
+        | "unwrap_or" => Some(&[1]),
+        "insert" => Some(&[1, 2]),
+        _ => None,
+    }
+}
+
+fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
+    match &e.kind {
+        ExprKind::Call { callee, args } => {
+            let method = match &callee.kind {
+                ExprKind::Field { base, name } => {
+                    if !expr_supported(base, names, pkg) {
+                        return false;
+                    }
+                    name.as_str()
+                }
+                ExprKind::Path(parts) if parts.len() >= 2 => {
+                    if matches!(parts[0].as_str(), "map" | "set" | "dict" | "list")
+                        && parts.len() == 2
+                    {
+                        return false;
+                    }
+                    let base = Expr {
+                        kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
+                        line: callee.line,
+                    };
+                    if !expr_supported(&base, names, pkg) {
+                        return false;
+                    }
+                    parts.last().map(|s| s.as_str()).unwrap_or("")
+                }
+                _ => return false,
+            };
+            let Some(arities) = collection_method_arity(method) else {
+                return false;
+            };
+            arities.contains(&args.len()) && args.iter().all(|a| expr_supported(&a.e, names, pkg))
+        }
+        _ => false,
+    }
+}
+
 fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
@@ -460,18 +528,26 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                 && expr_supported(r, names, pkg)
         }
         ExprKind::Call { callee, args } => {
-            if let ExprKind::Field { base, name } = &callee.kind {
-                if name == "len" && args.is_empty() {
-                    return expr_supported(base, names, pkg);
+            if let ExprKind::Field { base: _, name } = &callee.kind {
+                if collection_method_arity(name).is_some() {
+                    return coll_method_args_supported(e, names, pkg);
                 }
+                return false;
             }
             if let ExprKind::Path(parts) = &callee.kind {
-                if parts.len() >= 2 && parts.last().is_some_and(|p| p == "len") && args.is_empty() {
-                    let base = Expr {
-                        kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
-                        line: callee.line,
-                    };
-                    return expr_supported(&base, names, pkg);
+                if parts.len() == 2
+                    && matches!(parts[0].as_str(), "map" | "set")
+                    && parts[1] == "empty"
+                    && args.is_empty()
+                {
+                    return true;
+                }
+                if parts.len() >= 2
+                    && (names.contains(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
+                    && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
+                        .is_some()
+                {
+                    return coll_method_args_supported(e, names, pkg);
                 }
                 if args.iter().all(|a| expr_supported(&a.e, names, pkg)) {
                     if let Some(last) = parts.last() {
@@ -501,6 +577,9 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
             expr_supported(base, names, pkg) && expr_supported(index, names, pkg)
         }
         ExprKind::List(items) => items.iter().all(|item| expr_supported(item, names, pkg)),
+        ExprKind::Map(entries) | ExprKind::Dict(entries) => entries
+            .iter()
+            .all(|(k, v)| expr_supported(k, names, pkg) && expr_supported(v, names, pkg)),
         ExprKind::If {
             cond,
             then_body,
@@ -763,6 +842,237 @@ fn rust_ident(name: &str) -> String {
     } else {
         format!("r#{name}")
     }
+}
+
+/// Whether the emitter uses a native host collection for `Map` keys / `Set`
+/// elements of this type (matching each backend's `native_key` predicate).
+pub fn target_native_key(target: &str, ty: &lt_hir::Ty) -> bool {
+    use lt_hir::{TextType, Ty};
+    match target {
+        "ts" => matches!(
+            ty,
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
+        ),
+        "py" => matches!(
+            ty,
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes | Ty::JsonNumber
+        ),
+        "go" => matches!(
+            ty,
+            Ty::Int
+                | Ty::Fixed(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::JsonNumber
+                | Ty::Text(TextType::Ascii | TextType::Utf8)
+        ),
+        _ => false,
+    }
+}
+
+/// Ordered enum variant metadata (declaration order) collected from every
+/// type descriptor used by a harness, contracts (including enums only named in
+/// requires/ensures), and the built-in enums.
+pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<String>)> {
+    fn add_enum(name: &str, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        if let Some(en) = pkg.find_enum(name) {
+            if !out.iter().any(|(n, _)| n == &en.name) {
+                out.push((
+                    en.name.clone(),
+                    en.variants.iter().map(|(v, _)| v.clone()).collect(),
+                ));
+            }
+        }
+    }
+    fn walk_expr(e: &Expr, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        match &e.kind {
+            ExprKind::Path(parts) => {
+                if parts.len() >= 2 {
+                    add_enum(&parts[0], pkg, out);
+                }
+            }
+            ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
+                walk_expr(e, pkg, out)
+            }
+            ExprKind::Bin { l, r, .. } => {
+                walk_expr(l, pkg, out);
+                walk_expr(r, pkg, out);
+            }
+            ExprKind::Call { callee, args } => {
+                walk_expr(callee, pkg, out);
+                for arg in args {
+                    walk_expr(&arg.e, pkg, out);
+                }
+            }
+            ExprKind::Index { base, index } => {
+                walk_expr(base, pkg, out);
+                walk_expr(index, pkg, out);
+            }
+            ExprKind::List(items) => {
+                for item in items {
+                    walk_expr(item, pkg, out);
+                }
+            }
+            ExprKind::Map(entries) | ExprKind::Dict(entries) => {
+                for (k, v) in entries {
+                    walk_expr(k, pkg, out);
+                    walk_expr(v, pkg, out);
+                }
+            }
+            ExprKind::Record(fields) => {
+                for (_, v) in fields {
+                    walk_expr(v, pkg, out);
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                walk_expr(cond, pkg, out);
+                walk_stmts(then_body, pkg, out);
+                if let Some(body) = else_body {
+                    walk_stmts(body, pkg, out);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                walk_expr(scrutinee, pkg, out);
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        walk_expr(guard, pkg, out);
+                    }
+                    match &arm.body {
+                        crate::ast::MatchBody::Expr(e) => walk_expr(e, pkg, out),
+                        crate::ast::MatchBody::Block(body) => walk_stmts(body, pkg, out),
+                    }
+                }
+            }
+            ExprKind::Lambda { body, .. } => match body {
+                crate::ast::LambdaBody::Expr(e) => walk_expr(e, pkg, out),
+                crate::ast::LambdaBody::Block(body) => walk_stmts(body, pkg, out),
+            },
+            _ => {}
+        }
+    }
+    fn walk_stmts(stmts: &[Stmt], pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Let { e, .. }
+                | Stmt::LetDestructure { e, .. }
+                | Stmt::Assign { e, .. }
+                | Stmt::Expr(e)
+                | Stmt::Assume(e) => walk_expr(e, pkg, out),
+                Stmt::Return(Some(e)) => walk_expr(e, pkg, out),
+                Stmt::For {
+                    iter,
+                    invariant,
+                    body,
+                    ..
+                } => {
+                    walk_expr(iter, pkg, out);
+                    if let Some(inv) = invariant {
+                        walk_expr(inv, pkg, out);
+                    }
+                    walk_stmts(body, pkg, out);
+                }
+                Stmt::If {
+                    cond,
+                    then_body,
+                    else_body,
+                } => {
+                    walk_expr(cond, pkg, out);
+                    walk_stmts(then_body, pkg, out);
+                    if let Some(body) = else_body {
+                        walk_stmts(body, pkg, out);
+                    }
+                }
+                Stmt::While {
+                    cond,
+                    invariant,
+                    body,
+                    ..
+                } => {
+                    walk_expr(cond, pkg, out);
+                    if let Some(inv) = invariant {
+                        walk_expr(inv, pkg, out);
+                    }
+                    walk_stmts(body, pkg, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(node: &DescNode, out: &mut Vec<(String, Vec<String>)>) {
+        match &node.desc {
+            Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
+                walk(inner, out)
+            }
+            Desc::Result(ok, err) | Desc::Map(ok, err) => {
+                walk(ok, out);
+                walk(err, out);
+            }
+            Desc::Struct { fields, .. } => {
+                for (_, f) in fields {
+                    walk(f, out);
+                }
+            }
+            Desc::Enum { name, variants, .. } => {
+                let tags: Vec<String> = variants.iter().map(|(v, _)| v.clone()).collect();
+                if !out.iter().any(|(n, _)| n == name) {
+                    out.push((name.clone(), tags));
+                }
+                for (_, ps) in variants {
+                    for p in ps {
+                        walk(p, out);
+                    }
+                }
+            }
+            Desc::Num { .. } | Desc::Bool | Desc::Str | Desc::Unit => {}
+        }
+    }
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for proc in &spec.procs {
+        for p in &proc.params {
+            walk(&p.node, &mut out);
+            if let Some(pred) = &p.refine_pred {
+                walk_expr(pred, pkg, &mut out);
+            }
+        }
+        walk(&proc.ret_node, &mut out);
+        for clause in proc
+            .requires
+            .iter()
+            .chain(proc.guard_clauses.iter())
+            .chain(proc.ensures.iter())
+        {
+            walk_expr(&clause.expr, pkg, &mut out);
+        }
+    }
+    for (name, tags) in [
+        ("Option", vec!["None", "Some"]),
+        ("Result", vec!["Ok", "Err"]),
+        (
+            "NumError",
+            vec![
+                "DivisionByZero",
+                "Overflow",
+                "ScaleOverflow",
+                "NonTerminating",
+            ],
+        ),
+        (
+            "Rounding",
+            vec!["HalfEven", "HalfUp", "Trunc", "Floor", "Ceil"],
+        ),
+    ] {
+        if !out.iter().any(|(n, _)| n == name) {
+            out.push((
+                name.to_string(),
+                tags.into_iter().map(String::from).collect(),
+            ));
+        }
+    }
+    out
 }
 
 pub fn build_harness_spec(
@@ -1089,9 +1399,60 @@ fn render_expr(
                     let b = render_expr(syntax, base, bindings, pkg)?;
                     return Ok(format!("ltvLen({})", b));
                 }
+                if collection_method_arity(name).is_some() {
+                    let b = render_expr(syntax, base, bindings, pkg)?;
+                    let rendered: Vec<String> = args
+                        .iter()
+                        .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                        .collect::<Result<_, _>>()?;
+                    return Ok(format!(
+                        "ltvMethod({}, {}, {})",
+                        b,
+                        syntax.quote(name),
+                        syntax.list_lit(&rendered)
+                    ));
+                }
+                return Err("unsupported method call in contract".to_string());
             }
             if let ExprKind::Path(parts) = &callee.kind {
-                if parts.len() >= 2 && parts.last().is_some_and(|p| p == "len") && args.is_empty() {
+                if parts.len() == 2
+                    && matches!(parts[0].as_str(), "map" | "set")
+                    && parts[1] == "empty"
+                    && args.is_empty()
+                {
+                    let empty = syntax.list_lit(&[]);
+                    if parts[0] == "map" {
+                        return Ok(format!("ltvMap({})", empty));
+                    }
+                    return Ok(format!("ltvSet({})", empty));
+                }
+                if parts.len() >= 2
+                    && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
+                    && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
+                        .is_some()
+                {
+                    let base = Expr {
+                        kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
+                        line: callee.line,
+                    };
+                    let method = parts.last().cloned().unwrap_or_default();
+                    let b = render_expr(syntax, &base, bindings, pkg)?;
+                    let rendered: Vec<String> = args
+                        .iter()
+                        .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                        .collect::<Result<_, _>>()?;
+                    return Ok(format!(
+                        "ltvMethod({}, {}, {})",
+                        b,
+                        syntax.quote(&method),
+                        syntax.list_lit(&rendered)
+                    ));
+                }
+                if parts.len() >= 2
+                    && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
+                    && parts.last().is_some_and(|p| p == "len")
+                    && args.is_empty()
+                {
                     let base = Expr {
                         kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                         line: callee.line,
@@ -1144,6 +1505,20 @@ fn render_expr(
                 .map(|item| render_expr(syntax, item, bindings, pkg))
                 .collect::<Result<_, _>>()?;
             Ok(syntax.list_lit(&rendered))
+        }
+        ExprKind::Map(entries) | ExprKind::Dict(entries) => {
+            let mut pairs = Vec::new();
+            for (k, v) in entries {
+                let key = render_expr(syntax, k, bindings, pkg)?;
+                let value = render_expr(syntax, v, bindings, pkg)?;
+                pairs.push(syntax.list_lit(&[key, value]));
+            }
+            let list = syntax.list_lit(&pairs);
+            if matches!(e.kind, ExprKind::Map(_)) {
+                Ok(format!("ltvMap({})", list))
+            } else {
+                Ok(format!("ltvDict({})", list))
+            }
         }
         ExprKind::If {
             cond,
@@ -1426,6 +1801,41 @@ pub fn write_compiled_package(target: &str, ir: &IrProgram, out_dir: &Path) -> R
     };
     for (rel, content) in files {
         write_file(&out_dir.join(rel), &content)?;
+    }
+    // `Dict` has an implicit `Utf8` key, so an api package whose only text
+    // type is the Dict key does not select the text runtime domain in the TS
+    // and Py emitters even though boundary conversion calls `boundaryText`.
+    // Stage the utf8 runtime module here so Dict-only harnesses compile.
+    if lt_ir::used_domains(ir).dict {
+        match target {
+            "ts" => {
+                let utf8 = out_dir.join("_lingua_rt").join("utf8.ts");
+                if !utf8.exists() {
+                    write_file(&utf8, &patch_ts_imports(lt_emit_ts::RUNTIME_UTF8))?;
+                }
+                let index = out_dir.join("_lingua_rt").join("index.ts");
+                if let Ok(mut content) = fs::read_to_string(&index) {
+                    if !content.contains("./utf8") {
+                        content.push_str("export * from \"./utf8.ts\";\n");
+                        write_file(&index, &content)?;
+                    }
+                }
+            }
+            "py" => {
+                let utf8 = out_dir.join("lt_runtime").join("utf8.py");
+                if !utf8.exists() {
+                    write_file(&utf8, lt_emit_py::RUNTIME_UTF8)?;
+                }
+                let index = out_dir.join("lt_runtime").join("__init__.py");
+                if let Ok(mut content) = fs::read_to_string(&index) {
+                    if !content.contains(".utf8") {
+                        content.push_str("from .utf8 import *  # noqa: F401,F403\n");
+                        write_file(&index, &content)?;
+                    }
+                }
+            }
+            _ => {}
+        }
     }
     if target == "go" {
         write_go_bridges(out_dir, ir)?;

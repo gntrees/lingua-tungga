@@ -11,10 +11,6 @@ Tiers 1–4 of `engineering/formal-verification-design.md`:
   are emitted natively for `ts`, `py`, `go`, `c`, and `rs`: each contains the
   same PRNG/sampler/shrinker algorithm, calls the compiled LT package output
   (via the workspace emitters), evaluates contracts in-target, and emits
-  `LT_VERIFY_RESULT {...}` JSON lines parsed by `lt verify --level contracts`. Tier 1 harnesses
-  are emitted natively for `ts`, `py`, `go`, `c`, and `rs`: each contains the
-  same PRNG/sampler/shrinker algorithm, calls the compiled LT package output
-  (via the workspace emitters), evaluates contracts in-target, and emits
   `LT_VERIFY_RESULT {...}` JSON lines parsed by `lt verify --level contracts`.
 - **Tier 2 — explicit-state model checking**: BFS over `verify.model`, canonical
   state deduplication, shortest action trace, `max_states`/`max_depth` limits,
@@ -207,30 +203,39 @@ composite subset used by the conformance fixtures:
   equality/comparison of full-range `I128`/`U128` values without narrowing
   through `i64`), legacy `Int`/`Z`/`Nat`, `Bool`, `Utf8`/`Str`, `Ascii`
   outside C, and `Unit`;
-- `Option<T>`, `Result<T, E>`, `List<T>`, concrete non-generic user structs and
-  enums, built-in `NumError`/`Rounding` enums, and nested combinations of these
-  (e.g. `Option<List<I64>>`, `List<Option<I64>>`, struct fields with
-  `Option`/`List`/enums), including same-package calls with composite
-  parameters and returns;
+- `Option<T>`, `Result<T, E>`, `List<T>`, `Map<K, V>`, `Dict<V>`, `Set<T>`,
+  concrete non-generic user structs and enums, built-in `NumError`/`Rounding`
+  enums, and nested combinations of these (e.g. `Option<List<I64>>`,
+  `List<Option<I64>>`, `Map<I64, List<U8>>`, `Dict<Set<I64>>`, struct fields
+  with `Option`/`List`/`Map`/`Dict`/`Set`/enums), including same-package calls
+  with composite parameters and returns. `Map`/`Set` are ordered by LT
+  declaration-order `Ord` (enum variants and struct fields compare in source
+  declaration order, matching runtime `val_cmp_with_ir` metadata) and `Dict`
+  preserves insertion order; structural equality/canonical JSON follow the
+  runtime value semantics;
 - type-directed sampling (identical mulberry32 candidate sequence across all
   five targets and the Rust reference), greedy shrinking (including nested
-  list/option/result/struct/enum values), structural equality, canonical JSON
-  in `shrunk_input`/`witness_input` and candidate dumps, and refined scalar
-  parameter predicates plus `assume` gating for procedures with composite
-  arguments;
+  list/option/result/struct/enum/map/dict/set values), structural equality,
+  canonical JSON in `shrunk_input`/`witness_input` and candidate dumps, and
+  refined scalar parameter predicates plus `assume` gating for procedures with
+  composite and collection arguments;
 - contract expressions over composites: arithmetic/comparison/boolean/`if`,
-  equality/inequality, field projections, indexing, `.len()`, list literals,
-  `Some`/`None`, `Ok`/`Err`, and user-enum variant constructors/constants.
+  equality/inequality, field projections, indexing (including `Option`-typed
+  `Map`/`Dict` indexing), `.len()`, list and dict literals, `Some`/`None`,
+  `Ok`/`Err`, user-enum variant constructors/constants, and collection methods
+  `.get`, `.contains`/`.contains_key`, `.keys`, `.values`, `.entries`,
+  `.insert`, `.remove`, set `union`/`intersect`/`difference`, and
+  Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`.
 
 Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned
 from the Rust result rather than turned into a spurious runner error):
-`Map`/`Dict`/`Set`, `Ascii` on C, generic instantiations, cross-module named
-types, recursive types, other unsupported non-contract types (`Decimal`,
-`JsonNumber`, `Bytes`, `Utf16`/`Utf32`, arrays, functions/handles), and
-contract expression forms outside the subset above (for example `match`, `?`,
-or method calls other than `.len()`). `--emit-tests` still emits the harness
-with only the supported procedures' obligations.
+`Ascii` on C, generic instantiations, cross-module named types, recursive
+types, other unsupported non-contract types (`Decimal`, `JsonNumber`,
+`Bytes`, `Utf16`/`Utf32`, arrays, functions/handles), and contract expression
+forms outside the subset above (for example `match`, `?`, `map.from`, or
+struct constructors). `--emit-tests` still emits the harness with only the
+supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 
@@ -334,11 +339,11 @@ each toolchain only when it is installed.
 - `decreases` is accepted syntax but not discharged; recursion is
   `unknown: recursion`.
 - Native Tier 1 harnesses cover the composite subset described under
-  `--emit-tests` (128-bit integers, `Option`/`Result`/`List`, concrete user
-  structs/enums, built-in `NumError`/`Rounding`, and nested combinations).
-  `Map`/`Dict`/`Set`, `Ascii` on C, generic/cross-module/recursive named types,
-  other unsupported types, and unsupported contract expression forms still use
-  the Rust property engine fallback in runtime `--level contracts` receipts.
+  `--emit-tests` (128-bit integers, `Option`/`Result`/`List`/`Map`/`Dict`/`Set`,
+  concrete user structs/enums, built-in `NumError`/`Rounding`, and nested
+  combinations). `Ascii` on C, generic/cross-module/recursive named types, other
+  unsupported types, and unsupported contract expression forms still use the
+  Rust property engine fallback in runtime `--level contracts` receipts.
   Harness result lines from Node's TAP reporter are escaped (`\#`) and are
   normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no

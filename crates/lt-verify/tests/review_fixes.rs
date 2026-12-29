@@ -1023,3 +1023,46 @@ fn spec_sha256_loop_ghosts_include_position_and_loop_header() {
         "changing the guarded loop condition must change spec_sha256"
     );
 }
+
+#[test]
+fn dict_ord_sorts_entries_by_key_and_preserves_iteration_order() {
+    let src = r#"wave11_dict_ord :: package {
+  export api dict_equal_ord :: () -> Ordering {
+    ord.cmp(["a": 1, "b": 2], ["b": 2, "a": 1])
+  }
+  export api dict_keyed_less :: () -> Ordering {
+    ord.cmp(["b": 1, "a": 9], ["a": 9, "b": 2])
+  }
+  export api dict_keyed_reverse :: () -> Ordering {
+    ord.cmp(["a": 9, "b": 2], ["b": 1, "a": 9])
+  }
+  export api dict_keys :: () -> List<Utf8> {
+    d := ["b": 1, "a": 9]
+    d.keys()
+  }
+}"#;
+    let order = |name: &str| Val::Variant {
+        ty: "Ordering".to_string(),
+        variant: name.to_string(),
+        payload: vec![],
+    };
+    assert_eq!(
+        canonical(&call(src, "dict_equal_ord", vec![]).unwrap()),
+        canonical(&order("Equal"))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_keyed_less", vec![]).unwrap()),
+        canonical(&order("Less"))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_keyed_reverse", vec![]).unwrap()),
+        canonical(&order("Greater"))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_keys", vec![]).unwrap()),
+        canonical(&Val::List(vec![
+            Val::Str("b".to_string()),
+            Val::Str("a".to_string())
+        ]))
+    );
+}

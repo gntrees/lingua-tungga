@@ -954,10 +954,12 @@ Open before D12 pilot:
       golden cross-target candidate-sequence conformance; `runner-error` /
       `runner-unavailable` handling (A2). Native harnesses cover scalars plus
       128-bit, Option/Result, List, and concrete user structs/enums across all
-      five targets; remaining documented fallback gaps are Map/Dict/Set, C
-      Ascii, generic/cross-module named/recursive types, unsupported IR types
-      (Decimal/JsonNumber/Bytes/arrays/functions/handles), and contract
-      expressions outside the supported subset (match/?/non-len methods).
+      five targets, plus Map/Dict/Set with declaration-order Ord/insertion
+      order and collection contract expressions; remaining documented fallback
+      gaps are C Ascii, generic/cross-module named/recursive types, unsupported
+      IR types (Decimal/JsonNumber/Bytes/arrays/functions/handles), and
+      contract expressions outside the supported subset (match/?, map.from,
+      struct constructors).
 - [x] Tier 4 full activation: symbolic `check_<type>` narrowing (match/if
       is_some/is_none/==None) + construction obligations on
       let/assign/return/arg/return/field/constructor/enum payload paths (A5);
