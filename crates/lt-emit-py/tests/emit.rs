@@ -938,3 +938,83 @@ fs :: native {
         format!("m{dep_id}._lt_dep_Thing")
     );
 }
+
+const RUNTIME_CHECKS: &str = r#"
+check_demo :: package {
+
+export Month :: refine U8 where self >= 1 && self <= 12
+
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+
+export api Small :: struct {
+  n: U8
+} invariant self.n > 0 && n < 10
+
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+
+export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+}
+"#;
+
+#[test]
+fn emits_runtime_check_constructors_for_refines_and_invariants() {
+    let files = emit(&[("check_demo.lt", RUNTIME_CHECKS)], "check_demo.lt", false);
+    let module = find(&files, "gen/check_demo.py");
+    assert!(
+        module.contains("def _lt_check_demo_check_month(n: int) -> _lt.Opt[int]:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("    if ((n >= 1) and (n <= 12)):"),
+        "{module}"
+    );
+    assert!(module.contains("        return _lt.Some(n)"), "{module}");
+    assert!(
+        module.contains("def check_range(lo: int, hi: int) -> _lt.Opt[Range]:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("    self_value = Range(lo, hi)"),
+        "{module}"
+    );
+    assert!(module.contains("    if (lo <= hi):"), "{module}");
+    assert!(
+        module.contains("if ((self_value.n > 0) and (n < 10)):"),
+        "{module}"
+    );
+    assert!(
+        module.contains("def check_color(value: Color) -> _lt.Opt[Color]:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("    if (_lt.eq(value, Color.red) or _lt.eq(value, Color.green)):"),
+        "{module}"
+    );
+    assert!(
+        module.contains("def _lt_check_demo_check_fallback(n: int) -> _lt.Opt[int]:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("# Unsupported refine predicate for `Fallback`"),
+        "{module}"
+    );
+    let fallback = module
+        .split("def _lt_check_demo_check_fallback")
+        .nth(1)
+        .expect("fallback check");
+    let fallback = fallback.split("\n\ndef ").next().expect("fallback body");
+    assert!(fallback.contains("return _lt.None_()"), "{fallback}");
+    assert!(!fallback.contains("_lt.Some"), "{fallback}");
+    // Option runtime is selected for a module whose only `Option` use is the
+    // generated check constructors.
+    assert!(files
+        .iter()
+        .any(|file| file.path == Path::new("lt_runtime/option.py")));
+}

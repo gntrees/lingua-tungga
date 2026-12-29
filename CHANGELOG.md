@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Verification fixed-width semantics and runtime check constructors.**
+  `crates/lt-verify` now models fixed-width `U8…I128` checked arithmetic
+  (`int.add/sub/mul/div/rem/neg` returning Result, truncating division,
+  dividend-sign remainder, `MIN / -1` overflow, `MIN % -1 == Ok(0)`) and emits
+  D2 overflow/divisor side-condition obligations (`#overflow[line]`). IR keeps
+  refinement/invariant metadata and TypeScript/Python emitters generate
+  `check_<type>` runtime constructors for refinements, invariant structs, and
+  invariant enums (unsupported predicates emit a safe stub). Other emitters
+  and HIR resolution of generated check names remain follow-ups.
+
 - **Verification follow-ups: external z3 adapter and contract type-checking.**
   `lt verify --solver z3|PATH` now encodes Tier 3/4 obligations to SMT-LIB2
   (`QF_LIA`), invokes an external z3-compatible solver with a 10s timeout,

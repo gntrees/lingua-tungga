@@ -1,6 +1,7 @@
 // Recursive-descent parser ported from spikes/verify/src/lang.ts.
 
 use crate::ast::*;
+use crate::int::IntLit;
 use crate::lexer::{lex, Token, TokenKind};
 
 const BINOPS: [&str; 13] = [
@@ -401,7 +402,9 @@ impl Parser {
                     };
                     for (k, e) in fields {
                         let num = match e.kind {
-                            ExprKind::Num(n) => n,
+                            ExprKind::Num(n) => n
+                                .to_i64()
+                                .ok_or_else(|| self.err("limit value out of range"))?,
                             _ => return Err(self.err("limit value must be a number")),
                         };
                         if k == "max_states" {
@@ -592,6 +595,7 @@ impl Parser {
     fn parse_expr(&mut self, min_prec: u8) -> Result<Expr, String> {
         let mut left = self.parse_unary()?;
         loop {
+            let op_line = self.peek(0).line;
             let op = match self.peek_op() {
                 Some(o) => o.to_string(),
                 None => break,
@@ -608,6 +612,7 @@ impl Parser {
                     l: Box::new(left),
                     r: Box::new(right),
                 },
+                line: op_line,
             };
         }
         Ok(left)
@@ -624,10 +629,37 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
         if self.is_p("!", 0) || self.is_p("-", 0) {
-            let op = self.next().v;
+            let tok = self.next();
+            let op = tok.v;
+            let line = tok.line;
             let e = self.parse_unary()?;
+            if op == "-" {
+                if let ExprKind::Num(lit) = e.kind {
+                    if let Some(nl) = lit.negate() {
+                        return Ok(Expr {
+                            kind: ExprKind::Num(nl),
+                            line,
+                        });
+                    }
+                    return Ok(Expr {
+                        kind: ExprKind::Un {
+                            op,
+                            e: Box::new(Expr {
+                                kind: ExprKind::Num(lit),
+                                line: e.line,
+                            }),
+                        },
+                        line,
+                    });
+                }
+                return Ok(Expr {
+                    kind: ExprKind::Un { op, e: Box::new(e) },
+                    line,
+                });
+            }
             return Ok(Expr {
                 kind: ExprKind::Un { op, e: Box::new(e) },
+                line,
             });
         }
         self.parse_postfix()
@@ -637,12 +669,14 @@ impl Parser {
         let mut e = self.parse_primary()?;
         loop {
             if self.is_p("(", 0) {
+                let call_line = self.peek(0).line;
                 let args = self.parse_args()?;
                 e = Expr {
                     kind: ExprKind::Call {
                         callee: Box::new(e),
                         args,
                     },
+                    line: call_line,
                 };
             } else {
                 break;
@@ -677,6 +711,7 @@ impl Parser {
 
     fn parse_lambda_or_paren(&mut self) -> Result<Expr, String> {
         let save = self.i;
+        let start_line = self.peek(0).line;
         self.eat_p("(")?;
         let mut params: Vec<String> = Vec::new();
         let mut ok = true;
@@ -715,6 +750,7 @@ impl Parser {
             };
             return Ok(Expr {
                 kind: ExprKind::Lambda { params, body },
+                line: start_line,
             });
         }
         self.i = save;
@@ -730,17 +766,18 @@ impl Parser {
         let t = self.peek(0).clone();
         if t.kind == TokenKind::Num {
             self.i += 1;
-            let v: i64 =
-                t.v.parse()
-                    .map_err(|_| self.err("invalid number literal"))?;
+            let v =
+                IntLit::parse_decimal(&t.v).ok_or_else(|| self.err("invalid number literal"))?;
             return Ok(Expr {
                 kind: ExprKind::Num(v),
+                line: t.line,
             });
         }
         if t.kind == TokenKind::Str {
             self.i += 1;
             return Ok(Expr {
                 kind: ExprKind::Str(t.v.clone()),
+                line: t.line,
             });
         }
         if self.is_p("(", 0) {
@@ -763,6 +800,7 @@ impl Parser {
             self.eat_p("]")?;
             return Ok(Expr {
                 kind: ExprKind::List(items),
+                line: t.line,
             });
         }
         if self.is_p("{", 0) {
@@ -785,6 +823,7 @@ impl Parser {
             self.eat_p("}")?;
             return Ok(Expr {
                 kind: ExprKind::Record(fields),
+                line: t.line,
             });
         }
         if self.is_id(Some("if"), 0) {
@@ -808,6 +847,7 @@ impl Parser {
                     then_body,
                     else_body,
                 },
+                line: t.line,
             });
         }
         if t.kind == TokenKind::Id {
@@ -815,6 +855,7 @@ impl Parser {
                 self.i += 1;
                 return Ok(Expr {
                     kind: ExprKind::Bool(t.v == "true"),
+                    line: t.line,
                 });
             }
             self.i += 1;
@@ -825,6 +866,7 @@ impl Parser {
             }
             return Ok(Expr {
                 kind: ExprKind::Path(parts),
+                line: t.line,
             });
         }
         Err(self.err("expected expression"))

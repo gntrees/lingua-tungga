@@ -3,6 +3,7 @@
 
 use crate::ast::*;
 use crate::hash::seed_for;
+use crate::int::*;
 use crate::json::Json;
 use crate::obligation::{Assumption, Ce, Obligation, Status};
 use crate::runtime::*;
@@ -67,22 +68,57 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
         return int(0);
     }
     let name = ty.name.as_str();
-    let unsigned = name.starts_with('U');
-    if matches!(
-        name,
-        "U8" | "U16"
-            | "U32"
-            | "U64"
-            | "U128"
-            | "I8"
-            | "I16"
-            | "I32"
-            | "I64"
-            | "I128"
-            | "Int"
-            | "Z"
-            | "Nat"
-    ) {
+    if let Some(ft) = IntType::from_name(name) {
+        let unsigned = !ft.is_signed();
+        if name == "I64" {
+            // Keep the original I64 edge/random sequence stable.
+            let edges: &[i64] = &[-10, -5, -1, 0, 1, 2, 3, 5, 10, 255];
+            if rng.next() < 0.55 {
+                return fixed(ft, IntValue::Signed(*pick(rng, edges) as i128));
+            }
+            let v = (rng.next() * 21.0).floor() as i64 - 10;
+            return fixed(ft, IntValue::Signed(v as i128));
+        }
+        let base_edges: &[i128] = if unsigned {
+            &[0, 1, 2, 3, 5, 10, 20, 255]
+        } else {
+            &[-10, -5, -1, 0, 1, 2, 3, 5, 10, 127]
+        };
+        let mut edges: Vec<i128> = base_edges
+            .iter()
+            .copied()
+            .filter(|v| ft.contains_i128(*v))
+            .collect();
+        if let Some((min, max)) = ft.symbolic_bounds() {
+            if !edges.contains(&min) && ft.bits() <= 32 {
+                edges.push(min);
+            }
+            if !edges.contains(&max) && ft.bits() <= 32 {
+                edges.push(max);
+            }
+        }
+        if edges.is_empty() {
+            edges.push(0);
+        }
+        let value = if rng.next() < 0.55 {
+            *pick(rng, &edges)
+        } else {
+            let v = (rng.next() * 21.0).floor() as i64 - 10;
+            if unsigned {
+                (v.abs()).max(0) as i128
+            } else {
+                v as i128
+            }
+        };
+        return if unsigned {
+            fixed(ft, IntValue::Unsigned(value.max(0) as u128))
+        } else {
+            let max = ft.max_i128().unwrap_or(i128::MAX);
+            fixed(ft, IntValue::Signed(value.clamp(ft.min_i128(), max)))
+        };
+    }
+    if matches!(name, "Int" | "Z" | "Nat") {
+        let unsigned = name == "Nat" || name == "U64";
         let edges: &[i64] = if unsigned {
             &[0, 1, 2, 3, 5, 10, 20, 255]
         } else {
@@ -180,18 +216,61 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
         Val::Int(n) => {
             let mut out = Vec::new();
             if *n != 0 {
-                out.push(int(0));
+                out.push(int128(0));
             }
             if *n != 1 && *n != -1 {
                 let half = n / 2;
                 if half != *n {
-                    out.push(int(half));
+                    out.push(int128(half));
                 }
             }
             if *n > 1 || *n < -1 {
-                out.push(int(if *n > 0 { n - 1 } else { n + 1 }));
+                out.push(int128(if *n > 0 { n - 1 } else { n + 1 }));
             }
             out
+        }
+        Val::Fixed { ty: fty, value } => {
+            let mut vals: Vec<IntValue> = Vec::new();
+            match value {
+                IntValue::Signed(n) => {
+                    let min = fty.min_i128();
+                    let max = fty.max_i128().unwrap_or(i128::MAX);
+                    let mut add = |x: i128| {
+                        if x != *n && x >= min && x <= max {
+                            let iv = IntValue::Signed(x);
+                            if !vals.contains(&iv) {
+                                vals.push(iv);
+                            }
+                        }
+                    };
+                    add(0);
+                    if *n != 1 && *n != -1 {
+                        add(n / 2);
+                    }
+                    if *n > 1 || *n < -1 {
+                        add(if *n > 0 { n - 1 } else { n + 1 });
+                    }
+                }
+                IntValue::Unsigned(u) => {
+                    let max = fty.max_u128().unwrap_or(u128::MAX);
+                    let mut add = |x: u128| {
+                        if x != *u && x <= max {
+                            let iv = IntValue::Unsigned(x);
+                            if !vals.contains(&iv) {
+                                vals.push(iv);
+                            }
+                        }
+                    };
+                    add(0);
+                    if *u > 1 {
+                        add(u / 2);
+                        add(u - 1);
+                    }
+                }
+            }
+            vals.into_iter()
+                .map(|v| Val::Fixed { ty: *fty, value: v })
+                .collect()
         }
         Val::Bool(b) => {
             if *b {

@@ -35,9 +35,113 @@ pub struct IrModule {
     pub functions: Vec<IrFn>,
     pub bindings: Vec<IrBinding>,
     pub tests: Vec<IrTest>,
+    /// Ghost refinements kept for the generated runtime `check_<type>`
+    /// constructors. The refined name itself is erased in signatures and code.
+    pub refines: Vec<IrRefine>,
     /// Lambda capture snapshot names generated for this module. Emitters use
     /// this set instead of guessing from identifier spelling.
     pub capture_snapshots: Vec<String>,
+}
+
+/// A ghost `Name :: refine Base where predicate` declaration.
+#[derive(Debug, Clone)]
+pub struct IrRefine {
+    pub name: String,
+    pub is_export: bool,
+    pub is_api: bool,
+    pub base: Ty,
+    pub predicate: IrPredicate,
+}
+
+/// A predicate retained from a ghost `refine`/`invariant` clause so an emitter
+/// can generate the runtime validation constructor.
+///
+/// The node types carry the fixed-width/text result types inferred by the
+/// checker where an emitter needs them (for example TypeScript `bigint` versus
+/// `number` literals). The supported subset is deliberately small: boolean
+/// literals, integer/string literals, variables, field/variant projections,
+/// `!`, `-`, comparisons, `&&`, `||`, and `+`/`-`/`*`. A predicate outside that
+/// subset is represented by [`IrPredicate::Unsupported`]; emitters must emit a
+/// safe constructor that refuses construction (`None`) and documents why in a
+/// comment instead of silently accepting values.
+#[derive(Debug, Clone)]
+pub enum IrPredicate {
+    Bool(bool),
+    Int {
+        raw: String,
+        ty: Ty,
+    },
+    Str {
+        value: String,
+        ty: Ty,
+    },
+    Var {
+        name: String,
+        ty: Ty,
+    },
+    Field {
+        base: Box<IrPredicate>,
+        name: String,
+        ty: Ty,
+    },
+    Variant {
+        module: ModuleId,
+        enum_name: String,
+        variant: String,
+        ty: Ty,
+    },
+    Unary {
+        op: UnOp,
+        value: Box<IrPredicate>,
+        ty: Ty,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<IrPredicate>,
+        rhs: Box<IrPredicate>,
+        ty: Ty,
+    },
+    Unsupported {
+        reason: String,
+    },
+}
+
+impl IrPredicate {
+    /// Static type of a supported predicate node, when known.
+    pub fn ty(&self) -> Option<&Ty> {
+        match self {
+            IrPredicate::Int { ty, .. }
+            | IrPredicate::Str { ty, .. }
+            | IrPredicate::Var { ty, .. }
+            | IrPredicate::Field { ty, .. }
+            | IrPredicate::Variant { ty, .. }
+            | IrPredicate::Unary { ty, .. }
+            | IrPredicate::Binary { ty, .. } => Some(ty),
+            IrPredicate::Bool(_) => None,
+            IrPredicate::Unsupported { .. } => None,
+        }
+    }
+}
+
+/// Convert a `PascalCase` type name to the `snake_case` stem used by the
+/// generated runtime constructor (`Month` -> `check_month`, `HTTPServer` ->
+/// `check_h_t_t_p_server` to match the Python emitter's `snake`).
+pub fn runtime_check_name(type_name: &str) -> String {
+    let mut stem = String::new();
+    for (index, ch) in type_name.chars().enumerate() {
+        if ch.is_uppercase() {
+            if index > 0 && !stem.ends_with('_') {
+                stem.push('_');
+            }
+            stem.extend(ch.to_lowercase());
+        } else {
+            stem.push(ch);
+        }
+    }
+    if stem.is_empty() {
+        stem.push('_');
+    }
+    format!("check_{stem}")
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +151,8 @@ pub struct IrStruct {
     pub is_export: bool,
     pub is_api: bool,
     pub fields: Vec<IrField>,
+    /// Ghost `api struct` invariant, retained for the runtime constructor.
+    pub invariant: Option<IrPredicate>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +198,8 @@ pub struct IrEnum {
     pub is_export: bool,
     pub is_api: bool,
     pub variants: Vec<IrVariant>,
+    /// Ghost `api enum` invariant, retained for the runtime constructor.
+    pub invariant: Option<IrPredicate>,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +275,13 @@ pub fn native_binding_impl_name(module_output_name: &str, binding_name: &str) ->
 }
 
 impl IrModule {
+    /// True when this module needs generated runtime `check_<type>` helpers.
+    pub fn has_runtime_checks(&self) -> bool {
+        !self.refines.is_empty()
+            || self.structs.iter().any(|s| s.invariant.is_some())
+            || self.enums.iter().any(|e| e.invariant.is_some())
+    }
+
     /// Compiler-owned impl symbol name for a native procedure in this module.
     pub fn native_fn_impl_name(&self, function_name: &str) -> String {
         native_fn_impl_name(&self.name, function_name)

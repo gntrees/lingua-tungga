@@ -37,6 +37,13 @@ pub fn used_domains(program: &IrProgram) -> Domains {
         if module.name == "value" && module.is_root {
             continue;
         }
+        if module.has_runtime_checks() {
+            // Generated `check_<type>` constructors return `Option`.
+            d.option = true;
+        }
+        for refine in &module.refines {
+            visit_ty(&refine.base, &mut d);
+        }
         for strukt in &module.structs {
             for field in &strukt.fields {
                 visit_ty(&field.ty, &mut d);

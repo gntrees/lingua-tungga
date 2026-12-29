@@ -1,12 +1,17 @@
 // Values and deterministic interpreter ported from spikes/verify/src/runtime.ts.
 
 use crate::ast::*;
+pub use crate::int::*;
 use crate::json::{quote, Json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Clone)]
 pub enum Val {
-    Int(i64),
+    Int(i128),
+    Fixed {
+        ty: IntType,
+        value: IntValue,
+    },
     Bool(bool),
     Str(String),
     Unit,
@@ -31,7 +36,20 @@ pub struct FnVal {
 }
 
 pub fn int(v: i64) -> Val {
+    Val::Int(v as i128)
+}
+pub fn int128(v: i128) -> Val {
     Val::Int(v)
+}
+pub fn fixed(ty: IntType, value: IntValue) -> Val {
+    Val::Fixed { ty, value }
+}
+pub fn num_error(e: NumError) -> Val {
+    Val::Variant {
+        ty: "NumError".to_string(),
+        variant: e.as_str().to_string(),
+        payload: Vec::new(),
+    }
 }
 pub fn bool_(v: bool) -> Val {
     Val::Bool(v)
@@ -74,6 +92,7 @@ pub fn err(v: Val) -> Val {
 pub fn pretty(v: &Val) -> String {
     match v {
         Val::Int(v) => v.to_string(),
+        Val::Fixed { value, .. } => value.to_string(),
         Val::Bool(b) => b.to_string(),
         Val::Str(s) => quote(s),
         Val::Unit => "()".to_string(),
@@ -107,6 +126,7 @@ pub fn pretty(v: &Val) -> String {
 pub fn canonical(v: &Val) -> String {
     match v {
         Val::Int(v) => format!("i:{}", v),
+        Val::Fixed { value, .. } => format!("i:{}", value),
         Val::Bool(b) => format!("b:{}", b),
         Val::Str(s) => format!("s:{}", quote(s)),
         Val::Unit => "u".to_string(),
@@ -140,6 +160,7 @@ pub fn val_eq(a: &Val, b: &Val) -> bool {
 pub fn value_to_json(v: &Val) -> Json {
     match v {
         Val::Int(v) => Json::Str(v.to_string()),
+        Val::Fixed { value, .. } => Json::Str(value.to_string_radix10()),
         Val::Bool(b) => Json::Bool(*b),
         Val::Str(s) => Json::Str(s.clone()),
         Val::Unit => Json::Null,
@@ -299,10 +320,162 @@ pub fn snake(name: &str) -> String {
     out
 }
 
+pub fn fixed_type_of(ty: &TypeExpr, pkg: &Package) -> Option<IntType> {
+    let mut cur = ty.clone();
+    for _ in 0..32 {
+        if let Some(r) = pkg.find_refine(&cur.name) {
+            cur = r.base.clone();
+        } else {
+            break;
+        }
+    }
+    IntType::from_name(&cur.name)
+}
+
+pub fn coerce_value_to_type(v: Val, ty: &TypeExpr, pkg: &Package) -> EvalResult<Val> {
+    let ft = match fixed_type_of(ty, pkg) {
+        Some(t) => t,
+        None => return Ok(v),
+    };
+    match v {
+        Val::Int(n) => {
+            if ft.is_signed() {
+                if ft.contains_i128(n) {
+                    Ok(fixed(ft, IntValue::Signed(n)))
+                } else {
+                    Err(format!("value {} out of range for {}", n, ft.name()))
+                }
+            } else if n >= 0 && ft.contains_u128(n as u128) {
+                Ok(fixed(ft, IntValue::Unsigned(n as u128)))
+            } else {
+                Err(format!("value {} out of range for {}", n, ft.name()))
+            }
+        }
+        Val::Fixed { ty: vt, value } => {
+            if vt == ft {
+                Ok(fixed(ft, value))
+            } else if ft.is_signed() {
+                let n = value
+                    .as_i128()
+                    .ok_or_else(|| format!("value out of range for {}", ft.name()))?;
+                if ft.contains_i128(n) {
+                    Ok(fixed(ft, IntValue::Signed(n)))
+                } else {
+                    Err(format!("value {} out of range for {}", n, ft.name()))
+                }
+            } else {
+                let u = value
+                    .as_u128()
+                    .ok_or_else(|| format!("value out of range for {}", ft.name()))?;
+                if ft.contains_u128(u) {
+                    Ok(fixed(ft, IntValue::Unsigned(u)))
+                } else {
+                    Err(format!("value {} out of range for {}", u, ft.name()))
+                }
+            }
+        }
+        other => Ok(other),
+    }
+}
+
+fn operand_to_fixed(v: &Val, ty: IntType) -> Result<IntValue, String> {
+    match v {
+        Val::Fixed { ty: vt, value } => {
+            if *vt == ty {
+                Ok(*value)
+            } else {
+                Err(format!(
+                    "mixed fixed-width operands: {} and {}",
+                    vt.name(),
+                    ty.name()
+                ))
+            }
+        }
+        Val::Int(n) => {
+            if ty.is_signed() {
+                if ty.contains_i128(*n) {
+                    Ok(IntValue::Signed(*n))
+                } else {
+                    Err(format!("value {} out of range for {}", n, ty.name()))
+                }
+            } else if *n >= 0 && ty.contains_u128(*n as u128) {
+                Ok(IntValue::Unsigned(*n as u128))
+            } else {
+                Err(format!("value {} out of range for {}", n, ty.name()))
+            }
+        }
+        _ => Err("expected fixed-width integer".to_string()),
+    }
+}
+
+fn numeric_i128(v: &Val) -> Option<i128> {
+    match v {
+        Val::Int(n) => Some(*n),
+        Val::Fixed { value, .. } => value.as_i128(),
+        _ => None,
+    }
+}
+
+fn common_operand(v: &Val) -> Option<IntType> {
+    match v {
+        Val::Fixed { ty, .. } => Some(*ty),
+        _ => None,
+    }
+}
+
+fn eval_int_builtin(op: &str, args: &[Val]) -> EvalResult<Val> {
+    let mut vals: Vec<Val> = Vec::new();
+    for a in args {
+        match a {
+            Val::Variant {
+                ty,
+                variant,
+                payload,
+            } if ty == "Result" && variant == "Err" => return Ok(a.clone()),
+            Val::Variant {
+                ty,
+                variant,
+                payload,
+            } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                vals.push(payload[0].clone());
+            }
+            other => vals.push(other.clone()),
+        }
+    }
+    let expected = if op == "neg" { 1 } else { 2 };
+    if vals.len() != expected {
+        return Err(format!("int.{} expects {} arg(s)", op, expected));
+    }
+    let ty = vals.iter().find_map(common_operand).unwrap_or(IntType::I64);
+    let a = operand_to_fixed(&vals[0], ty)?;
+    let res = match op {
+        "neg" => checked_neg(ty, a),
+        "add" | "sub" | "mul" | "div" | "rem" => {
+            let b = operand_to_fixed(&vals[1], ty)?;
+            match op {
+                "add" => checked_add(ty, a, b),
+                "sub" => checked_sub(ty, a, b),
+                "mul" => checked_mul(ty, a, b),
+                "div" => checked_div(ty, a, b),
+                "rem" => checked_rem(ty, a, b),
+                _ => unreachable!(),
+            }
+        }
+        other => return Err(format!("unknown int builtin '{}'", other)),
+    };
+    match res {
+        Ok(v) => Ok(ok(fixed(ty, v))),
+        Err(e) => Ok(err(num_error(e))),
+    }
+}
+
 pub struct Runtime<'a> {
     pub pkg: &'a Package,
     pub collecting: bool,
     pub called: BTreeSet<String>,
+    /// True while evaluating contract/spec expressions: integer arithmetic is
+    /// mathematical and ignores runtime fixed-width overflow checks.
+    pub spec_mode: bool,
 }
 
 impl<'a> Runtime<'a> {
@@ -311,6 +484,7 @@ impl<'a> Runtime<'a> {
             pkg,
             collecting: false,
             called: BTreeSet::new(),
+            spec_mode: false,
         }
     }
 
@@ -341,14 +515,28 @@ impl<'a> Runtime<'a> {
             ));
         }
         let mut env = Env::new();
-        for (i, (pname, _)) in fn_decl.params.iter().enumerate() {
-            env.declare(pname, args[i].clone(), false);
+        let pkg_for_coerce = self.pkg;
+        for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
+            let bound = match coerce_value_to_type(args[i].clone(), pty, pkg_for_coerce) {
+                Ok(v) => v,
+                Err(e) => {
+                    ctx.depth -= 1;
+                    return Err(e);
+                }
+            };
+            env.declare(pname, bound, false);
         }
         ctx.stack.push(name.to_string());
         let result = eval_stmts(&fn_decl.body, &mut env, self, ctx);
         ctx.stack.pop();
         ctx.depth -= 1;
-        result.map(|r| r.v)
+        match result {
+            Ok(r) => match &fn_decl.ret {
+                Some(ret_ty) => coerce_value_to_type(r.v, ret_ty, self.pkg),
+                None => Ok(r.v),
+            },
+            Err(e) => Err(e),
+        }
     }
 
     pub fn check_refined(
@@ -367,7 +555,11 @@ impl<'a> Runtime<'a> {
         }
         let mut env = Env::new();
         env.declare("self", args[0].clone(), false);
-        let okv = eval_expr(&ref_decl.predicate, &env, self, ctx)?;
+        let prev_spec = self.spec_mode;
+        self.spec_mode = true;
+        let okv_res = eval_expr(&ref_decl.predicate, &env, self, ctx);
+        self.spec_mode = prev_spec;
+        let okv = okv_res?;
         match okv {
             Val::Bool(true) => Ok(some(args[0].clone())),
             Val::Bool(false) => Ok(none()),
@@ -378,7 +570,17 @@ impl<'a> Runtime<'a> {
 
 pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
     match &e.kind {
-        ExprKind::Num(v) => Ok(int(*v)),
+        ExprKind::Num(v) => {
+            if let Some(n) = v.to_i128() {
+                Ok(int128(n))
+            } else if let Some(u) = v.to_u128() {
+                // Literal beyond i128::MAX: defaults to U128 until a narrower
+                // contextual type rejects it in coercion.
+                Ok(fixed(IntType::U128, IntValue::Unsigned(u)))
+            } else {
+                Err("integer literal out of range".to_string())
+            }
+        }
         ExprKind::Bool(b) => Ok(bool_(*b)),
         ExprKind::Str(s) => Ok(str_(s)),
         ExprKind::List(items) => {
@@ -414,7 +616,25 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                 }
             } else {
                 match v {
-                    Val::Int(n) => Ok(int(n.wrapping_neg())),
+                    Val::Int(n) => match n.checked_neg() {
+                        Some(v) => Ok(int128(v)),
+                        None => Err("NumError.Overflow".to_string()),
+                    },
+                    Val::Fixed { ty, value } => {
+                        if rt.spec_mode {
+                            let n = value
+                                .as_i128()
+                                .ok_or_else(|| "spec integer out of range".to_string())?;
+                            let neg = n
+                                .checked_neg()
+                                .ok_or_else(|| "spec integer overflow".to_string())?;
+                            Ok(int128(neg))
+                        } else {
+                            checked_neg(ty, value)
+                                .map(|v| fixed(ty, v))
+                                .map_err(|e| format!("NumError.{}", e))
+                        }
+                    }
                     _ => Err("unary - expects Int".to_string()),
                 }
             }
@@ -469,6 +689,7 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
                 other => {
                     let k = match other {
                         Val::Int(_) => "int",
+                        Val::Fixed { .. } => "int",
                         Val::Bool(_) => "bool",
                         Val::Str(_) => "str",
                         Val::Unit => "unit",
@@ -555,6 +776,9 @@ fn eval_call(
                 err(a)
             });
         }
+        if let Some(op) = name.strip_prefix("int.") {
+            return eval_int_builtin(op, &args);
+        }
         if parts.len() == 2 {
             let ty = &parts[0];
             let variant = &parts[1];
@@ -591,8 +815,11 @@ fn eval_call(
                 if args.len() != 1 {
                     return Err("abs expects Int".to_string());
                 }
-                if let Val::Int(v) = args[0] {
-                    return Ok(int(v.wrapping_abs()));
+                if let Some(v) = numeric_i128(&args[0]) {
+                    return match v.checked_abs() {
+                        Some(a) => Ok(int128(a)),
+                        None => Err("NumError.Overflow".to_string()),
+                    };
                 }
                 return Err("abs expects Int".to_string());
             }
@@ -600,13 +827,9 @@ fn eval_call(
                 if args.len() != 2 {
                     return Err(format!("{} expects two Ints", nm));
                 }
-                match (&args[0], &args[1]) {
-                    (Val::Int(a), Val::Int(b)) => {
-                        return Ok(int(if nm == "min" {
-                            (*a).min(*b)
-                        } else {
-                            (*a).max(*b)
-                        }))
+                match (numeric_i128(&args[0]), numeric_i128(&args[1])) {
+                    (Some(a), Some(b)) => {
+                        return Ok(int128(if nm == "min" { a.min(b) } else { a.max(b) }))
                     }
                     _ => return Err(format!("{} expects two Ints", nm)),
                 }
@@ -720,6 +943,60 @@ pub fn call_lambda(
     result
 }
 
+fn int_bin_legacy(op: &str, a: i128, b: i128) -> Result<i128, String> {
+    match op {
+        "+" => a
+            .checked_add(b)
+            .ok_or_else(|| "NumError.Overflow".to_string()),
+        "-" => a
+            .checked_sub(b)
+            .ok_or_else(|| "NumError.Overflow".to_string()),
+        "*" => a
+            .checked_mul(b)
+            .ok_or_else(|| "NumError.Overflow".to_string()),
+        "/" => {
+            if b == 0 {
+                return Err("NumError.DivisionByZero".to_string());
+            }
+            if a == i128::MIN && b == -1 {
+                return Err("NumError.Overflow".to_string());
+            }
+            Ok(a / b)
+        }
+        "%" => {
+            if b == 0 {
+                return Err("NumError.DivisionByZero".to_string());
+            }
+            if b == -1 {
+                Ok(0)
+            } else {
+                Ok(a % b)
+            }
+        }
+        _ => Err(format!("unknown operator {}", op)),
+    }
+}
+
+fn unwrap_arith_result(v: Val) -> Result<Val, Val> {
+    match v {
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } if ty == "Result" && variant == "Err" => Err(Val::Variant {
+            ty,
+            variant,
+            payload,
+        }),
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } if ty == "Result" && variant == "Ok" && payload.len() == 1 => Ok(payload[0].clone()),
+        other => Ok(other),
+    }
+}
+
 fn eval_bin(
     op: &str,
     l: &Expr,
@@ -759,8 +1036,8 @@ fn eval_bin(
     match op {
         "==" => Ok(bool_(val_eq(&lv, &rv))),
         "!=" => Ok(bool_(!val_eq(&lv, &rv))),
-        "<" | "<=" | ">" | ">=" => match (&lv, &rv) {
-            (Val::Int(a), Val::Int(b)) => {
+        "<" | "<=" | ">" | ">=" => match (numeric_i128(&lv), numeric_i128(&rv)) {
+            (Some(a), Some(b)) => {
                 let ok = match op {
                     "<" => a < b,
                     "<=" => a <= b,
@@ -776,22 +1053,43 @@ fn eval_bin(
             if let (Val::Str(a), Val::Str(b), "+") = (&lv, &rv, op) {
                 return Ok(Val::Str(format!("{}{}", a, b)));
             }
-            match (&lv, &rv) {
-                (Val::Int(a), Val::Int(b)) => {
-                    if (op == "/" || op == "%") && *b == 0 {
-                        return Err("division by zero".to_string());
-                    }
-                    let v = match op {
-                        "+" => a.wrapping_add(*b),
-                        "-" => a.wrapping_sub(*b),
-                        "*" => a.wrapping_mul(*b),
-                        "/" => a.checked_div(*b).unwrap_or(i64::MIN),
-                        "%" => a.checked_rem(*b).unwrap_or(0),
-                        _ => unreachable!(),
-                    };
-                    Ok(int(v))
-                }
-                _ => Err(format!("{} expects Ints", op)),
+            let lv = match unwrap_arith_result(lv) {
+                Ok(v) => v,
+                Err(e) => return Ok(e),
+            };
+            let rv = match unwrap_arith_result(rv) {
+                Ok(v) => v,
+                Err(e) => return Ok(e),
+            };
+            if let (Val::Int(a), Val::Int(b)) = (&lv, &rv) {
+                return Ok(int128(int_bin_legacy(op, *a, *b)?));
+            }
+            let ty = match common_operand(&lv).or_else(|| common_operand(&rv)) {
+                Some(t) => t,
+                None => return Err(format!("{} expects Ints", op)),
+            };
+            let a = operand_to_fixed(&lv, ty)?;
+            let b = operand_to_fixed(&rv, ty)?;
+            if rt.spec_mode {
+                let ai = a
+                    .as_i128()
+                    .ok_or_else(|| "spec integer out of range".to_string())?;
+                let bi = b
+                    .as_i128()
+                    .ok_or_else(|| "spec integer out of range".to_string())?;
+                return Ok(int128(int_bin_legacy(op, ai, bi)?));
+            }
+            let res = match op {
+                "+" => checked_add(ty, a, b),
+                "-" => checked_sub(ty, a, b),
+                "*" => checked_mul(ty, a, b),
+                "/" => checked_div(ty, a, b),
+                "%" => checked_rem(ty, a, b),
+                _ => unreachable!(),
+            };
+            match res {
+                Ok(v) => Ok(fixed(ty, v)),
+                Err(e) => Err(format!("NumError.{}", e)),
             }
         }
         _ => Err(format!("unknown operator {}", op)),
@@ -817,9 +1115,16 @@ pub fn eval_stmts(
         }
         match s {
             Stmt::Let {
-                name, mutable, e, ..
+                name,
+                ty,
+                mutable,
+                e,
             } => {
                 let v = eval_expr(e, env, rt, ctx)?;
+                let v = match ty {
+                    Some(t) => coerce_value_to_type(v, t, rt.pkg)?,
+                    None => v,
+                };
                 env.declare(name, v.clone(), *mutable);
                 last = v;
             }
@@ -928,7 +1233,11 @@ pub fn eval_contract(
     for (k, v) in bindings {
         env.declare(k, v.clone(), false);
     }
-    let r = eval_expr(e, &env, rt, ctx)?;
+    let prev_spec = rt.spec_mode;
+    rt.spec_mode = true;
+    let r_res = eval_expr(e, &env, rt, ctx);
+    rt.spec_mode = prev_spec;
+    let r = r_res?;
     match r {
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),

@@ -6,6 +6,7 @@
 
 use crate::ast::*;
 use crate::external::{encode_formula, encode_vc, solve_external, ExternalOutcome, SolverBackend};
+use crate::int::*;
 use crate::obligation::{cex_from_map, Assumption, Ce, Obligation, Status};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -69,6 +70,9 @@ impl Frac {
     pub fn from_i64(x: i64) -> Frac {
         Frac { n: x as i128, d: 1 }
     }
+    pub fn from_i128(x: i128) -> Frac {
+        Frac { n: x, d: 1 }
+    }
     pub fn zero() -> Frac {
         Frac { n: 0, d: 1 }
     }
@@ -124,8 +128,12 @@ fn lin_clean(mut l: Lin) -> Lin {
 }
 
 fn lin_num_i(n: i64) -> Lin {
+    lin_num_i128(n as i128)
+}
+
+fn lin_num_i128(n: i128) -> Lin {
     Lin {
-        c: Frac::from_i64(n),
+        c: Frac::from_i128(n),
         t: BTreeMap::new(),
     }
 }
@@ -256,7 +264,7 @@ fn mk_cmp(op: &str, l: &Lin, r: &Lin) -> UR<F> {
 
 #[derive(Debug, Clone)]
 enum SV {
-    Num(Lin),
+    Num { lin: Lin, ty: Option<IntType> },
     Bool(F),
     Struct { fields: BTreeMap<String, SV> },
 }
@@ -265,7 +273,28 @@ fn sv_bool(f: F) -> SV {
     SV::Bool(f)
 }
 fn sv_num(lin: Lin) -> SV {
-    SV::Num(lin)
+    SV::Num { lin, ty: None }
+}
+fn sv_num_typed(lin: Lin, ty: Option<IntType>) -> SV {
+    SV::Num { lin, ty }
+}
+
+#[derive(Clone)]
+struct EvalMode {
+    checked: bool,
+    conds: Vec<F>,
+}
+
+impl EvalMode {
+    fn spec() -> Self {
+        EvalMode {
+            checked: false,
+            conds: Vec::new(),
+        }
+    }
+    fn with_checked(checked: bool, conds: Vec<F>) -> Self {
+        EvalMode { checked, conds }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -283,15 +312,19 @@ struct VC {
     conds: Vec<F>,
     post: F,
     id_suffix: Option<String>,
+    unknown_reason: Option<String>,
 }
 
 struct SymCtx<'a> {
+    pkg: &'a Package,
     fns: HashMap<String, &'a FnDecl>,
     structs: HashMap<String, &'a StructDecl>,
     stack: Vec<String>,
     inlining: i32,
     loop_count: i32,
+    overflow_counts: HashMap<usize, usize>,
     vcs: Vec<VC>,
+    ret_fixed: Option<IntType>,
 }
 
 impl<'a> SymCtx<'a> {
@@ -305,14 +338,240 @@ impl<'a> SymCtx<'a> {
             structs.insert(s.name.clone(), s);
         }
         SymCtx {
+            pkg,
             fns,
             structs,
             stack: Vec::new(),
             inlining: 50,
             loop_count: 0,
+            overflow_counts: HashMap::new(),
             vcs: Vec::new(),
+            ret_fixed: None,
         }
     }
+}
+
+fn fixed_int_type(ty: &TypeExpr, pkg: &Package) -> Option<IntType> {
+    let mut cur = ty.clone();
+    for _ in 0..32 {
+        if let Some(r) = pkg.find_refine(&cur.name) {
+            cur = r.base.clone();
+        } else {
+            break;
+        }
+    }
+    IntType::from_name(&cur.name)
+}
+
+fn apply_sv_type(v: SV, ty: &TypeExpr, pkg: &Package) -> SV {
+    if let SV::Num { lin, .. } = v {
+        if let Some(ft) = fixed_int_type(ty, pkg) {
+            return sv_num_typed(lin, Some(ft));
+        }
+        return sv_num(lin);
+    }
+    v
+}
+
+fn merge_int_type(a: Option<IntType>, b: Option<IntType>, _checked: bool) -> UR<Option<IntType>> {
+    match (a, b) {
+        (Some(x), Some(y)) if x != y => Err(Unknown::new("mixed_fixed_width")),
+        (Some(x), _) | (_, Some(x)) => Ok(Some(x)),
+        (None, None) => Ok(None),
+    }
+}
+
+fn range_condition(ty: IntType, lin: &Lin) -> UR<F> {
+    if let Some((min, max)) = ty.symbolic_bounds() {
+        let lo = mk_cmp(">=", lin, &lin_num_i128(min))?;
+        let hi = mk_cmp("<=", lin, &lin_num_i128(max))?;
+        Ok(f_and(vec![lo, hi]))
+    } else {
+        let reason = if ty.is_signed() {
+            "i128_range"
+        } else {
+            "u128_range"
+        };
+        // 128-bit bounds exceed the i128 rational solver safely. Constants
+        // are checked against the type directly; symbolic expressions degrade
+        // to unknown, never proven.
+        match lin_const(lin) {
+            Some(c) if c.d == 1 => {
+                if ty.is_signed() {
+                    Ok(f_const(ty.contains_i128(c.n)))
+                } else {
+                    Ok(f_const(c.n >= 0))
+                }
+            }
+            _ => Err(Unknown::new(reason)),
+        }
+    }
+}
+
+fn emit_checked_vc(ctx: &mut SymCtx, mode: &mut EvalMode, line: usize, safety: F) {
+    let count = ctx.overflow_counts.entry(line).or_insert(0);
+    *count += 1;
+    let suffix = if *count == 1 {
+        format!("#overflow[{}]", line)
+    } else {
+        format!("#overflow[{}].{}", line, *count)
+    };
+    ctx.vcs.push(VC {
+        kind: "overflow".to_string(),
+        conds: mode.conds.clone(),
+        post: safety.clone(),
+        id_suffix: Some(suffix),
+        unknown_reason: None,
+    });
+    // Subsequent operations on this path only happen if this operation
+    // returned Ok, so the safety side condition is assumed from here on.
+    mode.conds.push(safety);
+}
+
+fn emit_unknown_vc(ctx: &mut SymCtx, mode: &EvalMode, line: usize, reason: &str) {
+    let count = ctx.overflow_counts.entry(line).or_insert(0);
+    *count += 1;
+    let suffix = if *count == 1 {
+        format!("#overflow[{}]", line)
+    } else {
+        format!("#overflow[{}].{}", line, *count)
+    };
+    ctx.vcs.push(VC {
+        kind: "overflow".to_string(),
+        conds: mode.conds.clone(),
+        post: f_const(true),
+        id_suffix: Some(suffix),
+        unknown_reason: Some(format!("unknown: {}", reason)),
+    });
+}
+
+fn emit_range_safety(
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+    line: usize,
+    ty: IntType,
+    lin: &Lin,
+) -> UR<()> {
+    match range_condition(ty, lin) {
+        Ok(safety) => emit_checked_vc(ctx, mode, line, safety),
+        Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+            emit_unknown_vc(ctx, mode, line, &reason);
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
+
+fn emit_div_safety(
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+    line: usize,
+    ty: IntType,
+    a: &Lin,
+    b: &Lin,
+    result: Option<&Lin>,
+) -> UR<()> {
+    let mut parts: Vec<F> = Vec::new();
+    parts.push(mk_cmp("!=", b, &lin_num_i128(0))?);
+    if ty.is_signed() {
+        if ty.symbolic_bounds().is_some() {
+            let is_min = mk_cmp("==", a, &lin_num_i128(ty.min_i128()))?;
+            let is_neg1 = mk_cmp("==", b, &lin_num_i128(-1))?;
+            parts.push(f_not(f_and(vec![is_min, is_neg1])));
+        } else {
+            emit_unknown_vc(ctx, mode, line, "i128_range");
+        }
+    }
+    if let Some(r) = result {
+        match range_condition(ty, r) {
+            Ok(f) => parts.push(f),
+            Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+                emit_unknown_vc(ctx, mode, line, &reason);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let safety = f_and(parts);
+    emit_checked_vc(ctx, mode, line, safety);
+    Ok(())
+}
+
+fn emit_rem_safety(
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+    line: usize,
+    ty: IntType,
+    b: &Lin,
+    result: Option<&Lin>,
+) -> UR<()> {
+    let mut parts: Vec<F> = Vec::new();
+    parts.push(mk_cmp("!=", b, &lin_num_i128(0))?);
+    if let Some(r) = result {
+        match range_condition(ty, r) {
+            Ok(f) => parts.push(f),
+            Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+                emit_unknown_vc(ctx, mode, line, &reason);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let safety = f_and(parts);
+    emit_checked_vc(ctx, mode, line, safety);
+    Ok(())
+}
+
+fn div_lin(ll: &Lin, rr: &Lin) -> UR<Lin> {
+    let lc = lin_const(ll);
+    let rc = lin_const(rr);
+    if let (Some(lc), Some(rc)) = (lc, rc) {
+        if rc.is_zero() {
+            return Err(Unknown::new("division_by_zero"));
+        }
+        let q = lc.div(rc);
+        let t = q.n / q.d;
+        return Ok(lin_num_i128(t));
+    }
+    let rc = match rc {
+        Some(rc) => rc,
+        None => return Err(Unknown::new("nonlinear")),
+    };
+    if rc.is_zero() {
+        return Err(Unknown::new("division_by_zero"));
+    }
+    let inv = Frac::new(1, 1).div(rc);
+    let scaled = lin_scale(ll, inv);
+    let integral = scaled.c.d == 1 && scaled.t.values().all(|v| v.d == 1);
+    if !integral {
+        return Err(Unknown::new("division"));
+    }
+    Ok(scaled)
+}
+
+fn rem_lin(ll: &Lin, rr: &Lin) -> UR<Lin> {
+    let lc = lin_const(ll);
+    let rc = lin_const(rr);
+    if let Some(rc) = rc {
+        // x % 1 == 0 and x % -1 == 0, including MIN % -1 == Ok(0).
+        if rc.d == 1 && (rc.n == 1 || rc.n == -1) {
+            return Ok(lin_num_i128(0));
+        }
+    }
+    if let (Some(lc), Some(rc)) = (lc, rc) {
+        if rc.is_zero() {
+            return Err(Unknown::new("division_by_zero"));
+        }
+        let a = lc.n / lc.d;
+        let b = rc.n / rc.d;
+        let rem = if b == 0 {
+            0
+        } else if b == -1 {
+            0
+        } else {
+            a % b
+        };
+        return Ok(lin_num_i128(rem));
+    }
+    Err(Unknown::new("rem"))
 }
 
 fn collect_modified(stmts: &[Stmt], out: &mut BTreeSet<String>) {
@@ -342,17 +601,30 @@ fn collect_modified(stmts: &[Stmt], out: &mut BTreeSet<String>) {
     }
 }
 
-fn expr_bool_to_f(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<F> {
-    let sv = eval_sym(e, env, ctx)?;
+fn eval_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<F> {
+    let sv = eval_sym(e, env, ctx, mode)?;
     match sv {
         SV::Bool(f) => Ok(f),
         _ => Err(Unknown::new("non_bool_condition")),
     }
 }
 
-fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
+fn eval_spec_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<F> {
+    let mut mode = EvalMode::spec();
+    eval_bool(e, env, ctx, &mut mode)
+}
+
+fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
+    let line = e.line;
     match &e.kind {
-        ExprKind::Num(v) => Ok(sv_num(lin_num_i(*v))),
+        ExprKind::Num(v) => match v.to_i128() {
+            // i128::MIN's negation (2^127) is outside the solver's i128
+            // rational constants; degrade that boundary case to unknown
+            // instead of overflowing.
+            Some(i128::MIN) => Err(Unknown::new("literal_out_of_range")),
+            Some(n) => Ok(sv_num(lin_num_i128(n))),
+            None => Err(Unknown::new("literal_out_of_range")),
+        },
         ExprKind::Bool(v) => Ok(sv_bool(f_const(*v))),
         ExprKind::Str(_) => Err(Unknown::new("unsupported: string")),
         ExprKind::Path(parts) => {
@@ -378,11 +650,19 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
                 Ok(cur)
             }
         }
-        ExprKind::Un { op, e } => {
-            let v = eval_sym(e, env, ctx)?;
+        ExprKind::Un { op, e: inner } => {
+            let v = eval_sym(inner, env, ctx, mode)?;
             if op == "-" {
                 match v {
-                    SV::Num(lin) => Ok(sv_num(lin_neg(&lin))),
+                    SV::Num { lin, ty } => {
+                        let res = lin_neg(&lin);
+                        if mode.checked {
+                            if let Some(t) = ty {
+                                emit_range_safety(ctx, mode, line, t, &res)?;
+                            }
+                        }
+                        Ok(sv_num_typed(res, ty))
+                    }
                     _ => Err(Unknown::new("unary_-_on_non_num")),
                 }
             } else if op == "!" {
@@ -396,89 +676,104 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
         }
         ExprKind::Bin { op, l, r } => {
             if op == "&&" || op == "||" {
-                let lv = eval_sym(l, env, ctx)?;
-                let rv = eval_sym(r, env, ctx)?;
-                let (lf, rf) = match (lv, rv) {
-                    (SV::Bool(lf), SV::Bool(rf)) => (lf, rf),
+                let lv = eval_sym(l, env, ctx, mode)?;
+                let lf = match lv {
+                    SV::Bool(lf) => lf,
                     _ => return Err(Unknown::new("logic_on_non_bool")),
                 };
+                let base_len = mode.conds.len();
+                mode.conds.push(if op == "&&" {
+                    lf.clone()
+                } else {
+                    f_not(lf.clone())
+                });
+                let mut rmode = mode.clone();
+                let rv = eval_sym(r, env, ctx, &mut rmode)?;
+                let rf = match rv {
+                    SV::Bool(rf) => rf,
+                    _ => return Err(Unknown::new("logic_on_non_bool")),
+                };
+                let extra: Vec<F> = rmode.conds[base_len + 1..].to_vec();
+                mode.conds.truncate(base_len);
+                for c in extra {
+                    let guard = if op == "&&" {
+                        f_not(lf.clone())
+                    } else {
+                        lf.clone()
+                    };
+                    mode.conds.push(f_or(vec![guard, c]));
+                }
                 return Ok(sv_bool(if op == "&&" {
                     f_and(vec![lf, rf])
                 } else {
                     f_or(vec![lf, rf])
                 }));
             }
-            let lv = eval_sym(l, env, ctx)?;
-            let rv = eval_sym(r, env, ctx)?;
+            let lv = eval_sym(l, env, ctx, mode)?;
+            let rv = eval_sym(r, env, ctx, mode)?;
             if matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
                 return match (lv, rv) {
-                    (SV::Num(ll), SV::Num(rr)) => Ok(sv_bool(mk_cmp(op, &ll, &rr)?)),
+                    (SV::Num { lin: ll, .. }, SV::Num { lin: rr, .. }) => {
+                        Ok(sv_bool(mk_cmp(op, &ll, &rr)?))
+                    }
                     _ => Err(Unknown::new("comparison_on_non_num")),
                 };
             }
-            let (ll, rr) = match (lv, rv) {
-                (SV::Num(ll), SV::Num(rr)) => (ll, rr),
+            let (ll, lty, rr, rty) = match (lv, rv) {
+                (SV::Num { lin: ll, ty: lty }, SV::Num { lin: rr, ty: rty }) => (ll, lty, rr, rty),
                 _ => return Err(Unknown::new("arith_on_non_num")),
             };
+            let ty = merge_int_type(lty, rty, mode.checked)?;
             match op.as_str() {
-                "+" => Ok(sv_num(lin_add(&ll, &rr))),
-                "-" => Ok(sv_num(lin_sub(&ll, &rr))),
+                "+" | "-" => {
+                    let res = if op == "+" {
+                        lin_add(&ll, &rr)
+                    } else {
+                        lin_sub(&ll, &rr)
+                    };
+                    if mode.checked {
+                        if let Some(t) = ty {
+                            emit_range_safety(ctx, mode, line, t, &res)?;
+                        }
+                    }
+                    Ok(sv_num_typed(res, ty))
+                }
                 "*" => {
                     let lc = lin_const(&ll);
                     let rc = lin_const(&rr);
-                    if let Some(c) = lc {
-                        return Ok(sv_num(lin_scale(&rr, c)));
+                    let res = if let Some(c) = lc {
+                        lin_scale(&rr, c)
+                    } else if let Some(c) = rc {
+                        lin_scale(&ll, c)
+                    } else {
+                        return Err(Unknown::new("nonlinear"));
+                    };
+                    if mode.checked {
+                        if let Some(t) = ty {
+                            emit_range_safety(ctx, mode, line, t, &res)?;
+                        }
                     }
-                    if let Some(c) = rc {
-                        return Ok(sv_num(lin_scale(&ll, c)));
-                    }
-                    Err(Unknown::new("nonlinear"))
+                    Ok(sv_num_typed(res, ty))
                 }
                 "/" => {
-                    let lc = lin_const(&ll);
-                    let rc = lin_const(&rr);
-                    if let (Some(lc), Some(rc)) = (lc, rc) {
-                        if rc.is_zero() {
-                            return Err(Unknown::new("division_by_zero"));
+                    let res_lin = div_lin(&ll, &rr);
+                    if mode.checked {
+                        if let Some(t) = ty {
+                            emit_div_safety(ctx, mode, line, t, &ll, &rr, res_lin.as_ref().ok())?;
                         }
-                        let q = lc.div(rc);
-                        let t = q.n / q.d;
-                        return Ok(sv_num(Lin {
-                            c: Frac::new(t, 1),
-                            t: BTreeMap::new(),
-                        }));
                     }
-                    let rc = match rc {
-                        Some(rc) => rc,
-                        None => return Err(Unknown::new("nonlinear")),
-                    };
-                    if rc.is_zero() {
-                        return Err(Unknown::new("division_by_zero"));
-                    }
-                    let inv = Frac::new(1, 1).div(rc);
-                    let scaled = lin_scale(&ll, inv);
-                    let integral = scaled.c.d == 1 && scaled.t.values().all(|v| v.d == 1);
-                    if !integral {
-                        return Err(Unknown::new("division"));
-                    }
-                    Ok(sv_num(scaled))
+                    let res = res_lin?;
+                    Ok(sv_num_typed(res, ty))
                 }
                 "%" => {
-                    let lc = lin_const(&ll);
-                    let rc = lin_const(&rr);
-                    if let (Some(lc), Some(rc)) = (lc, rc) {
-                        if rc.is_zero() {
-                            return Err(Unknown::new("division_by_zero"));
+                    let res_lin = rem_lin(&ll, &rr);
+                    if mode.checked {
+                        if let Some(t) = ty {
+                            emit_rem_safety(ctx, mode, line, t, &rr, res_lin.as_ref().ok())?;
                         }
-                        let a = lc.n / lc.d;
-                        let b = rc.n / rc.d;
-                        let rem = if b == 0 { 0 } else { a % b };
-                        return Ok(sv_num(Lin {
-                            c: Frac::new(rem, 1),
-                            t: BTreeMap::new(),
-                        }));
                     }
-                    Err(Unknown::new("rem"))
+                    let res = res_lin?;
+                    Ok(sv_num_typed(res, ty))
                 }
                 _ => Err(Unknown::owned(format!("binop:{}", op))),
             }
@@ -497,7 +792,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
                 for a in args {
                     match &a.name {
                         Some(fname) => {
-                            fields.insert(fname.clone(), eval_sym(&a.e, env, ctx)?);
+                            fields.insert(fname.clone(), eval_sym(&a.e, env, ctx, mode)?);
                         }
                         None => return Err(Unknown::new("positional_struct")),
                     }
@@ -510,9 +805,9 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
             };
             let mut eval_args = Vec::with_capacity(args.len());
             for a in args {
-                eval_args.push(eval_sym(&a.e, env, ctx)?);
+                eval_args.push(eval_sym(&a.e, env, ctx, mode)?);
             }
-            inline_call(&fn_decl, eval_args, ctx)
+            inline_call(&fn_decl, eval_args, ctx, mode)
         }
         ExprKind::List(_) | ExprKind::Record(_) | ExprKind::Lambda { .. } | ExprKind::If { .. } => {
             Err(Unknown::new("unsupported_spec_expr"))
@@ -520,7 +815,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
     }
 }
 
-fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx) -> UR<SV> {
+fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
     if ctx.stack.iter().any(|s| s == &fn_decl.name) {
         return Err(Unknown::new("recursion"));
     }
@@ -533,24 +828,58 @@ fn inline_call(fn_decl: &FnDecl, args: Vec<SV>, ctx: &mut SymCtx) -> UR<SV> {
             return Err(Unknown::new("arity"));
         }
         let mut fenv = BTreeMap::new();
-        for (i, (pname, _)) in fn_decl.params.iter().enumerate() {
-            fenv.insert(pname.clone(), args[i].clone());
+        for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
+            let mut arg = args[i].clone();
+            if mode.checked {
+                if let Some(ft) = fixed_int_type(pty, ctx.pkg) {
+                    if let SV::Num { lin, .. } = &arg {
+                        emit_range_safety(ctx, mode, fn_decl.line, ft, lin)?;
+                        arg = sv_num_typed(lin.clone(), Some(ft));
+                    }
+                }
+            }
+            fenv.insert(pname.clone(), arg);
         }
-        let mut pre = Vec::new();
+        let mut pre = mode.conds.clone();
         for c in &fn_decl.clauses {
             if c.kind == ClauseKind::Requires {
-                pre.push(expr_bool_to_f(&c.e, &fenv, ctx)?);
+                pre.push(eval_spec_bool(&c.e, &fenv, ctx)?);
             }
         }
+        let old_ret = ctx.ret_fixed;
+        ctx.ret_fixed = fn_decl
+            .ret
+            .as_ref()
+            .and_then(|t| fixed_int_type(t, ctx.pkg));
         ctx.stack.push(fn_decl.name.clone());
-        let outs_res = exec_block(&fn_decl.body, pre, fenv, ctx);
+        let outs_res = exec_block(&fn_decl.body, pre, fenv, ctx, mode.checked);
         ctx.stack.pop();
+        ctx.ret_fixed = old_ret;
         let outs = outs_res?;
-        let res = finish_outcomes(&outs);
-        if res.len() != 1 {
+        if outs.len() != 1 {
             return Err(Unknown::new("inlining"));
         }
-        Ok(res[0].1.clone())
+        let outcome = &outs[0];
+        let mut sv = match (&outcome.ret, &outcome.last) {
+            (Some(v), _) => v.clone(),
+            (None, Some(v)) => v.clone(),
+            _ => return Err(Unknown::new("inlining")),
+        };
+        if let SV::Num { lin, .. } = sv {
+            let ret_ty = fn_decl
+                .ret
+                .as_ref()
+                .and_then(|t| fixed_int_type(t, ctx.pkg));
+            if let Some(ft) = ret_ty {
+                // Explicit `return` already emitted its range VC in
+                // `Stmt::Return`; fallthrough values need it here.
+                if mode.checked && !outcome.done {
+                    emit_range_safety(ctx, mode, fn_decl.line, ft, &lin)?;
+                }
+            }
+            sv = sv_num_typed(lin, ret_ty);
+        }
+        Ok(sv)
     })();
     ctx.inlining += 1;
     result
@@ -575,6 +904,7 @@ fn exec_block(
     conds: Vec<F>,
     env: BTreeMap<String, SV>,
     ctx: &mut SymCtx,
+    checked: bool,
 ) -> UR<Vec<Outcome>> {
     let mut outs = vec![Outcome {
         conds,
@@ -590,47 +920,87 @@ fn exec_block(
                 next.push(o);
                 continue;
             }
-            next.extend(exec_stmt(s, o, ctx)?);
+            next.extend(exec_stmt(s, o, ctx, checked)?);
         }
         outs = next;
     }
     Ok(outs)
 }
 
-fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx) -> UR<Vec<Outcome>> {
+fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Outcome>> {
     match s {
-        Stmt::Let { name, e, .. } => {
-            let v = eval_sym(e, &o.env, ctx)?;
+        Stmt::Let { name, ty, e, .. } => {
+            let line_conds = o.conds.clone();
+            let mut mode = EvalMode::with_checked(checked, line_conds);
+            let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
+            if let Some(t) = ty {
+                if let SV::Num { lin, .. } = &v {
+                    if let Some(ft) = fixed_int_type(t, ctx.pkg) {
+                        if checked {
+                            emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
+                        }
+                    }
+                }
+                v = apply_sv_type(v, t, ctx.pkg);
+            }
             let mut o = o;
+            o.conds = mode.conds;
             o.env.insert(name.clone(), v.clone());
             o.last = Some(v);
             Ok(vec![o])
         }
         Stmt::Assign { name, e } => {
-            let v = eval_sym(e, &o.env, ctx)?;
+            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+            let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
+            if checked {
+                if let Some(SV::Num { ty: Some(ft), .. }) = o.env.get(name) {
+                    if let SV::Num { lin, .. } = &v {
+                        let ft = *ft;
+                        emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
+                        v = sv_num_typed(lin.clone(), Some(ft));
+                    }
+                }
+            }
             let mut o = o;
+            o.conds = mode.conds;
             o.env.insert(name.clone(), v.clone());
             o.last = Some(v);
             Ok(vec![o])
         }
         Stmt::Expr(e) => {
-            let v = eval_sym(e, &o.env, ctx)?;
+            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+            let v = eval_sym(e, &o.env, ctx, &mut mode)?;
             let mut o = o;
+            o.conds = mode.conds;
             o.last = Some(v);
             Ok(vec![o])
         }
         Stmt::Assume(e) => {
-            let f = expr_bool_to_f(e, &o.env, ctx)?;
+            let mut mode = EvalMode::spec();
+            mode.conds = o.conds.clone();
+            let f = eval_bool(e, &o.env, ctx, &mut mode)?;
             let mut o = o;
+            o.conds = mode.conds;
             o.conds.push(f);
             Ok(vec![o])
         }
         Stmt::Return(e) => {
-            let v = match e {
-                Some(expr) => eval_sym(expr, &o.env, ctx)?,
-                None => sv_num(lin_num_i(0)),
+            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+            let mut v = match e {
+                Some(expr) => eval_sym(expr, &o.env, ctx, &mut mode)?,
+                None => sv_num(lin_num_i128(0)),
             };
+            if checked {
+                if let Some(ft) = ctx.ret_fixed {
+                    if let SV::Num { lin, .. } = &v {
+                        let line = e.as_ref().map(|x| x.line).unwrap_or(0);
+                        emit_range_safety(ctx, &mut mode, line, ft, lin)?;
+                        v = sv_num_typed(lin.clone(), Some(ft));
+                    }
+                }
+            }
             let mut o = o;
+            o.conds = mode.conds;
             o.done = true;
             o.ret = Some(v.clone());
             o.last = Some(v);
@@ -641,18 +1011,20 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx) -> UR<Vec<Outcome>> {
             then_body,
             else_body,
         } => {
-            let cond_f = expr_bool_to_f(cond, &o.env, ctx)?;
-            let mut then_conds = o.conds.clone();
+            let mut cmode = EvalMode::with_checked(checked, o.conds.clone());
+            let cond_f = eval_bool(cond, &o.env, ctx, &mut cmode)?;
+            let base_conds = cmode.conds;
+            let mut then_conds = base_conds.clone();
             then_conds.push(cond_f.clone());
-            let then_outs = exec_block(then_body, then_conds, o.env.clone(), ctx)?;
+            let then_outs = exec_block(then_body, then_conds, o.env.clone(), ctx, checked)?;
             let else_outs = match else_body {
                 Some(els) => {
-                    let mut else_conds = o.conds.clone();
+                    let mut else_conds = base_conds.clone();
                     else_conds.push(f_not(cond_f));
-                    exec_block(els, else_conds, o.env.clone(), ctx)?
+                    exec_block(els, else_conds, o.env.clone(), ctx, checked)?
                 }
                 None => {
-                    let mut else_conds = o.conds.clone();
+                    let mut else_conds = base_conds.clone();
                     else_conds.push(f_not(cond_f));
                     vec![Outcome {
                         conds: else_conds,
@@ -678,8 +1050,8 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx) -> UR<Vec<Outcome>> {
                 Some(inv) => inv,
                 None => return Err(Unknown::new("loop")),
             };
-            let inv = expr_bool_to_f(inv_expr, &o.env, ctx)?;
-            let _cond_f = expr_bool_to_f(cond, &o.env, ctx)?;
+            let inv = eval_spec_bool(inv_expr, &o.env, ctx)?;
+            let _cond_f = eval_spec_bool(cond, &o.env, ctx)?;
             ctx.loop_count += 1;
             let loop_ord = ctx.loop_count;
             let loop_line = *line;
@@ -688,33 +1060,39 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx) -> UR<Vec<Outcome>> {
                 conds: o.conds.clone(),
                 post: inv.clone(),
                 id_suffix: Some(format!("#loop[{}].entry", loop_line)),
+                unknown_reason: None,
             });
             let mut modified = BTreeSet::new();
             collect_modified(body, &mut modified);
             let mut env_h = o.env.clone();
             for name in &modified {
-                if env_h.contains_key(name) {
-                    let v = sv_num(lin_var(&format!(
-                        "__loop_{}_{}_{}",
-                        loop_line, loop_ord, name
-                    )));
+                if let Some(old) = env_h.get(name).cloned() {
+                    let old_ty = match old {
+                        SV::Num { ty, .. } => ty,
+                        _ => None,
+                    };
+                    let v = sv_num_typed(
+                        lin_var(&format!("__loop_{}_{}_{}", loop_line, loop_ord, name)),
+                        old_ty,
+                    );
                     env_h.insert(name.clone(), v);
                 }
             }
-            let inv_h = expr_bool_to_f(inv_expr, &env_h, ctx)?;
-            let cond_h = expr_bool_to_f(cond, &env_h, ctx)?;
+            let inv_h = eval_spec_bool(inv_expr, &env_h, ctx)?;
+            let cond_h = eval_spec_bool(cond, &env_h, ctx)?;
             let mut body_conds = o.conds.clone();
             body_conds.push(inv_h.clone());
             body_conds.push(cond_h.clone());
-            let body_outs = exec_block(body, body_conds, env_h.clone(), ctx)?;
+            let body_outs = exec_block(body, body_conds, env_h.clone(), ctx, checked)?;
             let mut return_outs: Vec<Outcome> = Vec::new();
             for bo in body_outs {
-                let inv_after = expr_bool_to_f(inv_expr, &bo.env, ctx)?;
+                let inv_after = eval_spec_bool(inv_expr, &bo.env, ctx)?;
                 ctx.vcs.push(VC {
                     kind: "loop_preserve".to_string(),
                     conds: bo.conds.clone(),
                     post: inv_after,
                     id_suffix: Some(format!("#loop[{}].preserve", loop_line)),
+                    unknown_reason: None,
                 });
                 if bo.done {
                     return_outs.push(bo);
@@ -735,6 +1113,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx) -> UR<Vec<Outcome>> {
                 conds: exit_conds,
                 post: inv_h,
                 id_suffix: Some(format!("#loop[{}].exit", loop_line)),
+                unknown_reason: None,
             });
             let mut result = vec![exit];
             result.extend(return_outs);
@@ -951,19 +1330,86 @@ fn fm_unsat(cs0: &[Constraint]) -> Result<bool, SolveError> {
     Ok(false)
 }
 
-fn eval_constraint(c: &Constraint, asn: &BTreeMap<String, i64>) -> bool {
+fn eval_constraint(c: &Constraint, asn: &BTreeMap<String, i128>) -> bool {
+    let all_int = c.rhs.d == 1 && c.coeffs.values().all(|v| v.d == 1);
+    if all_int {
+        let mut sum: i128 = 0;
+        let mut exact = true;
+        for (k, v) in &c.coeffs {
+            let x = asn.get(k).copied().unwrap_or(0);
+            match v.n.checked_mul(x).and_then(|p| sum.checked_add(p)) {
+                Some(s) => sum = s,
+                None => {
+                    exact = false;
+                    break;
+                }
+            }
+        }
+        if exact {
+            return sum <= c.rhs.n;
+        }
+    }
     let mut lhs = 0.0f64;
     for (k, v) in &c.coeffs {
         let x = asn.get(k).copied().unwrap_or(0) as f64;
         lhs += v.to_f64() * x;
     }
-    lhs <= c.rhs.to_f64() + 1e-9
+    let rhs = c.rhs.to_f64();
+    let scale = 1.0f64.max(lhs.abs()).max(rhs.abs());
+    lhs <= rhs + 1e-12 * scale
 }
 
-fn find_assignment(cs: &[Constraint], vars: &[String]) -> Option<BTreeMap<String, i64>> {
-    let dom: [i64; 11] = [-8, -5, -3, -2, -1, 0, 1, 2, 3, 5, 8];
+fn add_candidate(list: &mut Vec<i128>, x: i128) {
+    if !list.contains(&x) {
+        list.push(x);
+    }
+}
+
+fn floor_ratio(num: i128, den: i128) -> Option<i128> {
+    if den == 0 {
+        return None;
+    }
+    let (n, d) = if den < 0 {
+        (num.checked_neg()?, den.checked_neg()?)
+    } else {
+        (num, den)
+    };
+    // div_euclid with a positive divisor is floor division.
+    Some(n.div_euclid(d))
+}
+
+fn variable_candidates(cs: &[Constraint], vars: &[String]) -> BTreeMap<String, Vec<i128>> {
+    let mut out: BTreeMap<String, Vec<i128>> = BTreeMap::new();
+    let small: [i128; 11] = [0, 1, -1, 2, -2, 3, -3, 5, -5, 8, -8];
+    for v in vars {
+        let mut list = small.to_vec();
+        for c in cs {
+            for (k, coeff) in &c.coeffs {
+                if k != v || coeff.n == 0 {
+                    continue;
+                }
+                // Threshold where this single variable meets the constraint
+                // with all others at zero: x ≈ rhs / coeff.
+                if let (Some(num), Some(den)) =
+                    (c.rhs.n.checked_mul(coeff.d), c.rhs.d.checked_mul(coeff.n))
+                {
+                    if let Some(q) = floor_ratio(num, den) {
+                        for delta in [-2i128, -1, 0, 1, 2] {
+                            if let Some(x) = q.checked_add(delta) {
+                                add_candidate(&mut list, x);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.insert(v.clone(), list);
+    }
+    out
+}
+
+fn find_assignment(cs: &[Constraint], vars: &[String]) -> Option<BTreeMap<String, i128>> {
     let n = vars.len();
-    let mut limit = 30000i64;
     if n == 0 {
         let empty = BTreeMap::new();
         return if cs.iter().all(|c| eval_constraint(c, &empty)) {
@@ -972,27 +1418,40 @@ fn find_assignment(cs: &[Constraint], vars: &[String]) -> Option<BTreeMap<String
             None
         };
     }
+    let cand = variable_candidates(cs, vars);
+    let empty: BTreeMap<String, i128> = vars.iter().map(|v| (v.clone(), 0)).collect();
+    if cs.iter().all(|c| eval_constraint(c, &empty)) {
+        return Some(empty);
+    }
+    // Single-variable pivot pass catches most single-threshold overflow
+    // obligations before the cartesian search.
+    for v in vars {
+        if let Some(list) = cand.get(v) {
+            for &x in list {
+                let mut asn = empty.clone();
+                asn.insert(v.clone(), x);
+                if cs.iter().all(|c| eval_constraint(c, &asn)) {
+                    return Some(asn);
+                }
+            }
+        }
+    }
+    let domains: Vec<&Vec<i128>> = vars.iter().map(|v| cand.get(v).unwrap()).collect();
+    let mut limit = 200000i64;
     let mut idx = vec![0usize; n];
-    let mut asn: BTreeMap<String, i64> = BTreeMap::new();
+    let mut asn: BTreeMap<String, i128> = BTreeMap::new();
     while limit > 0 {
         limit -= 1;
         for i in 0..n {
-            asn.insert(vars[i].clone(), dom[idx[i]]);
+            asn.insert(vars[i].clone(), domains[i][idx[i]]);
         }
-        let mut ok = true;
-        for c in cs {
-            if !eval_constraint(c, &asn) {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
+        if cs.iter().all(|c| eval_constraint(c, &asn)) {
             return Some(asn);
         }
         let mut i = 0usize;
         while i < n {
             idx[i] += 1;
-            if idx[i] < dom.len() {
+            if idx[i] < domains[i].len() {
                 break;
             }
             idx[i] = 0;
@@ -1002,18 +1461,42 @@ fn find_assignment(cs: &[Constraint], vars: &[String]) -> Option<BTreeMap<String
             break;
         }
     }
-    let mut seed: i64 = 12345;
-    let mut rnd = || -> i64 {
-        seed = (seed.wrapping_mul(1103515245).wrapping_add(12345)) & 0x7fffffff;
+    // Wider random search using candidate magnitudes and wider ranges.
+    let mut seed: i128 = 12345;
+    let mut rnd = || -> i128 {
+        seed = (seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407))
+            & ((1i128 << 63) - 1);
         seed
     };
-    let mut asn2: BTreeMap<String, i64> = BTreeMap::new();
-    for _ in 0..2000 {
+    let mut magnitudes: Vec<i128> = vec![10, 100, 1000, 32767, 65535];
+    for list in &domains {
+        for &v in *list {
+            let m = v.saturating_abs();
+            if m > 0 && !magnitudes.contains(&m) {
+                magnitudes.push(m);
+            }
+        }
+    }
+    for _ in 0..4000 {
+        let mut asn2: BTreeMap<String, i128> = BTreeMap::new();
         for v in vars {
-            asn2.insert(v.clone(), (rnd() % 41) - 20);
+            let m = magnitudes[(rnd().unsigned_abs() as usize) % magnitudes.len()];
+            let sign: i128 = if rnd() % 2 == 0 { 1 } else { -1 };
+            asn2.insert(v.clone(), sign.saturating_mul(m));
         }
         if cs.iter().all(|c| eval_constraint(c, &asn2)) {
             return Some(asn2);
+        }
+        // Also sample one variable from its threshold candidates.
+        let vi = (rnd().unsigned_abs() as usize) % n;
+        if !domains[vi].is_empty() {
+            let ci = (rnd().unsigned_abs() as usize) % domains[vi].len();
+            asn2.insert(vars[vi].clone(), domains[vi][ci]);
+            if cs.iter().all(|c| eval_constraint(c, &asn2)) {
+                return Some(asn2);
+            }
         }
     }
     None
@@ -1301,23 +1784,37 @@ impl<'a> Verifier<'a> {
         let ctx0 = self.sym_ctx();
         let mut ctx0 = ctx0;
         let mut param_env: BTreeMap<String, SV> = BTreeMap::new();
-        for (pname, _) in &fn_decl.params {
-            param_env.insert(pname.clone(), sv_num(lin_var(pname)));
+        for (pname, pty) in &fn_decl.params {
+            let ft = fixed_int_type(pty, self.pkg);
+            param_env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
         }
         let mut param_pre: Vec<F> = Vec::new();
         let mut assume_pre: Vec<F> = Vec::new();
         let pre_setup: UR<()> = (|| {
             for (pname, pty) in &fn_decl.params {
+                if let Some(ft) = fixed_int_type(pty, self.pkg) {
+                    let lv = lin_var(pname);
+                    if let Some((min, max)) = ft.symbolic_bounds() {
+                        param_pre.push(f_and(vec![
+                            mk_cmp(">=", &lv, &lin_num_i128(min))?,
+                            mk_cmp("<=", &lv, &lin_num_i128(max))?,
+                        ]));
+                    } else if !ft.is_signed() {
+                        // U128: lower bound 0 is representable; the upper
+                        // bound exceeds the i128 rational constant range.
+                        param_pre.push(mk_cmp(">=", &lv, &lin_num_i128(0))?);
+                    }
+                }
                 if let Some(ref_decl) = self.pkg.find_refine(&pty.name) {
                     let mut env_ref = param_env.clone();
                     let self_val = param_env.get(pname).cloned().unwrap();
                     env_ref.insert("self".to_string(), self_val);
-                    let f = expr_bool_to_f(&ref_decl.predicate, &env_ref, &mut ctx0)?;
+                    let f = eval_spec_bool(&ref_decl.predicate, &env_ref, &mut ctx0)?;
                     param_pre.push(f);
                 }
             }
             for c in &assumes {
-                assume_pre.push(expr_bool_to_f(&c.e, &param_env, &mut ctx0)?);
+                assume_pre.push(eval_spec_bool(&c.e, &param_env, &mut ctx0)?);
             }
             Ok(())
         })();
@@ -1372,12 +1869,12 @@ impl<'a> Verifier<'a> {
         for (idx, c) in requires.iter().enumerate() {
             let id = format!("{}#requires[{}]", qual, idx);
             let res: UR<(Status, Option<String>, Ce)> = (|| {
-                let _ = expr_bool_to_f(&c.e, &param_env, &mut ctx0)?;
+                let _ = eval_spec_bool(&c.e, &param_env, &mut ctx0)?;
                 let mut all_pre: Vec<F> = Vec::new();
                 all_pre.extend(param_pre.clone());
                 all_pre.extend(assume_pre.clone());
                 for r in &requires {
-                    all_pre.push(expr_bool_to_f(&r.e, &param_env, &mut ctx0)?);
+                    all_pre.push(eval_spec_bool(&r.e, &param_env, &mut ctx0)?);
                 }
                 let sat = check_sat_with(&self.backend, &f_and(all_pre));
                 Ok(match sat {
@@ -1422,58 +1919,32 @@ impl<'a> Verifier<'a> {
             }
         }
 
-        // Body symbolic execution.
-        let body_res: UR<(SymCtx, Vec<(Vec<F>, SV)>)> = (|| {
-            let mut ctx = self.sym_ctx();
+        // Body symbolic execution. Keep the symbolic context even on an
+        // execution error so overflow side-condition VCs collected before the
+        // error are still reported.
+        let mut ctx = self.sym_ctx();
+        let body_run: UR<Vec<(Vec<F>, SV)>> = (|| {
             let mut env: BTreeMap<String, SV> = BTreeMap::new();
-            for (pname, _) in &fn_decl.params {
-                env.insert(pname.clone(), sv_num(lin_var(pname)));
+            for (pname, pty) in &fn_decl.params {
+                let ft = fixed_int_type(pty, self.pkg);
+                env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
             }
             let mut pre: Vec<F> = Vec::new();
             pre.extend(param_pre.clone());
             pre.extend(assume_pre.clone());
             for r in &requires {
-                pre.push(expr_bool_to_f(&r.e, &env, &mut ctx)?);
+                pre.push(eval_spec_bool(&r.e, &env, &mut ctx)?);
             }
-            let outs = exec_block(&fn_decl.body, pre, env, &mut ctx)?;
-            let fin = finish_outcomes(&outs);
-            Ok((ctx, fin))
+            ctx.ret_fixed = fn_decl
+                .ret
+                .as_ref()
+                .and_then(|t| fixed_int_type(t, self.pkg));
+            let outs = exec_block(&fn_decl.body, pre, env, &mut ctx, true)?;
+            Ok(finish_outcomes(&outs))
         })();
-        let (mut ctx, outcomes) = match body_res {
-            Ok((ctx, outs)) => (ctx, outs),
-            Err(e) => {
-                let reason = format!("unknown: {}", e.reason);
-                for (i, _) in ensures.iter().enumerate() {
-                    let mut ob = Obligation::base(
-                        &format!("{}#ensures[{}]", qual, i),
-                        &qual,
-                        "ensures",
-                        Some(&self.file),
-                        Some(fn_decl.line),
-                        mark(Status::Unknown),
-                    );
-                    ob.trivially_satisfied = false;
-                    ob.assumptions = assumption_list.clone();
-                    ob.reason = Some(reason.clone());
-                    obs.push(ob);
-                }
-                if let Some(ret) = &fn_decl.ret {
-                    if is_refined_type_name(ret, self.pkg) {
-                        let mut ob = Obligation::base(
-                            &format!("{}#refine[ret]", qual),
-                            &qual,
-                            "refine",
-                            Some(&self.file),
-                            Some(fn_decl.line),
-                            mark(Status::Unknown),
-                        );
-                        ob.assumptions = assumption_list.clone();
-                        ob.reason = Some(reason);
-                        obs.push(ob);
-                    }
-                }
-                return obs;
-            }
+        let (outcomes, body_error) = match body_run {
+            Ok(outs) => (outs, None),
+            Err(e) => (Vec::new(), Some(format!("unknown: {}", e.reason))),
         };
 
         for (idx, c) in ensures.iter().enumerate() {
@@ -1482,14 +1953,30 @@ impl<'a> Verifier<'a> {
             let mut any_failed: Option<BTreeMap<String, String>> = None;
             let mut any_unknown: Option<String> = None;
             let trivial = is_syntactically_true(&c.e);
+            if let Some(reason) = &body_error {
+                let mut ob = Obligation::base(
+                    &id,
+                    &qual,
+                    "ensures",
+                    Some(&self.file),
+                    Some(fn_decl.line),
+                    mark(Status::Unknown),
+                );
+                ob.trivially_satisfied = false;
+                ob.assumptions = assumption_list.clone();
+                ob.reason = Some(reason.clone());
+                obs.push(ob);
+                continue;
+            }
             for (out_conds, out_val) in &outcomes {
                 let eval_post: UR<VcResult> = (|| {
                     let mut env: BTreeMap<String, SV> = BTreeMap::new();
-                    for (pname, _) in &fn_decl.params {
-                        env.insert(pname.clone(), sv_num(lin_var(pname)));
+                    for (pname, pty) in &fn_decl.params {
+                        let ft = fixed_int_type(pty, self.pkg);
+                        env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
                     }
                     env.insert("out".to_string(), out_val.clone());
-                    let post = expr_bool_to_f(&c.e, &env, &mut ctx)?;
+                    let post = eval_spec_bool(&c.e, &env, &mut ctx)?;
                     Ok(check_vc_with(&self.backend, out_conds, post))
                 })();
                 match eval_post {
@@ -1553,6 +2040,12 @@ impl<'a> Verifier<'a> {
             let mut failed: Option<BTreeMap<String, String>> = None;
             let mut unknown: Option<String> = None;
             for vc in &vcs {
+                if let Some(reason) = &vc.unknown_reason {
+                    if unknown.is_none() {
+                        unknown = Some(reason.clone());
+                    }
+                    continue;
+                }
                 match check_vc_with(&self.backend, &vc.conds, vc.post.clone()) {
                     VcResult::Valid => {}
                     VcResult::Invalid(ce) => failed = Some(ce),
@@ -1596,7 +2089,20 @@ impl<'a> Verifier<'a> {
             if is_refined_type_name(ret, self.pkg) {
                 let ref_decl = self.pkg.find_refine(&ret.name).unwrap().clone();
                 let id = format!("{}#refine[ret]", qual);
-                if outcomes.is_empty() {
+                if let Some(reason) = &body_error {
+                    let mut ob = Obligation::base(
+                        &id,
+                        &qual,
+                        "refine",
+                        Some(&self.file),
+                        Some(fn_decl.line),
+                        mark(Status::Unknown),
+                    );
+                    ob.trivially_satisfied = false;
+                    ob.assumptions = assumption_list.clone();
+                    ob.reason = Some(reason.clone());
+                    obs.push(ob);
+                } else if outcomes.is_empty() {
                     let mut ob = Obligation::base(
                         &id,
                         &qual,
@@ -1616,11 +2122,12 @@ impl<'a> Verifier<'a> {
                     for (out_conds, out_val) in &outcomes {
                         let eval_post: UR<VcResult> = (|| {
                             let mut env: BTreeMap<String, SV> = BTreeMap::new();
-                            for (pname, _) in &fn_decl.params {
-                                env.insert(pname.clone(), sv_num(lin_var(pname)));
+                            for (pname, pty) in &fn_decl.params {
+                                let ft = fixed_int_type(pty, self.pkg);
+                                env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
                             }
                             env.insert("self".to_string(), out_val.clone());
-                            let post = expr_bool_to_f(&ref_decl.predicate, &env, &mut ctx)?;
+                            let post = eval_spec_bool(&ref_decl.predicate, &env, &mut ctx)?;
                             Ok(check_vc_with(&self.backend, out_conds, post))
                         })();
                         match eval_post {
@@ -1708,19 +2215,10 @@ impl<'a> Verifier<'a> {
             if fn_decl.ghost {
                 continue;
             }
-            let ret_refined = fn_decl
-                .ret
-                .as_ref()
-                .map(|r| is_refined_type_name(r, self.pkg))
-                .unwrap_or(false);
-            let param_bad = fn_decl.params.iter().any(|(_, pty)| {
-                let mut seen = BTreeSet::new();
-                contains_refined_or_invariant(pty, self.pkg, &mut seen)
-            });
-            let has_spec = !fn_decl.clauses.is_empty() || ret_refined || param_bad;
-            if !has_spec {
-                continue;
-            }
+            // Verify all implementation procedures so checked-op overflow
+            // side conditions are reported even when a procedure has no
+            // contract clauses; procedures with no arithmetic and no contract
+            // simply produce no obligations.
             out.extend(self.verify_smt_procedure(fn_decl));
         }
         out
