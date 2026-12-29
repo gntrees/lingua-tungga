@@ -952,10 +952,12 @@ Open before D12 pilot:
 - [x] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
       calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
       golden cross-target candidate-sequence conformance; `runner-error` /
-      `runner-unavailable` handling (A2). Native harnesses cover the scalar
-      verifier subset; composite types (128-bit, Option/Result/List/Map/Dict/
-      Set, user structs/enums, C Ascii) remain on the Rust property-engine
-      fallback and are a documented gap.
+      `runner-unavailable` handling (A2). Native harnesses cover scalars plus
+      128-bit, Option/Result, List, and concrete user structs/enums across all
+      five targets; remaining documented fallback gaps are Map/Dict/Set, C
+      Ascii, generic/cross-module named/recursive types, unsupported IR types
+      (Decimal/JsonNumber/Bytes/arrays/functions/handles), and contract
+      expressions outside the supported subset (match/?/non-len methods).
 - [x] Tier 4 full activation: symbolic `check_<type>` narrowing (match/if
       is_some/is_none/==None) + construction obligations on
       let/assign/return/arg/return/field/constructor/enum payload paths (A5);

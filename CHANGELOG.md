@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Composite coverage in native Tier 1 harnesses.** All five target
+  harnesses now sample, shrink, compare, format JSON, and call compiled LT
+  functions for 128-bit ints, `Option`/`Result`, `List`, and concrete user
+  structs/enums (plus built-in NumError/Rounding) with a golden cross-target
+  candidate sequence and native staging in `lt verify --level contracts`.
+  Map/Dict/Set, C Ascii, generic/recursive/cross-module types, unsupported IR
+  types, and non-subset contract expressions remain documented fallbacks.
+
 - **Single Rust IR interpreter for verification (A8).** `lt-verify` now
   lowers checked programs through `lt-ir` and executes compiled IR functions,
   model callbacks (`init`/`actions`/`step`/`check`), Tier 1 procedure calls,
