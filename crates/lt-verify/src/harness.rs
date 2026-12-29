@@ -3497,7 +3497,19 @@ mod lock_tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         // No live process owns this PID on Linux (/proc/<max> is absent).
-        fs::write(path.join("owner"), "4294967295\n").unwrap();
+        let owner_path = path.join("owner");
+        fs::write(&owner_path, "4294967295\n").unwrap();
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Non-Linux liveness falls back to owner-file age; age it past the
+            // stale threshold so the reclaim path is exercised portably.
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .open(&owner_path)
+                .unwrap();
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(601);
+            let _ = file.set_modified(old);
+        }
         let start = Instant::now();
         let lock = acquire_harness_lock_at(&path, Duration::from_secs(5))
             .expect("stale lock must be reclaimed");
