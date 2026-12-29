@@ -1,17 +1,11 @@
 # Formal verification for Lingua Tungga — locked design
 
-Status: **locked design** (grilling rounds 1–4, 2026-12). Partially
-implemented (2026-12-28): syntax/erasure in `lt-syntax`/`lt-hir`/`lt-ir`,
-compiler-side contract/invariant/refine/model type checking in `lt-hir`, the
-Rust verification engine in `crates/lt-verify`, `lt verify` CLI, and an
-external z3 SMT-LIB2 adapter. Fixed-width checked semantics + overflow side
-conditions are implemented in `crates/lt-verify`; IR preserves refinement and
-invariant metadata and TypeScript/Python emit runtime `check_<type>`
-constructors. Still incomplete: five-target Tier 1 test emission, remaining
-emitters (Go/C/Rust) for `check_<type>`, HIR resolution of generated names,
-and the pilot gates.
-Target horizon: after the v5.0 low-level-types redesign, so the spec fragment
-below talks about fixed-width integers (`I64`, `U64`, …), not the removed `Int`.
+Status: **locked design + pre-pilot amendment** (grilling 2026-12; amendment
+2026-12-29). Implementation progress is tracked in the checklist at the end of
+this file; prototypes do not count as complete until the native items checked
+there pass. Target horizon: after the v5.0 low-level-types redesign, so the
+spec fragment talks about fixed-width integers (`I64`, `U64`, …), not removed
+`Int`.
 
 Grounded in the current pipeline (`lt-syntax` → `lt-hir` → `lt-ir` → per-target
 emitters), the `api` contract surface, `lt test` conformance, and the rule that
@@ -803,3 +797,153 @@ blockers:
 - Proper generic contract verification (D11).
 - Tuning pilot gate numbers (D12) and default Tier 1 sample / Tier 2 model
   limits (D7, D9) after the first spike; defaults are locked until then.
+
+
+## 11. Pre-pilot amendment (grilling, 2026-12-29)
+
+These decisions settle implementation scope before the D12 pilot. They do not
+reopen D1–D12; they resolve how the locked design is finished.
+
+### A1 — One front-end for `lt verify`
+
+`lt verify` parses and type-checks real `.lt` files through `lt-syntax` and
+`lt-hir` (the same resolver/type-checker as `lt check`). `crates/lt-verify`
+depends on both and owns the adapter from typed AST/HIR into symbolic/model/
+property verification, plus the engine itself. `lt-hir` never depends on
+`lt-verify`; `lt-cli` is the only entry point. After the adapter passes the
+behaviour tests, the subset lexer/parser/AST in `lt-verify` is deleted (no
+dual parser behind a flag); existing engine tests migrate to `lt-syntax`/
+`lt-hir` fixtures. `spikes/verify` stays as history only.
+
+### A2 — Tier 1 final is native five-target
+
+Tier 1 is complete only when the same PRNG/sampler/shrinker algorithm spec is
+emitted into native harnesses for `ts`, `py`, `go`, `c`, and `rs` that import
+the compiled `lt` package output and call the real `api` procedures, with a
+golden conformance check that the same seed produces the same candidate
+sequence on all five targets. Current `--emit-tests` harnesses that invoke the
+`lt-verify` binary are a temporary bridge and do not check the Tier 1 box.
+
+Harness output protocol: one line per obligation prefixed `LT_VERIFY_RESULT `
+followed by JSON
+`{obligation_id, target, status, seed, attempts, accepted, min_accepted, shrunk_input?, witness_input?, reason?}`.
+`lt verify --level contracts` parses these lines into the receipt. A missing
+line or harness crash maps to `unknown: runner-error`; missing toolchain maps
+to `unknown: runner-unavailable`. True shrinking runs in-target.
+
+### A3 — `spec_sha256` is ghost-only
+
+The frozen spec hash is the canonical hash of parsed ghost forms only:
+`requires`/`ensures`/`assume`/`decreases`, invariants, `refine`,
+`verify.model`, `spec` helpers. Ordinary implementation edits do not change
+`spec_sha256`; only spec changes do.
+
+### A4 — Unsupported predicates and generic checks fail visibly
+
+For `api`/export `refine` and invariant structs/enums, a predicate outside the
+translatable subset is a verification/compile error (`failed`, reason
+`unsupported-predicate`), never a silent `None` stub. Private items may report
+`unknown` with that reason. Generic `refine`/invariant declarations are
+rejected for `api` (`unsupported-generic`); generic procedure contracts remain
+`unknown: generic` until post-pilot.
+
+### A5 — Tier 4 activation scope
+
+Tier 4 is active only with (a) symbolic narrowing of `check_<type>` calls and
+(b) construction obligations on every path: `let`, assignment, return, call
+argument, call return, struct field/constructor, plus `api` parameter/field
+rejection (already locked). `Decimal`/`JsonNumber` refinements stay deferred
+until the solver encodes them.
+
+### A6 — Deferred items stay locked until after the pilot
+
+`api(checked)` boundary checks, the `verified` badge in `lt api`, the Tier 5
+proof escape hatch, full generic contract verification, and Decimal/JsonNumber
+refinement encoding are not implemented before D12 passes; reopening them needs
+a new decision after pilot evidence.
+
+### A7 — Minimum language scope before the pilot
+
+Verifier must support the constructs used by the pilot procedures:
+package-qualified imports, structs/enums, `Option`/`Result`, `match`, `?`,
+fixed-width integers, `Utf8`, `List`/`Map`, lambdas. Unsupported constructs
+(`Decimal`/`JsonNumber`, bitwise/shift, handles) produce `unknown` with
+`unsupported-construct`; they are never parse failures.
+
+### A8 — One Rust interpreter over compiler IR
+
+Tier 2 model execution and Tier 4 runtime/construction checks use one Rust
+interpreter over the compiler IR with the D2 semantics (checked fixed-width
+ops, truncating division, dividend-sign remainder, `MIN / -1` overflow,
+`MIN % -1 == Ok(0)`). No second interpreter exists.
+
+### A9 — Diagnostic reason contract
+
+Structured reasons are part of the receipt contract:
+`unsupported-predicate`, `unsupported-generic`, `refined_param_rejected`,
+`unsupported-construct`, `runner-error`, `runner-unavailable`. `api`/export
+are error-level `failed`; private cases may be warnings or `unknown` per D5.
+
+### A10 — Pilot gate measurement definitions
+
+Wall clock `<60s` is measured per `lt verify --level contracts -t ts` run on
+the pilot procedures on the pilot machine. "Receipt used in ≥3 loops" means
+three distinct tasks/PRs attaching the receipt JSON or its summary as the
+basis of a fix. Bug evidence is an issue/PR link in the pilot repo or an
+explicit recorded zero-finding note. These definitions are fixed; only
+threshold numbers may be tuned after the first run, recorded in the PR.
+
+## 12. Implementation checklist
+
+Updated by implementation PRs with test/PR evidence. A checkbox is `[x]` only
+for the native item as specified; prototypes stay `[ ]` with a note.
+
+Implemented:
+- [x] Ghost syntax/AST/parser/formatter + erasure from HIR/IR/emitters
+      (`lt-syntax`, `lt-hir`, `lt-ir`; #225).
+- [x] Compiler-side type-check of clauses, invariants, refines, models,
+      spec helpers, loop invariants; `assume` private-only; reserved names;
+      refined/invariant `api` parameter/field rejection across modules/imports/
+      re-exports/aliases (#226).
+- [x] Rust verification engine Tier 1–4 on the subset: seeded property tests +
+      shrinking, BFS model checker, symbolic execution + linear solver,
+      refinements, receipt/CLI/exit codes (#225).
+- [x] External z3 SMT-LIB2 adapter (`--solver z3|PATH`, timeout, model parsing,
+      version in receipt, no false proofs) (#226).
+- [x] Fixed-width D2 semantics + `#overflow[line]` side conditions, `Int`
+      legacy unbounded, short-circuit guards, coercion obligations (#227).
+- [x] Runtime `check_<type>` constructors in TS/Py/Go/C/Rust emitters + HIR
+      resolution of generated check calls + target symbol resolution (#227,
+      #228).
+- [x] Five-target Tier 1 harness emission layout/CLI as temporary bridge
+      (harnesses invoke `lt-verify` binary; see native item below) (#228).
+
+Open before D12 pilot:
+- [ ] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`;
+      subset parser deleted; existing tests migrated.
+- [ ] Minimum language scope A7 supported; unsupported constructs map to
+      `unknown: unsupported-construct` (not parse error).
+- [ ] Single Rust interpreter over compiler IR with full D2 semantics (A8).
+- [ ] `spec_sha256` computed from ghost forms only (A3).
+- [ ] `unsupported-predicate` / `unsupported-generic` are visible `api`/export
+      errors; no silent `None` stubs (A4); generic refine/invariant rejected
+      for `api`.
+- [ ] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
+      calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
+      golden cross-target candidate-sequence conformance; `runner-error` /
+      `runner-unavailable` handling (A2).
+- [ ] Tier 4 full activation: symbolic `check_<type>` narrowing + construction
+      obligations on let/assign/return/arg/return/field/constructor paths (A5).
+- [ ] Diagnostic reason codes wired consistently in receipt/CLI/human output
+      (A9).
+- [ ] Large-report/test matrix for all five targets; workspace clippy/fmt.
+- [ ] D12 pilot gate evidence in `gntrees-sql-builder` using A10 measurement
+      definitions: ≥1 real bug or recorded zero-finding, ≥5 contracts and/or
+      ≥1 `verify.model`, <60s Tier 1, receipt in ≥3 loops.
+
+Locked deferred until after pilot:
+- [ ] `api(checked)` boundary checks + `verified` badge in `lt api`.
+- [ ] Tier 5 proof escape hatch (`decreases`/induction).
+- [ ] Full generic procedure verification.
+- [ ] Decimal/JsonNumber refinement encoding; tuning default sample/model
+      limits and gate threshold numbers (A6/A10).
