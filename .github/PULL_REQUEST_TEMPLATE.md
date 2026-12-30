@@ -9,13 +9,12 @@
 ## Gate
 
 - [ ] `./scripts/check.sh` passes (`--full` when emitters, runtimes, or conformance changed)
-- [ ] Docs/site-only change (`docs/**`, `site/**`): local gate skipped; required checks still apply
-- [ ] Markdown-only change: gate skipped, reason:
+- [ ] Docs/site/rules-only fast path (`docs/**`, `site/**`, any `*.md`, or `.github/**`): local gate skipped; required checks still apply
 
 ## Review
 
-- [ ] `sol-loop` run on the reviewed head and recorded below (required for every PR except docs/site-only changes)
-- [ ] Docs/site-only change (`docs/**`, `site/**`): review not required (required checks still apply)
+- [ ] `sol-loop` run on the reviewed head and recorded below (required for every PR outside the fast path)
+- [ ] Docs/site/rules-only fast path (`docs/**`, `site/**`, any `*.md`, or `.github/**`): review not required (required checks still apply)
 - [ ] `CHANGELOG.md` updated under `## Unreleased` (required for `crates/**` and `runtimes/**`, unless labelled `no-changelog`)
 
 ```
