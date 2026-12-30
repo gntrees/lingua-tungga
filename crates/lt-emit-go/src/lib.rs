@@ -1,8 +1,10 @@
 //! Go backend for Lingua Tungga.
 
 pub mod go;
+mod runner;
 
 pub use go::native_contract_type;
+pub use runner::emit_runner;
 
 use std::path::PathBuf;
 
@@ -240,16 +242,18 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
 /// Emit the library package with every declaration reachable by the host
 /// runner harness (private call targets included).
 pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_package(program)
-}
-
-/// Emit the host runner harness for `lt call --target` (PR to be implemented
-/// per target).
-pub fn emit_runner(
-    program: &IrProgram,
-    module: usize,
-    target: lt_ir::RunnerTarget,
-) -> Result<EmittedFile, String> {
-    let _ = (program, module, target);
-    Err("host runner for this target is not implemented yet".to_string())
+    let mut files = emit_package(program);
+    let skip_prelude = !lt_ir::prelude_is_referenced(program);
+    for module in &program.modules {
+        if module.is_stdlib || (skip_prelude && module.is_prelude) {
+            continue;
+        }
+        if let Some((path, contents)) = go::call_bridge_file(program, module) {
+            files.push(EmittedFile {
+                path: PathBuf::from(path),
+                contents,
+            });
+        }
+    }
+    files
 }
