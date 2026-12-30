@@ -301,6 +301,7 @@ pub fn load_with_dependencies(
         by_file: HashMap::new(),
         by_name: HashMap::new(),
         package_index: HashMap::new(),
+        index_diagnostics: HashMap::new(),
         std_dependency: None,
         diagnostics,
     };
@@ -338,6 +339,9 @@ struct Loader<'a> {
     by_name: HashMap<(DependencyId, String), ModuleId>,
     /// Lazily built `package name -> declaring file` index per dependency.
     package_index: HashMap<DependencyId, HashMap<String, PathBuf>>,
+    /// Syntax diagnostics seen while indexing a dependency's files. Emitted
+    /// when an import cannot find its package so the parse error is not lost.
+    index_diagnostics: HashMap<DependencyId, Vec<(PathBuf, Diagnostic)>>,
     /// Built-in dependency id for the compiler-shipped `std` packages.
     std_dependency: Option<DependencyId>,
     diagnostics: Vec<(PathBuf, Diagnostic)>,
@@ -640,15 +644,19 @@ impl<'a> Loader<'a> {
         {
             return Ok(id);
         }
-        let path = self
-            .index_package(target_dependency, &decl.package)
-            .ok_or_else(|| {
-                format!(
+        let path = match self.index_package(target_dependency, &decl.package) {
+            Some(path) => path,
+            None => {
+                if let Some(diagnostics) = self.index_diagnostics.remove(&target_dependency) {
+                    self.diagnostics.extend(diagnostics);
+                }
+                return Err(format!(
                     "package `{}` was not found in {}",
                     decl.package,
                     self.dependency_label(target_dependency)
-                )
-            })?;
+                ));
+            }
+        };
         self.load_local(path, target_dependency);
         self.by_name
             .get(&(target_dependency, decl.package.clone()))
@@ -661,9 +669,12 @@ impl<'a> Loader<'a> {
         if !self.package_index.contains_key(&dependency) {
             let root = self.dependencies[dependency].root.clone();
             let mut index: HashMap<String, PathBuf> = HashMap::new();
+            let mut index_diagnostics: Vec<(PathBuf, Diagnostic)> = Vec::new();
             for path in self.loader.list(&root) {
                 if let Some(source) = self.loader.read(&path) {
                     let parsed = parse(&source);
+                    index_diagnostics
+                        .extend(parsed.diagnostics.into_iter().map(|d| (path.clone(), d)));
                     for package in parsed.file.packages {
                         if let Some(existing) = index.get(&package.name) {
                             if existing != &path {
@@ -689,6 +700,12 @@ impl<'a> Loader<'a> {
                 }
             }
             self.package_index.insert(dependency, index);
+            if !index_diagnostics.is_empty() {
+                self.index_diagnostics
+                    .entry(dependency)
+                    .or_default()
+                    .extend(index_diagnostics);
+            }
         }
         self.package_index.get(&dependency)?.get(name).cloned()
     }

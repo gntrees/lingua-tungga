@@ -2230,6 +2230,41 @@ api Node :: struct {
 }
 
 #[test]
+fn api_reference_to_a_recursive_type_is_not_itself_recursive() {
+    let body = r#"
+api A :: struct {
+  b: B
+}
+
+api B :: struct {
+  a: Option<A>
+}
+
+api C :: struct {
+  b: B
+}
+"#;
+    let messages = run(&one("shop", body), "shop.lt");
+    let recursive: Vec<&String> = messages
+        .iter()
+        .filter(|message| message.contains("is recursive"))
+        .collect();
+    assert_eq!(recursive.len(), 2, "{messages:#?}");
+    assert!(
+        recursive.iter().any(|message| message.contains("`A`")),
+        "{messages:#?}"
+    );
+    assert!(
+        recursive.iter().any(|message| message.contains("`B`")),
+        "{messages:#?}"
+    );
+    assert!(
+        !recursive.iter().any(|message| message.contains("`C`")),
+        "{messages:#?}"
+    );
+}
+
+#[test]
 fn api_recursion_through_generic_argument_is_rejected() {
     let body = r#"
 api Box<T> :: struct {

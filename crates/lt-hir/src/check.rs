@@ -480,29 +480,31 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
     }
 
     let mut state: HashMap<TypeName, u8> = HashMap::new();
-    let mut reported: HashSet<TypeName> = HashSet::new();
+    let mut cyclic: HashSet<TypeName> = HashSet::new();
     for name in adjacency.keys() {
         let mut stack = Vec::new();
-        if visit_api_graph(name, &adjacency, &mut state, &mut stack) {
-            for cyclic in stack {
-                if reported.insert(cyclic.clone()) {
-                    if let Some((module_id, span)) = api_type_span(program, &cyclic) {
-                        let loc = line_col_at(&program.modules[module_id].source, span.start);
-                        diagnostics.push((
-                            module_id,
-                            Diagnostic::error(
-                                format!(
-                                    "`api` type `{}` is recursive; a by-value layout would be infinite (recursion needs a pointer, which is not runtime-free)",
-                                    cyclic.name
-                                ),
-                                span,
-                                loc.line,
-                                loc.col,
-                            ),
-                        ));
-                    }
-                }
-            }
+        visit_api_graph(name, &adjacency, &mut state, &mut stack, &mut cyclic);
+    }
+    let mut cyclic_nodes: Vec<TypeName> = cyclic.into_iter().collect();
+    cyclic_nodes.sort_by_key(|name| match api_type_span(program, name) {
+        Some((module_id, span)) => (module_id, span.start, name.name.clone()),
+        None => (usize::MAX, usize::MAX, name.name.clone()),
+    });
+    for cyclic in cyclic_nodes {
+        if let Some((module_id, span)) = api_type_span(program, &cyclic) {
+            let loc = line_col_at(&program.modules[module_id].source, span.start);
+            diagnostics.push((
+                module_id,
+                Diagnostic::error(
+                    format!(
+                        "`api` type `{}` is recursive; a by-value layout would be infinite (recursion needs a pointer, which is not runtime-free)",
+                        cyclic.name
+                    ),
+                    span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
         }
     }
 }
@@ -608,36 +610,37 @@ fn collect_api_refs(ty: &Ty, api_types: &HashSet<TypeName>, out: &mut Vec<TypeNa
     }
 }
 
-/// Depth-first search with three colours. Returns true when a cycle was closed;
-/// `stack` holds the nodes of the cycle.
+/// Depth-first search with three colours. Nodes on a cycle are inserted into
+/// `cyclic`; every node is finalised on unwind so later callers never see a
+/// stale gray state from an earlier cycle.
 fn visit_api_graph(
     name: &TypeName,
     adjacency: &HashMap<TypeName, Vec<TypeName>>,
     state: &mut HashMap<TypeName, u8>,
     stack: &mut Vec<TypeName>,
-) -> bool {
+    cyclic: &mut HashSet<TypeName>,
+) {
     match state.get(name).copied().unwrap_or(0) {
         1 => {
             if let Some(position) = stack.iter().position(|node| node == name) {
-                stack.drain(..position);
+                for node in &stack[position..] {
+                    cyclic.insert(node.clone());
+                }
             }
-            return true;
+            return;
         }
-        2 => return false,
+        2 => return,
         _ => {}
     }
     state.insert(name.clone(), 1);
     stack.push(name.clone());
     if let Some(edges) = adjacency.get(name) {
         for edge in edges {
-            if visit_api_graph(edge, adjacency, state, stack) {
-                return true;
-            }
+            visit_api_graph(edge, adjacency, state, stack, cyclic);
         }
     }
     stack.pop();
     state.insert(name.clone(), 2);
-    false
 }
 
 fn api_type_span(program: &Program, name: &TypeName) -> Option<(ModuleId, Span)> {
