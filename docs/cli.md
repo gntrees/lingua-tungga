@@ -8,6 +8,10 @@ lt init [dir] [--name <pkg>] [--force]                   create a package (cwd b
 lt check [--offline] <path>...                           resolve imports and type check
 lt run [--list]                                          list scripts from the nearest lt.toml
 lt run <script> [-- <arg>...]                            run one script (argv-only, no shell)
+lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
+        [--json] [--fuel N] [--entry <file>]... [--offline]
+                                                          invoke a function or binding in the interpreter
+lt call --list [package]                                  list packages, functions, and bindings
 lt fmt [--check] <path>...                               format in place, or check formatting
 lt ast <path>...                                         dump the AST (debugging)
 lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
@@ -133,6 +137,80 @@ ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = ".", des
 - `lt run` is a pure dispatcher: it performs no resolution, type-checking, or
   compilation, never reads or writes `lt.lock`, and works when project sources fail
   to type-check.
+
+## `lt call`
+
+```sh
+lt call app.greet --args '{"name": "Ana"}'
+lt call app.greet --arg name='"Ana"' --json
+lt call app.Point.len --args @args.json
+lt call dep::math.add --args '{"a": 1, "b": 2}'
+lt call app.ANSWER
+lt call --list
+lt call --list app
+```
+
+Invokes a package function or evaluates a package-level binding through the
+shared pure-Rust IR interpreter (`lt-interp`). This is the interpreter backend
+only; the host backend (`--target`) is not available yet, and `--keep`/`--target`
+are rejected as unknown flags.
+
+Selectors:
+
+| Selector | Meaning |
+|---|---|
+| `pkg.fn` | function in a root-project package |
+| `pkg.BINDING` | package-level binding |
+| `pkg.Type.fn` | receiver function whose first parameter type is `Type` |
+| `dep::pkg.item` | function or binding in a dependency key from `lt.toml` |
+| `dep::pkg.Type.fn` | receiver function in a dependency |
+
+Private items are callable. `pkg.fn` works for a receiver function when exactly
+one function with that name exists; when receiver overloads exist, use
+`pkg.Type.fn` (unqualified ambiguous selectors exit `2` and list candidate
+signatures). Generic functions, function-typed parameters/returns, handles, and
+types the interpreter cannot represent (`Decimal`, `Bytes`, `JsonNumber`) are
+rejected with a clear error.
+
+Flags:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--args <json\|@file\|->` | `{}` | one JSON object mapping parameter names to arguments; `@file` reads a file, `-` reads stdin |
+| `--arg name=<json>` | — | repeatable named argument; cannot be combined with `--args` |
+| `--json` | off | print the result using the type-directed JSON contract |
+| `--fuel N` | `1000000` | interpreter step budget (positive integer) |
+| `--entry <file>` | scan | repeatable entry override; loads only the given files plus imports |
+| `--offline` | off | forbid network access during dependency resolution |
+| `--list [package]` | — | list packages, callable functions with signatures, and bindings |
+
+Without `--entry`, sources are discovered by scanning `*.lt` under the nearest
+`lt.toml` directory, skipping `out/`, the configured `[build] out` directory,
+`vendor/`, `target/`, `.git/`, `_deps/`, and `node_modules/`. `lt call` loads
+through the normal compiler front-end (`Mode::Locked`), never writes `lt.lock`,
+and never executes `[native]` providers.
+
+Arguments are decoded strictly and type-directed from the declared parameter
+types; the result is encoded the same way. Canonical JSON uses strings for
+integers/fixed-width values and decimals, `{"ok": ...}`/`{"err": ...}` for
+`Result`, `"[Variant]"` / `{"Variant": payload}` for enums, `[key, value]`
+arrays in typed order for maps, arrays for fixed-size arrays and sets, and
+`{"some": value}` for `Option` payloads whose inner type itself encodes `null`
+(nested `Option` or `Unit`). Default output is the interpreter's `pretty(val)`.
+Diagnostics go to stderr; stdout carries only the result.
+
+Exit codes: `0` success (including a returned `Result.Err` or `None`), `1`
+runtime/evaluation failure (fuel exhausted, recursion limit, unsupported
+construct, native item, compile diagnostics), `2` usage/selector error,
+ambiguous/unknown selector, invalid `--args` JSON, or argument type mismatch.
+
+Native packages: type-only native packages (structs/enums with no
+implementation-bearing items) round-trip normally. Selecting an
+implementation-bearing native procedure/binding directly fails in preflight with
+a hint; an ordinary function that reaches a native call fails at call time with
+the native module/item/kind, call stack (`app.greet -> fs.echo`), and hints.
+Branches that avoid the native call succeed. The host backend hint
+(`lt call --target ts ...`) refers to a future release in this version.
 
 ## `lt fmt`
 

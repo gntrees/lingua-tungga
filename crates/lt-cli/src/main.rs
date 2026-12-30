@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{exit, ExitStatus, Stdio};
 
+mod call;
 mod lsp;
 mod native;
 
@@ -39,6 +40,7 @@ fn run(args: &[String]) -> i32 {
         Some("init") => cmd_init(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("run") => cmd_run(&args[1..]),
+        Some("call") => call::run(&args[1..]),
         Some("fmt") => cmd_fmt(&args[1..]),
         Some("ast") => cmd_ast(&args[1..]),
         Some("build") => cmd_build(&args[1..]),
@@ -73,6 +75,10 @@ usage:
   lt run [--list]           list scripts from the nearest lt.toml
   lt run <script> [-- <arg>...]
                             run one script (argv-only, no shell)
+  lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
+          [--json] [--fuel N] [--entry <file>]... [--offline]
+                            invoke a function or binding in the interpreter
+  lt call --list [package]  list callable packages, functions, and bindings
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
   lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
@@ -675,6 +681,16 @@ fn prepare(
     offline: bool,
     ownership: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
+    prepare_ex(entries, mode, offline, ownership, true)
+}
+
+fn prepare_ex(
+    entries: &[PathBuf],
+    mode: Mode,
+    offline: bool,
+    ownership: bool,
+    save_lock: bool,
+) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     let entries = resolve_entries(entries);
     let root = project_root(&entries);
     // Output names mirror the entry tree, not the manifest root: a project at
@@ -690,9 +706,11 @@ fn prepare(
     }
     let mut loader = FsLoader;
     let checked = check_entries_with_dependencies(&entries, &mut loader, &mut manager);
-    if let Err(error) = manager.save() {
-        eprintln!("lt: {error}");
-        return Err(1);
+    if save_lock {
+        if let Err(error) = manager.save() {
+            eprintln!("lt: {error}");
+            return Err(1);
+        }
     }
     print_manager_warnings(&manager);
     if !checked.is_ok() {

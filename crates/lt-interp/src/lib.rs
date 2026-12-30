@@ -16,20 +16,26 @@
 //! depends only on `lt-hir` and `lt-ir`; the verifier AST/spec evaluator,
 //! solver, harnesses, and CLI stay in their owning crates.
 
+pub mod codec;
 pub mod int;
 pub mod ir_interp;
 pub mod json;
 pub mod runtime;
 pub mod value;
 
+pub use codec::{
+    canonicalize_json, canonicalize_json_at, decode_json, decode_json_at, encode_val,
+    ensure_val_representable, type_contains_handle, CodecError,
+};
 pub use int::*;
 pub use ir_interp::{
-    call_ir_fn, call_ir_fn_val, eval_ir_binding, eval_ir_stmts, model_fn_name, named_tag,
-    IR_MODEL_PREFIX,
+    call_ir_fn, call_ir_fn_index, call_ir_fn_val, eval_ir_binding, eval_ir_stmts, invoke_binding,
+    invoke_fn, invoke_fn_index, model_fn_name, named_tag, IR_MODEL_PREFIX,
 };
-pub use json::{quote, Json};
+pub use json::{parse_json, quote, Json};
 pub use runtime::{
-    eval_err, flow_error, is_flow_error, new_ctx, Binding, CallCtx, Env, EvalError, EvalResult,
-    Flow, InterpRuntime, Runtime, FLOW_SENTINEL, UNSUPPORTED_CONSTRUCT,
+    eval_err, flow_error, is_flow_error, new_ctx, Binding, CallCtx, CallError, CallErrorKind,
+    CallFrame, Env, EvalError, EvalResult, Flow, InterpRuntime, NativeErrorInfo, NativeKind,
+    Runtime, FLOW_SENTINEL, UNSUPPORTED_CONSTRUCT,
 };
 pub use value::*;

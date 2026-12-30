@@ -100,8 +100,9 @@ impl Default for Env {
     }
 }
 
-/// Error type for interpreter evaluation (kept as strings in PR2 to preserve
-/// the existing verifier error semantics exactly).
+/// Error type for interpreter evaluation (kept as strings to preserve the
+/// existing verifier error semantics exactly; structured classification is
+/// produced at the public invocation API boundary).
 pub type EvalError = String;
 pub type EvalResult<T> = Result<T, EvalError>;
 
@@ -109,11 +110,88 @@ pub fn eval_err(msg: impl Into<String>) -> EvalError {
     msg.into()
 }
 
+/// Kind of implementation-bearing native declaration reached by the
+/// interpreter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeKind {
+    Procedure,
+    Binding,
+}
+
+impl NativeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NativeKind::Procedure => "procedure",
+            NativeKind::Binding => "binding",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeErrorInfo {
+    pub module: usize,
+    pub item: String,
+    pub kind: NativeKind,
+}
+
+/// One active call frame, retained for structured error call stacks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallFrame {
+    pub module: usize,
+    pub item: String,
+}
+
+/// Structured failure returned by the public invocation API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallErrorKind {
+    Native {
+        module: String,
+        module_id: usize,
+        item: String,
+        kind: NativeKind,
+    },
+    Unsupported {
+        construct: String,
+    },
+    Fuel,
+    Recursion,
+    Runtime,
+}
+
+#[derive(Debug, Clone)]
+pub struct CallError {
+    pub kind: CallErrorKind,
+    pub message: String,
+    pub frames: Vec<CallFrame>,
+}
+
+impl CallError {
+    pub fn is_native(&self) -> bool {
+        matches!(self.kind, CallErrorKind::Native { .. })
+    }
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CallError {}
+
 pub struct CallCtx {
     pub fuel: i64,
     pub depth: i64,
     pub stack: Vec<String>,
     pub flow: Option<Flow>,
+    /// Active call frames (module id + item name) for structured errors.
+    pub frames: Vec<CallFrame>,
+    /// Deepest captured frame chain when an error escaped a call.
+    pub error_frames: Option<Vec<CallFrame>>,
+    /// Set when the escaped error came from an implementation-bearing native
+    /// declaration, so the public API can report a structured Native error
+    /// without changing the verifier-facing string error message.
+    pub native_error: Option<NativeErrorInfo>,
 }
 
 pub fn new_ctx(fuel: i64) -> CallCtx {
@@ -122,6 +200,24 @@ pub fn new_ctx(fuel: i64) -> CallCtx {
         depth: 0,
         stack: Vec::new(),
         flow: None,
+        frames: Vec::new(),
+        error_frames: None,
+        native_error: None,
+    }
+}
+
+impl CallCtx {
+    /// Clear per-invocation structured-error bookkeeping.
+    pub fn reset_error_state(&mut self) {
+        self.error_frames = None;
+        self.native_error = None;
+        self.flow = None;
+    }
+
+    pub fn capture_frames(&mut self, frames: &[CallFrame]) {
+        if self.error_frames.is_none() {
+            self.error_frames = Some(frames.to_vec());
+        }
     }
 }
 

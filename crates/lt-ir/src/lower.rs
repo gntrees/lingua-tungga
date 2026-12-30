@@ -60,7 +60,7 @@ pub fn lower_with_boundary(
         let mut tests = Vec::new();
         let mut refines = Vec::new();
 
-        for item in &module.ast.items {
+        for (ast_index, item) in module.ast.items.iter().enumerate() {
             match item {
                 ast::PackageItem::Struct(decl) => {
                     if let Some(info) = module.structs.iter().find(|s| s.name == decl.name) {
@@ -85,7 +85,11 @@ pub fn lower_with_boundary(
                     if decl.ghost {
                         continue;
                     }
-                    if let Some(info) = module.functions.iter().find(|f| f.name == decl.name) {
+                    if let Some(info) = module
+                        .functions
+                        .iter()
+                        .find(|f| f.ast_index == ast_index && f.name == decl.name)
+                    {
                         functions.push(lowerer.lower_fn(decl, info));
                     }
                 }
@@ -3544,31 +3548,38 @@ impl<'a> Lowerer<'a> {
 
                 if let Ty::Named(type_name, _) = &receiver_ty {
                     let program = self.program;
-                    if let Some(decl) = program.find_fn(type_name.module, name) {
-                        let is_receiver = (decl.is_export || type_name.module == self.module)
-                            && decl.params.first().is_some_and(|(_, ty, _)| {
-                                matches!(ty, Ty::Named(first, _) if first.module == type_name.module && first.name == type_name.name)
-                            });
-                        if is_receiver {
-                            let module = type_name.module;
-                            let fn_name = decl.name.clone();
-                            let params = decl.params.clone();
-                            let generics = decl.generics.clone();
-                            let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
-                            let mut lowered = vec![receiver];
-                            lowered.extend(self.lower_args(&items, &params[1..]));
-                            let mut actual = vec![receiver_ty.clone()];
-                            actual.extend(items.iter().map(|item| self.ty_of(item)));
-                            let type_args = self.fn_type_args(&params, &generics, &actual);
-                            return IrExpr::FnCall {
-                                module,
-                                name: fn_name,
-                                args: lowered,
-                                type_args,
-                                ty,
-                                impl_name: None,
-                            };
-                        }
+                    let decl = program
+                        .modules
+                        .get(type_name.module)
+                        .and_then(|module| {
+                            module.functions.iter().find(|decl| {
+                                decl.name == *name
+                                    && (decl.is_export || type_name.module == self.module)
+                                    && decl.params.first().is_some_and(|(_, ty, _)| {
+                                        matches!(ty, Ty::Named(first, _) if first.module == type_name.module && first.name == type_name.name)
+                                    })
+                            })
+                        })
+                        .cloned();
+                    if let Some(decl) = decl {
+                        let module = type_name.module;
+                        let fn_name = decl.name.clone();
+                        let params = decl.params.clone();
+                        let generics = decl.generics.clone();
+                        let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
+                        let mut lowered = vec![receiver];
+                        lowered.extend(self.lower_args(&items, &params[1..]));
+                        let mut actual = vec![receiver_ty.clone()];
+                        actual.extend(items.iter().map(|item| self.ty_of(item)));
+                        let type_args = self.fn_type_args(&params, &generics, &actual);
+                        return IrExpr::FnCall {
+                            module,
+                            name: fn_name,
+                            args: lowered,
+                            type_args,
+                            ty,
+                            impl_name: None,
+                        };
                     }
                 }
 

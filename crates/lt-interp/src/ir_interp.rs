@@ -17,7 +17,8 @@ use crate::int::{
     IntValue, NumError,
 };
 use crate::runtime::{
-    flow_error, is_flow_error, CallCtx, Env, EvalResult, Flow, InterpRuntime, UNSUPPORTED_CONSTRUCT,
+    flow_error, is_flow_error, CallCtx, CallError, CallErrorKind, CallFrame, Env, EvalResult, Flow,
+    InterpRuntime, NativeErrorInfo, NativeKind, UNSUPPORTED_CONSTRUCT,
 };
 use crate::value::*;
 use lt_hir::{FixedInt, Ty};
@@ -614,6 +615,26 @@ pub fn eval_ir_binding(
     let Some(binding) = module_decl.bindings.iter().find(|b| b.name == name) else {
         return Err(format!("unknown binding '{}'", name));
     };
+    let binding = binding.clone();
+    let frame = CallFrame {
+        module,
+        item: binding.name.clone(),
+    };
+    if binding.is_native || module_decl.is_native {
+        if ctx.error_frames.is_none() {
+            let mut frames = ctx.frames.clone();
+            frames.push(frame);
+            ctx.capture_frames(&frames);
+        }
+        if ctx.native_error.is_none() {
+            ctx.native_error = Some(NativeErrorInfo {
+                module,
+                item: binding.name.clone(),
+                kind: NativeKind::Binding,
+            });
+        }
+        return Err(unsupported(format!("native binding `{}`", name)));
+    }
     let cache_key = format!("ir:{}::{}", module_key(ir, module), name);
     if let Some(v) = rt.binding_cache_get(&cache_key) {
         return Ok(v);
@@ -621,11 +642,16 @@ pub fn eval_ir_binding(
     if rt.binding_stack_contains(&cache_key) {
         return Err(format!("binding cycle at '{}'", name));
     }
-    let binding = binding.clone();
     rt.binding_stack_push(cache_key.clone());
     let mut env = Env::new();
+    ctx.frames.push(frame);
     let result = eval_ir_expr(&binding.value, &mut env, rt, ir, module, ctx)
         .and_then(|v| coerce_hir(&binding.ty, v));
+    if result.is_err() {
+        let frames = ctx.frames.clone();
+        ctx.capture_frames(&frames);
+    }
+    ctx.frames.pop();
     rt.binding_stack_pop();
     let value = result?;
     rt.binding_cache_insert(cache_key, value.clone());
@@ -711,6 +737,54 @@ fn try_generated_check(
     Ok(None)
 }
 
+fn receiver_matches_arg(ir: &IrProgram, param: &Ty, arg: Option<&Val>) -> bool {
+    let Ty::Named(name, _) = param else {
+        return false;
+    };
+    let expected = named_tag(ir, name.module, &name.name);
+    match arg {
+        Some(Val::Struct { ty, .. }) | Some(Val::Variant { ty, .. }) => *ty == expected,
+        _ => false,
+    }
+}
+
+fn select_function_index(
+    ir: &IrProgram,
+    module: &IrModule,
+    name: &str,
+    args: &[Val],
+) -> Option<usize> {
+    let candidates: Vec<usize> = module
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, function)| function.name == name)
+        .map(|(index, _)| index)
+        .collect();
+    if candidates.len() <= 1 {
+        return candidates.first().copied();
+    }
+    let matching: Vec<usize> = candidates
+        .iter()
+        .copied()
+        .filter(|index| {
+            let function = &module.functions[*index];
+            function.params.len() == args.len()
+                && function
+                    .params
+                    .first()
+                    .is_some_and(|param| receiver_matches_arg(ir, &param.ty, args.first()))
+        })
+        .collect();
+    if matching.len() == 1 {
+        Some(matching[0])
+    } else {
+        // Fall back to the first declaration for legacy single-overload callers
+        // and for diagnostics about argument mismatch/arity.
+        candidates.first().copied()
+    }
+}
+
 pub fn call_ir_fn(
     rt: &mut dyn InterpRuntime,
     ir: &IrProgram,
@@ -725,26 +799,71 @@ pub fn call_ir_fn(
     let Some(m) = ir.modules.get(module) else {
         return Err(format!("unknown IR module {}", module));
     };
-    let Some(function) = m.functions.iter().find(|f| f.name == name) else {
+    let Some(index) = select_function_index(ir, m, name, &args) else {
         return Err(format!("unknown function '{}'", name));
     };
+    call_ir_fn_index(rt, ir, module, index, args, ctx)
+}
+
+/// Invoke a specific function declaration index in `ir.modules[module]`.
+pub fn call_ir_fn_index(
+    rt: &mut dyn InterpRuntime,
+    ir: &IrProgram,
+    module: usize,
+    index: usize,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let Some(m) = ir.modules.get(module) else {
+        return Err(format!("unknown IR module {}", module));
+    };
+    let Some(function) = m.functions.get(index) else {
+        return Err(format!("unknown function index {} in module", index));
+    };
+    let function = function.clone();
+    let name = function.name.clone();
+    let frame = CallFrame {
+        module,
+        item: function.name.clone(),
+    };
     if function.is_native || m.is_native {
+        if ctx.error_frames.is_none() {
+            let mut frames = ctx.frames.clone();
+            frames.push(frame);
+            ctx.capture_frames(&frames);
+        }
+        if ctx.native_error.is_none() {
+            ctx.native_error = Some(NativeErrorInfo {
+                module,
+                item: function.name.clone(),
+                kind: NativeKind::Procedure,
+            });
+        }
         return Err(unsupported(format!("native procedure `{}`", name)));
     }
     if rt.collecting() && !name.starts_with(IR_MODEL_PREFIX) {
         rt.record_called(format!("{}.{}", m.name, function.name));
     }
-    let key = format!("{}::{}", module, name);
+    let key = format!("{}::{}#{}", module, name, index);
     if ctx.stack.iter().any(|s| s == &key) && ctx.depth > 64 {
+        let mut frames = ctx.frames.clone();
+        frames.push(frame);
+        ctx.capture_frames(&frames);
         return Err(format!("recursion depth exceeded in '{}'", name));
     }
     ctx.depth += 1;
     if ctx.depth > 128 {
         ctx.depth -= 1;
+        let mut frames = ctx.frames.clone();
+        frames.push(frame);
+        ctx.capture_frames(&frames);
         return Err("call depth exceeded".to_string());
     }
     if function.params.len() != args.len() {
         ctx.depth -= 1;
+        let mut frames = ctx.frames.clone();
+        frames.push(frame);
+        ctx.capture_frames(&frames);
         return Err(format!(
             "'{}' expects {} args, got {}",
             name,
@@ -758,15 +877,17 @@ pub fn call_ir_fn(
             Ok(v) => v,
             Err(e) => {
                 ctx.depth -= 1;
+                let mut frames = ctx.frames.clone();
+                frames.push(frame);
+                ctx.capture_frames(&frames);
                 return Err(e);
             }
         };
         env.declare(&param.name, v, false);
     }
     ctx.stack.push(key);
+    ctx.frames.push(frame);
     let result = eval_ir_stmts(&function.body.stmts, &mut env, rt, ir, module, ctx);
-    ctx.stack.pop();
-    ctx.depth -= 1;
     let value = match result {
         Ok(v) => Ok(v),
         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
@@ -777,8 +898,16 @@ pub fn call_ir_fn(
             None => Err("internal control-flow error".to_string()),
         },
         Err(e) => Err(e),
-    }?;
-    coerce_hir(&function.ret, value)
+    };
+    let outcome = value.and_then(|v| coerce_hir(&function.ret, v));
+    if outcome.is_err() {
+        let frames = ctx.frames.clone();
+        ctx.capture_frames(&frames);
+    }
+    ctx.frames.pop();
+    ctx.stack.pop();
+    ctx.depth -= 1;
+    outcome
 }
 
 pub fn call_ir_fn_val(
@@ -795,7 +924,14 @@ pub fn call_ir_fn_val(
     let Some(body) = &f.body else {
         return Err("closure has no body".to_string());
     };
+    let frame = CallFrame {
+        module: f.module,
+        item: f.fn_name.clone().unwrap_or_else(|| "<lambda>".to_string()),
+    };
     if f.params.len() != args.len() {
+        let mut frames = ctx.frames.clone();
+        frames.push(frame);
+        ctx.capture_frames(&frames);
         return Err(format!(
             "lambda expects {} args, got {}",
             f.params.len(),
@@ -805,6 +941,9 @@ pub fn call_ir_fn_val(
     ctx.depth += 1;
     if ctx.depth > 128 {
         ctx.depth -= 1;
+        let mut frames = ctx.frames.clone();
+        frames.push(frame);
+        ctx.capture_frames(&frames);
         return Err("call depth exceeded".to_string());
     }
     let mut env = Env::from_parent(&f.env);
@@ -814,16 +953,19 @@ pub fn call_ir_fn_val(
             Ok(v) => v,
             Err(e) => {
                 ctx.depth -= 1;
+                let mut frames = ctx.frames.clone();
+                frames.push(frame);
+                ctx.capture_frames(&frames);
                 return Err(e);
             }
         };
         env.declare(&param.name, v, false);
     }
+    ctx.frames.push(frame);
     let result = match body {
         IrLambdaBody::Expr(expr) => eval_ir_expr(expr, &mut env, rt, ir, f.module, ctx),
         IrLambdaBody::Block(block) => eval_ir_stmts(&block.stmts, &mut env, rt, ir, f.module, ctx),
     };
-    ctx.depth -= 1;
     let value = match result {
         Ok(v) => Ok(v),
         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
@@ -834,8 +976,15 @@ pub fn call_ir_fn_val(
             None => Err("internal control-flow error".to_string()),
         },
         Err(e) => Err(e),
-    }?;
-    coerce_hir(&f.ret, value)
+    };
+    let outcome = value.and_then(|v| coerce_hir(&f.ret, v));
+    if outcome.is_err() {
+        let frames = ctx.frames.clone();
+        ctx.capture_frames(&frames);
+    }
+    ctx.frames.pop();
+    ctx.depth -= 1;
+    outcome
 }
 
 fn eval_ir_block(
@@ -1185,6 +1334,21 @@ fn eval_ir_expr(
             ..
         } => {
             if impl_name.is_some() {
+                if ctx.error_frames.is_none() {
+                    let mut frames = ctx.frames.clone();
+                    frames.push(CallFrame {
+                        module: *owner,
+                        item: name.clone(),
+                    });
+                    ctx.capture_frames(&frames);
+                }
+                if ctx.native_error.is_none() {
+                    ctx.native_error = Some(NativeErrorInfo {
+                        module: *owner,
+                        item: name.clone(),
+                        kind: NativeKind::Procedure,
+                    });
+                }
                 return Err(unsupported(format!("native call `{}`", name)));
             }
             let mut vals = Vec::with_capacity(args.len());
@@ -1769,5 +1933,98 @@ fn call_contains_or_key(
     match receiver {
         Val::Set(_) => call_method(receiver, "contains", args, ir, rt, ctx),
         _ => call_method(receiver, "contains_key", args, ir, rt, ctx),
+    }
+}
+
+/// Classify an interpreter string error into the structured public error.
+fn structured_error(ir: &IrProgram, err: String, ctx: &mut CallCtx) -> CallError {
+    let frames = ctx
+        .error_frames
+        .take()
+        .unwrap_or_else(|| ctx.frames.clone());
+    let native = ctx.native_error.take();
+    let kind = if let Some(native) = native {
+        let module_name = ir
+            .modules
+            .get(native.module)
+            .map(|m| m.name.clone())
+            .unwrap_or_else(|| format!("module#{}", native.module));
+        CallErrorKind::Native {
+            module: module_name,
+            module_id: native.module,
+            item: native.item,
+            kind: native.kind,
+        }
+    } else if err == "fuel exhausted" {
+        CallErrorKind::Fuel
+    } else if err.starts_with("call depth exceeded") || err.starts_with("recursion depth exceeded")
+    {
+        CallErrorKind::Recursion
+    } else if let Some(rest) = err.strip_prefix(UNSUPPORTED_CONSTRUCT) {
+        let construct = rest.strip_prefix(": ").unwrap_or(rest).trim().to_string();
+        CallErrorKind::Unsupported { construct }
+    } else {
+        CallErrorKind::Runtime
+    };
+    CallError {
+        kind,
+        message: err,
+        frames,
+    }
+}
+
+/// Invoke a compiled function with structured error information and call-stack
+/// context. Intended for the CLI `lt call` interpreter backend.
+pub fn invoke_fn(
+    ir: &IrProgram,
+    module: usize,
+    name: &str,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> Result<Val, CallError> {
+    ctx.reset_error_state();
+    let mut rt = crate::runtime::Runtime::new(ir);
+    rt.collecting = false;
+    rt.spec_mode = false;
+    match call_ir_fn(&mut rt, ir, module, name, args, ctx) {
+        Ok(value) => Ok(value),
+        Err(err) => Err(structured_error(ir, err, ctx)),
+    }
+}
+
+/// Invoke a specific function declaration index (used when overloaded receiver
+/// functions share a name).
+pub fn invoke_fn_index(
+    ir: &IrProgram,
+    module: usize,
+    index: usize,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> Result<Val, CallError> {
+    ctx.reset_error_state();
+    let mut rt = crate::runtime::Runtime::new(ir);
+    rt.collecting = false;
+    rt.spec_mode = false;
+    match call_ir_fn_index(&mut rt, ir, module, index, args, ctx) {
+        Ok(value) => Ok(value),
+        Err(err) => Err(structured_error(ir, err, ctx)),
+    }
+}
+
+/// Evaluate a compiled package binding with structured error information and
+/// call-stack context. Intended for the CLI `lt call` interpreter backend.
+pub fn invoke_binding(
+    ir: &IrProgram,
+    module: usize,
+    name: &str,
+    ctx: &mut CallCtx,
+) -> Result<Val, CallError> {
+    ctx.reset_error_state();
+    let mut rt = crate::runtime::Runtime::new(ir);
+    rt.collecting = false;
+    rt.spec_mode = false;
+    match eval_ir_binding(&mut rt, ir, module, name, ctx) {
+        Ok(value) => Ok(value),
+        Err(err) => Err(structured_error(ir, err, ctx)),
     }
 }
