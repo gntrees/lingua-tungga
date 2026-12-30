@@ -449,10 +449,13 @@ verification pilot gate is complete (`2b0092d`; `gntrees-sql-builder` PR #60;
 see [`engineering/formal-verification-design.md`](engineering/formal-verification-design.md)).
 The feature freeze / pilot-driven policy is still in effect (§9b); completing
 D12 does not lift it. The `gntrees/sql-builder` pilot is pinned to `0.17.3`
-(`#55`) and remains the active work item. No target expansion is planned now:
-releasing `0.18.0`, settling the `api abi` branch status, syncing docs, and
-updating the portability matrix are the catch-up scope. Future target expansion
-is governed by [`engineering/target-readiness.md`](engineering/target-readiness.md).
+(`#55`) and remains the active work item. Catch-up is complete: `0.18.0`, docs
+sync, the portability matrix, and the target readiness gate are in place. The
+opt-in `api abi` C ABI v1 refinement ships separately in the next release
+(`0.19.0`) under an explicit one-off freeze exception; the freeze remains in
+effect for other features. No target expansion is planned now; future target
+expansion is governed by
+[`engineering/target-readiness.md`](engineering/target-readiness.md).
 
 After the 2026-12-22 audit pass, import v5, explicit stdlib packages, and native
 packages changed emitters, CLI, `lt-pkg`, `lt-hir`, and `lt-ir`; relevant audit
@@ -497,11 +500,9 @@ deferred to Phase 5.
    per source remains an outline pending real demand.
 5. **Feature candidates (undecided, pending pilot evidence).** Only verified
    unshipped candidates remain: manual `equals` override (`Eq`/`Ord` are locked
-   as non-overridable), external schema codegen (listed as deferred in
-   [`docs/spec.md`](docs/spec.md)), and the unmerged `feat/api-abi-contract`
-   branch as a deferred opt-in `api abi` candidate (not merged during
-   catch-up; status recorded in
-   [`engineering/target-readiness.md`](engineering/target-readiness.md)). Stale
+   as non-overridable) and external schema codegen (listed as deferred in
+   [`docs/spec.md`](docs/spec.md)). The opt-in `api abi` C ABI v1 refinement
+   ships in `0.19.0` under the explicit one-off exception below. Stale
    candidates removed after the 0.17.2 audit because they already ship:
    `Ordering` in the surface, qualified builtin calls (`list.map(xs, …)`),
    `enum Value` + `json`, nested `match` patterns, and `Map`/`Set` in the API
@@ -531,7 +532,7 @@ things are locked:
 2. **The work order is determined by pilot findings**, not by spec completeness. The backlog is written below, and every entry needs a rationale that can be pointed to.
 3. **Compatibility: no promise until 1.0.** After 1.0, the meaning of released features is locked; additions go into minor versions. Before 1.0, semantic changes are allowed, but must be recorded in `CHANGELOG.md` and reflected in the playground evidence.
 
-Feature candidates (order not final, pending pilot evidence): manual `equals` override, external schema codegen, and the deferred opt-in `api abi` C ABI proposal (`feat/api-abi-contract`, unmerged) remain unshipped. `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the API surface, `Ordering` in the surface, and qualified builtin calls already ship in `0.17.2`.
+Explicit one-off exception (2026-12-30): the opt-in `api abi` C ABI v1 refinement may ship while the freeze remains in effect for all other features; it does not authorize target expansion. Feature candidates (order not final, pending pilot evidence): manual `equals` override and external schema codegen remain unshipped. `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the API surface, `Ordering` in the surface, and qualified builtin calls already ship in `0.17.2`.
 
 ---
 
