@@ -83,11 +83,11 @@ c :: package {
 
 #[test]
 fn import_groups_are_removed_and_subgroups_sorted() {
-    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  X: I64 :: 1\n}\n";
+    let src = "c :: package {\n  b { M } :: import \"./m.lt\"\n  a :: import \"./a.lt\"\n\n  X: I64 :: 1\n}\n";
     let expected = "\
 c :: package {
-  a :: import from \"./a.lt\"
-  b { M } :: import from \"./m.lt\"
+  a :: import \"./a.lt\"
+  b { M } :: import \"./m.lt\"
 
   X: I64 :: 1
 }
@@ -224,7 +224,7 @@ fn tagged_template_has_no_space() {
 fn healthy_program_is_stable() {
     let src = r#"
 validation :: package {
-models { User } :: import from "./models/user"
+models { User } :: import "./models/user"
 
 export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
@@ -440,12 +440,16 @@ a :: package {
 }
 
 #[test]
-fn export_import_keeps_its_prefix() {
-    let src = "app :: package {\n  z :: import\n  export a { A } :: import\n}\n";
-    let out = fmt(src);
-    assert!(out.contains("export a { A } :: import"), "{out}");
-    let again = fmt(&out);
-    assert_eq!(out, again);
+fn per_item_export_is_rendered_inside_the_item_list() {
+    let src = "app :: package {\n  z :: import\n  a { export A as B, C } :: import\n}\n";
+    let expected = "\
+app :: package {
+  a { export A as B, C } :: import
+  z :: import
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
 }
 
 #[test]
@@ -667,7 +671,7 @@ shop :: package {
   f :: (p: Point) {
     x :I64 :: 1
     y := 2
-    Point { horizontal :: x2, y2 } :: p
+    Point { x2 as horizontal, y2 } :: p
     Point { y2 } := p
   }
 
@@ -689,7 +693,7 @@ shop :: package {
   f :: (p: Point) {
     x: I64 :: 1
     y := 2
-    Point { horizontal :: x2, y2 } :: p
+    Point { x2 as horizontal, y2 } :: p
     Point { y2 } := p
   }
 
@@ -721,25 +725,128 @@ shop :: package {
 }
 
 #[test]
-fn formats_name_first_import_aliases_sources_and_exports() {
+fn formats_import_v5_aliases_sources_exports_and_dependencies() {
     let src = "\
 app :: package {
-  cash { P :: Price } :: import money from \"wallet\"
-  export money { P :: Price } :: import from \"wallet\"
-  post { Post, fmt :: format } :: import from \"blog\"
+  money as cash { Price as P } :: import \"wallet\"
+  money { export Price as P } :: import \"wallet\"
+  post { Post, format as fmt } :: import \"blog\"
   user :: import
 }
 ";
     let expected = "\
 app :: package {
-  cash { P :: Price } :: import money from \"wallet\"
-  export money { P :: Price } :: import from \"wallet\"
   user :: import
-  post { Post, fmt :: format } :: import from \"blog\"
+  post { Post, format as fmt } :: import \"blog\"
+  money { export Price as P } :: import \"wallet\"
+  money as cash { Price as P } :: import \"wallet\"
 }
 ";
     assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn multi_import_stays_one_sorted_line_and_item_order_is_preserved() {
+    let src = "\
+app :: package {
+  utf8 { len as text_len }, json { export Value as JSONValue, parse as parse_json } :: import \"std\"
+  list as arr, dict as obj :: import \"std\"
+}
+";
+    let expected = "\
+app :: package {
+  dict as obj, list as arr :: import \"std\"
+  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import \"std\"
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
     assert_eq!(fmt(expected), expected);
+}
+
+#[test]
+fn multi_import_blank_line_subgroups_and_sorting_are_stable() {
+    let src = "\
+app :: package {
+  z, a :: import
+  b :: import
+
+  y as why { export Y as Y2, x as ex } :: import \"ext\"
+  d, c :: import \"ext\"
+}
+";
+    let expected = "\
+app :: package {
+  a, z :: import
+  b :: import
+
+  c, d :: import \"ext\"
+  y as why { export Y as Y2, x as ex } :: import \"ext\"
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn multiline_multi_import_collapses_to_one_canonical_line() {
+    let src = "\
+app :: package {
+  utf8 { len as text_len },
+  json { export Value as JSONValue, parse as parse_json } :: import \"std\"
+
+  X: I64 :: 1
+}
+";
+    let expected = "\
+app :: package {
+  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import \"std\"
+
+  X: I64 :: 1
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn comment_before_a_multi_import_stays_before_the_line() {
+    let src = "\
+app :: package {
+  // imports
+  b, a :: import
+
+  X: I64 :: 1
+}
+";
+    let expected = "\
+app :: package {
+  // imports
+  a, b :: import
+
+  X: I64 :: 1
+}
+";
+    assert_eq!(fmt_comments(src), expected);
+    assert_eq!(fmt_comments(expected), expected);
+}
+
+#[test]
+fn formatter_rejects_comments_inside_import_specs_and_items() {
+    for src in [
+        "a :: package {\n  list, // between specs\n  map :: import\n}\n",
+        "a :: package {\n  list { A, // between items\n  B } :: import\n}\n",
+    ] {
+        let lexed = lt_syntax::tokenize_full(src);
+        let out = parse(src);
+        let error =
+            lt_syntax::format_file_with_comments(&out.file, src, &lexed.comments).unwrap_err();
+        assert!(
+            error.message.contains("comments inside an import"),
+            "{error:?}"
+        );
+    }
 }
 
 #[test]

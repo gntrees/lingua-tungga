@@ -48,7 +48,7 @@ fn body_stmts(package: &PackageDecl, name: &str) -> Vec<Stmt> {
 
 const USERS: &str = r#"
 models :: package {
-common { Address } :: import from "./common"
+common { Address } :: import "./common"
 
 export Role :: enum {
   Admin
@@ -97,9 +97,8 @@ fn empty_file() {
 
 #[test]
 fn imports() {
-    let file = parse_ok(
-        "a :: package {\n  user :: import\n  post { P :: Post } :: import from \"blog\"\n}\n",
-    );
+    let file =
+        parse_ok("a :: package {\n  user :: import\n  post { Post as P } :: import \"blog\"\n}\n");
     let imports = &file.packages[0].imports;
     assert_eq!(imports.len(), 2);
     assert_eq!(imports[0].package, "user");
@@ -110,6 +109,7 @@ fn imports() {
     assert_eq!(imports[1].items.len(), 1);
     assert_eq!(imports[1].items[0].name, "Post");
     assert_eq!(imports[1].items[0].binding(), "P");
+    assert!(!imports[1].items[0].is_export);
     assert_eq!(imports[1].from.as_deref(), Some("blog"));
 }
 
@@ -606,7 +606,7 @@ fn full_program_parses_cleanly() {
 fn validation_example_parses_cleanly() {
     let src = r#"
 validation :: package {
-models { User } :: import from "./models/user"
+models { User } :: import "./models/user"
 
 export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
@@ -655,12 +655,12 @@ fn error_unclosed_class_body() {
 }
 
 #[test]
-fn error_missing_key_after_from() {
-    let out = parse("a :: package {\n  User :: import money from\n}\n");
+fn error_old_from_dependency_form_is_rejected() {
+    let out = parse("a :: package {\n  User :: import from \"wallet\"\n}\n");
     assert!(
-        out.diagnostics.iter().any(|d| d
-            .message
-            .contains("expected a dependency key string after `from`")),
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("`from` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -682,13 +682,13 @@ fn imports_default_source_to_binding_and_keep_blank_subgroups() {
 }
 
 #[test]
-fn imports_map_alias_source_items_and_from() {
+fn imports_parse_source_first_aliases_items_and_dependency() {
     let file = parse_ok(
         r#"a :: package {
   user :: import
-  user { User, fmt :: format } :: import
-  cash { P :: Price } :: import money from "wallet"
-  export money { P :: Price } :: import from "wallet"
+  user { User, format as fmt } :: import
+  money as cash { Price as P } :: import "wallet"
+  money { export Price as P, format } :: import "wallet"
 }"#,
     );
     let imports = &file.packages[0].imports;
@@ -711,15 +711,19 @@ fn imports_map_alias_source_items_and_from() {
     assert_eq!(imports[2].items[0].name, "Price");
     assert_eq!(imports[2].items[0].binding(), "P");
     assert_eq!(imports[2].from.as_deref(), Some("wallet"));
-    assert!(!imports[2].is_export);
+    assert!(!imports[2].items[0].is_export);
 
     assert_eq!(imports[3].package, "money");
     assert_eq!(imports[3].binding(), "money");
     assert!(imports[3].alias.is_none());
+    assert_eq!(imports[3].items.len(), 2);
     assert_eq!(imports[3].items[0].name, "Price");
     assert_eq!(imports[3].items[0].binding(), "P");
+    assert!(imports[3].items[0].is_export);
+    assert_eq!(imports[3].items[1].name, "format");
+    assert!(imports[3].items[1].alias.is_none());
+    assert!(!imports[3].items[1].is_export);
     assert_eq!(imports[3].from.as_deref(), Some("wallet"));
-    assert!(imports[3].is_export);
 }
 
 #[test]
@@ -937,28 +941,34 @@ fn embed_marker_is_distinct_from_a_field_named_embed() {
 }
 
 #[test]
-fn export_import_parses_as_an_exported_entry() {
-    let out =
-        parse("app :: package {\n  export money { P :: Price } :: import from \"wallet\"\n}\n");
+fn per_item_export_parses_on_each_import_item() {
+    let out = parse(
+        "app :: package {\n  money { export Price as P, format } :: import \"wallet\"\n  export_value :: import\n}\n",
+    );
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     let imports = &out.file.packages[0].imports;
-    assert_eq!(imports.len(), 1);
+    assert_eq!(imports.len(), 2);
     let import = &imports[0];
-    assert!(import.is_export);
     assert_eq!(import.package, "money");
     assert!(import.path.is_empty());
     assert_eq!(import.from.as_deref(), Some("wallet"));
     assert_eq!(import.items[0].name, "Price");
     assert_eq!(import.items[0].alias.as_deref(), Some("P"));
+    assert!(import.items[0].is_export);
+    assert_eq!(import.items[1].name, "format");
+    assert!(!import.items[1].is_export);
 }
 
 #[test]
-fn export_import_needs_a_list() {
-    let out = parse("app :: package {\n  export money :: import\n}\n");
-    assert!(out
-        .diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.message.contains("non-empty item list")));
+fn prefix_export_on_import_is_rejected() {
+    let out = parse("app :: package {\n  export money { Price } :: import\n}\n");
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("no longer prefixes")),
+        "{:#?}",
+        out.diagnostics
+    );
 }
 
 #[test]
@@ -1403,8 +1413,8 @@ fn locals_typed_mutable_assignment_and_destructuring() {
     m := 3
     n: I64 := 4
     m = m + 1
-    Point { horizontal :: x2, y2 } :: p
-    Point { horizontal :: x3, y3 } := p
+    Point { x2 as horizontal, y2 } :: p
+    Point { x3 as horizontal, y3 } := p
   }
 }"#,
     );
@@ -1485,8 +1495,8 @@ fn test_declarations_reject_export_and_api() {
 }
 
 #[test]
-fn imports_allow_source_on_the_right_without_from() {
-    let file = parse_ok("a :: package {\n  cash { P :: Price } :: import money\n}\n");
+fn imports_accept_source_first_without_dependency() {
+    let file = parse_ok("a :: package {\n  money as cash { Price as P } :: import\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "money");
     assert_eq!(import.alias.as_deref(), Some("cash"));
@@ -1496,7 +1506,7 @@ fn imports_allow_source_on_the_right_without_from() {
 }
 
 #[test]
-fn imports_reject_mutable_items_and_missing_dependency_key() {
+fn imports_reject_mutable_items_and_old_dependency_form() {
     for src in [
         "a :: package {\n  user { P := Price } :: import\n}\n",
         "a :: package {\n  cash { P :: Price } := import money\n}\n",
@@ -1510,11 +1520,11 @@ fn imports_reject_mutable_items_and_missing_dependency_key() {
             out.diagnostics
         );
     }
-    let out = parse("a :: package {\n  User :: import money from\n}\n");
+    let out = parse("a :: package {\n  User :: import from \"wallet\"\n}\n");
     assert!(
-        out.diagnostics.iter().any(|d| d
-            .message
-            .contains("expected a dependency key string after `from`")),
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("`from` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -1686,19 +1696,26 @@ fn shorthand_struct_pattern_field_span_points_at_the_field() {
 }
 
 #[test]
-fn from_can_name_an_import_source_package() {
-    let file = parse_ok("a :: package {\n  y :: import from\n}\n");
+fn from_is_an_ordinary_identifier_in_imports_and_code() {
+    let file = parse_ok("a :: package {\n  from as local_from :: import\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "from");
-    assert_eq!(import.binding(), "y");
-    assert_eq!(import.alias.as_deref(), Some("y"));
+    assert_eq!(import.binding(), "local_from");
+    assert_eq!(import.alias.as_deref(), Some("local_from"));
     assert!(import.from.is_none());
 
-    let file = parse_ok("a :: package {\n  y :: import from from \"key\"\n}\n");
+    let file = parse_ok("a :: package {\n  from :: import \"key\"\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "from");
-    assert_eq!(import.binding(), "y");
+    assert_eq!(import.binding(), "from");
+    assert!(import.alias.is_none());
     assert_eq!(import.from.as_deref(), Some("key"));
+
+    let file = parse_ok(
+        "a :: package {\n  from :: struct { from: I64 }\n  f :: (from: from) -> I64 { from.from }\n}\n",
+    );
+    assert_eq!(first_struct(&file).fields[0].name, "from");
+    assert_eq!(package_fn(first_package(&file), "f").params[0].name, "from");
 }
 
 #[test]
@@ -1908,5 +1925,231 @@ fn normal_packages_still_require_procedure_bodies_and_initializers() {
     assert!(
         !uninitialized.diagnostics.is_empty(),
         "ordinary typed bindings require initializers"
+    );
+}
+
+#[test]
+fn multi_import_groups_specs_with_shared_metadata_and_spans() {
+    let src = "a :: package {\n  list as arr, dict as obj :: import \"std\"\n\n  X: I64 :: 1\n}\n";
+    let file = parse_ok(src);
+    let imports = &file.packages[0].imports;
+    assert_eq!(imports.len(), 2);
+    assert_eq!(imports[0].package, "list");
+    assert_eq!(imports[0].alias.as_deref(), Some("arr"));
+    assert_eq!(imports[1].package, "dict");
+    assert_eq!(imports[1].alias.as_deref(), Some("obj"));
+    assert_eq!(imports[0].from.as_deref(), Some("std"));
+    assert_eq!(imports[1].from.as_deref(), Some("std"));
+    assert!(imports[0].group.is_some());
+    assert_eq!(imports[0].group, imports[1].group);
+    assert_eq!(imports[0].group_size, 2);
+    assert_eq!(imports[1].group_size, 2);
+    assert_eq!(imports[0].group_span, imports[1].group_span);
+    assert_eq!(
+        imports[0].group_span.unwrap().text(src),
+        "list as arr, dict as obj :: import \"std\""
+    );
+    assert_eq!(imports[0].span.text(src), "list as arr");
+    assert_eq!(imports[1].span.text(src), "dict as obj");
+    assert!(!imports[0].blank_before);
+    assert!(!imports[1].blank_before);
+
+    let after = parse_ok("a :: package {\n  x :: import\n\n  p, q :: import\n}\n");
+    let imports = &after.packages[0].imports;
+    assert_eq!(imports.len(), 3);
+    assert!(imports[0].group.is_none());
+    assert!(imports[0].group_span.is_none());
+    assert_eq!(imports[0].group_size, 0);
+    assert_eq!(
+        imports[0]
+            .span
+            .text("a :: package {\n  x :: import\n\n  p, q :: import\n}\n"),
+        "x :: import"
+    );
+    assert!(imports[1].blank_before);
+    assert!(!imports[2].blank_before);
+}
+
+#[test]
+fn import_items_keep_order_exports_aliases_and_spans() {
+    let src = "a :: package {\n  json { export Value as JSONValue, parse as parse_json, stringify } :: import \"std\"\n}\n";
+    let file = parse_ok(src);
+    let import = &file.packages[0].imports[0];
+    assert_eq!(import.items.len(), 3);
+    assert_eq!(import.items[0].name, "Value");
+    assert_eq!(import.items[0].alias.as_deref(), Some("JSONValue"));
+    assert!(import.items[0].is_export);
+    assert_eq!(import.items[0].span.text(src), "export Value as JSONValue");
+    assert_eq!(import.items[1].name, "parse");
+    assert_eq!(import.items[1].alias.as_deref(), Some("parse_json"));
+    assert!(!import.items[1].is_export);
+    assert_eq!(import.items[2].name, "stringify");
+    assert_eq!(import.items[2].alias, None);
+    assert!(!import.items[2].is_export);
+}
+
+#[test]
+fn as_is_contextual_and_usable_as_an_identifier() {
+    let file = parse_ok(
+        "a :: package {\n  as :: struct { as: I64 }\n  f :: (as: as) -> I64 {\n    as :: 2\n    as + 1\n  }\n}\n",
+    );
+    assert_eq!(first_struct(&file).fields[0].name, "as");
+    assert_eq!(package_fn(first_package(&file), "f").params[0].name, "as");
+}
+
+#[test]
+fn imported_package_and_item_alias_direction_is_source_as_local() {
+    let file = parse_ok(
+        "a :: package {\n  list as arr, map as obj :: import\n  json { Value as JSONValue, parse as parse_json } :: import \"std\"\n}\n",
+    );
+    let imports = &file.packages[0].imports;
+    assert_eq!(imports[0].package, "list");
+    assert_eq!(imports[0].binding(), "arr");
+    assert_eq!(imports[1].binding(), "obj");
+    assert_eq!(imports[2].items[0].name, "Value");
+    assert_eq!(imports[2].items[0].binding(), "JSONValue");
+    assert_eq!(imports[2].items[1].name, "parse");
+    assert_eq!(imports[2].items[1].binding(), "parse_json");
+}
+
+#[test]
+fn old_import_spellings_are_rejected_with_new_form_examples() {
+    let cases = [
+        (
+            "a :: package {\n  arr :: import list\n}\n",
+            "list as arr :: import",
+        ),
+        (
+            "a :: package {\n  json :: import from \"wallet\"\n}\n",
+            "`from` was removed",
+        ),
+        (
+            "a :: package {\n  cash { P :: Price } :: import money\n}\n",
+            "Price as P",
+        ),
+        (
+            "a :: package {\n  export money { Price } :: import\n}\n",
+            "export P",
+        ),
+        (
+            "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x } :: p\n  }\n}\n",
+            "x as horizontal",
+        ),
+    ];
+    for (src, needle) in cases {
+        let out = parse(src);
+        assert!(
+            out.diagnostics.iter().any(|d| d.message.contains(needle)),
+            "expected {needle:?} for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn wildcard_export_star_and_export_without_name_are_rejected() {
+    for (src, needle) in [
+        (
+            "a :: package {\n  * :: import \"std\"\n}\n",
+            "wildcard imports are not supported",
+        ),
+        (
+            "a :: package {\n  list { * } :: import \"std\"\n}\n",
+            "wildcard imports are not supported",
+        ),
+        (
+            "a :: package {\n  list { export * } :: import \"std\"\n}\n",
+            "`export *` is not supported",
+        ),
+        (
+            "a :: package {\n  list { export } :: import \"std\"\n}\n",
+            "needs a name",
+        ),
+        (
+            "a :: package {\n  list { } :: import \"std\"\n}\n",
+            "empty import list",
+        ),
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics.iter().any(|d| d.message.contains(needle)),
+            "expected {needle:?} for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn comments_inside_import_specs_and_items_are_rejected() {
+    for src in [
+        "a :: package {\n  list, // src\n  map :: import\n}\n",
+        "a :: package {\n  list { A, // item\n  B } :: import\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics.iter().any(|d| d
+                .message
+                .contains("comments are not allowed inside an import")),
+            "expected comment rejection for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn destructuring_uses_as_for_field_aliases_and_rejects_old_form() {
+    let src = "a :: package {\n  f :: (p: Point) {\n    Point { x as horizontal, y } :: p\n    Point { x as horizontal, y } := p\n  }\n}\n";
+    let file = parse_ok(src);
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::LetDestructure {
+        mutable: false,
+        fields,
+        ..
+    } = &stmts[0]
+    else {
+        panic!("expected immutable destructure, got {:?}", stmts[0]);
+    };
+    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
+    assert_eq!(fields[1], ("y".to_string(), None));
+    let Stmt::LetDestructure {
+        mutable: true,
+        fields,
+        ..
+    } = &stmts[1]
+    else {
+        panic!("expected mutable destructure, got {:?}", stmts[1]);
+    };
+    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
+
+    for src in [
+        "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x, y } :: p\n  }\n}\n",
+        "a :: package {\n  f :: (p: Point) {\n    Point { horizontal := x, y } :: p\n  }\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("`x as horizontal`")),
+            "expected old alias diagnostic for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn match_struct_patterns_still_use_colon_and_subpatterns() {
+    let src = "a :: package {\n  f :: (p: Point) -> I64 {\n    match p {\n      Point { x: px, y } => px\n    }\n  }\n}\n";
+    let file = parse_ok(src);
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Match { arms, .. }) = &stmts[0] else {
+        panic!("expected match, got {stmts:#?}");
+    };
+    let Pattern::Struct { fields, .. } = &arms[0].pattern else {
+        panic!("expected struct pattern, got {:#?}", arms[0].pattern);
+    };
+    assert_eq!(fields[0].0, "x");
+    assert_eq!(fields[1].0, "y");
+    assert!(
+        matches!(&fields[0].1, Pattern::Variant { path, .. } if path == &vec!["px".to_string()])
     );
 }

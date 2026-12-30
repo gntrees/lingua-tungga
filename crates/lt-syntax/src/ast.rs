@@ -14,35 +14,34 @@ pub struct File {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportDecl {
-    /// Package name as written; the checker verifies it exists in the target file.
+    /// Source package name as written; the checker verifies it exists in the target file.
     pub package: String,
-    /// `import money as cash …`
+    /// `source as local`: the local qualifier binding, if renamed.
     pub alias: Option<String>,
     /// `{ Price, format as fmt }`; empty means the package is bound as a qualifier.
     pub items: Vec<ImportItem>,
-    /// `export import money { Price } …`: the listed items join this package's API.
-    pub is_export: bool,
-    /// v4 dependency key after `from "key"`; `None` for a package in the same
+    /// Dependency key after `:: import "key"`; `None` for a package in the same
     /// dependency.
     pub from: Option<String>,
     /// Legacy v3 path specifier (`./wallet/money`), kept only so `lt migrate`
-    /// can read old files. Empty in v4 syntax.
+    /// can read old files. Empty in v5 syntax.
     pub path: String,
-    /// Entries written inside one `import ( … )` block share the same id, so the
-    /// formatter can keep the block instead of exploding it into single lines.
+    /// Specs written in one comma-separated `:: import` declaration share the
+    /// same id, so the formatter keeps them on one line instead of exploding them.
     pub group: Option<u32>,
-    /// Span of the whole `import ( … )` block, when this entry is grouped.
+    /// Span of the whole comma-separated `:: import` declaration, when grouped.
     pub group_span: Option<Span>,
-    /// Number of entries in the group; 0 for a standalone import.
+    /// Number of specs in the group; 0 for a standalone import.
     pub group_size: usize,
-    /// A blank line separated this entry from the previous one in the source.
-    /// The formatter keeps the split and sorts each sub-group on its own.
+    /// A blank line separated this declaration from the previous one in the source.
+    /// Only the first spec in a group carries this flag.
     pub blank_before: bool,
+    /// Span of this spec, or the whole declaration for a standalone import.
     pub span: Span,
 }
 
 impl ImportDecl {
-    /// Name the package is bound to inside the importing file.
+    /// Name the source package is bound to inside the importing file.
     pub fn binding(&self) -> &str {
         self.alias.as_deref().unwrap_or(&self.package)
     }
@@ -52,6 +51,8 @@ impl ImportDecl {
 pub struct ImportItem {
     pub name: String,
     pub alias: Option<String>,
+    /// `export name`: this item joins the importing package's API.
+    pub is_export: bool,
     pub span: Span,
 }
 
@@ -336,7 +337,8 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// `Point { y, other :: x } :: p` (immutable) or `:= p` (mutable).
+    /// `Point { y, x as horizontal } :: p` (immutable) or `:= p` (mutable).
+    /// Each field is `(source_field_name, optional_local_alias)`.
     LetDestructure {
         mutable: bool,
         path: Vec<String>,
