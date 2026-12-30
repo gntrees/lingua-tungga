@@ -1,7 +1,7 @@
 # Formal verification for Lingua Tungga — locked design
 
-Status: **locked design + pre-pilot amendment** (grilling 2026-12; amendment
-2026-12-29). Implementation progress is tracked in the checklist at the end of
+Status: **locked design + pre-pilot amendment, implemented and pilot-validated**
+(grilling 2026-12; amendment 2026-12-29; D12 pilot gate 2026-12-30). Implementation progress is tracked in the checklist at the end of
 this file; prototypes do not count as complete until the native items checked
 there pass. Target horizon: after the v5.0 low-level-types redesign, so the
 spec fragment talks about fixed-width integers (`I64`, `U64`, …), not removed
@@ -976,13 +976,22 @@ Open before D12 pilot:
       (A9): unsupported-predicate/unsupported-generic/refined_param_rejected
       error-level for api/export; unsupported-construct/runner-error/
       runner-unavailable unknown; no duplicate `unknown:` prefixes.
-- [ ] Large-report/test matrix for all five targets; workspace clippy/fmt.
-- [ ] Tune default Tier 1 sample / Tier 2 model limits and D12 gate threshold
-      numbers after the first run/spike, recorded in the PR (D7, D9, D12,
-      A10); measurement definitions stay fixed.
-- [ ] D12 pilot gate evidence in `gntrees-sql-builder` using A10 measurement
-      definitions: ≥1 real bug or recorded zero-finding, ≥5 contracts and/or
-      ≥1 `verify.model`, <60s Tier 1, receipt in ≥3 loops.
+- [x] Large-report/test matrix for all five targets; workspace clippy/fmt
+      (five-target native harness conformance tests + `./scripts/check.sh`
+      gate passed in CI/local runs).
+- [x] Tuned after the first pilot run (D7, D9, D12, A10): measured Tier 1
+      0.312s / model 0.014s / strict all-level 0.252s on
+      `gntrees-sql-builder` PR #60 (`engineering/verify-pilot.md` there);
+      defaults kept (`seeds = 1000`, `min_accepted = min(100, max(1, N/10))`,
+      `max_states = 100000`, unlimited `max_depth`) and the 60s gate threshold
+      retained; measurement definitions unchanged.
+- [x] D12 pilot gate evidence in `gntrees-sql-builder` (PR #60, merged as
+      `0a87a38`; evidence in its `engineering/verify-pilot.md`): 5 `export api`
+      contracts + 1 `verify.model` in `drizzle/src/verify_pilot.lt`; explicit
+      zero-finding record; Tier 1 0.312s (<60s); receipts used in 3 verification
+      loops (contracts, model, strict all-level) plus pin/differential loop;
+      compiler pin bumped to `6035f66` (verification build) and differential
+      oracle re-recorded (75 cases).
 
 Locked deferred until after pilot:
 - [ ] `api(checked)` boundary checks + `verified` badge in `lt api`.
