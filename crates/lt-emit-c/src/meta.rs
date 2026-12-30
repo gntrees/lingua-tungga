@@ -107,6 +107,9 @@ impl<'a> Ctx<'a> {
             let before_nodes = self.nodes.len();
             let before_meta = self.meta_done.len();
             let before_instances = self.instances.len();
+            if self.for_call {
+                self.ensure_call_meta();
+            }
             self.generate_all_meta();
             self.drain_instances();
             if self.nodes.len() == before_nodes
