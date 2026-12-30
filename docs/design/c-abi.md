@@ -251,9 +251,16 @@ signature and layout determine whether it means `None` or `Err`.
 | `UTF-16` pointer/length invalid (unpaired surrogates themselves are allowed) | invalid pointer/length or invalid text |
 | invalid `enum`, `Option`, or `Result` tag | invalid tag |
 | `Bool` other than `0` or `1` | invalid bool |
-| malformed or out-of-range `Decimal` input for its `(S, W)` | invalid decimal |
+| fixed-scale `Decimal<S, W>` coefficient | no invalid encoding; `LT_ABI_ERR_INVALID_DECIMAL` is a frozen reserved v1 code, not emitted by current Decimal validation |
 | invalid handle/function-pointer tag or value | invalid handle/pointer |
 | allocation failure while producing a result | allocation failure (negative status, never abort) |
+
+The fixed-scale `Decimal<S, W>` ABI representation is only a width-sized
+coefficient (`int64_t` for `W = I64`, `lt_i128` for `W = I128`) with `S` and `W`
+known at compile time: there is no scale field and every coefficient bit pattern
+is valid. `LT_ABI_ERR_INVALID_DECIMAL` therefore remains frozen in `lt_abi.h` as
+a reserved v1 status code and is not emitted by current fixed-width `Decimal`
+validation.
 
 The exact negative constant names and integers are frozen in `lt_abi.h`.
 Validation never wraps, truncates, replaces invalid characters, or calls

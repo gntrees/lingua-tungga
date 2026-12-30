@@ -213,8 +213,13 @@ wrapping/truncating.
 (`1`) for absence/domain result (`None`/`Err`, interpreted by the procedure
 signature and layout), and negative `LT_ABI_ERR_*` values for boundary errors
 (invalid UTF-8/ASCII/UTF-16/UTF-32, invalid enum/`Option`/`Result` tags, `Bool`
-outside `0`/`1`, invalid pointer/length, invalid `Decimal`, invalid handle/function
-pointer, allocation failure). The constants are frozen in `lt_abi.h`.
+outside `0`/`1`, invalid pointer/length, invalid handle/function pointer,
+allocation failure). The constants are frozen in `lt_abi.h`. Fixed-scale
+`Decimal<S,W>` ABI values are width-sized coefficients (`int64_t` for `W=I64`,
+`lt_i128` for `W=I128`) with compile-time `S`/`W`: there is no scale field and no
+invalid coefficient bit pattern, so current fixed-width Decimal validation emits
+no invalid-decimal error. `LT_ABI_ERR_INVALID_DECIMAL` is a frozen reserved v1
+code.
 
 ### Versioning and symbols
 
