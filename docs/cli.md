@@ -6,6 +6,8 @@ The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a
 lt help | -h | --help                                    show usage
 lt init [dir] [--name <pkg>] [--force]                   create a package (cwd by default)
 lt check [--offline] <path>...                           resolve imports and type check
+lt run [--list]                                          list scripts from the nearest lt.toml
+lt run <script> [-- <arg>...]                            run one script (argv-only, no shell)
 lt fmt [--check] <path>...                               format in place, or check formatting
 lt ast <path>...                                         dump the AST (debugging)
 lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
@@ -87,6 +89,50 @@ lt check --offline src/
 ```
 
 Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
+
+## `lt run`
+
+```sh
+lt run                 # list scripts
+lt run --list          # same as bare `lt run`
+lt run check
+lt run ci -- --watch
+```
+
+Runs project scripts declared in `[scripts]` of the **nearest** `lt.toml`, walking up
+from the current directory (a workspace member's manifest wins inside that member;
+there is no merge with or fallback to the workspace root). Scripts are executable
+only from local project manifests: dependency `[scripts]` tables are ignored, and
+no other command runs a script implicitly (no lifecycle hooks).
+
+```toml
+[scripts]
+check = ["lt", "check", "src"]
+ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = ".", description = "fmt + check" }
+```
+
+- Array form is shorthand for `{ argv = [...] }`; table form requires non-empty
+  `argv` of non-empty strings, with optional relative `cwd` and `description`.
+  Script names match `[a-z][a-z0-9:_-]*`.
+- `lt run` and `lt run --list` print script names (and descriptions) to stdout and
+  exit `0`. No banner or extra output is printed.
+- `argv` is passed directly to the OS, never through a shell: spaces are preserved
+  and `$VAR`, globs, `&&`, and redirection are not interpreted. Use an explicit
+  `["sh", "-c", "...", "sh"]` when shell syntax is needed. Arguments after `--` are
+  appended verbatim to the script's argv; with `sh -c`, appended arguments become
+  `$0`, `$1`, ..., so include the extra `"sh"` (`$0`) when the first extra argument
+  should be `$1`.
+- The child's working directory is the script's `cwd` resolved against the manifest
+  directory, or the manifest directory itself when omitted. Standard streams are
+  inherited; the environment is inherited plus `LT_ROOT` set to the manifest
+  directory.
+- The child exit code is propagated unchanged (signal termination maps to
+  `128 + signal` on Unix). A spawn failure exits `1` with a stderr message. Unknown
+  script names and usage errors (unknown flags, unexpected positional arguments,
+  missing manifest) exit `2`, listing available scripts for unknown names.
+- `lt run` is a pure dispatcher: it performs no resolution, type-checking, or
+  compilation, never reads or writes `lt.lock`, and works when project sources fail
+  to type-check.
 
 ## `lt fmt`
 
@@ -329,5 +375,5 @@ set. Git dependencies stay offline-only.
 | Code | Meaning |
 |---|---|
 | `0` | success |
-| `1` | compilation, formatting, dependency, registry, or test failure |
-| `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan |
+| `1` | compilation, formatting, dependency, registry, or test failure; `lt run` spawn failures |
+| `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan; `lt run` also uses `2` for an unknown script or missing manifest |

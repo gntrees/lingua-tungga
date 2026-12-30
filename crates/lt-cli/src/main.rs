@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::exit;
+use std::process::{exit, ExitStatus, Stdio};
 
 mod lsp;
 mod native;
@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
-use lt_pkg::{Manager, Mode, NativeCwd, NativePackageId};
+use lt_pkg::{Manager, Manifest, Mode, NativeCwd, NativePackageId};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -38,6 +38,7 @@ fn run(args: &[String]) -> i32 {
         }
         Some("init") => cmd_init(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
+        Some("run") => cmd_run(&args[1..]),
         Some("fmt") => cmd_fmt(&args[1..]),
         Some("ast") => cmd_ast(&args[1..]),
         Some("build") => cmd_build(&args[1..]),
@@ -69,6 +70,9 @@ fn usage() {
 usage:
   lt init [dir] [--name <pkg>] [--force]  create a package (cwd by default)
   lt check [--offline] <path>...  resolve imports and type check
+  lt run [--list]           list scripts from the nearest lt.toml
+  lt run <script> [-- <arg>...]
+                            run one script (argv-only, no shell)
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
   lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
@@ -192,6 +196,134 @@ fn cmd_check(inputs: &[String]) -> i32 {
     }
 
     print_file_diagnostics(&out);
+    1
+}
+
+fn cmd_run(args: &[String]) -> i32 {
+    if args.is_empty() || (args.len() == 1 && args[0] == "--list") {
+        let (_, manifest) = match resolve_run_manifest() {
+            Ok(resolved) => resolved,
+            Err((code, error)) => {
+                eprintln!("lt: {error}");
+                return code;
+            }
+        };
+        print_scripts(&manifest);
+        return 0;
+    }
+    if args[0] == "--list" {
+        eprintln!("lt: `--list` does not take arguments");
+        return 2;
+    }
+    if args[0].starts_with('-') {
+        eprintln!("lt: unknown flag `{}`", args[0]);
+        return 2;
+    }
+    let script_name = &args[0];
+    let mut extra_args: Vec<String> = Vec::new();
+    if args.len() > 1 {
+        if args[1] == "--" {
+            extra_args.extend_from_slice(&args[2..]);
+        } else if args[1].starts_with('-') {
+            eprintln!("lt: unknown flag `{}`", args[1]);
+            return 2;
+        } else {
+            eprintln!(
+                "lt: unexpected argument `{}`; pass script arguments after `--`",
+                args[1]
+            );
+            return 2;
+        }
+    }
+    let (manifest_dir, manifest) = match resolve_run_manifest() {
+        Ok(resolved) => resolved,
+        Err((code, error)) => {
+            eprintln!("lt: {error}");
+            return code;
+        }
+    };
+    let Some(script) = manifest.scripts.get(script_name) else {
+        eprintln!("lt: unknown script `{script_name}`");
+        let names: Vec<&str> = manifest.scripts.keys().map(String::as_str).collect();
+        if names.is_empty() {
+            eprintln!("lt: available scripts: (none)");
+        } else {
+            eprintln!("lt: available scripts: {}", names.join(", "));
+        }
+        return 2;
+    };
+    let child_cwd = match &script.cwd {
+        Some(cwd) => manifest_dir.join(cwd),
+        None => manifest_dir.clone(),
+    };
+    let mut command = std::process::Command::new(&script.argv[0]);
+    command.args(&script.argv[1..]);
+    command.args(&extra_args);
+    command.current_dir(&child_cwd);
+    command.env("LT_ROOT", &manifest_dir);
+    command
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!("lt: cannot run script `{script_name}`: {error}");
+            return 1;
+        }
+    };
+    match child.wait() {
+        Ok(status) => exit_status_code(status),
+        Err(error) => {
+            eprintln!("lt: cannot wait for script `{script_name}`: {error}");
+            1
+        }
+    }
+}
+
+fn resolve_run_manifest() -> Result<(PathBuf, Manifest), (i32, String)> {
+    let cwd = std::env::current_dir()
+        .map_err(|error| (1, format!("cannot determine current directory: {error}")))?;
+    let mut directory = cwd.clone();
+    loop {
+        let candidate = directory.join("lt.toml");
+        if candidate.is_file() {
+            let manifest = Manifest::load(&candidate).map_err(|error| (1, error))?;
+            return Ok((directory, manifest));
+        }
+        if !directory.pop() {
+            break;
+        }
+    }
+    Err((
+        2,
+        format!(
+            "no `lt.toml` found in `{}` or any parent directory",
+            cwd.display()
+        ),
+    ))
+}
+
+fn print_scripts(manifest: &Manifest) {
+    for (name, script) in &manifest.scripts {
+        match &script.description {
+            Some(description) => println!("{name}  {description}"),
+            None => println!("{name}"),
+        }
+    }
+}
+
+fn exit_status_code(status: ExitStatus) -> i32 {
+    if let Some(code) = status.code() {
+        return code;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return 128 + signal;
+        }
+    }
     1
 }
 

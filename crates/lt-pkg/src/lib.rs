@@ -213,6 +213,17 @@ impl NativeProvider {
     }
 }
 
+/// A project workflow command declared under `[scripts]` in `lt.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    /// Executable and arguments passed directly to the OS (never via a shell).
+    pub argv: Vec<String>,
+    /// Optional working directory relative to the manifest directory.
+    pub cwd: Option<String>,
+    /// Optional description shown by `lt run` / `lt run --list`.
+    pub description: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct ManifestFile {
     #[serde(default)]
@@ -224,6 +235,8 @@ struct ManifestFile {
     #[serde(default)]
     native: Option<toml::Value>,
     #[serde(default)]
+    scripts: Option<toml::Value>,
+    #[serde(default)]
     build: BuildConfig,
     #[serde(default)]
     api: ApiConfigFile,
@@ -233,6 +246,7 @@ struct ManifestFile {
 pub struct Manifest {
     pub dependencies: BTreeMap<String, DepSpec>,
     pub native: BTreeMap<NativePackageId, NativeProvider>,
+    pub scripts: BTreeMap<String, Script>,
     pub build: BuildConfig,
     pub api: ApiConfig,
     pub package: Option<PackageConfig>,
@@ -241,19 +255,24 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self, String> {
-        Self::load_with_native(path, true)
+        Self::load_with_config(path, true, true)
     }
 
-    /// Load a dependency manifest. Its `[native]` table is ignored (never
-    /// validated or executed); only the root project configures providers.
+    /// Load a dependency manifest. Its `[native]` and `[scripts]` tables are
+    /// ignored (never validated or executed); only local project manifests
+    /// configure providers and scripts.
     fn load_ignoring_native(path: &Path) -> Result<Self, String> {
-        Self::load_with_native(path, false)
+        Self::load_with_config(path, false, false)
     }
 
-    fn load_with_native(path: &Path, allow_native: bool) -> Result<Self, String> {
+    fn load_with_config(
+        path: &Path,
+        allow_native: bool,
+        allow_scripts: bool,
+    ) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let manifest = Self::parse_with_native(&text, allow_native)
+        let manifest = Self::parse_with_config(&text, allow_native, allow_scripts)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         if let Some(workspace) = &manifest.workspace {
             let base = path
@@ -274,10 +293,14 @@ impl Manifest {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        Self::parse_with_native(text, true)
+        Self::parse_with_config(text, true, true)
     }
 
-    fn parse_with_native(text: &str, allow_native: bool) -> Result<Self, String> {
+    fn parse_with_config(
+        text: &str,
+        allow_native: bool,
+        allow_scripts: bool,
+    ) -> Result<Self, String> {
         let file: ManifestFile =
             toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
         let package = match file.package {
@@ -305,9 +328,15 @@ impl Manifest {
         } else {
             BTreeMap::new()
         };
+        let scripts = if allow_scripts {
+            parse_scripts(file.scripts)?
+        } else {
+            BTreeMap::new()
+        };
         Ok(Self {
             dependencies: file.dependencies,
             native,
+            scripts,
             build: file.build,
             api: ApiConfig { boundary },
             package,
@@ -338,7 +367,7 @@ impl Manifest {
     pub fn load_dependency_native_providers(
         path: &Path,
     ) -> Result<BTreeMap<NativePackageId, NativeProvider>, String> {
-        let manifest = Self::load(path)?;
+        let manifest = Self::load_with_config(path, true, false)?;
         let root = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -390,6 +419,34 @@ impl Manifest {
                 self.api.boundary.name()
             ));
         }
+        if !self.scripts.is_empty() {
+            out.push_str("[scripts]\n");
+            for (name, script) in &self.scripts {
+                let rendered = script
+                    .argv
+                    .iter()
+                    .map(|arg| format!("\"{}\"", escape(arg)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if script.cwd.is_none() && script.description.is_none() {
+                    out.push_str(&format!("{} = [{rendered}]\n", toml_key(name)));
+                } else {
+                    let mut fields = vec![format!("argv = [{rendered}]")];
+                    if let Some(cwd) = &script.cwd {
+                        fields.push(format!("cwd = \"{}\"", escape(cwd)));
+                    }
+                    if let Some(description) = &script.description {
+                        fields.push(format!("description = \"{}\"", escape(description)));
+                    }
+                    out.push_str(&format!(
+                        "{} = {{ {} }}\n",
+                        toml_key(name),
+                        fields.join(", ")
+                    ));
+                }
+            }
+            out.push('\n');
+        }
         for (package, provider) in &self.native {
             out.push_str(&format!("[native.\"{}\"]\n", escape(&package.to_string())));
             for (target, command) in provider.iter() {
@@ -438,6 +495,151 @@ impl Manifest {
         }
         std::fs::write(path, out).map_err(|error| format!("{}: {error}", path.display()))
     }
+}
+
+fn is_script_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| {
+        ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == ':' || ch == '-'
+    })
+}
+
+fn toml_key(key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        key.to_string()
+    } else {
+        format!("\"{}\"", escape(key))
+    }
+}
+
+fn parse_scripts(raw: Option<toml::Value>) -> Result<BTreeMap<String, Script>, String> {
+    let Some(raw) = raw else {
+        return Ok(BTreeMap::new());
+    };
+    let table = raw
+        .as_table()
+        .ok_or_else(|| "`[scripts]` must be a table of scripts".to_string())?;
+    let mut scripts = BTreeMap::new();
+    for (name, value) in table {
+        if !is_script_name(name) {
+            return Err(format!(
+                "invalid `[scripts]` script name `{name}`: script names must match [a-z][a-z0-9:_-]*"
+            ));
+        }
+        scripts.insert(name.clone(), parse_script(name, value)?);
+    }
+    Ok(scripts)
+}
+
+fn parse_script(name: &str, value: &toml::Value) -> Result<Script, String> {
+    match value {
+        toml::Value::Array(_) => Ok(Script {
+            argv: parse_script_argv(name, value, false)?,
+            cwd: None,
+            description: None,
+        }),
+        toml::Value::String(_) => Err(format!(
+            "`[scripts.{name}]` must be an argv array, not a bare string command"
+        )),
+        toml::Value::Table(table) => {
+            for field in table.keys() {
+                if !matches!(field.as_str(), "argv" | "cwd" | "description") {
+                    return Err(format!(
+                        "`[scripts.{name}]` has unknown field `{field}`; expected `argv`, `cwd`, or `description`"
+                    ));
+                }
+            }
+            let argv_value = table.get("argv").ok_or_else(|| {
+                format!("`[scripts.{name}]` table requires an `argv` array")
+            })?;
+            let argv = parse_script_argv(name, argv_value, true)?;
+            let cwd = match table.get("cwd") {
+                None => None,
+                Some(toml::Value::String(value)) => {
+                    if value.trim().is_empty() {
+                        return Err(format!("`[scripts.{name}]` `cwd` must not be empty"));
+                    }
+                    if Path::new(value).is_absolute() {
+                        return Err(format!(
+                            "`[scripts.{name}]` `cwd` must be a relative path, found `{value}`"
+                        ));
+                    }
+                    Some(value.clone())
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "`[scripts.{name}]` `cwd` must be a string, found {other}"
+                    ));
+                }
+            };
+            let description = match table.get("description") {
+                None => None,
+                Some(toml::Value::String(value)) => Some(value.clone()),
+                Some(other) => {
+                    return Err(format!(
+                        "`[scripts.{name}]` `description` must be a string, found {other}"
+                    ));
+                }
+            };
+            Ok(Script {
+                argv,
+                cwd,
+                description,
+            })
+        }
+        _ => Err(format!(
+            "`[scripts.{name}]` must be an argv array or a table with `argv`, `cwd`, and `description`"
+        )),
+    }
+}
+
+fn parse_script_argv(
+    name: &str,
+    value: &toml::Value,
+    in_table: bool,
+) -> Result<Vec<String>, String> {
+    let label = if in_table { " `argv`" } else { "" };
+    let array = match value {
+        toml::Value::Array(array) => array,
+        toml::Value::String(_) => {
+            return Err(format!(
+                "`[scripts.{name}]`{label} must be an argv array, not a bare string command"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "`[scripts.{name}]`{label} must be an argv array of non-empty strings"
+            ));
+        }
+    };
+    if array.is_empty() {
+        return Err(format!("`[scripts.{name}]`{label} must not be empty"));
+    }
+    let mut argv = Vec::with_capacity(array.len());
+    for (index, value) in array.iter().enumerate() {
+        match value {
+            toml::Value::String(arg) if arg.is_empty() => {
+                return Err(format!(
+                    "`[scripts.{name}]`{label} argv[{index}] must not be empty"
+                ));
+            }
+            toml::Value::String(arg) => argv.push(arg.clone()),
+            _ => {
+                return Err(format!(
+                    "`[scripts.{name}]`{label} argv[{index}] must be a string"
+                ));
+            }
+        }
+    }
+    Ok(argv)
 }
 
 fn parse_native_providers(
@@ -6219,5 +6421,265 @@ out = "dist\u000b\r/x"
         assert!(canonical_git_source("git://127.0.0.1/repo").is_err());
         assert!(canonical_git_source("alice@example.test:repo").is_err());
         assert!(canonical_git_source("file:///tmp/repo").is_ok());
+    }
+    #[test]
+    fn manifest_scripts_parse_array_and_table_forms() {
+        let manifest = Manifest::parse(
+            r#"
+[scripts]
+check = ["lt", "check", "src"]
+fmt = { argv = ["lt", "fmt", "src"], description = "format sources" }
+ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = "tools", description = "fmt + check" }
+"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.scripts.len(), 3);
+        assert_eq!(
+            manifest.scripts.get("check"),
+            Some(&Script {
+                argv: native_argv(&["lt", "check", "src"]),
+                cwd: None,
+                description: None,
+            })
+        );
+        assert_eq!(
+            manifest.scripts.get("fmt"),
+            Some(&Script {
+                argv: native_argv(&["lt", "fmt", "src"]),
+                cwd: None,
+                description: Some("format sources".to_string()),
+            })
+        );
+        assert_eq!(
+            manifest.scripts.get("ci"),
+            Some(&Script {
+                argv: native_argv(&["sh", "-c", "lt fmt --check src && lt check src"]),
+                cwd: Some("tools".to_string()),
+                description: Some("fmt + check".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn manifest_scripts_reject_invalid_names() {
+        for name in [
+            "",
+            "Upper",
+            "bad.name",
+            "-dash",
+            "1start",
+            "has space",
+            "a/b",
+            "a.b",
+        ] {
+            let text = format!("[scripts]\n\"{name}\" = [\"tool\"]\n");
+            let error = Manifest::parse(&text).unwrap_err();
+            assert!(error.contains("script name"), "{name:?}: {error}");
+            assert!(error.contains("[scripts]"), "{name:?}: {error}");
+        }
+        for name in [
+            "a",
+            "build2",
+            "build_release",
+            "build:release",
+            "build-release",
+        ] {
+            let text = format!("[scripts]\n\"{name}\" = [\"tool\"]\n");
+            let manifest = Manifest::parse(&text).unwrap();
+            assert!(manifest.scripts.contains_key(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn manifest_scripts_reject_invalid_values_naming_script_and_field() {
+        for (body, needles) in [
+            ("check = \"lt check\"\n", vec!["check", "bare string"]),
+            ("check = 1\n", vec!["check", "argv array"]),
+            ("check = true\n", vec!["check", "argv array"]),
+            ("check = []\n", vec!["check", "must not be empty"]),
+            ("check = [\"ok\", 2]\n", vec!["check", "argv[1]", "string"]),
+            (
+                "check = [\"ok\", [\"x\"]]\n",
+                vec!["check", "argv[1]", "string"],
+            ),
+            ("check = [\"ok\", \"\"]\n", vec!["check", "argv[1]"]),
+            ("check = [\"\"]\n", vec!["check", "argv[0]"]),
+            (
+                "check = { argv = \"lt check\" }\n",
+                vec!["check", "argv", "bare string"],
+            ),
+            (
+                "check = { argv = [] }\n",
+                vec!["check", "argv", "must not be empty"],
+            ),
+            (
+                "check = { argv = [1] }\n",
+                vec!["check", "argv[0]", "string"],
+            ),
+            ("check = { cwd = \"src\" }\n", vec!["check", "argv"]),
+            (
+                "check = { argv = [\"tool\"], shell = true }\n",
+                vec!["check", "unknown field", "shell"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = \"\" }\n",
+                vec!["check", "cwd", "empty"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = \"/abs\" }\n",
+                vec!["check", "cwd", "relative"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = 1 }\n",
+                vec!["check", "cwd", "string"],
+            ),
+            (
+                "check = { argv = [\"tool\"], description = 1 }\n",
+                vec!["check", "description", "string"],
+            ),
+        ] {
+            let text = format!("[scripts]\n{body}");
+            let error = Manifest::parse(&text).unwrap_err();
+            for needle in needles {
+                assert!(
+                    error.contains(needle),
+                    "{body:?} missing {needle:?}: {error}"
+                );
+            }
+        }
+        for body in ["scripts = \"check\"\n", "scripts = []\n"] {
+            let error = Manifest::parse(body).unwrap_err();
+            assert!(
+                error.contains("[scripts]") && error.contains("table"),
+                "{body:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_scripts_save_round_trips_escaping_and_colon_names() {
+        let manifest = Manifest::parse(
+            r#"
+[scripts]
+"check:all" = ["tool", "with space", "quote\"", "line\nbreak", "café"]
+ci = { argv = ["sh", "-c", "true"], cwd = "tools/sub", description = "desc \"quoted\"" }
+"#,
+        )
+        .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("lt-manifest-scripts-{}", temporary_name()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lt.toml");
+        manifest.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("[scripts]"), "{saved}");
+        assert!(saved.contains("\"check:all\""), "{saved}");
+        assert!(saved.contains(r#""line\nbreak""#), "{saved}");
+        let reloaded = Manifest::load(&path).unwrap();
+        assert_eq!(reloaded.scripts, manifest.scripts);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn manager_add_remove_and_update_preserve_scripts() {
+        let root = std::env::temp_dir().join(format!("lt-scripts-manager-{}", temporary_name()));
+        let dep = root.join("dep");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(dep.join("src")).unwrap();
+        let root_manifest = r#"
+[scripts]
+check = ["tool", "check"]
+ci = { argv = ["sh", "-c", "true"], cwd = "src", description = "ci" }
+
+[dependencies]
+"#;
+        std::fs::write(root.join("lt.toml"), root_manifest).unwrap();
+        std::fs::write(
+            root.join("src/app.lt"),
+            "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
+        std::fs::write(
+            dep.join("src/dep.lt"),
+            "dep :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        )
+        .unwrap();
+        let before = Manifest::parse(
+            r#"
+[scripts]
+check = ["tool", "check"]
+ci = { argv = ["sh", "-c", "true"], cwd = "src", description = "ci" }
+"#,
+        )
+        .unwrap()
+        .scripts;
+        let mut manager = Manager::new(&root, Mode::Update);
+        manager.cache_dir = root.join("cache");
+        assert!(manager.load_error.is_none(), "{:?}", manager.load_error);
+        manager
+            .add(
+                "dep",
+                DepSpec {
+                    path: Some("dep".to_string()),
+                    ..DepSpec::default()
+                },
+            )
+            .unwrap();
+        manager.save().unwrap();
+        assert_eq!(
+            Manifest::load(&root.join("lt.toml")).unwrap().scripts,
+            before
+        );
+        manager.update_key("dep").unwrap();
+        manager.save().unwrap();
+        assert_eq!(
+            Manifest::load(&root.join("lt.toml")).unwrap().scripts,
+            before
+        );
+        manager.remove("dep").unwrap();
+        manager.save().unwrap();
+        assert_eq!(
+            Manifest::load(&root.join("lt.toml")).unwrap().scripts,
+            before
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn publish_archive_keeps_scripts_in_lt_toml() {
+        use std::io::Read;
+        let root = std::env::temp_dir().join(format!("lt-scripts-publish-{}", temporary_name()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let manifest_text = r#"
+[package]
+name = "demo"
+version = "1.2.0"
+license = "MIT"
+
+[scripts]
+check = ["lt", "check", "src"]
+"#;
+        std::fs::write(root.join("lt.toml"), manifest_text).unwrap();
+        std::fs::write(
+            root.join("src/demo.lt"),
+            "demo :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        )
+        .unwrap();
+        let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+        let archive = build_publish_archive(&root, &manifest, "demo", "1.2.0").unwrap();
+        let decoder = flate2::read::GzDecoder::new(archive.as_slice());
+        let mut tar = tar::Archive::new(decoder);
+        let mut found = None;
+        for entry in tar.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            if entry.path().unwrap().to_string_lossy() == "lt.toml" {
+                let mut bytes = String::new();
+                entry.read_to_string(&mut bytes).unwrap();
+                found = Some(bytes);
+            }
+        }
+        assert_eq!(found.as_deref(), Some(manifest_text));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
