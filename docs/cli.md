@@ -1,6 +1,6 @@
 # Command line
 
-The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a directory is searched recursively for `*.lt`. `ast` accepts one or more files. `build`, `api`, `test`, and `ir` take entry files.
+The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a directory is searched recursively for `*.lt`. `ast` accepts one or more files. `build`, `api`, `test`, and `ir` take entry files; `verify` takes one or more `.lt` files.
 
 ```text
 lt help | -h | --help                                    show usage
@@ -13,7 +13,9 @@ lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
 lt api [--offline] [--target ts|py|go|c|rs] <entry>      print the `api` manifest as JSON
 lt test -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>...
                                                           emit and optionally run tests
-lt verify [--level contracts|model|smt|all] [--json] <file.lt>...
+lt verify [--level contracts|model|smt|all] [-t ts|py|go|c|rs|all]...
+          [--solver builtin|z3|PATH] [--seeds N] [--fuzz]
+          [--strict|--allow-unproven] [--json] [--emit-tests --out DIR]
                                                           verify contracts/models/refinements
 lt ir <entry>                                            dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
@@ -24,7 +26,7 @@ lt update <key>|--all                                    re-resolve dependencies
 lt vendor [--offline] [path]...                          copy locked sources into vendor/
 lt publish [--registry <name>] [--attestation <file>] [--oidc]  publish the current package
 lt yank <pkg>@<version> [--registry <name>]              yank a published version
-lt migrate [--write] [--split] [path]...                 migrate v3 imports to v4
+lt migrate [--write] [--split] [path]...                 migrate v3 imports to import v5 syntax
 lt lsp                                                   LSP server over stdio
 lt playground                                            write the playground corpus JSON
 ```
@@ -47,18 +49,35 @@ lt verify --level contracts --seeds 200 src/money.lt
 lt verify --level model --json src/lock.lt
 lt verify --level smt --solver builtin src/refine.lt
 lt verify --emit-tests -t ts --out out/verify src/refine.lt
+lt verify --level contracts -t all src/money.lt
 ```
 
-Runs the verification prototype (see `crates/lt-verify/README.md`) over files
-written in the verification subset. Default levels are `contracts` and `model`.
-`--strict` promotes `unknown`/`assumed` obligations to errors;
-`--allow-unproven` downgrades `failed` obligations to warnings; the two are
-mutually exclusive. `--level smt` requires `--solver builtin|z3|PATH`: `z3`
-looks up `z3` on `PATH`, other values are executable paths, and missing or
-failing solvers exit 2 or produce `unknown`, never a silent downgrade. Exit codes: `0` no error-level
-obligation, `1` at least one error-level obligation, `2` usage/solver error.
-Receipts (`--json`) use the schema from
-`engineering/formal-verification-design.md` §6.
+Runs verification (Tiers 1–4: contracts, explicit-state models, symbolic/SMT
+obligations, and refinements) over real `.lt` files through the compiler
+front-end (`lt-syntax`/`lt-hir`). See `crates/lt-verify/README.md` and
+[`../engineering/formal-verification-design.md`](../engineering/formal-verification-design.md).
+Default levels are `contracts` and `model`; `--level` accepts a comma-separated
+subset or `all`. Tier 1 harnesses are emitted and run natively for the selected
+targets; TypeScript harnesses use `node --experimental-strip-types --test`
+(requires Node 22.12+).
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--level <levels>` | `contracts`, `model` | `contracts`, `model`, `smt`, a comma list, or `all` |
+| `-t <target>` | `ts` | Tier 1 target: `ts`, `py`, `go`, `c`, `rs` (repeatable), or `all` |
+| `--solver builtin\|z3\|PATH` | none | required for `--level smt`; `z3` looks up `z3` on `PATH`, other values are executable paths |
+| `--seeds N` | `1000` | Tier 1 attempt budget |
+| `--fuzz` | off | double the Tier 1 attempt budget |
+| `--strict` | off | promote `unknown`/`assumed` obligations to errors |
+| `--allow-unproven` | off | downgrade `failed` obligations to warnings; mutually exclusive with `--strict` |
+| `--emit-tests` | off | generate Tier 1 property test harnesses |
+| `--out DIR` | `out/verify` | output directory for `--emit-tests` |
+| `--json` | off | print the receipt JSON |
+
+Missing or failing solvers exit `2` or produce `unknown`, never a silent
+downgrade. Exit codes: `0` no error-level obligation, `1` at least one
+error-level obligation, `2` usage/solver error. Receipts (`--json`) use the
+schema from `engineering/formal-verification-design.md` §6.
 
 ## `lt check`
 
@@ -182,6 +201,33 @@ A root `lt.toml` may declare `[workspace] members = ["packages/lib", "packages/a
 
 See [Packages and dependencies](package-manager.md), [import v4](import-v4.md), the [import v3 dependency design](import-v3.md), and the [dependency management v2 design](design/dependency-v2.md).
 
+## Native packages and provider configuration
+
+A package may be declared `name :: native { ... }`; it is interface-only
+(bodyless procedures and typed bindings without initializers), and the compiler
+emits its types, public wrappers, names, and `api` boundary handling. When a
+native package has implementation-bearing items, each selected target needs a
+root-configured provider. Type-only native packages need no provider. The full
+normative protocol is in [Native packages and compiler plugins](design/native-packages.md).
+
+Providers are executable only from the root project's `lt.toml` under
+`[native]`:
+
+```toml
+[native."fs"]
+ts = ["node", "native/fs-plugin.mjs"]
+
+[native."acme/fs"]
+ts = { argv = ["node", "native/fs-plugin.mjs"], cwd = "dependency", managed = true }
+py = { argv = ["python3", "native/fs_plugin.py"], cwd = "root" }
+```
+
+- Keys are `<package>` for a root package or `<dependency>/<package>` for a direct dependency.
+- Target keys are `ts`, `py`, `go`, `c`, and `rs`. Values are argv arrays (never shell strings) or tables with `argv`, optional `cwd = "root"|"dependency"`, and optional `managed = true|false`. `cwd = "dependency"` is valid only for dependency keys.
+- Only root `lt.toml` is executable provider configuration. Dependency `[native."<package>"]` entries are passive metadata; `lt add` and `lt update` synchronize valid direct-dependency declarations into root as `managed = true`, `cwd = "dependency"` entries, and `lt remove <key>` deletes all `[native."<key>/*"]` entries. Manual entries are never modified and win conflicts. There is no `lt install` command.
+- `lt check`, `lt fmt`, LSP, and `lt api` never execute providers. `lt build` and `lt test` run the configured provider only for implementation-bearing native packages in the selected target; a missing provider is an error naming the package and target. Providers from transitive dependencies are unsupported; declare the dependency directly at root.
+- Providers are invoked with `--contract <json>` and `--out <staging-dir>` and write `result.json`; generated files are validated and committed atomically. Publishing ships regular `native/**` assets and rejects provider path arguments outside `native/`.
+
 ## lt publish
 
 ```sh
@@ -222,7 +268,7 @@ lt migrate --write --split
 lt migrate --write src/ # restrict the scan to src/
 ```
 
-With no path, `migrate` scans the current directory and skips `target/`, `out/`, `vendor/`, and `.git/`. `--write` rewrites v3 file-path specifiers to v4 package-addressed imports and updates `lt.toml` when migration introduces a dependency. `--split` also splits a file that contains multiple packages into one file per package. Ambiguous cases are rejected.
+With no path, `migrate` scans the current directory and skips `target/`, `out/`, `vendor/`, and `.git/`. `--write` rewrites v3 file-path specifiers to package-addressed imports in import v5 syntax and updates `lt.toml` when migration introduces a dependency. Old v4 import spellings are diagnosed, not migrated. `--split` also splits a file that contains multiple packages into one file per package. Ambiguous cases are rejected.
 
 ## `lt ast` and `lt ir`
 

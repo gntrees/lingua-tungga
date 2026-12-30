@@ -1,8 +1,7 @@
 # TypeScript Backend
 
-First target, used to validate the IR and semantics. Status: **low-level types plan
-target**; `tsc --strict` is the static gate and the full conformance suite runs in
-`vitest`.
+First target, used to validate the IR and semantics. Status: **shipped**;
+`tsc --strict` is the static gate and the full conformance suite runs in `vitest`.
 
 ## Representation
 
@@ -26,7 +25,7 @@ target**; `tsc --strict` is the static gate and the full conformance suite runs 
 | `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for primitive keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
 | `Dict<V>` | native `Map<string,V>` (`Utf8` keys, insertion order) |
 | `(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
-| `Value` | prelude enum `value`, rendered like a regular enum with `Int(I64)`, `Number(JsonNumber)`, `Str(Utf8)`; `json.parse/stringify` in `lt` |
+| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`), rendered like a regular enum with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `json.parse/stringify` in `lt` |
 | `Set<T>` | native `Set<T>` with sorted helpers for primitive elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
@@ -118,5 +117,5 @@ checks the test files.
 
 ## Limitations
 
-- Collection and text builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`). `Utf8` is a native `string` on this target, so UTF-8 validity is enforced at explicit conversions and `api` boundaries rather than stored in the runtime representation.
+- Collection and text functions accept both canonical package-qualified calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`); both require importing the home package from `std`. The legacy `Str` type was removed in 0.17.0 and replaced by `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`. `Utf8` is a native `string` on this target, so UTF-8 validity is enforced at explicit conversions and `api` boundaries rather than stored in the runtime representation.
 - TypeScript `string` is UTF-16 natively; `Utf16` can carry unpaired surrogates, while `Utf8` conversions reject them explicitly.

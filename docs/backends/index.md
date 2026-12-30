@@ -1,6 +1,7 @@
 # Backends
 
-Every target receives the same typed IR and emits an ordinary library. The build output for one package is:
+All five targets are shipped and run the full conformance suite. Every target receives
+the same typed IR and emits an ordinary library. The build output for one package is:
 
 | Target | Module | Runtime |
 |---|---|---|
@@ -52,7 +53,7 @@ dead `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers for handles or handle-containing type
 
 C/Go use a portable multi-limb runtime (no `__int128` dependency) for 128-bit arithmetic, bitwise, shifts, comparison, display, conversions, and endian helpers. C text types are length-prefixed structs (`lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`), not `const char *`; C interop uses boundary helpers only. TypeScript/Python `api` signatures use native primitive/text spellings (`number`/`bigint`, `string`/`str`); Go/C/Rust keep nominal/defined/newtype representations.
 
-Fixed-width arithmetic and `Decimal<S,W>` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` and `Rounding` are built-in prelude enums, and `NumError.InvalidScale` is removed. `Decimal<S,W>` stores only the coefficient; `S` and `W` are compile-time. `JsonNumber` stores an exact JSON number lexeme, and `Value` uses `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)`.
+Fixed-width arithmetic and `Decimal<S,W>` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` is a core enum and `Rounding` is exported by the `std` package `decimal`, and `NumError.InvalidScale` is removed. `Decimal<S,W>` stores only the coefficient; `S` and `W` are compile-time. `Value` and `JsonNumber` are exported by the `std` package `json`. `Value` uses the variants `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type). The legacy `Int`, `Str`, and dynamic `Decimal` types were removed in 0.17.0 and replaced by fixed-width integers, text types, `Decimal<S, W>`, and `JsonNumber`; collection/text functions require their explicit `std` package imports.
 
 Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation; a C-compatible FFI profile is a separate future adapter. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
 

@@ -10,16 +10,31 @@ Companion to [api-surface.md](api-surface.md). This note supersedes the
 C-ABI-driven parts of `api-surface.md` for the default build; a C-compatible
 FFI profile is deferred to a later design note.
 
+> **Historical scope note (current state: 0.18.x).** This document records the
+> original M1–M5 native-types design. Its `Int`, `Str`, dynamic `Decimal`
+> mapping tables, ambient lowercase pseudo-package calls, and `Str` NUL-free
+> invariant are historical: 0.17.0 replaced those types with fixed-width
+> integers, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, `Decimal<S, W>`, and
+> `JsonNumber` (see [low-level-types.md](low-level-types.md) and spec §5/§6.7);
+> 0.18.0 moved stdlib types and functions to explicit `std` imports (see
+> [stdlib-packages.md](stdlib-packages.md)) and added native packages and
+> plugins (see [native-packages.md](native-packages.md)). C text values now use
+> length-prefixed `lt_*` structs, not `const char *`. The unmerged
+> `feat/api-abi-contract` branch proposes a C ABI v1 (`api abi`); it is not part
+> of current main or the 0.18.0 release. The default `api` surface remains
+> target-native as summarized in spec §6.7 and [backends/index.md](../backends/index.md).
 
 ## Implementation status
 
-Landed in the current tree:
+Landed in the tree at the time of this note (historical M1–M5 record; see the
+current-state note above):
 
 - **M1 canonical namespace**: lowercase pseudo-package calls resolve to the
   same `Builtin` as receiver sugar (`str.len`, `list.map`, `map.get`,
   `dict.get`, `set.*`, `array.len/get`, `option.*`, `result.*`,
-  `display.to_string`); receiver sugar remains valid; pseudo-package names are
-  reserved; formatter/parser need no new token.
+  `display.to_string`); receiver sugar remains valid; pseudo-package names were
+  reserved then (0.18.0 replaced ambient pseudo-packages with explicit `std`
+  imports); formatter/parser need no new token.
 - **Spec v4 numerics**: built-in `Decimal` primitive (signed 128-bit
   coefficient, scale `0..=28`, preserved scale, literals, `Int -> Decimal`
   widening), checked `Int`/`Decimal` arithmetic returning `Result<T, NumError>`

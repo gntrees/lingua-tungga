@@ -1,9 +1,10 @@
 # Native packages and compiler plugins
 
-> **Status: implemented** (unreleased). This document is the source of truth
-> for `name :: native { ... }` declarations and the per-package plugin protocol.
-> It builds on the package/import model in
-> [`../import-v4.md`](../import-v4.md) and the `api`/`export` contract in
+> **Status: implemented on main; first released in 0.18.0.** This document is
+> the source of truth for `name :: native { ... }` declarations and the
+> per-package plugin protocol. It builds on the package/import model in
+> [`../import-v5.md`](../import-v5.md) (package identity and addressing remain
+> [`../import-v4.md`](../import-v4.md)) and the `api`/`export` contract in
 > [`api-surface.md`](api-surface.md) and
 > [`native-types.md`](native-types.md).
 
@@ -82,10 +83,10 @@ A file contains one or more package blocks, each either normal or native:
 fs :: native {
   export IoError :: enum { NotFound, Denied }
 
-  export MAX_PATH: Int
+  export MAX_PATH: U64
 
-  export read :: (path: Str) -> Result<Str, IoError>
-  export write :: (path: Str, text: Str) -> Result<Unit, IoError>
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+  export write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
 }
 ```
 
@@ -101,8 +102,8 @@ fs :: native {
 
 Allowed items:
 
-- **Imports and re-exports** — the normal `binding { items } :: import ...`
-  syntax and rules, including unused-import errors and cycles. Re-exported names
+- **Imports and re-exports** — normal import v5 syntax (`pkg { items } :: import "key"`)
+  and rules, including unused-import errors and cycles. Re-exported names
   do not require plugin implementation.
 - **Types** — `struct`, `enum`, and `handle` declarations, with the same syntax,
   field/variant rules, `export`/`api` modifiers, and generic rules as ordinary
@@ -112,14 +113,14 @@ Allowed items:
   the return type:
 
   ```lt
-  export read :: (path: Str) -> Result<Str, IoError>
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
   ```
 
   Type parameters on a native procedure are a compile error in v1.
 - **Bindings** — typed, uppercase, immutable, with no initializer:
 
   ```lt
-  export MAX_PATH: Int
+  export MAX_PATH: U64
   ```
 
   `api` is not valid on bindings (existing rule). `:=` and initializers are
@@ -462,9 +463,9 @@ fields:
       "is_api": true,
       "is_receiver": false,
       "params": [
-        { "name": "path", "lt_type": "Str", "target_type": "string" }
+        { "name": "path", "lt_type": "Utf8", "target_type": "string" }
       ],
-      "ret": { "lt_type": "Result<Str, IoError>", "target_type": "Result<string, IoError>" },
+      "ret": { "lt_type": "Result<Utf8, IoError>", "target_type": "Result<string, IoError>" },
       "span": { "file": "src/fs.lt", "line": 8, "column": 3 }
     }
   ],
@@ -473,8 +474,8 @@ fields:
       "name": "MAX_PATH",
       "impl_name": "__lt_native_get_fs_MAX_PATH",
       "is_export": true,
-      "lt_type": "Int",
-      "target_type": "number",
+      "lt_type": "U64",
+      "target_type": "bigint",
       "span": { "file": "src/fs.lt", "line": 4, "column": 3 }
     }
   ]

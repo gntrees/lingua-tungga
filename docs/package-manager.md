@@ -21,6 +21,11 @@ spelling is in [`import-v5.md`](import-v5.md). This page is the operational summ
   sources.
 - Commands: `lt add`, `lt remove`, `lt update <key>|--all`, `lt vendor`,
   `lt publish`, and `lt yank`. See [`cli.md`](cli.md).
+- Native packages (`name :: native { ... }`) require root-configured provider
+  entries under `[native]`; dependency-declared providers are passive metadata
+  synchronized by `lt add`/`lt update`. See [Native packages and provider
+  configuration](cli.md#native-packages-and-provider-configuration) and the
+  [native packages design](design/native-packages.md).
 
 ## Manifest (`lt.toml`)
 
@@ -53,6 +58,13 @@ Rules:
 - `[workspace] members` lists relative paths inside the workspace root. Each
   member must contain `lt.toml`; absolute paths and `..` escapes are rejected.
 - `[build] out` and `[api] boundary` keep their current semantics.
+- `[native]` is root-only executable provider configuration. Keys are
+  `"<package>"` for a root native package or `"<dependency>/<package>"` for a
+  direct dependency; target keys are `ts`, `py`, `go`, `c`, and `rs`; values
+  are argv arrays or tables with `argv`, optional `cwd = "root"|"dependency"`,
+  and optional `managed`. Dependency manifests may declare `[native."<package>"]`
+  as passive metadata only; `lt add`/`lt update` synchronize direct-dependency
+  declarations into root as managed entries and `lt remove` cleans them.
 - `lt add` writes explicit `registry = "name"`; no registry URL or credential
   is written to committed files. When `--registry` is omitted and a default
   registry is configured, `lt add` resolves that default and still writes the

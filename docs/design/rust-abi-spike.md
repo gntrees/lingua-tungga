@@ -1,6 +1,13 @@
 # Rust ABI spike
 
-Status: spike result, 2026-12-06. Companion to the
+Status: historical spike result, 2026-12-06. This experiment predates the
+shipped Rust backend (0.11.0) and was not adopted as its design: current Rust
+output uses idiomatic native Rust for both `api` and non-`api`
+([backends/rust.md](../backends/rust.md)), not the C-ABI plan below. The spike
+uses pre-0.17 `Str`/`Int` names (current types are `Utf8` and fixed-width
+integers). A C-compatible FFI profile remains deferred; the unmerged
+`feat/api-abi-contract` branch's C ABI v1 (`api abi`) proposal is C-only and
+not part of current main or 0.18.0. Companion to the
 [portability matrix](portability-matrix.md) and the C contract in
 [c.md](../backends/c.md).
 
@@ -49,7 +56,7 @@ All checks pass, including:
 The spike does not cover Windows/macOS ABI, large-aggregate `sret` beyond these
 sizes, panic paths, or the lifetime of a returned `Str`.
 
-## Decisions for a Rust backend
+## Decisions for a Rust backend (historical; not adopted by the shipped emitter)
 
 1. **`api` uses the C shape, non-`api` is idiomatic Rust.** An `api` struct is
    `#[repr(C)]`; an `api` enum/Option/Result is an explicit tag + union. Private

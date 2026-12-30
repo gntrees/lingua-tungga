@@ -9,9 +9,10 @@
 > **Historical syntax note:** this ledger is preserved as the v3 design record.
 > Its code examples use the pre-cut file-level `package name { ... }`,
 > `import ...`, `export fn`, and `let` forms. Current syntax is Jai-style
-> (`name :: package { ... }`, name-first declarations with `::`/`:=`) and the
-> current import spelling lives in [`import-v4.md`](./import-v4.md) §3 and
-> [`spec.md`](./spec.md) §13.
+> (`name :: package { ... }`, name-first declarations with `::`/`:=`); current
+> import spelling is in [`import-v5.md`](./import-v5.md) and [`spec.md`](./spec.md) §13,
+> with package identity/addressing from [`import-v4.md`](./import-v4.md) §2 and
+> dependency/lock design from [`design/dependency-v2.md`](./design/dependency-v2.md).
 
 The change in one sentence: **package identity moves from a global name to
 `(dependency, path)`, external dependencies move to the manifest, and the lock
