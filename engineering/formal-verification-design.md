@@ -920,9 +920,6 @@ Implemented:
 - [x] Runtime `check_<type>` constructors in TS/Py/Go/C/Rust emitters + HIR
       resolution of generated check calls + target symbol resolution (#227,
       #228).
-- [ ] Tier 1 five-target harness emission: temporary bridge exists (#228:
-      per-target layout/CLI harnesses invoking the `lt-verify` binary) but it
-      does not satisfy native Tier 1 and does not check this box.
 
 Open before D12 pilot:
 - [x] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`
