@@ -139,7 +139,7 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             let node = queue[head].clone();
             head += 1;
             let mut cctx = new_ctx(50000);
-            let chk = call_callable(&check_fn, vec![node.state.clone()], rt, &mut cctx)?;
+            let chk = call_callable(&check_fn, vec![node.state.clone()], rt.ir, rt, &mut cctx)?;
             match chk {
                 Val::Bool(true) => {}
                 Val::Bool(false) => {
@@ -160,7 +160,7 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                 _ => return Err("model check must return Bool".to_string()),
             }
             let mut actx = new_ctx(50000);
-            let acts = call_callable(&actions_fn, vec![node.state.clone()], rt, &mut actx)?;
+            let acts = call_callable(&actions_fn, vec![node.state.clone()], rt.ir, rt, &mut actx)?;
             let act_items = match acts {
                 Val::List(items) => items,
                 _ => return Err("model actions must return List".to_string()),
@@ -175,8 +175,13 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             }
             for a in act_items {
                 let mut sctx = new_ctx(50000);
-                let nxt =
-                    call_callable(&step_fn, vec![node.state.clone(), a.clone()], rt, &mut sctx)?;
+                let nxt = call_callable(
+                    &step_fn,
+                    vec![node.state.clone(), a.clone()],
+                    rt.ir,
+                    rt,
+                    &mut sctx,
+                )?;
                 let next_state = match nxt {
                     Val::Variant {
                         ty,
