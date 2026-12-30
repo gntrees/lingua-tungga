@@ -402,6 +402,7 @@ rs = ["python3", "plugin.py"]
         &dir,
         "src/app.lt",
         r#"app :: package {
+  expect, json :: import "std"
   fs :: import
 
   export greet :: (name: Utf8) -> Utf8 {
@@ -613,7 +614,7 @@ ts = ["python3", "plugin.py"]
   base :: import
   util { Extra } :: import
 
-  export Pair :: struct {
+  export PairInfo :: struct {
     tag: base.Tag
     extra: Extra
   }
@@ -659,6 +660,7 @@ fn native_api_proxy_runs_under_c() {
         &dir,
         "src/app.lt",
         r#"app :: package {
+  expect :: import "std"
   fs :: import
 
   smoke :: test {
@@ -835,7 +837,7 @@ fn c_usage_program_links_with_library() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: import \"std\"\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     );
     let emit = run(&dir, &["test", "-t", "c", "--usage", "src/app.lt"]);
     assert!(emit.status.success(), "emit failed: {}", stderr(&emit));

@@ -2515,7 +2515,13 @@ pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
         .program
         .modules
         .iter()
-        .map(|m| m.name.clone())
+        .map(|m| {
+            if m.path == std::path::Path::new(lt_hir::PRELUDE_PATH) {
+                "__core__".to_string()
+            } else {
+                m.name.clone()
+            }
+        })
         .collect();
     let (mut ir, diagnostics) = lt_ir::lower_program(&checked.program, &checked.types, names);
     if let Some((_, first)) = diagnostics
@@ -2725,6 +2731,28 @@ pub fn write_compiled_package(target: &str, ir: &IrProgram, out_dir: &Path) -> R
         _ => return Err(format!("unknown target {}", target)),
     };
     for (rel, content) in files {
+        let mut rel = rel;
+        // Go ignores source files whose names begin with `_` or `.`. The hidden
+        // prelude module is named `__core__`, so its emitted `__core__.go`
+        // would be skipped by the Go toolchain; keep the directory/package
+        // name and rename only the file.
+        if target == "go" {
+            let rename = rel
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|name| name.starts_with('_') || name.starts_with('.'))
+                .map(|name| {
+                    let trimmed = name.trim_start_matches(['_', '.']);
+                    if trimmed.is_empty() {
+                        "module.go".to_string()
+                    } else {
+                        trimmed.to_string()
+                    }
+                });
+            if let Some(renamed) = rename {
+                rel.set_file_name(renamed);
+            }
+        }
         write_file(&out_dir.join(rel), &content)?;
     }
     // `Dict` has an implicit `Utf8` key, so an api package whose only text

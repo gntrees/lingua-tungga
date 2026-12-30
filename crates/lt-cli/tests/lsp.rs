@@ -134,7 +134,7 @@ fn open_text(name: &str, text: &str, extra: impl Fn(&str) -> Vec<Value>) -> Vec<
 #[test]
 fn initializes_and_hovers_a_binding() {
     let text =
-        "demo :: package {\n  export count :: (text: Utf8) -> U64 {\n    text.len()\n  }\n}\n";
+        "demo :: package { utf8 :: import \"std\"\n  export count :: (text: Utf8) -> U64 {\n    text.len()\n  }\n}\n";
     let responses = open_text("hover", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {

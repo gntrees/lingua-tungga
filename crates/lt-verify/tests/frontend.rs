@@ -151,7 +151,7 @@ const BASE_SRC: &str = r#"base :: package {
 "#;
 
 const APP_SRC: &str = r#"app :: package {
-  b :: import base
+  base as b :: import
 
   export call_base :: (p: b.Point) -> I64
     requires p.x >= 0
@@ -234,6 +234,7 @@ fn unsupported_constructs_are_unknown_not_parse_failures() {
 #[test]
 fn a7_minimum_constructs_convert_and_run() {
     let src = r#"a7 :: package {
+  list { List }, map { Map }, utf8 :: import "std"
   export Shape :: enum {
     Dot
     Box(I64)
@@ -312,6 +313,7 @@ fn syntax_and_type_diagnostics_are_reported_by_strict_frontend() {
 }
 
 const A7_EXTENDED_SRC: &str = r#"a7m :: package {
+  list { List } :: import "std"
   BASE: I64 :: 10
   export LIMIT: I64 :: 3
   PICKED: I64 :: BASE
@@ -572,7 +574,7 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
         &dir,
         "appq.lt",
         r#"appq :: package {
-  b :: import baseb
+  baseb as b :: import
 
   export use_imported :: () -> I64
     requires true
@@ -585,7 +587,7 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
         &dir,
         "appd.lt",
         r#"appd :: package {
-  b { LIMIT } :: import baseb
+  baseb { LIMIT } :: import
 
   export use_imported :: () -> I64
     requires true

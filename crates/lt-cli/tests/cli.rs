@@ -296,6 +296,7 @@ fn test_command_emits_vitest_files() {
     std::fs::write(
         &entry,
         r#"suite :: package {
+  expect :: import "std"
 
 export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
@@ -344,7 +345,7 @@ fn build_does_not_emit_tests() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  export A :: struct { x: I64 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: import \"std\"\n  export A :: struct { x: I64 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 
@@ -368,7 +369,7 @@ fn build_does_not_emit_tests_for_c_and_rust() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: import \"std\"\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 
@@ -410,7 +411,7 @@ fn test_command_emits_c_and_rust_tests() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: import \"std\"\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 
@@ -485,7 +486,7 @@ fn test_command_emits_pytest_files_for_python() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "suite :: package {\n  expect :: import \"std\"\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
     )
     .unwrap();
 
@@ -551,7 +552,7 @@ fn test_command_emits_go_test_files() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "suite :: package {\n  expect :: import \"std\"\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
     )
     .unwrap();
 
@@ -1198,7 +1199,7 @@ fn usage_is_emitted_for_c_and_rs() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: import \"std\"\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 
@@ -1229,6 +1230,7 @@ fn usage_uses_compact_strings_and_skips_copy_clones() {
     std::fs::write(
         &entry,
         r#"app :: package {
+  expect :: import "std"
   api Point :: struct {
     x: I64
     y: I64
@@ -1289,7 +1291,7 @@ fn build_ignores_test_title_collisions_it_does_not_emit() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  export f :: () -> I64 { 1 }\n  add_one :: test { expect.eq(f(), 1) }\n  add_one_2 :: test { expect.eq(f(), 1) }\n}\n",
+        "app :: package {\n  expect :: import \"std\"\n  export f :: () -> I64 { 1 }\n  add_one :: test { expect.eq(f(), 1) }\n  add_one_2 :: test { expect.eq(f(), 1) }\n}\n",
     )
     .unwrap();
 
@@ -1378,6 +1380,7 @@ fn test_c_usage_run_does_not_duplicate_sources() {
     std::fs::write(
         &entry,
         r#"app :: package {
+  expect :: import "std"
   api greet :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
@@ -1470,7 +1473,7 @@ fn entry_commands_resolve_relative_and_absolute_paths_identically() {
     .unwrap();
     std::fs::write(
         src.join("index.lt"),
-        "app :: package {\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: import \"std\"\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 

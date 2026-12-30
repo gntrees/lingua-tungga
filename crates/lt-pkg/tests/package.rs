@@ -99,6 +99,13 @@ fn manifest_rejects_ambiguous_sources() {
 }
 
 #[test]
+fn manifest_rejects_the_reserved_std_dependency_key() {
+    let error = Manifest::parse("[dependencies]\nstd = { path = \"../std\" }\n").unwrap_err();
+    assert!(error.contains("reserved"), "{error}");
+    assert!(error.contains("std"), "{error}");
+}
+
+#[test]
 fn lockfile_round_trips() {
     let dir = temp_project("lock");
     let path = dir.join("lt.lock");

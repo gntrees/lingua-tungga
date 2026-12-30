@@ -45,6 +45,7 @@ fn call(pkg: &lt_verify::ast::Package, name: &str, args: Vec<Val>) -> Val {
 }
 
 const D2_SRC: &str = r#"a8_fixed :: package {
+  int :: import "std"
   export add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
   export bare_add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
   export div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.div(a, b) }
@@ -177,6 +178,7 @@ fn compiled_calls_are_authoritative_over_the_ast_fallback() {
 }
 
 const A7_SRC: &str = r#"a8_a7 :: package {
+  dict, list { List }, map { Map } :: import "std"
   export Shape :: enum {
     Dot
     Box(I64)
@@ -294,6 +296,7 @@ fn ir_interpreter_runs_a7_option_result_match_try_collections_and_lambdas() {
 }
 
 const TIER1_SRC: &str = r#"a8_tier1 :: package {
+  int, result :: import "std"
   export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
@@ -472,13 +475,14 @@ fn ir_interpreter_runs_cross_package_imports_for_property_model_and_refine() {
     fs::write(
         &base,
         r#"basea8 :: package {
+  int, result :: import "std"
   export Month :: refine U8 where self >= 1 && self <= 12
   export inc :: (x: U8) -> Result<U8, NumError> { int.add(x, 1) }
   export State :: struct {
     n: U8
   }
   export next :: (s: State) -> State {
-    State(n: (int.add(s.n, 1)).unwrap_or(0))
+    State(n: result.unwrap_or(int.add(s.n, 1), 0))
   }
   export check_month_api :: (n: U8) -> Option<Month> { check_month(n) }
 }"#,
@@ -487,7 +491,8 @@ fn ir_interpreter_runs_cross_package_imports_for_property_model_and_refine() {
     fs::write(
         &app,
         r#"appa8 :: package {
-  b :: import basea8
+  result :: import "std"
+  basea8 as b :: import
   Action :: enum {
     Step
   }

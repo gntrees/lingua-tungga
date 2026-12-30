@@ -4001,7 +4001,29 @@ fn native_diag_location(
 
 fn write_output_files(out_dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     for (relative, contents) in files {
-        let path = out_dir.join(relative);
+        let mut relative = relative.clone();
+        // The Go toolchain ignores source files whose names begin with `_` or
+        // `.`. The hidden core prelude is emitted as module `__core__`, so its
+        // `__core__.go` file would be skipped; keep the package directory and
+        // rename only the file.
+        if relative.extension().and_then(|ext| ext.to_str()) == Some("go") {
+            let rename = relative
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| name.starts_with('_') || name.starts_with('.'))
+                .map(|name| {
+                    let trimmed = name.trim_start_matches(['_', '.']);
+                    if trimmed.is_empty() {
+                        "module.go".to_string()
+                    } else {
+                        trimmed.to_string()
+                    }
+                });
+            if let Some(renamed) = rename {
+                relative.set_file_name(renamed);
+            }
+        }
+        let path = out_dir.join(&relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("{}: {error}", parent.display()))?;

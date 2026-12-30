@@ -270,6 +270,7 @@ fn negated_minimum_signed_literals_in_predicates() {
 }
 
 const ORDER_SRC: &str = r#"wave9_order :: package {
+  list { List }, ord { Ordering } :: import "std"
   export Grade :: enum {
     Low
     Mid
@@ -345,6 +346,7 @@ fn ord_cmp_uses_declaration_order_for_enums_structs_and_containers() {
 }
 
 const STDLIB_SRC: &str = r#"wave9_stdlib :: package {
+  list { List }, utf8 :: import "std"
   export trims :: () -> Utf8 { "  hi \n".trim() }
   export trim_indented :: () -> Utf8 {
     s: Utf8 := "\n    a\n      b\n"
@@ -501,6 +503,7 @@ fn string_and_list_stdlib_methods_execute_in_ir_interpreter() {
 }
 
 const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
+  list { List }, map { Map, Entry }, set { Set } :: import "std"
   export Grade :: enum {
     Low
     Mid

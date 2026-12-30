@@ -44,6 +44,7 @@ fn call(src: &str, name: &str, args: Vec<Val>) -> Result<Val, String> {
 #[test]
 fn map_keys_use_typed_ord_and_dict_preserves_insertion_order() {
     let src = r#"mapdict :: package {
+  dict, list { List }, map { Map } :: import "std"
   map_keys :: () -> List<I64>
     ensures true
   {
@@ -116,6 +117,7 @@ fn map_keys_use_typed_ord_and_dict_preserves_insertion_order() {
 #[test]
 fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
     let map_src = r#"prop_map :: package {
+  map { Map } :: import "std"
   use_map :: (m: Map<Utf8, I64>) -> Map<Utf8, I64>
     ensures true
   { m }
@@ -133,6 +135,7 @@ fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
     assert_ne!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
 
     let unknown_src = r#"prop_unknown :: package {
+  ord { Ordering } :: import "std"
   use_ordering :: (o: Ordering) -> I64
     ensures true
   { 0 }
@@ -152,6 +155,7 @@ fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
 #[test]
 fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unknown() {
     let src = r#"stdlib :: package {
+  list { List }, option, result, utf8 :: import "std"
   result_map :: (r: Result<U64, NumError>) -> Result<U64, NumError>
     ensures true
   { r.map((x) => x) }
@@ -281,6 +285,7 @@ fn solver_propagates_postcondition_unsupported_reason_and_refines() {
 #[test]
 fn frontend_marks_unsupported_types_unknown_not_failed() {
     let src = r#"unsup_types :: package {
+  json { JsonNumber } :: import "std"
   export api Store :: handle
   export Box<T> :: struct {
     value: T
@@ -378,7 +383,7 @@ fn imported_types_canonicalize_and_functions_run_in_owning_package() {
         &dir,
         "app.lt",
         r#"app :: package {
-  b :: import base
+  base as b :: import
 
   helper :: () -> I64 { 2 }
 
@@ -462,7 +467,7 @@ fn imported_refined_return_and_api_param_obligations() {
         std::path::Path::new(&refine_file).parent().unwrap(),
         "app_refine.lt",
         r#"app_refine :: package {
-  b :: import base_refine
+  base_refine as b :: import
 
   export api mk_good :: (n: U8) -> b.Month
     requires n >= 1 && n <= 12
@@ -527,6 +532,7 @@ fn imported_refined_return_and_api_param_obligations() {
 #[test]
 fn nested_ok() {
     let src = r#"nested_ok :: package {
+  option :: import "std"
   export nested_ok :: (o: Option<U8?>) -> Bool
     requires o.is_some()
     ensures out
@@ -556,6 +562,7 @@ fn nested_ok() {
 #[test]
 fn implemented_builtin_methods_execute() {
     let src = r#"builtins :: package {
+  list { List }, set, utf8 :: import "std"
   list_any :: (xs: List<I64>) -> Bool
     ensures true
   { xs.any((x) => x > 1) }
@@ -683,7 +690,7 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
         &dir,
         "app.lt",
         r#"app :: package {
-  b :: import base
+  base as b :: import
 
   helper :: (x: I64) -> I64
     ensures true
@@ -1019,6 +1026,7 @@ fn spec_sha256_loop_ghosts_include_position_and_loop_header() {
 #[test]
 fn dict_ord_sorts_entries_by_key_and_preserves_iteration_order() {
     let src = r#"wave11_dict_ord :: package {
+  dict, list { List }, ord { Ordering } :: import "std"
   export api dict_equal_ord :: () -> Ordering {
     ord.cmp(["a": 1, "b": 2], ["b": 2, "a": 1])
   }
@@ -1155,6 +1163,7 @@ fn contract_block_returns_are_unsupported_with_and_without_try() {
 #[test]
 fn runtime_trim_indent_reference_edge_cases() {
     let src = r#"trim_ref :: package {
+  utf8 :: import "std"
   export tab :: () -> Utf8
     ensures true
   { "\ta\n\tb".trim_indent() }
@@ -1208,6 +1217,7 @@ fn runtime_trim_indent_reference_edge_cases() {
 #[test]
 fn recursive_helper_in_method_lambda_argument_is_bounded() {
     let src = r#"recursive_method :: package {
+  list { List } :: import "std"
   helper :: (n: I64) -> List<I64>
     ensures true
   { [n].filter((v) => helper(v).len() >= 0) }

@@ -1585,6 +1585,26 @@ fn declaration_name_span(output: &CheckOutput, module_id: usize, decl: Span) -> 
         .unwrap_or(decl)
 }
 
+/// Span of the imported source name inside an `ImportItemInfo` span. Import v5
+/// writes `source as alias` (and optional `export` prefix), so the source name
+/// is the first word inside the item span.
+fn import_item_source_span(source: &str, span: Span, name: &str) -> Option<Span> {
+    let text = source.get(span.start..span.end)?;
+    let mut from = 0;
+    while let Some(index) = text[from..].find(name) {
+        let start = from + index;
+        let end = start + name.len();
+        let before = text[..start].chars().next_back();
+        let after = text[end..].chars().next();
+        let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+        if boundary(before) && boundary(after) {
+            return Some(Span::new(span.start + start, span.start + end));
+        }
+        from = end;
+    }
+    None
+}
+
 fn rename_target(
     output: &CheckOutput,
     path: &str,
@@ -1613,6 +1633,48 @@ fn rename_target(
             name_rule,
             explicit: None,
         });
+    }
+
+    // Cursor on the source name of an aliased import item (`Price as P`).
+    // Resolve it to the declaring package, then rename_edits also updates the
+    // import source token.
+    {
+        let module = &output.program.modules[module_id];
+        for import in &module.imports {
+            for item in &import.items {
+                if item.alias.is_none() || item.name != word {
+                    continue;
+                }
+                let Some(item_span) =
+                    import_item_source_span(&module.source, item.span, &item.name)
+                else {
+                    continue;
+                };
+                if !(item_span.start <= cursor.start && cursor.end <= item_span.end) {
+                    continue;
+                }
+                if let Some((decl_module, decl)) = public_declaration(
+                    &output.program,
+                    import.module,
+                    &item.name,
+                    &mut HashSet::new(),
+                ) {
+                    if let Some((name, name_span, name_rule)) = decl_name(output, decl_module, decl)
+                    {
+                        if name == word {
+                            return Some(RenameTarget {
+                                module: decl_module,
+                                decl,
+                                name,
+                                name_span,
+                                name_rule,
+                                explicit: None,
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Only a cursor on the alias itself or on a qualifier use may rename it;
@@ -1890,6 +1952,33 @@ fn rename_edits(
                 "range": span_range(&module.source, replaced),
                 "newText": new_name
             }));
+    }
+    // Aliased import items store their reference span at the tail of the item;
+    // rename the source token explicitly so `Price as P` becomes `Cost as P`
+    // while the local alias `P` stays untouched.
+    for module in &output.program.modules {
+        for import in &module.imports {
+            if import.module != target.module {
+                continue;
+            }
+            for item in &import.items {
+                if item.alias.is_none() || item.name != target.name {
+                    continue;
+                }
+                if let Some(span) = import_item_source_span(&module.source, item.span, &item.name) {
+                    let edit = json!({
+                        "range": span_range(&module.source, span),
+                        "newText": new_name
+                    });
+                    let entry = changes
+                        .entry(uri(&module.path.display().to_string()))
+                        .or_default();
+                    if !entry.iter().any(|existing| existing == &edit) {
+                        entry.push(edit);
+                    }
+                }
+            }
+        }
     }
     Ok(json!({ "changes": changes }))
 }

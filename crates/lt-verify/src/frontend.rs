@@ -1125,7 +1125,17 @@ fn is_predicate_support_message(message: &str) -> bool {
 }
 
 fn lower_verify_ir(program: &Program, types: &TypeTable) -> Option<Rc<lt_ir::IrProgram>> {
-    let names: Vec<String> = program.modules.iter().map(|m| m.name.clone()).collect();
+    let names: Vec<String> = program
+        .modules
+        .iter()
+        .map(|m| {
+            if m.path == Path::new(lt_hir::PRELUDE_PATH) {
+                "__core__".to_string()
+            } else {
+                m.name.clone()
+            }
+        })
+        .collect();
     let (ir, diagnostics) = lt_ir::lower_program(program, types, names);
     if diagnostics
         .iter()

@@ -21,6 +21,7 @@ fn i8v(v: i128) -> Val {
 
 const RT_SRC: &str = r#"
 rt_demo :: package {
+  int, result :: import "std"
   add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
   sub8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.sub(a, b) }
   mul8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.mul(a, b) }
@@ -31,7 +32,10 @@ rt_demo :: package {
   neg_i8 :: (a: I8) -> Result<I8, NumError> { int.neg(a) }
   bare_add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
   bare_neg8 :: (a: U8) -> Result<U8, NumError> { -a }
-  bare_or_zero :: (a: U8, b: U8) -> U8 { (a + b).unwrap_or(0) }
+  bare_or_zero :: (a: U8, b: U8) -> U8 {
+    r :: a + b
+    r.unwrap_or(0)
+  }
   id_res :: (a: U8) -> Result<U8, NumError> { Ok(a) }
   fail_res :: (a: U8) -> Result<U8, NumError> { Err(NumError.Overflow) }
   propagate :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(id_res(a), b) }
@@ -404,6 +408,7 @@ all_widths :: package {
 fn runtime_typed_let_contextual_literal_is_checked() {
     let src = r#"
 typed_let :: package {
+  int :: import "std"
   div_min :: () -> Result<I8, NumError> {
     a: I8 := -128
     int.div(a, -1)

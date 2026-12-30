@@ -1,4 +1,5 @@
 tier1_recursive :: package {
+  list { List } :: import "std"
   export node_echo :: (n: Node) -> Node
     requires n.value >= -100
     ensures out == n

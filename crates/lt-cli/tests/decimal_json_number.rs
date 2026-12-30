@@ -22,6 +22,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"boundary :: package {
+  json { JsonNumber } :: import "std"
   export api Quote :: struct {
     amount: Decimal<2>
     cents: Decimal<2, I64>

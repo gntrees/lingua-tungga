@@ -1,4 +1,5 @@
 contract_methods :: package {
+  list { List }, utf8 :: import "std"
   export api sample :: (xs: List<I64>, s: Utf8) -> I64
     requires xs.len() <= 5
     requires s.len() <= 5

@@ -1,5 +1,5 @@
 xmod_probe :: package {
-  dep :: import xmod_base
+  xmod_base as dep :: import
 
   export api Wrap :: struct {
     point: dep.Point

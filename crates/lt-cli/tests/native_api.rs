@@ -23,6 +23,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"native_api :: package {
+  bytes, list { List }, map { Map }, option :: import "std"
   SEED: List<I64> :: [7, 8]
 
   export api Holder :: struct {
@@ -75,6 +76,7 @@ const SOURCE: &str = r#"native_api :: package {
 "#;
 
 const COLLECTION_SOURCE: &str = r#"collections_api :: package {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
   SEED_LIST: List<I64> :: [7, 8]
   SEED_DICT: Dict<I64> :: ["b": 2, "a": 1]
   SEED_MAP: Map<Utf8, I64> :: map.empty().insert("b", 2).insert("a", 1)
@@ -534,6 +536,7 @@ fn rust_handle_and_fn_leaves_build_in_api_validation() {
     std::fs::write(
         &entry,
         r#"leaves :: package {
+  list { List }, map { Map } :: import "std"
   export api Opaque :: handle
   export api Both<T> :: struct { value: T }
 
