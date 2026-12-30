@@ -734,7 +734,7 @@ fn provider_compile_and_runner_failures_exit_1_and_clean_temp() {
     let tmp = temp_project("failure-tmp");
     let invalid_plugin = GOOD_PLUGIN.replace(
         "export function __lt_native_fs_echo(text: string): string { return 'native:' + text; }\\n",
-        "export function __lt_native_fs_echo(text: string): string { return ;;; }\\n",
+        "export function __lt_native_fs_echo(text: string): string { return (\\n",
     );
     let dir = native_project(
         "compile-fail",

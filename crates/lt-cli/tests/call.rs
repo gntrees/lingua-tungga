@@ -402,8 +402,8 @@ fn argument_forms_and_errors() {
             vec!["--keep", "--target"],
         ),
         (
-            vec!["call", "app.i64_echo", "-t", "py"],
-            vec!["unknown target", "py", "available targets", "ts"],
+            vec!["call", "app.i64_echo", "-t", "cobol"],
+            vec!["unknown target", "cobol", "available targets", "py"],
         ),
         (
             vec!["call", "app.i64_echo", "--fuel", "0"],

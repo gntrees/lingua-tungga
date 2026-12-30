@@ -1109,62 +1109,74 @@ impl Drop for TempBuildDir {
 
 #[cfg(unix)]
 mod signals {
-    use std::path::Path;
-    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::ffi::c_int;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::{Mutex, OnceLock};
 
-    struct CleanupPath {
-        path: std::path::PathBuf,
-    }
-
-    static CLEANUP: AtomicPtr<CleanupPath> = AtomicPtr::new(std::ptr::null_mut());
+    static CLEANUP_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static PIPE_WRITE: AtomicI32 = AtomicI32::new(-1);
+    static INIT: OnceLock<()> = OnceLock::new();
 
     extern "C" {
-        fn signal(signum: i32, handler: usize) -> usize;
-        fn raise(sig: i32) -> i32;
-        fn _exit(code: i32) -> !;
+        fn signal(signum: c_int, handler: usize) -> usize;
+        fn pipe(fds: *mut c_int) -> c_int;
+        fn write(fd: c_int, buf: *const u8, count: usize) -> isize;
+        fn read(fd: c_int, buf: *mut u8, count: usize) -> isize;
+        fn _exit(code: c_int) -> !;
     }
 
-    extern "C" fn handler(sig: i32) {
-        let ptr = CLEANUP.swap(std::ptr::null_mut(), Ordering::SeqCst);
-        if !ptr.is_null() {
+    extern "C" fn handler(sig: c_int) {
+        // Async-signal-safe: only write one byte to the cleanup pipe.
+        let fd = PIPE_WRITE.load(Ordering::SeqCst);
+        if fd >= 0 {
+            let byte = sig as u8;
             unsafe {
-                let path = &(*ptr).path;
-                let _ = std::fs::remove_dir_all(path);
-                signal(sig, 0);
-                let _ = raise(sig);
-                _exit(128 + sig);
-            }
-        } else {
-            unsafe {
-                signal(sig, 0);
-                let _ = raise(sig);
-                _exit(128 + sig);
+                write(fd, &byte, 1);
             }
         }
+    }
+
+    fn ensure_dispatcher() {
+        INIT.get_or_init(|| {
+            let mut fds = [-1 as c_int; 2];
+            unsafe {
+                if pipe(fds.as_mut_ptr()) != 0 {
+                    return;
+                }
+                PIPE_WRITE.store(fds[1], Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut byte = [0u8; 1];
+                    loop {
+                        let read_len = read(fds[0], byte.as_mut_ptr(), 1);
+                        if read_len <= 0 {
+                            continue;
+                        }
+                        let sig = byte[0] as c_int;
+                        if let Ok(mut guard) = CLEANUP_PATH.lock() {
+                            if let Some(path) = guard.take() {
+                                let _ = std::fs::remove_dir_all(&path);
+                            }
+                        }
+                        _exit(128 + sig);
+                    }
+                });
+                signal(2, handler as *const () as usize);
+                signal(15, handler as *const () as usize);
+            }
+        });
     }
 
     pub fn register(path: &Path) {
-        let raw = Box::into_raw(Box::new(CleanupPath {
-            path: path.to_path_buf(),
-        }));
-        let old = CLEANUP.swap(raw, Ordering::SeqCst);
-        if !old.is_null() {
-            unsafe {
-                drop(Box::from_raw(old));
-            }
+        if let Ok(mut guard) = CLEANUP_PATH.lock() {
+            *guard = Some(path.to_path_buf());
         }
-        unsafe {
-            signal(2, handler as *const () as usize);
-            signal(15, handler as *const () as usize);
-        }
+        ensure_dispatcher();
     }
 
     pub fn unregister() {
-        let old = CLEANUP.swap(std::ptr::null_mut(), Ordering::SeqCst);
-        if !old.is_null() {
-            unsafe {
-                drop(Box::from_raw(old));
-            }
+        if let Ok(mut guard) = CLEANUP_PATH.lock() {
+            *guard = None;
         }
     }
 }
@@ -1408,14 +1420,6 @@ fn run_host_call(options: &CallOptions) -> i32 {
         ResolvedItem::Function { function_index, .. } => RunnerTarget::Function(*function_index),
         ResolvedItem::Binding { binding_index, .. } => RunnerTarget::Binding(*binding_index),
     };
-    let (runner_path, runner_contents) =
-        match emit_host_runner(target, &ir, ir_module_index, runner_target) {
-            Ok(runner) => runner,
-            Err(error) => {
-                eprintln!("lt: cannot call `{selector}`: {error}");
-                return 1;
-            }
-        };
     let args_json = match parse_args_object(options) {
         Ok(args) => args,
         Err(code) => return code,
@@ -1435,6 +1439,14 @@ fn run_host_call(options: &CallOptions) -> i32 {
         }
     };
     let canonical_args_text = canonical_args.to_string();
+    let (runner_path, runner_contents) =
+        match emit_host_runner(target, &ir, ir_module_index, runner_target) {
+            Ok(runner) => runner,
+            Err(error) => {
+                eprintln!("lt: cannot call `{selector}`: {error}");
+                return 1;
+            }
+        };
 
     let temp = match TempBuildDir::create(target, options.keep) {
         Ok(temp) => temp,

@@ -1446,8 +1446,8 @@ function __jObjEntries(v, p) {
 
 function __jDecInt(v, p) {
   const n = BigInt(__jIntText(v, p));
-  if (n < -(1n << 127n) || n > (1n << 127n) - 1n) {
-    throw new Error(p + ": integer does not fit in Int (i128)");
+  if (n < -(1n << 63n) || n > (1n << 63n) - 1n) {
+    throw new Error(p + ": integer does not fit in Int (i64)");
   }
   return n;
 }
@@ -1469,7 +1469,7 @@ function __jEncInt(v, p) {
   } else {
     throw new Error(p + ": expected Int value");
   }
-  if (n < -(1n << 127n) || n > (1n << 127n) - 1n) {
+  if (n < -(1n << 63n) || n > (1n << 63n) - 1n) {
     throw new Error(p + ": Int value out of range");
   }
   return n.toString();
