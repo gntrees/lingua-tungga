@@ -2098,14 +2098,6 @@ fn resolve_fn(
 
 /// Resolve a syntactic type annotation against the module's scope.
 #[allow(clippy::too_many_arguments)]
-fn std_package_binding_name(program: &Program, module_id: ModuleId, package: &str) -> Option<String> {
-    for import in &program.modules[module_id].imports {
-        if program.std_package_name(import.module) == Some(package) {
-            return Some(import.binding.clone());
-        }
-    }
-    None
-}
 
 
 /// Follow exports/imports until reaching a std package export.
@@ -7112,19 +7104,7 @@ impl<'a> Checker<'a> {
                 }
                 if let Some((pkg, item)) = std_imported_item(self.program, self.module, name) {
                     if crate::std_catalog::has_function(pkg, &item) {
-                        if let Some(binding) =
-                            std_package_binding_name(self.program, self.module, pkg)
-                        {
-                            let fake = ast::Expr::Field {
-                                base: Box::new(ast::Expr::Ident {
-                                    name: binding,
-                                    span: *name_span,
-                                }),
-                                name: item,
-                                span,
-                            };
-                            return self.check_call(&fake, args, span, expected);
-                        }
+                        return self.call_std_function(pkg, &item, args, span, expected);
                     }
                 }
                 self.diag(span, format!("unknown function or type `{name}`"));
@@ -7277,7 +7257,7 @@ impl<'a> Checker<'a> {
                             }
                             return Ty::Error;
                         }
-                        "map" | "set" if name == "empty" => {
+                        "set" if name == "empty" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
                             };
@@ -8440,6 +8420,246 @@ impl<'a> Checker<'a> {
     }
 
     // -------------------------------------------------------------- builtins
+
+    fn call_std_function(
+        &mut self,
+        pkg: &str,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        match pkg {
+            "display" => self.call_display(name, args, span, expected),
+            "int" => self.call_int_namespace(name, args, span),
+            "decimal" => self.call_decimal_namespace(name, args, span, expected),
+            "bytes" => self.call_bytes_namespace(name, args, span, expected),
+            "eq" => self.call_eq_namespace(name, args, span),
+            "expect" => self.call_expect(name, args, span),
+            "map" if name == "from" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`map.from` expects 1 argument");
+                    return Ty::Error;
+                }
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the core prelude is missing");
+                    return Ty::Error;
+                };
+                let (key_ty, value_ty) = match expected.map(|ty| self.resolve_deep(ty)) {
+                    Some(Ty::Map(key, value)) => (*key, *value),
+                    _ => (self.fresh(), self.fresh()),
+                };
+                let entry_ty = Ty::Named(
+                    TypeName {
+                        module: prelude,
+                        name: "Entry".to_string(),
+                    },
+                    vec![key_ty, value_ty],
+                );
+                let list = Ty::list(entry_ty);
+                let arg_ty = self.check_expr(items[0], Some(&list));
+                let arg_ty = self.resolve_deep(&arg_ty);
+                if let Ty::List(inner) = &arg_ty {
+                    if let Ty::Named(name, args) = inner.as_ref() {
+                        if name.module == prelude && name.name == "Entry" && args.len() == 2 {
+                            if self.type_contains_fnptr(&args[0]) {
+                                self.diag(
+                                    items[0].span(),
+                                    "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle",
+                                );
+                                return Ty::Error;
+                            }
+                            return Ty::map(args[0].clone(), args[1].clone());
+                        }
+                    }
+                }
+                if !arg_ty.is_error() {
+                    let found = self.display_ty(&arg_ty);
+                    self.diag(
+                        items[0].span(),
+                        format!("`map.from` expects `List<Entry<K, V>>`, found `{found}`"),
+                    );
+                }
+                Ty::Error
+            }
+            "map" | "set" if name == "empty" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if !items.is_empty() {
+                    self.diag(span, format!("`{pkg}.empty` takes no arguments"));
+                    return Ty::Error;
+                }
+                let expected = expected.map(|ty| self.resolve_deep(ty));
+                if pkg == "map" {
+                    if let Some(Ty::Map(key, value)) = expected {
+                        if self.type_contains_fnptr(&key) {
+                            self.diag(
+                                span,
+                                "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle",
+                            );
+                            return Ty::Error;
+                        }
+                        return Ty::map(*key, *value);
+                    }
+                    return Ty::map(self.fresh(), self.fresh());
+                }
+                if let Some(Ty::Set(inner)) = expected {
+                    if self.type_contains_fnptr(&inner) {
+                        self.diag(
+                            span,
+                            "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle",
+                        );
+                        return Ty::Error;
+                    }
+                    return Ty::set(*inner);
+                }
+                Ty::set(self.fresh())
+            }
+            "utf8" | "ascii" | "utf16" | "utf32" | "list" | "dict" | "set" | "array"
+            | "option" | "result" | "map" => {
+                self.call_builtin_namespace(pkg, name, args, span, expected)
+            }
+            "json" => self.call_json_namespace(name, args, span),
+            "ord" => self.call_ord_namespace(name, args, span),
+            _ => {
+                self.diag(span, format!("`{pkg}` has no function `{name}`"));
+                Ty::Error
+            }
+        }
+    }
+
+    fn call_json_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        let Some(prelude) = self.program.prelude() else {
+            self.diag(span, "the core prelude is missing");
+            return Ty::Error;
+        };
+        let value_ty = Ty::Named(
+            TypeName { module: prelude, name: "Value".to_string() },
+            Vec::new(),
+        );
+        match name {
+            "parse" => {
+                if items.len() != 1 {
+                    self.diag(span, "`json.parse` expects 1 argument");
+                    return Ty::Error;
+                }
+                let arg = self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
+                self.expect(items[0].span(), &Ty::Text(TextType::Utf8), &arg, " in `json.parse`");
+                Ty::result(value_ty, Ty::Text(TextType::Utf8))
+            }
+            "pretty" => {
+                if items.len() != 2 {
+                    self.diag(span, "`json.pretty` expects 2 arguments");
+                    return Ty::Error;
+                }
+                let arg = self.check_expr(items[0], Some(&value_ty));
+                self.expect(items[0].span(), &value_ty, &arg, " in `json.pretty`");
+                let indent_ty = Ty::Fixed(FixedInt::U64);
+                let indent = self.check_expr(items[1], Some(&indent_ty));
+                self.expect(items[1].span(), &indent_ty, &indent, " in `json.pretty`");
+                Ty::Text(TextType::Utf8)
+            }
+            "stringify" => {
+                if items.len() != 1 {
+                    self.diag(span, "`json.stringify` expects 1 argument");
+                    return Ty::Error;
+                }
+                let arg = self.check_expr(items[0], Some(&value_ty));
+                self.expect(items[0].span(), &value_ty, &arg, " in `json.stringify`");
+                Ty::Text(TextType::Utf8)
+            }
+            "number" => {
+                if items.len() != 1 {
+                    self.diag(span, "`json.number` expects 1 argument");
+                    return Ty::Error;
+                }
+                let arg = self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
+                self.expect(items[0].span(), &Ty::Text(TextType::Utf8), &arg, " in `json.number`");
+                Ty::option(Ty::JsonNumber)
+            }
+            _ => {
+                self.diag(span, format!("`json` has no function `{name}`"));
+                Ty::Error
+            }
+        }
+    }
+
+    fn call_ord_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        if !matches!(name, "cmp" | "lt" | "le" | "gt" | "ge") {
+            self.diag(span, format!("`ord` has no function `{name}`"));
+            return Ty::Error;
+        }
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        if items.len() != 2 {
+            self.diag(span, format!("`ord.{name}` expects 2 arguments"));
+            return Ty::Error;
+        }
+        let Some(prelude) = self.program.prelude() else {
+            self.diag(span, "the core prelude is missing");
+            return Ty::Error;
+        };
+        let (left, right) = self.check_pair_expr(items[0], items[1], None);
+        let left_res = self.resolve_deep(&left);
+        let right_res = self.resolve_deep(&right);
+        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+            self.diag(
+                span,
+                "Result operand must be handled with ? or match before comparison".to_string(),
+            );
+            return if name == "cmp" {
+                Ty::Named(TypeName { module: prelude, name: "Ordering".to_string() }, Vec::new())
+            } else {
+                Ty::Bool
+            };
+        }
+        if contains_function(&left_res)
+            || contains_function(&right_res)
+            || self.type_contains_fnptr(&left_res)
+            || self.type_contains_fnptr(&right_res)
+        {
+            self.diag(span, "values containing a function or opaque handle cannot be ordered".to_string());
+            return Ty::Error;
+        }
+        let numeric_mix = matches!(
+            (&left_res, &right_res),
+            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+        );
+        if name == "cmp" {
+            if !numeric_mix {
+                self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
+            }
+            return Ty::Named(TypeName { module: prelude, name: "Ordering".to_string() }, Vec::new());
+        }
+        let comparable = matches!(
+            left_res,
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber
+                | Ty::Str | Ty::Text(_) | Ty::Bytes
+        ) && matches!(
+            right_res,
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber
+                | Ty::Str | Ty::Text(_) | Ty::Bytes
+        );
+        if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
+            self.diag(
+                span,
+                format!(
+                    "`ord.{name}` needs both sides to be the same fixed-width integer, Decimal<S, W>, text, or Bytes, found `{}` and `{}`",
+                    self.display_ty(&left),
+                    self.display_ty(&right)
+                ),
+            );
+        }
+        Ty::Bool
+    }
 
     /// Canonical type-scoped call: `str.len(s)`, `list.map(xs, f)`,
     /// `map.get(m, k)`, etc. The first positional argument is the receiver;
