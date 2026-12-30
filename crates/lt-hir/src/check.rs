@@ -3405,7 +3405,14 @@ fn used_import_bindings(
                 ty,
                 Ty::Named(type_name, _)
                     if program.find_fn(type_name.module, "to_string").is_some_and(|decl| {
-                        decl.is_export || type_name.module == module_id
+                        let visible = decl.is_export || type_name.module == module_id;
+                        let receiver_matches = decl.params.first().is_some_and(|(_, param, _)| {
+                            match param {
+                                Ty::Named(head, _) => head == type_name,
+                                _ => false,
+                            }
+                        });
+                        visible && receiver_matches
                     })
             );
         let method_home = if method == "to_string" {

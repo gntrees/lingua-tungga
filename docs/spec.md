@@ -82,8 +82,8 @@ C, and Rust libraries.
 - `package` (nominal namespace; one or more per file, with package-scoped imports)
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
-- Core types: fixed-width integers `U8`/`U16`/`U32`/`U64`/`U128` and `I8`/`I16`/`I32`/`I64`/`I128`; fixed-scale `Decimal<S, W>`; `Bool`; text types `Ascii`/`Utf8`/`Utf16`/`Utf32`; `Bytes`; `Option`, `Result`, `NumError`, `Pair`; checked numeric arithmetic and bitwise/shift operators returning `Result`
-- Imported stdlib types from explicit `std` packages: `List`, `Map`, `Entry`, `Dict`, `Set`, `Array`, `Ordering`, `Rounding`, `Value`, `JsonNumber`
+- Core types: fixed-width integers `U8`/`U16`/`U32`/`U64`/`U128` and `I8`/`I16`/`I32`/`I64`/`I128`; fixed-scale `Decimal<S, W>`; `Bool`; text types `Ascii`/`Utf8`/`Utf16`/`Utf32`; `Bytes`; fixed-size arrays `T[N]`; `Option`, `Result`, `NumError`, `Pair`; checked numeric arithmetic and bitwise/shift operators returning `Result`
+- Imported stdlib types from explicit `std` packages: `List`, `Map`, `Entry`, `Dict`, `Set`, `Ordering`, `Rounding`, `Value`, `JsonNumber`
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
@@ -811,9 +811,9 @@ project default.
 **Surface rule.** `api` is the public target-native surface, not a C ABI. Every
 named user type in an `api` signature, field, or payload must itself be declared
 `api` (explicit closure); core types (`Bool`, fixed-width integers, `Decimal<S, W>`,
-text types, `Bytes`, `Option`, `Result`, `NumError`, `Pair`) are always allowed.
-Imported stdlib types (`List`, `Map`, `Set`, `Dict`, `Entry`, `Array`, `Ordering`,
-`Rounding`, `Value`, `JsonNumber`) must be imported from `std` in the package when
+text types, `Bytes`, fixed-size arrays `T[N]`, `Option`, `Result`, `NumError`, `Pair`)
+are always allowed. Imported stdlib types (`List`, `Map`, `Set`, `Dict`, `Entry`,
+`Ordering`, `Rounding`, `Value`, `JsonNumber`) must be imported from `std` in the package when
 named (or qualified), just like any other type annotation. Collections, fixed-width
 integers, text types, `Decimal<S, W>`, `JsonNumber`, `Bytes`, generics, fixed arrays,
 function values, and `api handle` may appear in `api` declarations. Each target emits its own native
@@ -1498,8 +1498,9 @@ bytes.len(b)
 `Err` are core expression/pattern syntax. Core operators, `?`, `match`, indexing,
 numeric/text/bytes conversion receivers, and `${...}` interpolation require no import.
 Library types are owned by `std` packages and must be imported or qualified when named:
-`List`→`list`, `Array`→`array`, `Map`/`Entry`→`map`, `Dict`→`dict`, `Set`→`set`,
-`Ordering`→`ord`, `Rounding`→`decimal`, and `Value`/`JsonNumber`→`json`. Literals
+`List`→`list`, `Map`/`Entry`→`map`, `Dict`→`dict`, `Set`→`set`, `Ordering`→`ord`,
+`Rounding`→`decimal`, and `Value`/`JsonNumber`→`json`. Fixed-size arrays use core
+`T[N]` syntax; `array` owns only their receiver functions. Literals
 `[...]` and `[:]` still produce `List`/`Dict` values even before their type names are
 imported.
 
@@ -1657,9 +1658,9 @@ Reserved names:
 - Core type names are reserved built-ins: `Bool`, `U8`, `U16`, `U32`, `U64`, `U128`,
   `I8`, `I16`, `I32`, `I64`, `I128`, `Decimal`, `Ascii`, `Utf8`, `Utf16`, `Utf32`,
   `Bytes`, `Option`, `Result`, `NumError`, `Pair`.
-- Imported stdlib type names (`List`, `Array`, `Map`, `Dict`, `Set`, `Entry`, `Ordering`,
+- Imported stdlib type names (`List`, `Map`, `Dict`, `Set`, `Entry`, `Ordering`,
   `Rounding`, `Value`, `JsonNumber`) are not reserved; they are ordinary exported names
-  of their packages.
+  of their packages. Fixed-size arrays are core `T[N]` syntax.
 - Active syntax keywords are `package`, `import`, `export`, `api`, `struct`, `enum`,
   `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`,
   plus `true`, `false`, `None`, `_`. `as` is contextual only in alias positions; `from` is

@@ -4664,3 +4664,30 @@ passes :: test {
 "#;
     assert_ok(&one("std_keyword_item", body), "std_keyword_item.lt");
 }
+
+#[test]
+fn mismatched_to_string_override_does_not_credit_display_import() {
+    let body = r#"
+display :: import "std"
+
+export Point :: struct {
+  x: I64
+}
+
+export Line :: struct {
+  y: I64
+}
+
+export to_string :: (p: Point) -> Utf8 {
+  `Point(${p.x})`
+}
+
+export show :: (l: Line) -> Utf8 {
+  l.to_string()
+}
+"#;
+    assert_ok(
+        &one("display_used_for_other_type", body),
+        "display_used_for_other_type.lt",
+    );
+}
