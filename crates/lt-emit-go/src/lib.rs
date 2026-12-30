@@ -171,7 +171,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     }
 
     for module in &program.modules {
-        if module.is_stdlib || (skip_prelude && module.is_root && module.name == "__core__") {
+        if module.is_stdlib || (skip_prelude && module.is_prelude) {
             continue;
         }
         files.push(EmittedFile {

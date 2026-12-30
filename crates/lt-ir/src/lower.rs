@@ -126,6 +126,7 @@ pub fn lower_with_boundary(
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
             is_stdlib: module.is_stdlib,
+            is_prelude: module.path.to_str() == Some(lt_hir::PRELUDE_PATH),
             is_native: module.is_native,
             native_impl_entry: None,
             structs,

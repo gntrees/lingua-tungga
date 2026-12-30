@@ -577,11 +577,18 @@ fn prepare(
     // One module per package. Root modules mirror their source path; external
     // packages live under `_deps/<key>/`. Package names inside one dependency
     // are unique, so paths never collide.
+    let user_has_value_package = checked.program.modules.iter().any(|module| {
+        module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == "value"
+    });
     let mut names = Vec::new();
     for module in &checked.program.modules {
         let dependency = &checked.program.dependencies[module.dependency];
         let name = if module.path == Path::new(lt_hir::PRELUDE_PATH) {
-            "__core__".to_string()
+            if user_has_value_package {
+                "__core__".to_string()
+            } else {
+                module.name.clone()
+            }
         } else if dependency.is_root {
             let relative = if entry_root == Path::new(".") {
                 module.path.clone()

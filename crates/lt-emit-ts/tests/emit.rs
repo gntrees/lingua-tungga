@@ -1036,6 +1036,7 @@ fn ir_module(name: &str, functions: Vec<IrFn>) -> IrProgram {
             name: name.to_string(),
             is_root: true,
             is_stdlib: false,
+            is_prelude: false,
             is_native: false,
             native_impl_entry: None,
             structs: Vec::new(),

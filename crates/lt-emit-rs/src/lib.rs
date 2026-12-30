@@ -427,7 +427,7 @@ impl<'a> Emitter<'a> {
         self.program
             .modules
             .iter()
-            .find(|module| module.name == "__core__")
+            .find(|module| module.is_prelude)
             .map(|module| module.id)
     }
 
@@ -1256,7 +1256,7 @@ impl<'a> Emitter<'a> {
         out.push_str(&functions_out);
         self.current = module.id;
         out.push_str(&self.runtime_checks(module));
-        if module.name == "__core__" {
+        if module.is_prelude {
             out.push_str(&self.json_module());
         }
         if self.with_tests && module.is_root && !module.tests.is_empty() {

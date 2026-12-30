@@ -3254,7 +3254,7 @@ fn check_imports(
             }
         }
 
-        let used = used_import_bindings(&module.source, module.ast.span, &module.imports);
+        let used = used_import_bindings(program, module_id, &module.source, module.ast.span, &module.imports);
         for (index, import) in module.imports.iter().enumerate() {
             if import.items.iter().any(|item| item.is_export) || used.contains(&index) {
                 continue;
@@ -3280,7 +3280,13 @@ fn check_imports(
 /// declarations. Comment and string contents are not identifier tokens, so a
 /// lexical scan is precise enough; shadowing is over-approximated (an import is
 /// considered used when its name also names a local).
-fn used_import_bindings(source: &str, span: Span, imports: &[ImportInfo]) -> HashSet<usize> {
+fn used_import_bindings(
+    program: &Program,
+    module_id: ModuleId,
+    source: &str,
+    span: Span,
+    imports: &[ImportInfo],
+) -> HashSet<usize> {
     let (tokens, _) = lt_syntax::tokenize(source);
     let mut used = HashSet::new();
     for token in tokens {
@@ -3297,11 +3303,33 @@ fn used_import_bindings(source: &str, span: Span, imports: &[ImportInfo]) -> Has
             kind if kind.is_keyword() => kind.spelling(),
             _ => continue,
         };
+        // `.method(...)` receiver sugar counts as using the std package that
+        // owns the receiver type.
+        let mut before = &source[span.start..token.span.start];
+        let preceded_by_dot = before
+            .trim_end()
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch == '.');
+        let _ = &mut before;
         for (index, import) in imports.iter().enumerate() {
             if import.binding == name || import.items.iter().any(|item| item.binding == name) {
                 used.insert(index);
+                continue;
+            }
+            if preceded_by_dot {
+                if let Some(pkg_owned) = program.std_package_name(import.module) {
+                    if crate::std_catalog::PACKAGES
+                        .iter()
+                        .find(|p| p.name == pkg_owned)
+                        .is_some_and(|p| crate::std_catalog::has_function(p.name, name))
+                    {
+                        used.insert(index);
+                    }
+                }
             }
         }
+        let _ = module_id;
     }
     used
 }
@@ -7269,7 +7297,7 @@ impl<'a> Checker<'a> {
                             }
                             return Ty::Error;
                         }
-                        "set" if name == "empty" => {
+                        "map" | "set" if name == "empty" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
                             };

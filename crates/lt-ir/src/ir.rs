@@ -26,6 +26,8 @@ pub struct IrModule {
     pub is_root: bool,
     /// True for compiler-shipped packages in the built-in `std` dependency.
     pub is_stdlib: bool,
+    /// True for the compiler core prelude module.
+    pub is_prelude: bool,
     /// True for `name :: native { ... }` packages.
     pub is_native: bool,
     /// First plugin-provided file (relative to the target output root) when

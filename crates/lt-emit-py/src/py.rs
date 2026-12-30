@@ -4305,7 +4305,7 @@ fn program_prelude(program: &IrProgram) -> ModuleId {
     program
         .modules
         .iter()
-        .find(|module| module.name == "__core__")
+        .find(|module| module.is_prelude)
         .map(|module| module.id)
         .unwrap_or(0)
 }
