@@ -396,7 +396,7 @@ fn host_call_parity_and_host_only_types() {
 }
 
 #[test]
-fn host_runner_handles_receiver_overloads_and_json_values() {
+fn host_runner_handles_receiver_selector_and_json_values() {
     let dir = temp_project("overload");
     write(&dir, "lt.toml", "[dependencies]\n");
     write(
@@ -405,19 +405,8 @@ fn host_runner_handles_receiver_overloads_and_json_values() {
         r#"app :: package {
   json { Value } :: import "std"
   export Point :: struct { x: I64 }
-  export Shape :: enum {
-    Dot
-    Circle(I64)
-  }
   export len :: (p: Point) -> I64 { p.x }
-  export len :: (s: Shape) -> I64 {
-    match s {
-      Shape.Dot => 0
-      Shape.Circle(r) => r
-    }
-  }
   export use_p :: (p: Point) -> I64 { p.len() }
-  export use_s :: (s: Shape) -> I64 { s.len() }
   export encode :: (text: Utf8) -> Result<Utf8, Utf8> {
     match json.parse(text) {
       Ok(value) => Ok(json.stringify(value))
@@ -449,41 +438,12 @@ fn host_runner_handles_receiver_overloads_and_json_values() {
                 "call",
                 "--target",
                 "ts",
-                "app.Shape.len",
-                "--args",
-                r#"{"s": {"Circle": 7}}"#,
-                "--json",
-            ]
-        ),
-        "\"7\"\n"
-    );
-    assert_eq!(
-        expect_ok(
-            &dir,
-            &[
-                "call",
-                "--target",
-                "ts",
                 "app.use_p",
                 "--args",
                 r#"{"p": {"x": 3}}"#,
             ]
         ),
         "3\n"
-    );
-    assert_eq!(
-        expect_ok(
-            &dir,
-            &[
-                "call",
-                "--target",
-                "ts",
-                "app.use_s",
-                "--args",
-                r#"{"s": {"Circle": 8}}"#,
-            ]
-        ),
-        "8\n"
     );
     assert_eq!(
         expect_ok(

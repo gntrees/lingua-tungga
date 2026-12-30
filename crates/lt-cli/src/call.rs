@@ -235,12 +235,24 @@ fn resolve_entries(options: &CallOptions) -> Result<Vec<PathBuf>, i32> {
         .out
         .as_deref()
         .map(|out| normalize_relative(Path::new(out)));
+    let workspace_members: HashSet<PathBuf> = manifest
+        .workspace
+        .as_ref()
+        .map(|workspace| {
+            workspace
+                .members
+                .iter()
+                .map(|member| normalize_relative(Path::new(member)))
+                .collect()
+        })
+        .unwrap_or_default();
     let mut files = Vec::new();
     let mut visited = HashSet::new();
     scan_dir(
         &manifest_dir,
         &manifest_dir,
         configured_out.as_deref(),
+        &workspace_members,
         &mut files,
         &mut visited,
     )
@@ -271,6 +283,7 @@ fn scan_dir(
     root: &Path,
     dir: &Path,
     configured_out: Option<&Path>,
+    workspace_members: &HashSet<PathBuf>,
     files: &mut Vec<PathBuf>,
     visited: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
@@ -312,11 +325,21 @@ fn scan_dir(
                 }
             }
             // A nested directory with its own manifest is a separate project
-            // or path dependency, not part of this root project's packages.
-            if path != root && path.join("lt.toml").is_file() {
+            // or path dependency, unless it is an explicit workspace member.
+            if path != root
+                && path.join("lt.toml").is_file()
+                && !workspace_members.contains(relative)
+            {
                 continue;
             }
-            scan_dir(root, &path, configured_out, files, visited)?;
+            scan_dir(
+                root,
+                &path,
+                configured_out,
+                workspace_members,
+                files,
+                visited,
+            )?;
         } else if metadata.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt")
         {
             files.push(path);
@@ -647,6 +670,9 @@ fn report_call_error(checked: &CheckOutput, selector: &str, error: CallError) ->
         }
         CallErrorKind::Recursion => {
             eprintln!("lt: evaluation failed (recursion limit): {}", error.message);
+            if !error.frames.is_empty() {
+                eprintln!("  called from: {}", format_frames(checked, &error.frames));
+            }
             1
         }
         CallErrorKind::Runtime => {

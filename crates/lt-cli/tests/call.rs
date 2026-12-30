@@ -862,10 +862,11 @@ fn fuel_recursion_and_unsupported_call_stack_errors() {
     assert_eq!(stdout(&fuel), "");
 
     let recursion = expect_code(&dir, &["call", "app.spin", "--args", "{\"x\": 1}"], 1);
+    let recursion_err = stderr(&recursion);
+    assert!(recursion_err.contains("recursion"), "{recursion_err}");
     assert!(
-        stderr(&recursion).contains("recursion"),
-        "{}",
-        stderr(&recursion)
+        recursion_err.contains("called from:") && recursion_err.contains("app.spin"),
+        "{recursion_err}"
     );
 
     let unsupported = expect_code(&dir, &["call", "app.call_bad"], 1);
@@ -1154,5 +1155,33 @@ fn list_prints_packages_items_signatures_and_bindings() {
         stderr(&bad).contains("at most one package"),
         "{}",
         stderr(&bad)
+    );
+}
+
+#[test]
+fn workspace_root_and_member_subdirectory_discovery() {
+    let dir = temp_project("workspace-discovery");
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"packages/app\"]\n",
+    );
+    write(&dir, "packages/app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "packages/app/src/app.lt",
+        r#"app :: package {
+  export id :: (x: I64) -> I64 { x }
+}
+"#,
+    );
+    assert_eq!(
+        expect_ok(&dir, &["call", "app.id", "--args", "{\"x\": 7}"]),
+        "7\n"
+    );
+    let member = dir.join("packages/app");
+    assert_eq!(
+        expect_ok(&member, &["call", "app.id", "--args", "{\"x\": 8}"]),
+        "8\n"
     );
 }

@@ -129,7 +129,9 @@ lt call --list [package]
 
 - Default: scan all `*.lt` files under the root manifest directory, skipping
   `out/`, the configured `[build] out` directory, `vendor/`, `target/`,
-  `.git/`, and `_deps/`. Every discovered root package is loaded as an entry.
+  `.git/`, `_deps/`, and `node_modules/`. Nested directories that contain their
+  own `lt.toml` are skipped unless listed in the root manifest's
+  `[workspace] members`. Every discovered root package is loaded as an entry.
 - `--entry <file>` (repeatable) overrides the scan and loads only those entry
   files (plus their imports), matching `build`/`test` semantics.
 - Normal HIR/parse diagnostics are reported and exit `1`; duplicate package
