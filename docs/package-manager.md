@@ -21,8 +21,9 @@ spelling is in [`import-v5.md`](import-v5.md). This page is the operational summ
   sources.
 - Commands: `lt add`, `lt remove`, `lt update <key>|--all`, `lt vendor`,
   `lt publish`, and `lt yank`. See [`cli.md`](cli.md).
-- Native packages (`name :: native { ... }`) require root-configured provider
-  entries under `[native]`; dependency-declared providers are passive metadata
+- Implementation-bearing native packages (`name :: native { ... }`) require
+  root-configured provider entries under `[native]`; type-only native packages
+  need no provider. Dependency-declared providers are passive metadata
   synchronized by `lt add`/`lt update`. See [Native packages and provider
   configuration](cli.md#native-packages-and-provider-configuration) and the
   [native packages design](design/native-packages.md).

@@ -1,6 +1,6 @@
 # Design note: low-level types, fixed-scale Decimal, and boundary conversion
 
-Status: **implemented and shipped in 0.17.0; audit follow-ups are complete** ([audit backlog](../../engineering/audit/README.md)); maintained through 0.18.x. Target: post-v4, breaking before 1.0.
+Status: **implemented and shipped in 0.17.0; audit follow-ups for the 2026-12-22 tree are complete, and post-0.18 audit reruns remain pending** ([audit backlog](../../engineering/audit/README.md)); maintained through 0.18.x. Target: post-v4, breaking before 1.0.
 
 > **Current-state note (0.18.x).** The type system, Decimal, text types,
 > boundary modes, and JSON/JsonNumber rules below remain current. On top of

@@ -465,7 +465,7 @@ fields:
       "params": [
         { "name": "path", "lt_type": "Utf8", "target_type": "string" }
       ],
-      "ret": { "lt_type": "Result<Utf8, IoError>", "target_type": "Result<string, IoError>" },
+      "ret": { "lt_type": "Result<Utf8, IoError>", "target_type": "lt.Res<string, IoError>" },
       "span": { "file": "src/fs.lt", "line": 8, "column": 3 }
     }
   ],

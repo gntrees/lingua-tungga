@@ -6,7 +6,8 @@ output uses idiomatic native Rust for both `api` and non-`api`
 ([backends/rust.md](../backends/rust.md)), not the C-ABI plan below. The spike
 uses pre-0.17 `Str`/`Int` names (current types are `Utf8` and fixed-width
 integers). A C-compatible FFI profile remains deferred; the unmerged
-`feat/api-abi-contract` branch's C ABI v1 (`api abi`) proposal is C-only and
+`feat/api-abi-contract` branch's C ABI v1 (`api abi`) proposal parses and
+type-checks on all five targets, while only C emits `lt_abi.*` artifacts; it is
 not part of current main or 0.18.0. Companion to the
 [portability matrix](portability-matrix.md) and the C contract in
 [c.md](../backends/c.md).

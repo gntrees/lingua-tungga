@@ -187,7 +187,7 @@ transparency_checkpoint = "<seq:hash>" # optional
 
 `lt add --registry`, `lt publish`, and `lt yank` use `--registry <name>`; when omitted they use the configured `default` registry. Registry names and canonical index URLs are stored in `lt.toml`/`lt.lock`; tokens never are. Authentication resolves from `LT_TOKEN_<REGISTRY_NAME_UPPER>` first, then `~/.config/lt/credentials.toml` (`[registries] name = "token"`), which must have mode `0600`. `file://` indexes are allowed for local/test registries; plain `http://` is allowed only on loopback (`localhost`, `127.0.0.1`, `[::1]`) or with `LT_ALLOW_INSECURE_REGISTRY=1`.
 
-The sparse registry protocol uses `<index>/<package>.json` index metadata and immutable `<index>/<package>/<version>.tar.gz` archives; the client verifies the SHA-256 checksum and rejects unsafe archives. Archives contain `lt.toml` and `.lt` files at the package root, excluding `vendor/`, `.git`, hidden directories, and build output. Registry archives are immutable; republishing an existing version is rejected.
+The sparse registry protocol uses `<index>/<package>.json` index metadata and immutable `<index>/<package>/<version>.tar.gz` archives; the client verifies the SHA-256 checksum and rejects unsafe archives. Archives contain `lt.toml`, `.lt` files, and all regular non-hidden files under `native/**` recursively at the package root, excluding `vendor/`, `.git`, hidden directories/files, symlinks, and build output. Registry archives are immutable; republishing an existing version is rejected.
 
 ### Resolution and lock v2
 

@@ -65,8 +65,9 @@ A future target is done only when every item below is satisfied. The counts and
 subset names refer to the current five-target baseline and must be refreshed if
 the suite grows first.
 
-- [ ] Full parity on the conformance suite: 51/51 conformance cases pass on the
-      target's native runner.
+- [ ] Full parity on the conformance suite: all 51 conformance files (183
+      `:: test` declarations at the 0.18.0 baseline) pass on the target's native
+      runner.
 - [ ] `api` manifest and native API emission match the current contract surface.
 - [ ] Boundary `convert`/`trap` behavior matches current `api(convert)` and
       `api(trap)` semantics; cross-domain conversions stay explicit.

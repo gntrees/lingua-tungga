@@ -531,7 +531,7 @@ things are locked:
 2. **The work order is determined by pilot findings**, not by spec completeness. The backlog is written below, and every entry needs a rationale that can be pointed to.
 3. **Compatibility: no promise until 1.0.** After 1.0, the meaning of released features is locked; additions go into minor versions. Before 1.0, semantic changes are allowed, but must be recorded in `CHANGELOG.md` and reflected in the playground evidence.
 
-Feature candidates (order not final, pending pilot evidence): only manual `equals` override and external schema codegen remain unshipped. `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the API surface, `Ordering` in the surface, and qualified builtin calls already ship in `0.17.2`.
+Feature candidates (order not final, pending pilot evidence): manual `equals` override, external schema codegen, and the deferred opt-in `api abi` C ABI proposal (`feat/api-abi-contract`, unmerged) remain unshipped. `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the API surface, `Ordering` in the surface, and qualified builtin calls already ship in `0.17.2`.
 
 ---
 
