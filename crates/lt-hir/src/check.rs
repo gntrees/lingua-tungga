@@ -3332,6 +3332,53 @@ fn check_unused_imports(
     }
 }
 
+fn receiver_pattern_matches(param: &Ty, actual: &Ty, generics: &[String]) -> bool {
+    match param {
+        Ty::Generic(name) if generics.contains(name) => true,
+        Ty::Named(pname, pargs) => match actual {
+            Ty::Named(aname, aargs) => {
+                pname == aname
+                    && pargs.len() == aargs.len()
+                    && pargs
+                        .iter()
+                        .zip(aargs.iter())
+                        .all(|(p, a)| receiver_pattern_matches(p, a, generics))
+            }
+            _ => false,
+        },
+        Ty::List(inner) => {
+            matches!(actual, Ty::List(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Set(inner) => {
+            matches!(actual, Ty::Set(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Option(inner) => {
+            matches!(actual, Ty::Option(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Dict(inner) => {
+            matches!(actual, Ty::Dict(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Map(pk, pv) => matches!(
+            actual,
+            Ty::Map(ak, av)
+                if receiver_pattern_matches(pk, ak, generics)
+                    && receiver_pattern_matches(pv, av, generics)
+        ),
+        Ty::Result(pok, perr) => matches!(
+            actual,
+            Ty::Result(aok, aerr)
+                if receiver_pattern_matches(pok, aok, generics)
+                    && receiver_pattern_matches(perr, aerr, generics)
+        ),
+        Ty::Array(inner, dims) => matches!(
+            actual,
+            Ty::Array(a, adims)
+                if dims == adims && receiver_pattern_matches(inner, a, generics)
+        ),
+        other => other == actual,
+    }
+}
+
 fn used_import_bindings(
     program: &Program,
     module_id: ModuleId,
@@ -3407,10 +3454,7 @@ fn used_import_bindings(
                     if program.find_fn(type_name.module, "to_string").is_some_and(|decl| {
                         let visible = decl.is_export || type_name.module == module_id;
                         let receiver_matches = decl.params.first().is_some_and(|(_, param, _)| {
-                            match param {
-                                Ty::Named(head, _) => head == type_name,
-                                _ => false,
-                            }
+                            receiver_pattern_matches(param, ty, &decl.generics)
                         });
                         visible && receiver_matches
                     })

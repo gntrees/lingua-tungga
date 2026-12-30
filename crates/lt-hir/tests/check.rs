@@ -4666,7 +4666,7 @@ passes :: test {
 }
 
 #[test]
-fn mismatched_to_string_override_does_not_credit_display_import() {
+fn mismatched_to_string_override_still_credits_display_import() {
     let body = r#"
 display :: import "std"
 
@@ -4689,5 +4689,48 @@ export show :: (l: Line) -> Utf8 {
     assert_ok(
         &one("display_used_for_other_type", body),
         "display_used_for_other_type.lt",
+    );
+}
+
+#[test]
+fn specialized_generic_to_string_override_does_not_credit_display_for_other_instantiation() {
+    let body = r#"
+display :: import "std"
+
+export Box<T> :: struct {
+  value: T
+}
+
+export to_string :: (b: Box<I64>) -> Utf8 {
+  "i64"
+}
+
+export show :: (b: Box<Utf8>) -> Utf8 {
+  b.to_string()
+}
+"#;
+    assert_ok(
+        &one("generic_override_instantiation", body),
+        "generic_override_instantiation.lt",
+    );
+
+    let body = r#"
+display :: import "std"
+
+export Box<T> :: struct {
+  value: T
+}
+
+export to_string :: (b: Box<I64>) -> Utf8 {
+  "i64"
+}
+
+export show :: (n: I64) -> Utf8 {
+  n.to_string()
+}
+"#;
+    assert_ok(
+        &one("generic_override_non_generic_fallback", body),
+        "generic_override_non_generic_fallback.lt",
     );
 }

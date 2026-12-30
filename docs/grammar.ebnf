@@ -163,7 +163,7 @@ TextType       = "Ascii" | "Utf8" | "Utf16" | "Utf32" ;
 
 (* Core scalar/nominal names. Core generic/error types (Option, Result, Pair,
    NumError) parse as ordinary TypePath identifiers and are built in. Imported
-   stdlib types (List, Array, Map, Dict, Set, Entry, Ordering, Rounding, Value,
+   stdlib types (List, Map, Dict, Set, Entry, Ordering, Rounding, Value,
    JsonNumber) also parse as TypePath identifiers and require their `std`
    package import or qualifier. *)
 PrimitiveType  = FixedIntType | TextType | "Bool" | "Bytes" ;
