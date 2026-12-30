@@ -192,6 +192,31 @@ fn layout_checks(layout: &serde_json::Value) -> String {
                 ));
             }
         }
+        if let Some(variants) = item["variants"].as_array() {
+            for variant in variants {
+                let Some(payload) = variant["payload"].as_array() else {
+                    continue;
+                };
+                if payload.is_empty() {
+                    continue;
+                }
+                let vname = variant["name"].as_str().unwrap();
+                let member = lt_emit_c::field(vname);
+                for field in payload {
+                    let fname = field["name"].as_str().unwrap();
+                    let offset = field["offset"].as_u64().unwrap();
+                    let member_path = if payload.len() == 1 {
+                        format!("u.{member}")
+                    } else {
+                        format!("u.{member}.{}", lt_emit_c::field(fname))
+                    };
+                    let path = format!("{name}.{member_path}");
+                    out.push_str(&format!(
+                        "_Static_assert(offsetof({name}, {member_path}) == {offset}, \"offsetof {path}\");\n"
+                    ));
+                }
+            }
+        }
     }
     out.push('\n');
     out
@@ -421,6 +446,18 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
         .unwrap();
     assert_eq!(green_layout["payload"][0]["name"], "Green");
     let checks = layout_checks(&layout);
+    assert!(
+        checks.contains("offsetof(lt_abi_c_abi_Color, u.Green) == 8"),
+        "enum payload offset check missing:\n{checks}"
+    );
+    assert!(
+        checks.contains("offsetof(lt_abi_c_abi_Combo, u.Mix.value0) == 8"),
+        "multi-field enum payload offset check missing:\n{checks}"
+    );
+    assert!(
+        checks.contains("offsetof(lt_abi_c_abi_Combo, u.Mix.value1) == 16"),
+        "multi-field enum payload offset check missing:\n{checks}"
+    );
     std::fs::write(dir.join("layout_checks.inc"), checks).unwrap();
 
     // Header must be self-contained: copy it alone into a fresh directory.
