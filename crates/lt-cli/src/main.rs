@@ -581,7 +581,7 @@ fn prepare(
     for module in &checked.program.modules {
         let dependency = &checked.program.dependencies[module.dependency];
         let name = if module.path == Path::new(lt_hir::PRELUDE_PATH) {
-            module.name.clone()
+            "__core__".to_string()
         } else if dependency.is_root {
             let relative = if entry_root == Path::new(".") {
                 module.path.clone()

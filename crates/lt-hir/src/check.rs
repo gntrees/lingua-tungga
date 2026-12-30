@@ -6807,6 +6807,18 @@ impl<'a> Checker<'a> {
             }
             return None;
         }
+        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_enum(prelude, &item) {
+                        return Some((
+                            decl.clone(),
+                            TypeName { module: prelude, name: item },
+                        ));
+                    }
+                }
+            }
+        }
         let (owner, decl) = find_public_enum(self.program, module, name)?;
         Some((
             decl.clone(),

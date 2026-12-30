@@ -92,7 +92,7 @@ pub(crate) fn named_tag(ir: &IrProgram, module: usize, name: &str) -> String {
         return name.to_string();
     }
     if let Some(m) = ir.modules.get(module) {
-        if m.name == "value" {
+        if m.name == "__core__" {
             return name.to_string();
         }
     }
