@@ -1,4 +1,6 @@
 exhaustive :: package {
+  expect :: import "std"
+
   export api Color :: enum {
     Red
     Green

@@ -1,4 +1,6 @@
 short_circuit :: package {
+  expect :: import "std"
+
   export api and_skips :: () -> Result<Bool, NumError> {
     zero :: 0
     result :: false && ((1 / zero)? == 0)

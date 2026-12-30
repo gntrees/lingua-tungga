@@ -1,4 +1,6 @@
 remainder_sign :: package {
+  expect :: import "std"
+
   export api rem :: (a: I64, b: I64) -> Result<I64, NumError> {
     a % b
   }

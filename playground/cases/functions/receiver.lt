@@ -1,4 +1,6 @@
 receiver :: package {
+  expect :: import "std"
+
   export api Counter :: struct {
     value: I64
   }

@@ -1,4 +1,6 @@
 stdlib_canonical_case :: package {
+  array, dict { Dict }, display, expect, list { List }, map { Map }, option, ord, result, set, utf8 :: import "std"
+
   export api summarize :: (xs: List<I64>, label: Utf8) -> Utf8 {
     mapped :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
     text_len :: utf8.len(label).to_I64()

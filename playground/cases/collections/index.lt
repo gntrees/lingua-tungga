@@ -1,4 +1,6 @@
 index_case :: package {
+  dict { Dict }, expect, list { List } :: import "std"
+
   first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
   }

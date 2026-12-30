@@ -1,4 +1,6 @@
 chaining :: package {
+  expect, list { List }, option, result, utf8 :: import "std"
+
   export ChainUser :: struct {
     name: Utf8
   }

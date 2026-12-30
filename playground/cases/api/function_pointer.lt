@@ -1,4 +1,6 @@
 api_fn_ptr :: package {
+  expect :: import "std"
+
   api Handler :: struct {
     tag: I64
     run: (I64, I64) -> I64

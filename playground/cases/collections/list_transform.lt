@@ -1,4 +1,6 @@
 list_transform :: package {
+  expect, list { List } :: import "std"
+
   doubled :: (xs: List<I64>) -> List<I64> {
     xs.map((x) => match x * 2 {
       Ok(value) => value

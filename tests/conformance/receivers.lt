@@ -1,6 +1,8 @@
 // Receiver functions: sugar, generics bound from the receiver, and generics
 // bound from a later argument.
 receivers :: package {
+  expect :: import "std"
+
   export Couple<A, B> :: struct {
     first: A
     second: B

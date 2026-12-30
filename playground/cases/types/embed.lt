@@ -1,4 +1,6 @@
 embed_widen :: package {
+  expect :: import "std"
+
   export api Base :: struct {
     name: Utf8
     size: I64

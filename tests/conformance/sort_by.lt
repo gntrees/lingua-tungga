@@ -1,4 +1,6 @@
 sort_by :: package {
+  expect, list { List }, ord { Ordering } :: import "std"
+
   export Person :: struct {
     name: Utf8
     age: I64

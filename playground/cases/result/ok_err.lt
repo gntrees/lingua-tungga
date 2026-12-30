@@ -1,4 +1,6 @@
 ok_err :: package {
+  expect, result :: import "std"
+
   export api divide :: (a: I64, b: I64) -> Result<I64, Utf8> {
     if b == 0 {
       Err("division by zero")

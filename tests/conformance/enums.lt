@@ -1,4 +1,6 @@
 enums :: package {
+  expect :: import "std"
+
   export Shape :: enum {
     Circle(I64)
     Rect(I64, I64)

@@ -1,5 +1,6 @@
 qualified :: package {
   enums :: import
+  expect :: import "std"
 
   export bump :: (shape: enums.Shape) -> Result<enums.Shape, NumError> {
     match shape {

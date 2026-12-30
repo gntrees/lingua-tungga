@@ -1,4 +1,6 @@
 helpers :: package {
+  expect :: import "std"
+
   export double :: (x: I64) -> Result<I64, NumError> {
     x * 2
   }

@@ -1,4 +1,6 @@
 set_ops :: package {
+  expect, list { List }, set { Set } :: import "std"
+
   dedupe :: (xs: List<I64>) -> Set<I64> {
     empty: Set<I64> :: set.empty()
     xs.fold(empty, (acc, x) => acc.insert(x))

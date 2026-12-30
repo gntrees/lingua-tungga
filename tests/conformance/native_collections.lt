@@ -1,4 +1,6 @@
 native_collections :: package {
+  array, dict { Dict }, expect, list { List }, map { Map }, ord { Ordering }, set { Set } :: import "std"
+
   export Point :: struct {
     x: I64
     y: I64

@@ -1,4 +1,6 @@
 list_pairs :: package {
+  expect, list { List } :: import "std"
+
   indexed :: (xs: List<Utf8>) -> List<Utf8> {
     xs.enumerate().map((pair) => `${pair.first}=${pair.second}`)
   }

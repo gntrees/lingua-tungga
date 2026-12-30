@@ -1,4 +1,6 @@
 json_case :: package {
+  dict, expect, json { Value }, list :: import "std"
+
   export api compact :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Err(message) => `error: ${message}`

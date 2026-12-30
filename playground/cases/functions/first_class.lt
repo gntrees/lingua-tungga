@@ -1,4 +1,6 @@
 first_class :: package {
+  expect, utf8 :: import "std"
+
   apply :: (f: (I64) -> Result<I64, NumError>, x: I64) -> Result<I64, NumError> {
     f(x)
   }

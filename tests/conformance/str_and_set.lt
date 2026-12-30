@@ -1,4 +1,6 @@
 str_and_set :: package {
+  expect, set { Set } :: import "std"
+
   export first_char :: (s: Utf8) -> Option<Utf8> {
     s[0]
   }

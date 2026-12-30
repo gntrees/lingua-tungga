@@ -1,4 +1,6 @@
 map_err :: package {
+  expect, result :: import "std"
+
   export api bumped :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.map((x) => result.unwrap_or(x + 1, x))
   }

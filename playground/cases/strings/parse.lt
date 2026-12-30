@@ -1,4 +1,6 @@
 parse :: package {
+  expect, utf8 :: import "std"
+
   export api to_int :: (text: Utf8) -> Option<I64> {
     text.parse_int()
   }

@@ -6,6 +6,8 @@
 // alias (`lt`)
 // - a `match` binding that is never used (Go rejects unused locals)
 emitter_edges :: package {
+  expect :: import "std"
+
   export Shape :: enum {
     Circle(I64)
     Square(I64)

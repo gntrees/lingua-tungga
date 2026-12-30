@@ -1,4 +1,6 @@
 static_method :: package {
+  expect :: import "std"
+
   export api double :: (x: I64) -> Result<I64, NumError> {
     x * 2
   }

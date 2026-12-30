@@ -1,4 +1,6 @@
 nested :: package {
+  expect :: import "std"
+
   export Box<T> :: struct {
     value: T
   }

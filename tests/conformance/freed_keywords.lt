@@ -3,6 +3,8 @@
 // locals, and package-level names, and `UPPER_SNAKE_CASE` bindings keep their
 // target mapping.
 freed_keywords :: package {
+  expect, int :: import "std"
+
   export Keywords :: struct {
     let: I64
     fn: I64

@@ -1,4 +1,6 @@
 to_string_override :: package {
+  display, expect :: import "std"
+
   export api Price :: struct {
     cents: I64
   }

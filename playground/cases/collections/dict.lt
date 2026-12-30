@@ -1,4 +1,6 @@
 dict_case :: package {
+  dict { Dict }, expect, list :: import "std"
+
   prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
   }

@@ -1,4 +1,6 @@
 list_fold :: package {
+  expect, list { List } :: import "std"
+
   sum :: (xs: List<I64>) -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
     xs.fold(start, (total, x) => total + x)

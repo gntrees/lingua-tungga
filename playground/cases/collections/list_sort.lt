@@ -1,4 +1,6 @@
 list_sort :: package {
+  expect, list { List }, option :: import "std"
+
   sorted :: (xs: List<I64>) -> List<I64> {
     xs.sort()
   }

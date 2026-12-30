@@ -1,4 +1,6 @@
 keywords :: package {
+  expect :: import "std"
+
   export Range :: struct {
     from: I64
     to: I64

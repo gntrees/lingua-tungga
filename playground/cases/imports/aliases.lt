@@ -1,5 +1,6 @@
 aliases :: package {
-  cash { P :: Price, format :: label } :: import money
+  money as cash { Price as P, label as format } :: import
+  expect :: import "std"
 
   export api tag :: (amount: I64) -> Utf8 {
     price: P :: cash.Price(amount: amount)

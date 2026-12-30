@@ -1,6 +1,7 @@
 catalog_test :: package {
   book { Book, Genre, describe } :: import
   catalog { Catalog, add, empty, find_by_author, newest, size } :: import
+  expect, list, option :: import "std"
 
   sample :: () -> Catalog {
     first :: Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)

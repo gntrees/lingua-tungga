@@ -1,4 +1,6 @@
 bool :: package {
+  expect :: import "std"
+
   export api negate :: (value: Bool) -> Bool {
     !value
   }

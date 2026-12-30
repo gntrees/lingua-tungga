@@ -1,5 +1,6 @@
 catalog :: package {
   book { Book } :: import
+  list { List } :: import "std"
 
   export Catalog :: struct {
     books: List<Book>

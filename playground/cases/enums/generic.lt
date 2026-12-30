@@ -1,4 +1,6 @@
 generic :: package {
+  expect :: import "std"
+
   export MaybeBox<T> :: enum {
     Empty
     Value(T)

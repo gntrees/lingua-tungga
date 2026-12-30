@@ -1,4 +1,6 @@
 map_api :: package {
+  expect, list { List }, map { Map } :: import "std"
+
   make :: (
     first_key: Utf8,
     first_value: I64,

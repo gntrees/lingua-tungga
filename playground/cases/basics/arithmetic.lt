@@ -1,4 +1,6 @@
 arithmetic :: package {
+  expect :: import "std"
+
   export api add :: (first: I64, second: I64) -> Result<I64, NumError> {
     first + second
   }

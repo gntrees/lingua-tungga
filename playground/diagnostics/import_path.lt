@@ -1,5 +1,6 @@
 import_path :: package {
-  x { X } :: import x "./x"
+  x { X } :: import
+  "./x"
 
   export A :: struct {
     x: I64

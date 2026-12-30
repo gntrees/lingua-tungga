@@ -1,4 +1,6 @@
 question :: package {
+  expect, utf8 :: import "std"
+
   export api number :: (text: Utf8) -> Result<I64, Utf8> {
     match text.parse_int() {
       Some(value) => Ok(value)

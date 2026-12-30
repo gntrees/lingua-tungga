@@ -1,4 +1,6 @@
 precedence :: package {
+  expect :: import "std"
+
   export api no_parens :: () -> Result<I64, NumError> {
     1 + 2 * 3
   }

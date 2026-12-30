@@ -1,4 +1,6 @@
 predicates :: package {
+  expect, list { List }, utf8 :: import "std"
+
   export api mentions :: (text: Utf8, part: Utf8) -> Bool {
     text.contains(part)
   }

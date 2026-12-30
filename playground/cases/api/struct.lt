@@ -1,4 +1,6 @@
 api_struct :: package {
+  expect :: import "std"
+
   api Price :: struct {
     amount: I64
     currency: Utf8

@@ -1,4 +1,6 @@
 basic :: package {
+  expect :: import "std"
+
   export api User :: struct {
     name: Utf8
     age: I64

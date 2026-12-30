@@ -1,4 +1,6 @@
 tree :: package {
+  expect, list { List } :: import "std"
+
   export Label :: struct {
     value: Utf8
     children: List<Utf8>

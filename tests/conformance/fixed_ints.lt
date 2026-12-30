@@ -1,4 +1,6 @@
 fixed_ints :: package {
+  bytes, display, expect, option :: import "std"
+
   uint_ranges_and_checked_arithmetic :: test {
     a: U8 :: 250
     expect.eq(a + 10, Err(NumError.Overflow))

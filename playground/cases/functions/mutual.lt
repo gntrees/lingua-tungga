@@ -1,4 +1,6 @@
 mutual :: package {
+  expect :: import "std"
+
   export api is_even :: (n: I64) -> Bool {
     if n == 0 {
       true

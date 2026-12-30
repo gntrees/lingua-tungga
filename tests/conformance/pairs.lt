@@ -1,4 +1,6 @@
 pairs :: package {
+  dict { Dict }, expect, list { List }, map { Map }, option :: import "std"
+
   export with_index :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> {
     xs.enumerate()
   }
