@@ -2,7 +2,10 @@
 //! interpreter, plus the model-callback helper that needs the verifier AST
 //! package module id.
 
-pub use lt_interp::ir_interp::*;
+pub use lt_interp::ir_interp::{
+    call_ir_fn, call_ir_fn_index, call_ir_fn_val, eval_ir_binding, eval_ir_stmts, invoke_binding,
+    invoke_fn, invoke_fn_index, model_fn_name, IR_MODEL_PREFIX,
+};
 
 use crate::runtime::{CallCtx, EvalResult, Runtime, Val};
 
@@ -24,6 +27,7 @@ mod tests {
     use super::*;
     use crate::frontend::parse_program;
     use crate::runtime::*;
+    use lt_interp::ir_interp::eval_expect;
 
     const EXPECT_SRC: &str = r#"wave9_expect :: package {
   int, expect :: import "std"

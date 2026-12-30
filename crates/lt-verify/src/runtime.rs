@@ -9,11 +9,28 @@
 use crate::ast::*;
 pub use crate::int::*;
 pub use lt_interp::runtime::{
-    eval_err, flow_error, is_flow_error, new_ctx, Binding, CallCtx, Env, EvalResult, Flow,
-    InterpRuntime, UNSUPPORTED_CONSTRUCT,
+    eval_err, flow_error, is_flow_error, new_ctx, Binding, CallCtx, CallError, CallErrorKind,
+    CallFrame, Env, EvalError, EvalResult, Flow, InterpRuntime, NativeErrorInfo, NativeKind,
+    UNSUPPORTED_CONSTRUCT,
 };
-pub use lt_interp::value::*;
+pub use lt_interp::value::{
+    bool_, call_method, canonical, dict_get, dict_insert, err, expect_arg, fixed, int, int128,
+    map_get, map_insert, none, num_error, numeric_cmp, numeric_i128, ok, pretty, set_insert, some,
+    str_, unit, val_cmp, val_cmp_with_ir, val_eq, value_to_json, HostClosure, HostFn, IrFnVal, Val,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Compatibility wrapper for the pre-extraction 4-argument `call_callable` API.
+/// The shared interpreter entry point takes the attached IR explicitly; the
+/// verifier runtime already carries it on `rt`.
+pub fn call_callable(
+    f: &Val,
+    args: Vec<Val>,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    lt_interp::value::call_callable(f, args, rt.ir, rt, ctx)
+}
 
 #[derive(Debug, Clone)]
 pub struct FnVal {
@@ -1123,7 +1140,7 @@ fn eval_call(
     }
     let fn_val = eval_expr(callee, env, rt, ctx)?;
     match fn_val {
-        Val::Fn(_) | Val::IrFn(_) => call_callable(&fn_val, args, rt.ir, rt, ctx),
+        Val::Fn(_) | Val::IrFn(_) => call_callable(&fn_val, args, rt, ctx),
         _ => Err("callee is not callable".to_string()),
     }
 }
