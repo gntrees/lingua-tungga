@@ -705,3 +705,113 @@ fn c_abi_test_runner_links_native_and_abi_sources() {
     assert!(native_source.contains("LtEq_"), "{native_source}");
     assert!(!native_source.contains("LtAbiEq_"), "{native_source}");
 }
+
+#[test]
+fn c_abi_unit_payload_operations_compile_and_run() {
+    let dir = temp_dir("unit-payload");
+    let entry = dir.join("unit_abi.lt");
+    std::fs::write(
+        &entry,
+        r#"unit_abi :: package {
+  option, result, utf8 :: import "std"
+
+  helper :: () { }
+
+  export api abi opt_probe :: (b: Bool) -> Bool {
+    a :: if b { Some(helper()) } else { None }
+    d :: a.map((x) => true)
+    f :: match a {
+      Some(x) => {
+        x
+        true
+      }
+      None => false
+    }
+    r :: if b { Ok(helper()) } else { Err("bad") }
+    mr :: r.map((x) => true)
+    me :: r.map_err((z) => z.len() > 0)
+    c :: option.unwrap_or(a, helper())
+    ur :: result.unwrap_or(r, helper())
+    e :: a.map((x) => helper())
+    mu :: match me {
+      Ok(x) => {
+        x
+        true
+      }
+      Err(_) => false
+    }
+    c
+    ur
+    e
+    option.unwrap_or(d, false) && f && result.unwrap_or(mr, false) && mu
+  }
+
+  export api abi try_probe :: (b: Bool) -> Bool {
+    try_opt :: (q: Bool) => {
+      o :: if q { Some(helper()) } else { None }
+      o?
+      Some(helper())
+    }
+    try_res :: (q: Bool) => {
+      inner :: if q { Ok(1) } else { Err(helper()) }
+      inner?
+      Ok(1)
+    }
+    option.unwrap_or(try_opt(b), helper())
+    result.unwrap_or(try_res(b), 0)
+    b
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build_c_abi(&entry, &out);
+    let c_dir = out.join("c");
+    let source = emitted(&c_dir, "lt_abi.c");
+    assert!(
+        source.contains("\"Some(())\", .len = 8"),
+        "Option<Unit> Display length must be 8:\n{source}"
+    );
+
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_abi.h"
+#include <assert.h>
+int main(void) {
+    bool out = false;
+    assert(lt_abi_unit_abi_opt_probe(true, &out) == LT_ABI_OK && out);
+    assert(lt_abi_unit_abi_opt_probe(false, &out) == LT_ABI_OK && !out);
+    assert(lt_abi_unit_abi_try_probe(true, &out) == LT_ABI_OK && out);
+    assert(lt_abi_unit_abi_try_probe(false, &out) == LT_ABI_OK && !out);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+
+    for compiler in compilers() {
+        let binary = dir.join(format!("unit_consumer_{compiler}"));
+        let status = Command::new(compiler)
+            .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
+            .arg(&c_dir)
+            .arg(c_dir.join("lt_abi.c"))
+            .arg(c_dir.join("lt_runtime.c"))
+            .arg(c_dir.join("lt_fixed.c"))
+            .arg(&consumer)
+            .args(["-lm", "-o"])
+            .arg(&binary)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "unit-payload ABI consumer failed to compile with {compiler}"
+        );
+        let status = Command::new(&binary).status().unwrap();
+        assert!(
+            status.success(),
+            "unit-payload ABI consumer ({compiler}) failed"
+        );
+    }
+}

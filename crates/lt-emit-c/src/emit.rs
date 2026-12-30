@@ -747,10 +747,18 @@ impl<'a> Ctx<'a> {
             } => {
                 let ty = self.resolve(ty);
                 let frag = self.expr(value, level);
+                let mut lines = frag.prelude;
+                if self.is_unit_ty(&ty) {
+                    if !frag.code.is_empty() {
+                        lines.push(format!("{pad}{};", frag.code));
+                    }
+                    self.var_types.insert(name.clone(), Ty::Unit);
+                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    return lines;
+                }
                 let declared = self.declare_local(name);
                 self.var_types.insert(name.clone(), ty.clone());
                 self.var_exprs.insert(name.clone(), declared.clone());
-                let mut lines = frag.prelude;
                 lines.push(format!(
                     "{pad}{} {} = {};",
                     self.type_ref(&ty),
@@ -762,6 +770,16 @@ impl<'a> Ctx<'a> {
             IrStmt::Assign { name, value } => {
                 let frag = self.expr(value, level);
                 let mut lines = frag.prelude;
+                if self
+                    .var_types
+                    .get(name)
+                    .is_some_and(|ty| self.is_unit_ty(ty))
+                {
+                    if !frag.code.is_empty() {
+                        lines.push(format!("{pad}{};", frag.code));
+                    }
+                    return lines;
+                }
                 let target = self
                     .var_exprs
                     .get(name)
@@ -774,7 +792,14 @@ impl<'a> Ctx<'a> {
                 Some(value) => {
                     let frag = self.expr(value, level);
                     let mut lines = frag.prelude;
-                    lines.push(format!("{pad}return {};", frag.code));
+                    if is_void_expr(value) || matches!(self.expr_ty(value), Ty::Unit) {
+                        if !frag.code.is_empty() {
+                            lines.push(format!("{pad}{};", frag.code));
+                        }
+                        lines.push(format!("{pad}return;"));
+                    } else {
+                        lines.push(format!("{pad}return {};", frag.code));
+                    }
                     lines
                 }
                 None => vec![format!("{pad}return;")],
@@ -1774,6 +1799,11 @@ impl<'a> Ctx<'a> {
             IrPattern::Wildcard => {}
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
+                if self.is_unit_ty(&ty) {
+                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    self.var_types.insert(name.clone(), Ty::Unit);
+                    return;
+                }
                 let bound = self.declare_local(name);
                 binds.push(format!("{} {} = {};", self.type_ref(&ty), bound, value));
                 binds.push(format!("(void){bound};"));
@@ -1827,7 +1857,11 @@ impl<'a> Ctx<'a> {
                         .get(index)
                         .cloned()
                         .unwrap_or_else(|| pattern_ty(pattern));
-                    if matches!(self.resolve(&payload_ty), Ty::Unit) {
+                    if self.is_unit_ty(&payload_ty) {
+                        if let IrPattern::Binding { name, .. } = pattern {
+                            self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                            self.var_types.insert(name.clone(), Ty::Unit);
+                        }
                         continue;
                     }
                     let accessor = if matches!(ty, Ty::Option(_) | Ty::Result(_, _)) {
@@ -1965,7 +1999,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("if ({src} == NULL) return {none};"));
                 Frag { prelude, code: src }
             }
-            Ty::Option(_) => {
+            Ty::Option(inner) => {
                 let ret_name = self.type_ref(&ret);
                 let none = if self.nullable_fnptr(&ret) {
                     "NULL".to_string()
@@ -1973,19 +2007,37 @@ impl<'a> Ctx<'a> {
                     format!("({ret_name}){{ .tag = 0 }}")
                 };
                 prelude.push(format!("if ({src}.tag == 0) return {none};"));
+                let inner_unit = self.is_unit_ty(inner);
                 Frag {
                     prelude,
-                    code: format!("{src}.value"),
+                    code: if inner_unit {
+                        "(void)0".to_string()
+                    } else {
+                        format!("{src}.value")
+                    },
                 }
             }
-            Ty::Result(_, _) => {
+            Ty::Result(ok, err) => {
                 let ret_name = self.type_ref(&ret);
-                prelude.push(format!(
-                    "if ({src}.tag == 1) return ({ret_name}){{ .tag = 1, .err = {src}.err }};"
-                ));
+                let ok_unit = self.is_unit_ty(ok);
+                let err_unit = self.is_unit_ty(err)
+                    || matches!(self.resolve(&ret), Ty::Result(_, ret_err) if self.is_unit_ty(&ret_err));
+                if err_unit {
+                    prelude.push(format!(
+                        "if ({src}.tag == 1) return ({ret_name}){{ .tag = 1 }};"
+                    ));
+                } else {
+                    prelude.push(format!(
+                        "if ({src}.tag == 1) return ({ret_name}){{ .tag = 1, .err = {src}.err }};"
+                    ));
+                }
                 Frag {
                     prelude,
-                    code: format!("{src}.ok"),
+                    code: if ok_unit {
+                        "(void)0".to_string()
+                    } else {
+                        format!("{src}.ok")
+                    },
                 }
             }
             _ => Frag {
@@ -2152,7 +2204,12 @@ impl<'a> Ctx<'a> {
         let saved_exprs = std::mem::take(&mut self.var_exprs);
         let saved_types = std::mem::take(&mut self.var_types);
         for (name, ty) in &params {
-            self.var_exprs.insert(name.clone(), local(name));
+            let expr = if self.is_unit_ty(ty) {
+                "(void)0".to_string()
+            } else {
+                local(name)
+            };
+            self.var_exprs.insert(name.clone(), expr);
             self.var_types.insert(name.clone(), ty.clone());
         }
         for name in &captures {
@@ -2167,10 +2224,16 @@ impl<'a> Ctx<'a> {
         self.current_ret = ret.clone();
         let mut out = format!("static {} {fn_name}(void *env", self.type_ref(&ret));
         for (name, ty) in &params {
-            out.push_str(&format!(", {} {}", self.type_ref(ty), local(name)));
+            let c_ty = if self.is_unit_ty(ty) {
+                "uint8_t".to_string()
+            } else {
+                self.type_ref(ty)
+            };
+            out.push_str(&format!(", {c_ty} {}", local(name)));
         }
         out.push_str(") {\n    (void)env;\n");
-        for (name, _) in &params {
+        for (name, ty) in &params {
+            let _ = ty;
             out.push_str(&format!("    (void){};\n", local(name)));
         }
         match body {
@@ -2179,7 +2242,14 @@ impl<'a> Ctx<'a> {
                 for line in frag.prelude {
                     out.push_str(&format!("    {line}\n"));
                 }
-                out.push_str(&format!("    return {};\n", frag.code));
+                if self.is_unit_ty(&ret) || is_void_expr(expr) {
+                    if !frag.code.is_empty() {
+                        out.push_str(&format!("    {};\n", frag.code));
+                    }
+                    out.push_str("    return;\n");
+                } else {
+                    out.push_str(&format!("    return {};\n", frag.code));
+                }
             }
             IrLambdaBody::Block(block) => {
                 for line in self.block_lines(block, 1, Tail::Return) {
@@ -2239,19 +2309,33 @@ impl<'a> Ctx<'a> {
         let err = self.temp("num_err");
         let ok = self.temp("num_ok");
         let res = self.temp("num_res");
-        prelude.push(format!("{ok_c} {out} = {{0}};"));
+        let ok_unit = self.is_unit_ty(&ok_ty);
+        let err_unit = self.is_unit_ty(&err_ty);
+        if !ok_unit {
+            prelude.push(format!("{ok_c} {out} = {{0}};"));
+        }
         prelude.push(format!("lt_num_error {err} = LT_NUM_OVERFLOW;"));
         let call = call_template
             .replace("__OUT__", &out)
             .replace("__ERR__", &err);
         prelude.push(format!("bool {ok} = {call};"));
-        let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
-            err.clone()
+        let ok_field = if ok_unit {
+            String::new()
         } else {
-            format!("({err_c}){{ .tag = (uint8_t){err} }}")
+            format!(", .ok = {out}")
+        };
+        let err_field = if err_unit {
+            String::new()
+        } else {
+            let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
+                err.clone()
+            } else {
+                format!("({err_c}){{ .tag = (uint8_t){err} }}")
+            };
+            format!(", .err = {err_init}")
         };
         prelude.push(format!(
-            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {out} }} : ({result_c}){{ .tag = 1, .err = {err_init} }};"
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0{ok_field} }} : ({result_c}){{ .tag = 1{err_field} }};"
         ));
         Frag { prelude, code: res }
     }
@@ -2269,12 +2353,20 @@ impl<'a> Ctx<'a> {
         };
         let option = self.type_ref(&result_ty);
         let inner_c = self.type_ref(&inner);
+        let inner_unit = self.is_unit_ty(&inner);
         let out = self.temp("opt_out");
         let res = self.temp("opt_res");
-        prelude.push(format!("{inner_c} {out} = {{0}};"));
+        if !inner_unit {
+            prelude.push(format!("{inner_c} {out} = {{0}};"));
+        }
         let call = call_template.replace("__OUT__", &out);
+        let some_field = if inner_unit {
+            String::new()
+        } else {
+            format!(", .value = {out}")
+        };
         prelude.push(format!(
-            "{option} {res} = {call} ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};"
+            "{option} {res} = {call} ? ({option}){{ .tag = 1{some_field} }} : ({option}){{ .tag = 0 }};"
         ));
         Frag { prelude, code: res }
     }
@@ -2306,18 +2398,32 @@ impl<'a> Ctx<'a> {
         prelude.push(format!("lt_num_error {err} = LT_NUM_OVERFLOW;"));
         let call = build(&format!("&{out}"), &format!("&{err}"));
         prelude.push(format!("bool {ok} = {call};"));
+        let ok_unit = self.is_unit_ty(&ok_ty);
+        let err_unit = self.is_unit_ty(&err_ty);
         let coef = match width {
             DecimalWidth::I64 => format!("(int64_t){out}.lo"),
             DecimalWidth::I128 => out.to_string(),
         };
-        prelude.push(format!("{ok_c} {ok_val} = {{ .coef = {coef} }};"));
-        let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
-            err.clone()
+        if !ok_unit {
+            prelude.push(format!("{ok_c} {ok_val} = {{ .coef = {coef} }};"));
+        }
+        let ok_field = if ok_unit {
+            String::new()
         } else {
-            format!("({err_c}){{ .tag = (uint8_t){err} }}")
+            format!(", .ok = {ok_val}")
+        };
+        let err_field = if err_unit {
+            String::new()
+        } else {
+            let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
+                err.clone()
+            } else {
+                format!("({err_c}){{ .tag = (uint8_t){err} }}")
+            };
+            format!(", .err = {err_init}")
         };
         prelude.push(format!(
-            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {ok_val} }} : ({result_c}){{ .tag = 1, .err = {err_init} }};"
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0{ok_field} }} : ({result_c}){{ .tag = 1{err_field} }};"
         ));
         Frag { prelude, code: res }
     }
@@ -2339,6 +2445,7 @@ impl<'a> Ctx<'a> {
         };
         let option_c = self.type_ref(&result_ty);
         let inner_c = self.type_ref(&inner);
+        let inner_unit = self.is_unit_ty(&inner);
         let out = self.temp("fxopt_out");
         let ok = self.temp("fxopt_ok");
         let val = self.temp("fxopt_val");
@@ -2350,9 +2457,14 @@ impl<'a> Ctx<'a> {
             DecimalWidth::I64 => format!("(int64_t){out}.lo"),
             DecimalWidth::I128 => out.to_string(),
         };
-        prelude.push(format!("{inner_c} {val} = {{ .coef = {coef} }};"));
+        let some_field = if inner_unit {
+            String::new()
+        } else {
+            prelude.push(format!("{inner_c} {val} = {{ .coef = {coef} }};"));
+            format!(", .value = {val}")
+        };
         prelude.push(format!(
-            "{option_c} {res} = {ok} ? ({option_c}){{ .tag = 1, .value = {val} }} : ({option_c}){{ .tag = 0 }};"
+            "{option_c} {res} = {ok} ? ({option_c}){{ .tag = 1{some_field} }} : ({option_c}){{ .tag = 0 }};"
         ));
         Frag { prelude, code: res }
     }
@@ -3576,10 +3688,14 @@ impl<'a> Ctx<'a> {
                     self.type_ref(&recv_ty),
                     recv.code
                 ));
+                let payload_unit =
+                    matches!(self.resolve(&recv_ty), Ty::Option(inner) if self.is_unit_ty(&inner));
                 Frag {
                     prelude,
                     code: if self.nullable_fnptr(&recv_ty) {
                         format!("({value} != NULL ? {value} : {})", rendered[0])
+                    } else if payload_unit {
+                        format!("({value}.tag == 1 ? (void)0 : (void)({}))", rendered[0])
                     } else {
                         format!("({value}.tag == 1 ? {value}.value : {})", rendered[0])
                     },
@@ -3592,9 +3708,15 @@ impl<'a> Ctx<'a> {
                     self.type_ref(&recv_ty),
                     recv.code
                 ));
+                let ok_unit =
+                    matches!(self.resolve(&recv_ty), Ty::Result(ok, _) if self.is_unit_ty(&ok));
                 Frag {
                     prelude,
-                    code: format!("({value}.tag == 0 ? {value}.ok : {})", rendered[0]),
+                    code: if ok_unit {
+                        format!("({value}.tag == 0 ? (void)0 : (void)({}))", rendered[0])
+                    } else {
+                        format!("({value}.tag == 0 ? {value}.ok : {})", rendered[0])
+                    },
                 }
             }
             Builtin::OptionMap | Builtin::OptionAndThen => self.option_map(
@@ -4040,10 +4162,20 @@ impl<'a> Ctx<'a> {
         };
         let nullable = self.nullable_fnptr(recv_ty);
         let nullable_result = self.nullable_fnptr(result_ty);
+        let src_unit = self.is_unit_ty(&inner);
+        let out_unit = self.is_unit_ty(&out_inner);
         let src_ty = self.type_ref(recv_ty);
         let out_ty = self.type_ref(result_ty);
-        let inner_c = self.type_ref(&inner);
-        let out_c = self.type_ref(&out_inner);
+        let inner_c = if src_unit {
+            String::new()
+        } else {
+            self.type_ref(&inner)
+        };
+        let out_c = if out_unit {
+            String::new()
+        } else {
+            self.type_ref(&out_inner)
+        };
         let ret_ty = if matches!(kind, Builtin::OptionAndThen) {
             Ty::Option(Box::new(out_inner.clone()))
         } else {
@@ -4069,19 +4201,30 @@ impl<'a> Ctx<'a> {
                 format!("{src}.tag == 1")
             }
         ));
-        prelude.push(format!(
-            "    {inner_c} inner = {};",
-            if nullable {
-                src.clone()
-            } else {
-                format!("{src}.value")
-            }
-        ));
+        if !src_unit {
+            prelude.push(format!(
+                "    {inner_c} inner = {};",
+                if nullable {
+                    src.clone()
+                } else {
+                    format!("{src}.value")
+                }
+            ));
+        }
+        let inner_arg = if src_unit {
+            "0".to_string()
+        } else {
+            "inner".to_string()
+        };
         if matches!(kind, Builtin::OptionAndThen) || nullable_result {
-            prelude.push(format!("    {out} = {f}.fn({f}.env, inner);"));
+            prelude.push(format!("    {out} = {f}.fn({f}.env, {inner_arg});"));
+        } else if out_unit {
+            prelude.push(format!(
+                "    (void){f}.fn({f}.env, {inner_arg}); {out}.tag = 1;"
+            ));
         } else {
             prelude.push(format!(
-                "    {out_c} mapped = {f}.fn({f}.env, inner); {out}.tag = 1; {out}.value = mapped;"
+                "    {out_c} mapped = {f}.fn({f}.env, {inner_arg}); {out}.tag = 1; {out}.value = mapped;"
             ));
         }
         prelude.push("}".to_string());
@@ -4105,6 +4248,10 @@ impl<'a> Ctx<'a> {
             Ty::Result(ok, err) => (ok.as_ref().clone(), err.as_ref().clone()),
             _ => (Ty::Error, Ty::Error),
         };
+        let src_ok_unit = self.is_unit_ty(&ok_ty);
+        let src_err_unit = self.is_unit_ty(&err_ty);
+        let out_ok_unit = self.is_unit_ty(&out_ok);
+        let out_err_unit = self.is_unit_ty(&out_err);
         let src_c = self.type_ref(recv_ty);
         let out_c = self.type_ref(result_ty);
         let src = self.temp("res");
@@ -4116,25 +4263,80 @@ impl<'a> Ctx<'a> {
             Builtin::ResultMap => {
                 let closure_ty = Ty::Fn(vec![ok_ty.clone()], Box::new(out_ok.clone()));
                 let name = self.type_ref(&closure_ty);
-                let ok_c = self.type_ref(&ok_ty);
                 let mapped = self.type_ref(&out_ok);
                 prelude.push(format!("{name} {f} = {closure};"));
-                prelude.push(format!("if ({src}.tag == 0) {{ {ok_c} v = {src}.ok; {mapped} m = {f}.fn({f}.env, v); {out}.ok = m; }} else {{ {out}.tag = 1; {out}.err = {src}.err; }}"));
+                let mut ok_stmt = String::new();
+                let arg = if src_ok_unit {
+                    "0".to_string()
+                } else {
+                    let ok_c = self.type_ref(&ok_ty);
+                    ok_stmt.push_str(&format!("{ok_c} v = {src}.ok; "));
+                    "v".to_string()
+                };
+                if out_ok_unit {
+                    ok_stmt.push_str(&format!("(void){f}.fn({f}.env, {arg});"));
+                } else {
+                    ok_stmt.push_str(&format!(
+                        "{mapped} m = {f}.fn({f}.env, {arg}); {out}.ok = m;"
+                    ));
+                }
+                let mut else_stmt = format!("{out}.tag = 1;");
+                if !src_err_unit && !out_err_unit {
+                    else_stmt.push_str(&format!(" {out}.err = {src}.err;"));
+                }
+                prelude.push(format!(
+                    "if ({src}.tag == 0) {{ {ok_stmt} }} else {{ {else_stmt} }}"
+                ));
             }
             Builtin::ResultMapErr => {
                 let closure_ty = Ty::Fn(vec![err_ty.clone()], Box::new(out_err.clone()));
                 let name = self.type_ref(&closure_ty);
-                let err_c = self.type_ref(&err_ty);
                 let mapped = self.type_ref(&out_err);
                 prelude.push(format!("{name} {f} = {closure};"));
-                prelude.push(format!("if ({src}.tag == 0) {{ {out}.ok = {src}.ok; }} else {{ {err_c} e = {src}.err; {mapped} m = {f}.fn({f}.env, e); {out}.tag = 1; {out}.err = m; }}"));
+                let ok_stmt = if src_ok_unit || out_ok_unit {
+                    String::new()
+                } else {
+                    format!("{out}.ok = {src}.ok;")
+                };
+                let mut else_stmt = String::new();
+                let arg = if src_err_unit {
+                    "0".to_string()
+                } else {
+                    let err_c = self.type_ref(&err_ty);
+                    else_stmt.push_str(&format!("{err_c} e = {src}.err; "));
+                    "e".to_string()
+                };
+                if out_err_unit {
+                    else_stmt.push_str(&format!("(void){f}.fn({f}.env, {arg}); {out}.tag = 1;"));
+                } else {
+                    else_stmt.push_str(&format!(
+                        "{mapped} m = {f}.fn({f}.env, {arg}); {out}.tag = 1; {out}.err = m;"
+                    ));
+                }
+                prelude.push(format!(
+                    "if ({src}.tag == 0) {{ {ok_stmt} }} else {{ {else_stmt} }}"
+                ));
             }
             _ => {
                 let closure_ty = Ty::Fn(vec![ok_ty.clone()], Box::new(result_ty.clone()));
                 let name = self.type_ref(&closure_ty);
-                let ok_c = self.type_ref(&ok_ty);
                 prelude.push(format!("{name} {f} = {closure};"));
-                prelude.push(format!("if ({src}.tag == 0) {{ {ok_c} v = {src}.ok; {out} = {f}.fn({f}.env, v); }} else {{ {out}.tag = 1; {out}.err = {src}.err; }}"));
+                let mut ok_stmt = String::new();
+                let arg = if src_ok_unit {
+                    "0".to_string()
+                } else {
+                    let ok_c = self.type_ref(&ok_ty);
+                    ok_stmt.push_str(&format!("{ok_c} v = {src}.ok; "));
+                    "v".to_string()
+                };
+                ok_stmt.push_str(&format!("{out} = {f}.fn({f}.env, {arg});"));
+                let mut else_stmt = format!("{out}.tag = 1;");
+                if !src_err_unit && !out_err_unit {
+                    else_stmt.push_str(&format!(" {out}.err = {src}.err;"));
+                }
+                prelude.push(format!(
+                    "if ({src}.tag == 0) {{ {ok_stmt} }} else {{ {else_stmt} }}"
+                ));
             }
         }
         Frag { prelude, code: out }
@@ -5209,6 +5411,10 @@ pub(crate) fn c_text_kind_of(ty: &Ty) -> Option<TextType> {
 }
 
 impl<'a> Ctx<'a> {
+    fn is_unit_ty(&self, ty: &Ty) -> bool {
+        matches!(self.resolve(ty), Ty::Unit)
+    }
+
     /// Render an encoded text literal. UTF-16/UTF-32 data is stored in a
     /// function-local `static const` array so returning the value cannot leave
     /// a dangling compound-literal pointer; the value itself is still built

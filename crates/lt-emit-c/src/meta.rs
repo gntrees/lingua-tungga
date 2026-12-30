@@ -594,7 +594,7 @@ impl<'a> Ctx<'a> {
                             "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return 0; }}\n"
                         ),
                         MetaKind::Disp => format!(
-                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; return (lt_utf8){{ .data = (const uint8_t *)\"Some(())\", .len = 7 }}; }}\n"
+                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; return (lt_utf8){{ .data = (const uint8_t *)\"Some(())\", .len = 8 }}; }}\n"
                         ),
                     }
                 } else {
@@ -1265,7 +1265,11 @@ impl<'a> Ctx<'a> {
                 let mut args = String::from("void *");
                 for param in params {
                     args.push_str(", ");
-                    args.push_str(&self.type_name_no_register(param));
+                    if matches!(self.resolve(param), Ty::Unit) {
+                        args.push_str("uint8_t");
+                    } else {
+                        args.push_str(&self.type_name_no_register(param));
+                    }
                 }
                 format!("struct {name} {{ void *env; {ret_ty} (*fn)({args}); }};\n")
             }
@@ -1276,7 +1280,13 @@ impl<'a> Ctx<'a> {
                 } else {
                     params
                         .iter()
-                        .map(|param| self.type_name_no_register(param))
+                        .map(|param| {
+                            if matches!(self.resolve(param), Ty::Unit) {
+                                "uint8_t".to_string()
+                            } else {
+                                self.type_name_no_register(param)
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
