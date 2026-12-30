@@ -390,7 +390,7 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn abi_impl_symbol(&self, base: String) -> String {
         if self.abi_mode {
-            format!("lt_abi_impl_{base}")
+            format!("LtAbiImpl_{base}")
         } else {
             base
         }
@@ -959,7 +959,7 @@ impl<'a> Ctx<'a> {
         let package = package_of(self.program, module);
         let mut symbol = function_base(&package, name, function.is_api);
         if self.abi_mode {
-            symbol = format!("lt_abi_impl_{symbol}");
+            symbol = format!("LtAbiImpl_{symbol}");
         }
         let mut key = symbol.clone();
         for arg in type_args {

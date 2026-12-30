@@ -587,38 +587,102 @@ impl<'a> Ctx<'a> {
                 }
             }
             (NodeKind::Option(inner), _) => {
-                let eq = self.meta_name(inner, MetaKind::Eq);
-                let cmp = self.meta_name(inner, MetaKind::Cmp);
-                let disp = self.meta_name(inner, MetaKind::Disp);
-                match kind {
-                    MetaKind::Eq => format!(
-                        "{head} {{ if (a.tag != b.tag) return false; if (a.tag == 0) return true; return {eq}(a.value, b.value); }}\n"
-                    ),
-                    MetaKind::Cmp => format!(
-                        "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; if (a.tag == 0) return 0; return {cmp}(a.value, b.value); }}\n"
-                    ),
-                    MetaKind::Disp => format!(
-                        "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_utf8(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
-                    ),
+                if matches!(self.resolve(inner), Ty::Unit) {
+                    match kind {
+                        MetaKind::Eq => format!("{head} {{ return a.tag == b.tag; }}\n"),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return 0; }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; return (lt_utf8){{ .data = (const uint8_t *)\"Some(())\", .len = 7 }}; }}\n"
+                        ),
+                    }
+                } else {
+                    let eq = self.meta_name(inner, MetaKind::Eq);
+                    let cmp = self.meta_name(inner, MetaKind::Cmp);
+                    let disp = self.meta_name(inner, MetaKind::Disp);
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; if (a.tag == 0) return true; return {eq}(a.value, b.value); }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; if (a.tag == 0) return 0; return {cmp}(a.value, b.value); }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_utf8(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
                 }
             }
             (NodeKind::Result(ok, err), _) => {
-                let eq_ok = self.meta_name(ok, MetaKind::Eq);
-                let eq_err = self.meta_name(err, MetaKind::Eq);
-                let cmp_ok = self.meta_name(ok, MetaKind::Cmp);
-                let cmp_err = self.meta_name(err, MetaKind::Cmp);
-                let disp_ok = self.meta_name(ok, MetaKind::Disp);
-                let disp_err = self.meta_name(err, MetaKind::Disp);
-                match kind {
-                    MetaKind::Eq => format!(
-                        "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {eq_ok}(a.ok, b.ok) : {eq_err}(a.err, b.err); }}\n"
-                    ),
-                    MetaKind::Cmp => format!(
-                        "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {cmp_ok}(a.ok, b.ok) : {cmp_err}(a.err, b.err); }}\n"
-                    ),
-                    MetaKind::Disp => format!(
-                        "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_utf8(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_utf8(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
-                    ),
+                let ok_unit = matches!(self.resolve(ok), Ty::Unit);
+                let err_unit = matches!(self.resolve(err), Ty::Unit);
+                if ok_unit || err_unit {
+                    let ok_eq = if ok_unit {
+                        "true".to_string()
+                    } else {
+                        let eq = self.meta_name(ok, MetaKind::Eq);
+                        format!("{eq}(a.ok, b.ok)")
+                    };
+                    let err_eq = if err_unit {
+                        "true".to_string()
+                    } else {
+                        let eq = self.meta_name(err, MetaKind::Eq);
+                        format!("{eq}(a.err, b.err)")
+                    };
+                    let ok_cmp = if ok_unit {
+                        "0".to_string()
+                    } else {
+                        let cmp = self.meta_name(ok, MetaKind::Cmp);
+                        format!("{cmp}(a.ok, b.ok)")
+                    };
+                    let err_cmp = if err_unit {
+                        "0".to_string()
+                    } else {
+                        let cmp = self.meta_name(err, MetaKind::Cmp);
+                        format!("{cmp}(a.err, b.err)")
+                    };
+                    let ok_disp = if ok_unit {
+                        "lt_buf_cstr(&buf, \"()\");".to_string()
+                    } else {
+                        let disp = self.meta_name(ok, MetaKind::Disp);
+                        format!("lt_buf_utf8(&buf, {disp}(a.ok));")
+                    };
+                    let err_disp = if err_unit {
+                        "lt_buf_cstr(&buf, \"()\");".to_string()
+                    } else {
+                        let disp = self.meta_name(err, MetaKind::Disp);
+                        format!("lt_buf_utf8(&buf, {disp}(a.err));")
+                    };
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {ok_eq} : {err_eq}; }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {ok_cmp} : {err_cmp}; }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); {ok_disp} }} else {{ lt_buf_cstr(&buf, \"Err(\"); {err_disp} }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
+                } else {
+                    let eq_ok = self.meta_name(ok, MetaKind::Eq);
+                    let eq_err = self.meta_name(err, MetaKind::Eq);
+                    let cmp_ok = self.meta_name(ok, MetaKind::Cmp);
+                    let cmp_err = self.meta_name(err, MetaKind::Cmp);
+                    let disp_ok = self.meta_name(ok, MetaKind::Disp);
+                    let disp_err = self.meta_name(err, MetaKind::Disp);
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {eq_ok}(a.ok, b.ok) : {eq_err}(a.err, b.err); }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {cmp_ok}(a.ok, b.ok) : {cmp_err}(a.err, b.err); }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_utf8(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_utf8(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
                 }
             }
             (NodeKind::Closure { .. }, _) | (NodeKind::FnPtr { .. }, _) => {
@@ -964,6 +1028,11 @@ impl<'a> Ctx<'a> {
             let mut abi_objects = String::from("lt_runtime.o lt_abi.o");
             let mut rules = String::new();
             for (source, object) in &domain_pairs {
+                // ABI json helpers are embedded in lt_abi.c with ABI types;
+                // the native lt_json.o must not leak into liblt_abi.
+                if *source == "lt_json.c" {
+                    continue;
+                }
                 abi_deps.push(' ');
                 abi_deps.push_str(source);
                 abi_cmd_sources.push(' ');
@@ -1162,7 +1231,7 @@ impl<'a> Ctx<'a> {
                 format!("struct {name} {{ {inner_ty} v[{}]; }};\n", dims[0])
             }
             NodeKind::Option(inner) => {
-                if self.abi_mode && matches!(self.resolve(inner), Ty::Unit) {
+                if matches!(self.resolve(inner), Ty::Unit) {
                     format!("struct {name} {{ uint8_t tag; }};\n")
                 } else {
                     format!(
@@ -1174,7 +1243,7 @@ impl<'a> Ctx<'a> {
             NodeKind::Result(ok, err) => {
                 let ok_unit = matches!(self.resolve(ok), Ty::Unit);
                 let err_unit = matches!(self.resolve(err), Ty::Unit);
-                if self.abi_mode && (ok_unit || err_unit) {
+                if ok_unit || err_unit {
                     let mut fields = String::from("uint8_t tag;");
                     if !ok_unit {
                         fields.push_str(&format!(" {} ok;", self.type_name_no_register(ok)));

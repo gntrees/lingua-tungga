@@ -25,7 +25,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"c_abi :: package {
-  option :: import "std"
+  json, option :: import "std"
 
   export api abi Counter :: handle
 
@@ -133,6 +133,29 @@ const SOURCE: &str = r#"c_abi :: package {
   }
 
   export api abi price_echo :: (p: Price) -> Price { p }
+
+  export api abi json_roundtrip :: (s: Utf8) -> Utf8 {
+    match json.parse(s) {
+      Ok(v) => json.stringify(v)
+      Err(e) => e
+    }
+  }
+
+  helper :: () { }
+
+  export api abi same_opt :: (x: Bool) -> Bool {
+    a :: if x {
+      Some(helper())
+    } else {
+      None
+    }
+    b :: if x {
+      Some(helper())
+    } else {
+      None
+    }
+    a == b
+  }
 }
 "#;
 
@@ -381,6 +404,14 @@ int main(void) {
     assert(echoed_text.len == 3 && memcmp(echoed_text.data, "ada", 3) == 0);
     assert(lt_abi_c_abi_echo(good, &echoed_text, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
+    lt_utf8 json_in = { (const uint8_t *)"[1,2]", 5 };
+    lt_utf8 json_out = {0};
+    assert(lt_abi_c_abi_json_roundtrip(json_in, &json_out, ctx) == LT_ABI_OK);
+    assert(json_out.len == 5 && memcmp(json_out.data, "[1,2]", 5) == 0);
+    bool same = false;
+    assert(lt_abi_c_abi_same_opt(true, &same) == LT_ABI_OK && same);
+    assert(lt_abi_c_abi_same_opt(false, &same) == LT_ABI_OK && same);
+
     lt_ctx_reset(ctx);
     lt_ctx_free(ctx);
     return 0;
@@ -419,7 +450,8 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
         "unexpected symbol in {header}"
     );
     let source = emitted(&c_dir, "lt_abi.c");
-    assert!(source.contains("lt_abi_impl_c_abi_echo("), "{source}");
+    assert!(source.contains("LtAbiImpl_c_abi_echo("), "{source}");
+    assert!(!source.contains("lt_abi_impl_"), "{source}");
     assert!(source.contains("LtAbiEq_"), "{source}");
     assert!(!source.contains("LtEq_"), "{source}");
     assert!(!source.contains("lt_validate_"), "{source}");

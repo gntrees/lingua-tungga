@@ -1556,9 +1556,27 @@ impl<'a> Ctx<'a> {
                 code: format!("(({name}){tag})"),
             };
         }
+        let option_unit =
+            matches!(&ty, Ty::Option(inner) if matches!(self.resolve(inner), Ty::Unit));
+        let result_unit_ok =
+            matches!(&ty, Ty::Result(ok, _) if matches!(self.resolve(ok), Ty::Unit));
+        let result_unit_err =
+            matches!(&ty, Ty::Result(_, err) if matches!(self.resolve(err), Ty::Unit));
+        let omit_payload = match target {
+            VariantRef::Option => tag == 1 && option_unit,
+            VariantRef::Result => (tag == 0 && result_unit_ok) || (tag == 1 && result_unit_err),
+            VariantRef::Enum { .. } => false,
+        };
+        if omit_payload {
+            if let Some(code) = rendered.first() {
+                if !code.is_empty() {
+                    prelude.push(format!("(void)({code});"));
+                }
+            }
+        }
         let body = match target {
             VariantRef::Option => {
-                if tag == 1 {
+                if tag == 1 && !option_unit {
                     format!(
                         " .value = {}",
                         rendered.first().cloned().unwrap_or_default()
@@ -1568,10 +1586,12 @@ impl<'a> Ctx<'a> {
                 }
             }
             VariantRef::Result => {
-                if tag == 0 {
+                if tag == 0 && !result_unit_ok {
                     format!(" .ok = {}", rendered.first().cloned().unwrap_or_default())
-                } else {
+                } else if tag == 1 && !result_unit_err {
                     format!(" .err = {}", rendered.first().cloned().unwrap_or_default())
+                } else {
+                    String::new()
                 }
             }
             VariantRef::Enum { module, name } => {
@@ -1803,6 +1823,13 @@ impl<'a> Ctx<'a> {
                     _ => c_ident(variant),
                 };
                 for (index, pattern) in args.iter().enumerate() {
+                    let payload_ty = payload
+                        .get(index)
+                        .cloned()
+                        .unwrap_or_else(|| pattern_ty(pattern));
+                    if matches!(self.resolve(&payload_ty), Ty::Unit) {
+                        continue;
+                    }
                     let accessor = if matches!(ty, Ty::Option(_) | Ty::Result(_, _)) {
                         format!("{value}.{member}")
                     } else if payload.len() <= 1 {
@@ -1810,10 +1837,6 @@ impl<'a> Ctx<'a> {
                     } else {
                         format!("{value}.u.{member}.value{index}")
                     };
-                    let payload_ty = payload
-                        .get(index)
-                        .cloned()
-                        .unwrap_or_else(|| pattern_ty(pattern));
                     self.pattern_bind(pattern, &accessor, &payload_ty, binds, conds);
                 }
             }
@@ -4136,33 +4159,35 @@ impl<'a> Ctx<'a> {
             self.json_result_ty = Some(ty.clone());
             let result = self.type_ref(&ty);
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("{result} LtJson_parse(lt_utf8 text);"));
-            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
+            let prefix = if self.abi_mode { "LtAbiJson" } else { "LtJson" };
+            self.add_proto(&format!("{result} {prefix}_parse(lt_utf8 text);"));
+            self.add_proto(&format!("lt_utf8 {prefix}_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
+                "lt_utf8 {prefix}_pretty({value} value, uint64_t indent);"
             ));
             Frag {
                 prelude,
-                code: format!("LtJson_parse({})", rendered[0]),
+                code: format!("{prefix}_parse({})", rendered[0]),
             }
         } else {
             let value_ty = self.expr_ty(args.first().expect("json value"));
             self.json_used = true;
             self.json_value_ty = Some(value_ty.clone());
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
+            let prefix = if self.abi_mode { "LtAbiJson" } else { "LtJson" };
+            self.add_proto(&format!("lt_utf8 {prefix}_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
+                "lt_utf8 {prefix}_pretty({value} value, uint64_t indent);"
             ));
             if rendered.len() > 1 {
                 Frag {
                     prelude,
-                    code: format!("LtJson_pretty({}, {})", rendered[0], rendered[1]),
+                    code: format!("{prefix}_pretty({}, {})", rendered[0], rendered[1]),
                 }
             } else {
                 Frag {
                     prelude,
-                    code: format!("LtJson_stringify({})", rendered[0]),
+                    code: format!("{prefix}_stringify({})", rendered[0]),
                 }
             }
         }

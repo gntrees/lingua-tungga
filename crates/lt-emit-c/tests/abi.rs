@@ -276,7 +276,7 @@ demo :: package {
         "{source}"
     );
     assert!(source.contains("lt_ctx *lt_ctx_new(void) {"), "{source}");
-    assert!(source.contains("lt_abi_impl_demo_pick("), "{source}");
+    assert!(source.contains("LtAbiImpl_demo_pick("), "{source}");
     assert!(source.contains("lt_abi_check_utf8("), "{source}");
     assert!(source.contains("setjmp(oom_env) != 0"), "{source}");
     assert!(
@@ -341,5 +341,54 @@ demo :: package {
     let again = emit(&[("demo.lt", src)], "demo.lt");
     for path in ["lt_abi.h", "lt_abi.c", "lt_abi_layout.json"] {
         assert_eq!(find(&files, path), find(&again, path), "{path}");
+    }
+}
+
+#[test]
+fn abi_json_helpers_and_unit_meta_are_isolated_and_valid() {
+    let src = r#"
+demo :: package {
+  json :: import "std"
+
+  export api abi roundtrip :: (s: Utf8) -> Utf8 {
+    match json.parse(s) {
+      Ok(v) => json.stringify(v)
+      Err(e) => e
+    }
+  }
+
+  helper :: () { }
+
+  export api abi same_opt :: (x: Bool) -> Bool {
+    a :: if x {
+      Some(helper())
+    } else {
+      None
+    }
+    b :: if x {
+      Some(helper())
+    } else {
+      None
+    }
+    a == b
+  }
+}
+"#;
+    let files = emit(&[("demo.lt", src)], "demo.lt");
+    let source = find(&files, "lt_abi.c");
+    assert!(source.contains("LtAbiJson_parse("), "{source}");
+    assert!(source.contains("LtAbiJson_stringify("), "{source}");
+    assert!(!source.contains("LtJson_parse("), "{source}");
+    assert!(!source.contains("LtJson_stringify("), "{source}");
+    assert!(source.contains("LtAbiImpl_demo_roundtrip("), "{source}");
+    assert!(!source.contains("lt_abi_impl_demo_roundtrip("), "{source}");
+    assert!(!source.contains("(a.value, b.value)"), "{source}");
+    let makefile = find(&files, "Makefile");
+    for line in makefile
+        .lines()
+        .filter(|line| line.starts_with("liblt_abi"))
+    {
+        assert!(!line.contains("lt_json.c"), "{makefile}");
+        assert!(!line.contains("lt_json.o"), "{makefile}");
     }
 }
