@@ -4693,7 +4693,7 @@ export show :: (l: Line) -> Utf8 {
 }
 
 #[test]
-fn specialized_generic_to_string_override_does_not_credit_display_for_other_instantiation() {
+fn specialized_generic_to_string_override_still_credits_display_for_other_instantiation() {
     let body = r#"
 display :: import "std"
 
@@ -4713,7 +4713,10 @@ export show :: (b: Box<Utf8>) -> Utf8 {
         &one("generic_override_instantiation", body),
         "generic_override_instantiation.lt",
     );
+}
 
+#[test]
+fn specialized_generic_to_string_override_falls_back_to_display_for_non_nominal_receiver() {
     let body = r#"
 display :: import "std"
 
