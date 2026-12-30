@@ -1,6 +1,6 @@
 # Importable stdlib packages and import v5 syntax
 
-> **Status: implemented on branch `feat/stdlib-imports`; pending review/PR/CI.**
+> **Status: implemented and merged to `main` (PR #243, squash commit `27fe7d5`).**
 > Implementation notes: the compiler keeps an internal core-prelude module for
 > `Pair`/`NumError` and imported library types (`Ordering`, `Rounding`, `Entry`,
 > `Value`), while the old user-visible `value` package is dissolved. When a user
@@ -384,7 +384,7 @@ are fixed but must be finished before S8.
 - [x] S6 CLI/LSP/tooling updates and migrate v3 renderer
 - [x] S7 spec/grammar/stdlib/guides/examples/playground/bench/docs/changelog
 - [x] S8 full workspace/clippy/fmt/conformance gate
-- [ ] Review + PR + CI + merge after formal-verification thread settles
+- [x] Review + PR + CI + merge after formal-verification thread settles
 
 ## 10. Acceptance gate
 
