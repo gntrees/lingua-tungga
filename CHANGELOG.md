@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Verification TS harness runs on Node 22.12+.** `lt verify` invokes
+  generated TypeScript harnesses with `node --experimental-strip-types --test`
+  so pinned Node 22.12 CI runners (which do not enable type stripping by
+  default) run them correctly instead of reporting `runner-error`.
+
 - **Generic procedure contracts report `unknown: generic` (D11).**
   `lt-verify` detects generic procedures and contract contexts calling them
   (including helper bodies/decreases), emits `unknown` obligations with

@@ -191,7 +191,8 @@ fn run_generated_harness(
     let output = match target {
         "ts" => {
             let mut cmd = Command::new("node");
-            cmd.arg("--test")
+            cmd.arg("--experimental-strip-types")
+                .arg("--test")
                 .arg(generated)
                 .env_remove("NODE_TEST_CONTEXT");
             build_cmd(&mut cmd);
