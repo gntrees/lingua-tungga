@@ -1,5 +1,5 @@
 audit_2026_12 :: package {
-  expect, json, list { List }, option, ord, result, utf8 :: import "std"
+  expect, json { Value }, list { List }, option, ord, result, utf8 :: import "std"
 
   // Regressions for the 2026-12 audit (units lt-ir, lt-emit-go, lt-emit-py).
   // Every case here produced wrong output or did not compile before the fix.

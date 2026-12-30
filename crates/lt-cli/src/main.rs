@@ -580,15 +580,24 @@ fn prepare(
     let user_has_value_package = checked.program.modules.iter().any(|module| {
         module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == "value"
     });
+    let prelude_output_name = if user_has_value_package {
+        let mut candidate = "lt_core".to_string();
+        let mut suffix = 1;
+        while checked.program.modules.iter().any(|module| {
+            module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == candidate
+        }) {
+            candidate = format!("lt_core_{suffix}");
+            suffix += 1;
+        }
+        candidate
+    } else {
+        "value".to_string()
+    };
     let mut names = Vec::new();
     for module in &checked.program.modules {
         let dependency = &checked.program.dependencies[module.dependency];
         let name = if module.path == Path::new(lt_hir::PRELUDE_PATH) {
-            if user_has_value_package {
-                "__core__".to_string()
-            } else {
-                module.name.clone()
-            }
+            prelude_output_name.clone()
         } else if dependency.is_root {
             let relative = if entry_root == Path::new(".") {
                 module.path.clone()

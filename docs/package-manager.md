@@ -2,13 +2,13 @@
 
 The dependency, manifest, resolver, registry, workspace, and lock design is
 specified in [`design/dependency-v2.md`](design/dependency-v2.md); import
-addressing is unchanged in [`import-v4.md`](import-v4.md). This page is the
-operational summary.
+addressing is unchanged in [`import-v4.md`](import-v4.md); the current import
+spelling is in [`import-v5.md`](import-v5.md). This page is the operational summary.
 
 - External dependencies are declared in `lt.toml` (`[dependencies]`), not in
   import declarations. Imports name packages, not files: a local import names
-  the package directly, and an external import adds `from "<key>"` (for example
-  `post { Post } :: import from "blog"`).
+  the package directly, and an external import adds a trailing dependency key
+  string (for example `post { Post } :: import "blog"`).
 - Sources are `git` (`https`/`ssh`), local `path`, and optional `registry`.
   `lt.lock` is version 2 and is written only by `lt add`, `lt remove`, and
   `lt update`; `lt build`, `lt check`, `lt test`, and `lt vendor` are read-only.
