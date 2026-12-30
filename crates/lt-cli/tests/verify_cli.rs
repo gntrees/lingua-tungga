@@ -99,7 +99,11 @@ fn lt_verify_emitted_ts_test_runs_with_lt_binary() {
     let generated = dir.join("ts").join("verify_refine_lt.test.ts");
     assert!(generated.is_file());
     let node = Command::new("node")
-        .args(["--test", generated.to_str().unwrap()])
+        .args([
+            "--experimental-strip-types",
+            "--test",
+            generated.to_str().unwrap(),
+        ])
         .env("LT_VERIFY_BIN", bin())
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output();

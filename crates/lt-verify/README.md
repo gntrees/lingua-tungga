@@ -174,7 +174,7 @@ include deterministic target/seed comments and escaped paths/identifiers.
 
 | target | harness filename (single input) | runner (from `<out>/<target>`) |
 | --- | --- | --- |
-| `ts` | `verify_<base>.test.ts` | `node --test verify_<base>.test.ts` |
+| `ts` | `verify_<base>.test.ts` | `node --experimental-strip-types --test verify_<base>.test.ts` |
 | `py` | `test_verify_<base>.py` | `python3 test_verify_<base>.py` |
 | `go` | `verify_<base>_test.go` | `go test -v verify_<base>_test.go` |
 | `c` | `verify_test.c` | `cc -std=c11 -I . verify_test.c lt_gen.c lt_runtime.c lt_fixed.c -lm -o verify_test && ./verify_test` (compile the emitted package `.c` files) |
@@ -189,7 +189,7 @@ to the emitted `Cargo.toml`.
 cargo build --manifest-path crates/lt-verify/Cargo.toml
 crates/lt-verify/target/debug/lt-verify --emit-tests -t all --out /tmp/vt \
   crates/lt-verify/tests/fixtures/refine.lt
-(cd /tmp/vt/ts && node --test verify_refine_lt.test.ts)
+(cd /tmp/vt/ts && node --experimental-strip-types --test verify_refine_lt.test.ts)
 (cd /tmp/vt/py && python3 test_verify_refine_lt.py)
 (cd /tmp/vt/go && go test -v verify_refine_lt_test.go)
 (cd /tmp/vt/c && cc -std=c11 -I . verify_test.c lt_gen.c lt_runtime.c lt_fixed.c -lm -o verify_test && ./verify_test)
