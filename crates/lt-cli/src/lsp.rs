@@ -713,6 +713,17 @@ fn module_at(program: &Program, path: &str, offset: usize) -> Option<usize> {
         .or_else(|| modules.first().copied())
 }
 
+/// Byte offset just after the last non-name char in `text` (0 if none).
+/// Uses ad-hoc char iteration so multi-byte punctuation stays on a valid
+/// UTF-8 boundary.
+fn qualifier_name_start(text: &str) -> usize {
+    text.char_indices()
+        .filter(|(_, ch)| !(ch.is_alphanumeric() || *ch == '_'))
+        .map(|(index, ch)| index + ch.len_utf8())
+        .next_back()
+        .unwrap_or(0)
+}
+
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
     let module = module_at(&output.program, path, offset)?;
     let mut best: Option<(usize, String)> = None;
@@ -735,10 +746,7 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
     }
     let before = module.source[..span.start].trim_end();
     let resolved = if let Some(stripped) = before.strip_suffix('.') {
-        let qualifier_start = stripped
-            .rfind(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
-            .map(|index| index + 1)
-            .unwrap_or(0);
+        let qualifier_start = qualifier_name_start(stripped);
         let qualifier = &stripped[qualifier_start..];
         module
             .imports
@@ -1057,10 +1065,7 @@ fn public_declaration(
 fn qualifier_before(text: &str, word_start: usize) -> Option<(usize, usize)> {
     let before = text.get(..word_start)?.trim_end();
     let without_dot = before.strip_suffix('.')?.trim_end();
-    let start = without_dot
-        .rfind(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
-        .map(|index| index + 1)
-        .unwrap_or(0);
+    let start = qualifier_name_start(without_dot);
     (start < without_dot.len()).then_some((start, without_dot.len()))
 }
 
@@ -1119,10 +1124,7 @@ fn item(label: &str, kind: u32, detail: Option<String>) -> Value {
 fn member_prefix(text: &str, offset: usize) -> Option<(String, String)> {
     let before = text.get(..offset)?.trim_end();
     let owner = before.strip_suffix('.')?;
-    let start = owner
-        .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .map(|index| index + 1)
-        .unwrap_or(0);
+    let start = qualifier_name_start(owner);
     let name = owner[start..].to_string();
     (!name.is_empty()).then_some((name, owner[..start].to_string()))
 }
@@ -1195,9 +1197,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
 
     for keyword in [
-        "package", "import", "as", "export", "api", "struct", "enum", "test", "if", "else", "for",
-        "in", "while", "match", "return", "break", "continue", "true", "false", "None", "Some",
-        "Ok", "Err",
+        "package", "import", "as", "export", "api", "abi", "struct", "enum", "test", "if", "else",
+        "for", "in", "while", "match", "return", "break", "continue", "true", "false", "None",
+        "Some", "Ok", "Err",
     ] {
         items.push(item(keyword, 14, None));
     }
@@ -1476,6 +1478,7 @@ fn is_hard_keyword(name: &str) -> bool {
             | "import"
             | "export"
             | "api"
+            | "abi"
             | "struct"
             | "enum"
             | "test"
@@ -1679,7 +1682,7 @@ fn rename_target(
 
     // Only a cursor on the alias itself or on a qualifier use may rename it;
     // otherwise a shadowing local with the same name would be rewritten.
-    if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
+    if let Some(target) = import_alias_target(output, module_id, &word, cursor) {
         return Some(target);
     }
 
@@ -1801,7 +1804,13 @@ fn is_qualifier_use(source: &str, cursor: Span) -> bool {
 /// `lib as l` / `lib as l { double } :: import`: renaming `l` is file-local,
 /// and the checker does not record qualifier uses, so collect them from the
 /// source instead.
-fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Option<RenameTarget> {
+fn import_alias_target(
+    output: &CheckOutput,
+    module_id: usize,
+    word: &str,
+    cursor: Span,
+) -> Option<RenameTarget> {
+    let module = &output.program.modules[module_id];
     let region = module.ast.span;
     if cursor.start < region.start || cursor.end > region.end {
         return None;
@@ -1856,6 +1865,7 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
                 && boundary(before)
                 && boundary(after)
                 && module.source[next..].starts_with('.')
+                && output.refs.at(module_id, start).is_none()
             {
                 spans.push(Span::new(start, end));
             }

@@ -288,7 +288,7 @@ impl<'a> Ctx<'a> {
             return String::new();
         }
         let mangle = self.mangle(&ty);
-        let name = format!("Lt{}_{}", kind.tag(), mangle);
+        let name = self.meta_symbol(kind.tag(), &mangle);
         if self.meta_done.contains(&name) {
             return name;
         }
@@ -314,7 +314,7 @@ impl<'a> Ctx<'a> {
             return String::new();
         }
         let mangle = self.mangle(&ty);
-        let name = format!("Lt{}_{}", kind.cb_tag(), mangle);
+        let name = self.meta_symbol(kind.cb_tag(), &mangle);
         if self.meta_done.contains(&name) {
             return name;
         }
@@ -343,6 +343,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn generate_meta_body(&mut self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
+        if let Some(abi_ctype) = self.abi_prelude_enum_ctype(ty) {
+            return self.abi_prelude_enum_meta(ty, kind, abi_ctype, name);
+        }
         match ty {
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type {ty} is not produced by the language surface")
@@ -374,6 +377,33 @@ impl<'a> Ctx<'a> {
                 }
             }
             _ => unsupported_meta(kind, ctype, name),
+        }
+    }
+
+    fn abi_prelude_enum_meta(&self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
+        let head = meta_signature(kind, ctype, name);
+        match kind {
+            MetaKind::Eq => format!("{head} {{ return a == b; }}\n"),
+            MetaKind::Cmp => {
+                format!("{head} {{ return a < b ? -1 : (a > b ? 1 : 0); }}\n")
+            }
+            MetaKind::Disp => {
+                let mut out = format!("{head} {{\n    switch ((int)a) {{\n");
+                if let Ty::Named(named, _) = ty {
+                    if let Some(decl) = self.find_enum(named.module, &named.name) {
+                        for (index, variant) in decl.variants.iter().enumerate() {
+                            let label = format!("{}.{}", named.name, variant.name);
+                            out.push_str(&format!(
+                                "        case {index}: return (lt_utf8){{ .data = (const uint8_t *)({}), .len = {} }};\n",
+                                c_string(&label),
+                                label.len()
+                            ));
+                        }
+                    }
+                }
+                out.push_str("        default: return (lt_utf8){ .data = (const uint8_t *)\"?\", .len = 1 };\n    }\n}\n");
+                out
+            }
         }
     }
 
@@ -557,38 +587,102 @@ impl<'a> Ctx<'a> {
                 }
             }
             (NodeKind::Option(inner), _) => {
-                let eq = self.meta_name(inner, MetaKind::Eq);
-                let cmp = self.meta_name(inner, MetaKind::Cmp);
-                let disp = self.meta_name(inner, MetaKind::Disp);
-                match kind {
-                    MetaKind::Eq => format!(
-                        "{head} {{ if (a.tag != b.tag) return false; if (a.tag == 0) return true; return {eq}(a.value, b.value); }}\n"
-                    ),
-                    MetaKind::Cmp => format!(
-                        "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; if (a.tag == 0) return 0; return {cmp}(a.value, b.value); }}\n"
-                    ),
-                    MetaKind::Disp => format!(
-                        "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_utf8(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
-                    ),
+                if matches!(self.resolve(inner), Ty::Unit) {
+                    match kind {
+                        MetaKind::Eq => format!("{head} {{ return a.tag == b.tag; }}\n"),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return 0; }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; return (lt_utf8){{ .data = (const uint8_t *)\"Some(())\", .len = 8 }}; }}\n"
+                        ),
+                    }
+                } else {
+                    let eq = self.meta_name(inner, MetaKind::Eq);
+                    let cmp = self.meta_name(inner, MetaKind::Cmp);
+                    let disp = self.meta_name(inner, MetaKind::Disp);
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; if (a.tag == 0) return true; return {eq}(a.value, b.value); }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; if (a.tag == 0) return 0; return {cmp}(a.value, b.value); }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ if (a.tag == 0) return (lt_utf8){{ .data = (const uint8_t *)\"None\", .len = 4 }}; lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_utf8(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
                 }
             }
             (NodeKind::Result(ok, err), _) => {
-                let eq_ok = self.meta_name(ok, MetaKind::Eq);
-                let eq_err = self.meta_name(err, MetaKind::Eq);
-                let cmp_ok = self.meta_name(ok, MetaKind::Cmp);
-                let cmp_err = self.meta_name(err, MetaKind::Cmp);
-                let disp_ok = self.meta_name(ok, MetaKind::Disp);
-                let disp_err = self.meta_name(err, MetaKind::Disp);
-                match kind {
-                    MetaKind::Eq => format!(
-                        "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {eq_ok}(a.ok, b.ok) : {eq_err}(a.err, b.err); }}\n"
-                    ),
-                    MetaKind::Cmp => format!(
-                        "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {cmp_ok}(a.ok, b.ok) : {cmp_err}(a.err, b.err); }}\n"
-                    ),
-                    MetaKind::Disp => format!(
-                        "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_utf8(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_utf8(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
-                    ),
+                let ok_unit = matches!(self.resolve(ok), Ty::Unit);
+                let err_unit = matches!(self.resolve(err), Ty::Unit);
+                if ok_unit || err_unit {
+                    let ok_eq = if ok_unit {
+                        "true".to_string()
+                    } else {
+                        let eq = self.meta_name(ok, MetaKind::Eq);
+                        format!("{eq}(a.ok, b.ok)")
+                    };
+                    let err_eq = if err_unit {
+                        "true".to_string()
+                    } else {
+                        let eq = self.meta_name(err, MetaKind::Eq);
+                        format!("{eq}(a.err, b.err)")
+                    };
+                    let ok_cmp = if ok_unit {
+                        "0".to_string()
+                    } else {
+                        let cmp = self.meta_name(ok, MetaKind::Cmp);
+                        format!("{cmp}(a.ok, b.ok)")
+                    };
+                    let err_cmp = if err_unit {
+                        "0".to_string()
+                    } else {
+                        let cmp = self.meta_name(err, MetaKind::Cmp);
+                        format!("{cmp}(a.err, b.err)")
+                    };
+                    let ok_disp = if ok_unit {
+                        "lt_buf_cstr(&buf, \"()\");".to_string()
+                    } else {
+                        let disp = self.meta_name(ok, MetaKind::Disp);
+                        format!("lt_buf_utf8(&buf, {disp}(a.ok));")
+                    };
+                    let err_disp = if err_unit {
+                        "lt_buf_cstr(&buf, \"()\");".to_string()
+                    } else {
+                        let disp = self.meta_name(err, MetaKind::Disp);
+                        format!("lt_buf_utf8(&buf, {disp}(a.err));")
+                    };
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {ok_eq} : {err_eq}; }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {ok_cmp} : {err_cmp}; }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); {ok_disp} }} else {{ lt_buf_cstr(&buf, \"Err(\"); {err_disp} }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
+                } else {
+                    let eq_ok = self.meta_name(ok, MetaKind::Eq);
+                    let eq_err = self.meta_name(err, MetaKind::Eq);
+                    let cmp_ok = self.meta_name(ok, MetaKind::Cmp);
+                    let cmp_err = self.meta_name(err, MetaKind::Cmp);
+                    let disp_ok = self.meta_name(ok, MetaKind::Disp);
+                    let disp_err = self.meta_name(err, MetaKind::Disp);
+                    match kind {
+                        MetaKind::Eq => format!(
+                            "{head} {{ if (a.tag != b.tag) return false; return a.tag == 0 ? {eq_ok}(a.ok, b.ok) : {eq_err}(a.err, b.err); }}\n"
+                        ),
+                        MetaKind::Cmp => format!(
+                            "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {cmp_ok}(a.ok, b.ok) : {cmp_err}(a.err, b.err); }}\n"
+                        ),
+                        MetaKind::Disp => format!(
+                            "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_utf8(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_utf8(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
+                        ),
+                    }
                 }
             }
             (NodeKind::Closure { .. }, _) | (NodeKind::FnPtr { .. }, _) => {
@@ -680,6 +774,9 @@ impl<'a> Ctx<'a> {
                 format!("{head} {{ return {}; }}\n", checks.join(" && "))
             }
             MetaKind::Cmp => {
+                if fields.is_empty() {
+                    return format!("{head} {{ (void)a; (void)b; return 0; }}\n");
+                }
                 let mut out = format!("{head} {{\n    int c;\n");
                 for (name, ty) in fields {
                     let cmp = self.meta_name(ty, MetaKind::Cmp);
@@ -694,6 +791,9 @@ impl<'a> Ctx<'a> {
             }
             MetaKind::Disp => {
                 let mut out = format!("{head} {{\n    lt_buf buf = lt_buf_new();\n");
+                if fields.is_empty() {
+                    out.push_str("    (void)a;\n");
+                }
                 out.push_str(&format!(
                     "    lt_buf_cstr(&buf, {});\n",
                     c_string(&format!("{}(", display_name))
@@ -864,7 +964,7 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    pub(crate) fn makefile_with_sources(&self, extra_sources: &[String]) -> String {
+    pub(crate) fn makefile_with_sources(&self, extra_sources: &[String], with_abi: bool) -> String {
         let plan = self.runtime_plan();
         let mut sources = String::from(" lt_runtime.c lt_gen.c");
         let mut compile = String::new();
@@ -873,7 +973,8 @@ impl<'a> Ctx<'a> {
         let mut extra_compile = String::new();
         let mut extra_objects = String::new();
         let mut extra_clean = String::new();
-        let mut add = |source: &str, object: &str| {
+        let mut domain_pairs: Vec<(&str, &str)> = Vec::new();
+        let mut add = |source: &'static str, object: &'static str| {
             sources.push(' ');
             sources.push_str(source);
             compile.push_str(&format!("	$(CC) $(CFLAGS) -c {source} -o {object}\n"));
@@ -881,6 +982,7 @@ impl<'a> Ctx<'a> {
             objects.push_str(object);
             clean_extra.push(' ');
             clean_extra.push_str(object);
+            domain_pairs.push((source, object));
         };
         if plan.fixed {
             add("lt_fixed.c", "lt_fixed.o");
@@ -897,6 +999,7 @@ impl<'a> Ctx<'a> {
         if plan.json_number {
             add("lt_json_number.c", "lt_json_number.o");
         }
+        let mut native_pairs: Vec<(String, String)> = Vec::new();
         for (index, source) in extra_sources.iter().enumerate() {
             let object = format!(
                 "native_{index}_{}.o",
@@ -914,13 +1017,58 @@ impl<'a> Ctx<'a> {
             extra_objects.push_str(&object);
             extra_clean.push(' ');
             extra_clean.push_str(&object);
+            native_pairs.push((source.clone(), object));
         }
-        format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a:{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile}{extra_compile}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}{extra_objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}{extra_clean}\n.PHONY: all clean\n"
-        )
+        let mut out = format!(
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a:{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile}{extra_compile}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}{extra_objects}\n"
+        );
+        if with_abi {
+            let mut abi_deps = String::from("lt_abi.c lt_runtime.c lt_abi.h lt_runtime.h");
+            let mut abi_cmd_sources = String::from("lt_abi.c lt_runtime.c");
+            let mut abi_objects = String::from("lt_runtime.o lt_abi.o");
+            let mut rules = String::new();
+            for (source, object) in &domain_pairs {
+                // ABI json helpers are embedded in lt_abi.c with ABI types;
+                // the native lt_json.o must not leak into liblt_abi.
+                if *source == "lt_json.c" {
+                    continue;
+                }
+                abi_deps.push(' ');
+                abi_deps.push_str(source);
+                abi_cmd_sources.push(' ');
+                abi_cmd_sources.push_str(source);
+                abi_objects.push(' ');
+                abi_objects.push_str(object);
+                rules.push_str(&format!(
+                    "{object}: {source}\n\t$(CC) $(CFLAGS) -c {source} -o {object}\n\n"
+                ));
+            }
+            for (source, object) in &native_pairs {
+                abi_deps.push(' ');
+                abi_deps.push_str(source);
+                abi_cmd_sources.push_str(&format!(" \"{source}\""));
+                abi_objects.push(' ');
+                abi_objects.push_str(object);
+                rules.push_str(&format!(
+                    "{object}: {source}\n\t$(CC) $(CFLAGS) -c \"{source}\" -o \"{object}\"\n\n"
+                ));
+            }
+            out.push_str(&format!(
+                "\nlt_runtime.o: lt_runtime.c lt_runtime.h\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\nlt_abi.o: lt_abi.c lt_abi.h lt_runtime.h\n\t$(CC) $(CFLAGS) -c lt_abi.c -o lt_abi.o\n\n{rules}liblt_abi.a: {abi_objects}\n\t$(AR) rcs $@ $^\n\nliblt_abi.so.1: {abi_deps}\n\t$(CC) $(CFLAGS) -fPIC -shared -Wl,-soname,liblt_abi.so.1 -o $@ {abi_cmd_sources} -lm\n\nliblt_abi.so: liblt_abi.so.1\n\tln -sf liblt_abi.so.1 liblt_abi.so\n"
+            ));
+        }
+        out.push_str(&format!(
+            "\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}{extra_clean}{abi_clean}\n.PHONY: all clean\n",
+            abi_clean = if with_abi {
+                " lt_abi.o liblt_abi.a liblt_abi.so liblt_abi.so.1"
+            } else {
+                ""
+            }
+        ));
+        out
     }
 
-    fn ordered_nodes(&self) -> Vec<NodeDef> {
+    pub(crate) fn ordered_nodes(&self) -> Vec<NodeDef> {
         let mut order = Vec::new();
         let mut state: HashMap<String, u8> = HashMap::new();
         for node in &self.nodes {
@@ -998,7 +1146,9 @@ impl<'a> Ctx<'a> {
     fn dep_node_name(&self, ty: &Ty) -> Option<String> {
         let resolved = self.resolve(ty);
         match &resolved {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(inner)
+                if !self.abi_mode && matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) =>
+            {
                 self.dep_node_name(inner)
             }
             Ty::Array(..)
@@ -1014,7 +1164,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn node_definition(&self, node: &NodeDef) -> String {
+    pub(crate) fn node_definition(&self, node: &NodeDef) -> String {
         let name = &node.name;
         match &node.kind {
             NodeKind::Struct { fields } => {
@@ -1080,21 +1230,46 @@ impl<'a> Ctx<'a> {
                 };
                 format!("struct {name} {{ {inner_ty} v[{}]; }};\n", dims[0])
             }
-            NodeKind::Option(inner) => format!(
-                "struct {name} {{ uint8_t tag; uint8_t _pad[7]; {} value; }};\n",
-                self.type_name_no_register(inner)
-            ),
-            NodeKind::Result(ok, err) => format!(
-                "struct {name} {{ uint8_t tag; {} ok; {} err; }};\n",
-                self.type_name_no_register(ok),
-                self.type_name_no_register(err)
-            ),
+            NodeKind::Option(inner) => {
+                if matches!(self.resolve(inner), Ty::Unit) {
+                    format!("struct {name} {{ uint8_t tag; }};\n")
+                } else {
+                    format!(
+                        "struct {name} {{ uint8_t tag; uint8_t _pad[7]; {} value; }};\n",
+                        self.type_name_no_register(inner)
+                    )
+                }
+            }
+            NodeKind::Result(ok, err) => {
+                let ok_unit = matches!(self.resolve(ok), Ty::Unit);
+                let err_unit = matches!(self.resolve(err), Ty::Unit);
+                if ok_unit || err_unit {
+                    let mut fields = String::from("uint8_t tag;");
+                    if !ok_unit {
+                        fields.push_str(&format!(" {} ok;", self.type_name_no_register(ok)));
+                    }
+                    if !err_unit {
+                        fields.push_str(&format!(" {} err;", self.type_name_no_register(err)));
+                    }
+                    format!("struct {name} {{ {fields} }};\n")
+                } else {
+                    format!(
+                        "struct {name} {{ uint8_t tag; {} ok; {} err; }};\n",
+                        self.type_name_no_register(ok),
+                        self.type_name_no_register(err)
+                    )
+                }
+            }
             NodeKind::Closure { params, ret } => {
                 let ret_ty = self.type_name_no_register(ret);
                 let mut args = String::from("void *");
                 for param in params {
                     args.push_str(", ");
-                    args.push_str(&self.type_name_no_register(param));
+                    if matches!(self.resolve(param), Ty::Unit) {
+                        args.push_str("uint8_t");
+                    } else {
+                        args.push_str(&self.type_name_no_register(param));
+                    }
                 }
                 format!("struct {name} {{ void *env; {ret_ty} (*fn)({args}); }};\n")
             }
@@ -1105,7 +1280,13 @@ impl<'a> Ctx<'a> {
                 } else {
                     params
                         .iter()
-                        .map(|param| self.type_name_no_register(param))
+                        .map(|param| {
+                            if matches!(self.resolve(param), Ty::Unit) {
+                                "uint8_t".to_string()
+                            } else {
+                                self.type_name_no_register(param)
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
@@ -1116,7 +1297,18 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn type_name_no_register(&self, ty: &Ty) -> String {
         let ty = self.resolve(ty);
+        if let Some(ctype) = self.abi_prelude_enum_ctype(&ty) {
+            return ctype.to_string();
+        }
         match &ty {
+            Ty::Handle(name) => {
+                if self.abi_mode {
+                    let package = package_of(self.program, name.module);
+                    self.named_base(&package, &name.name, true)
+                } else {
+                    "void *".to_string()
+                }
+            }
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type {ty} is not produced by the language surface")
             }
@@ -1133,7 +1325,9 @@ impl<'a> Ctx<'a> {
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),
             Ty::Dict(_) => "lt_dict".to_string(),
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(inner)
+                if !self.abi_mode && matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) =>
+            {
                 self.type_name_no_register(inner)
             }
             Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {
@@ -1153,7 +1347,7 @@ impl<'a> Ctx<'a> {
                             .map(|decl| decl.is_api)
                     })
                     .unwrap_or(false);
-                let mut out = crate::named_base(&package, &name.name, is_api);
+                let mut out = self.named_base(&package, &name.name, is_api);
                 for arg in args {
                     out.push('_');
                     out.push_str(&self.mangle(arg));

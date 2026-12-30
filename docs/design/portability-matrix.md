@@ -33,11 +33,12 @@ semantics are:
   (`list`, `utf8`, `json`, `decimal`, ...); library type names such as `List`,
   `Value`, and `JsonNumber` are not ambient prelude names.
 - The default `api` contract is **target-native**, not a C ABI. C-ABI and
-  runtime-free output is an opt-in FFI profile; the `feat/api-abi-contract`
-  branch that proposes `api abi` is unmerged. For target readiness,
-  parse/type-check support and manifest metadata are required for every target;
-  full C ABI artifacts are required only for targets claiming runtime-free/ABI
-  support.
+  runtime-free output is the opt-in `api abi` refinement, shipped in `0.19.0` as
+  C ABI v1 for C; all five targets parse/type-check it and record
+  `abi`/`abi_version` in the manifest, while only C emits `lt_abi.h`,
+  `liblt_abi.*`, and `lt_abi_layout.json`. For target readiness, parse/type-check
+  support and manifest metadata are required for every target; full C ABI
+  artifacts are required only for targets claiming runtime-free/ABI support.
 
 ## Method and definitions
 
@@ -119,7 +120,8 @@ For the five shipped targets the runtime-free C-ABI answer is **C and Rust
 only**. Go's `func` is a two-word closure and cgo cannot call an arbitrary
 function pointer; TypeScript and Python are engine-bound. Their default `api`
 emission therefore uses the host function value and is managed-tier parity, not
-a C ABI promise; `api abi` remains unmerged and opt-in.
+a C ABI promise; `api abi` is the opt-in C ABI v1 refinement, with C owning the
+C ABI artifacts.
 
 ## Per-language notes
 
@@ -237,9 +239,10 @@ not emitter-sized ports; they would require a different contract.
 
 Deferred with target expansion; none of these is scheduled.
 
-1. **Opt-in FFI profile end-to-end (Rust/C).** Prove the deferred `api abi`
-   shape with `Utf8` as `{ptr, len}`, fixed arrays/enums, and a plain C caller
-   linking without initialization beyond documented runtime helpers.
+1. **Opt-in FFI profile for remaining targets (Rust and future candidates).**
+   C ABI v1 (`api abi`) is shipped for C; proving the same runtime-free profile
+   on Rust and future targets (`Utf8` ownership/layout, fixed arrays/enums, and a
+   plain C caller) remains deferred with target expansion.
 2. **Checked arithmetic and v5 type normalization.** A shared conformance case
    for fixed-width checked operations returning `Result<T, NumError>`,
    `Decimal<S, W>`, `JsonNumber`, and `Utf8`/`Ascii`/`Utf16`/`Utf32`/`Bytes` on

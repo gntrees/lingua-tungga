@@ -1252,6 +1252,7 @@ fn add_ir_model_functions(program: &mut Program) {
                 let fn_decl = sast::FnDecl {
                     is_export: false,
                     is_api: false,
+                    is_abi: false,
                     boundary: None,
                     name: name.clone(),
                     generics: Vec::new(),
@@ -1271,6 +1272,7 @@ fn add_ir_model_functions(program: &mut Program) {
                     name,
                     is_export: false,
                     is_api: false,
+                    is_abi: false,
                     boundary: None,
                     generics: Vec::new(),
                     params: Vec::new(),

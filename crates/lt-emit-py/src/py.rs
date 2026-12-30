@@ -2359,7 +2359,7 @@ impl<'a> Emitter<'a> {
                     let copied = self.boundary_copy_expr(&param.ty, &local);
                     validation_lines.push(format!("    {local} = {copied}"));
                 }
-                if function.boundary == BoundaryMode::Trap {
+                if function.boundary != BoundaryMode::Convert {
                     let mut stack = Vec::new();
                     self.emit_boundary(
                         &mut validation_lines,

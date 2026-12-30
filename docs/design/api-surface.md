@@ -9,16 +9,21 @@ fallbacks), and the type vocabulary uses fixed-width integers, text types,
 initial design landed through P3 (syntax, checker, manifest, TS/Python/Go
 snapshots, Go plain types, target-name mangling); C and Rust followed in
 0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and opaque handles in
-0.13.0.
+0.13.0. The opt-in `api abi` C ABI v1 refinement is specified in
+[c-abi.md](c-abi.md); the default `api` surface remains target-native. C ABI v1
+is export-only, rejected in `native { ... }` packages, and emits public C names
+namespaced with `lt_abi_` (procedures `lt_abi_<package>_<name>`, user
+types/handles `lt_abi_<package>_<Name>`, internal generated helpers `LtAbi*`)
+so it coexists with unchanged native `api` output. Its wrappers perform strict
+validation and never run `convert`/`trap` boundary conversion, and its
+`Option`/`Result`/handle/function-pointer values use explicit tags with no NULL
+niche.
 
 > **Historical scope note (current state: 0.18.x).** The `ApiTy` subset,
 > `Int`/`Str` spellings, C-ABI shape rules, Go monomorphisation plan, and
 > `LtStr`/`lt_api.h` details below are the historical v2.2/v3 design record;
 > current `api` rules and target-native mappings are in spec §6.7 and the
-> [backend pages](../backends/index.md). The unmerged
-> `feat/api-abi-contract` branch proposes an opt-in `api abi` C ABI v1; it is
-> **not** part of current main or the 0.18.0 release. A C-compatible FFI/ABI
-> profile remains deferred.
+> [backend pages](../backends/index.md).
 
 ## Problem
 
@@ -115,9 +120,12 @@ function pointer (`Ty::FnPtr`), not a closure:
   is finite (`api Node :: struct { next: () -> Node }` is layout-safe).
 - Only a top-level `api` procedure may be used as the value; a lambda is rejected.
   This is the ABI boundary, not a general "functions in records" feature.
-- `FnPtr` is non-null; `Option<FnPtr>` is the nullable form. C and Rust both
-  use the null niche: `None` is `NULL`, `Some` is the pointer. Both are
-  runtime-free and share one ABI shape.
+- In the default native `api` surface, `FnPtr` is non-null and
+  `Option<FnPtr>` is the nullable form. C and Rust both use the null niche:
+  `None` is `NULL`, `Some` is the pointer. Both are runtime-free and share one
+  ABI shape. `api abi` C ABI v1 does not use a NULL niche;
+  `Option<(A, ...) -> R>` is an explicit tagged value like every other ABI
+  `Option`.
 - Calling convention is the platform C ABI (`extern "C"`, cdecl); no
   `stdcall`/`fastcall`/variadic forms.
 - Any type containing a function pointer loses `Eq`, `Ord`, and `Display`; the
@@ -173,12 +181,16 @@ host-owned value (not a pointer or integer ID): `export api Catalog :: handle`
 with `api count :: (c: Catalog) -> Int { ... }`. The handle is consumer-owned;
 the host creates, owns, and frees it, and LT never allocates or frees it, cannot
 construct it, cannot compare or order it, and cannot display it; types
-containing a handle lose `Eq`/`Ord`/`Display`. `Option<Handle>` is the nullable
-form. Current per-target mapping: C `void *` (`Option<Handle>`: `void *`,
-`NULL` = `None`); Rust `*mut core::ffi::c_void` (`Option<*mut core::ffi::c_void>`);
+containing a handle lose `Eq`/`Ord`/`Display`. In the default native `api`
+surface, `Option<Handle>` is the nullable form. Current per-target mapping: C
+`void *` (`Option<Handle>`: `void *`, `NULL` = `None`); Rust
+`*mut core::ffi::c_void` (`Option<*mut core::ffi::c_void>`);
 TypeScript `unknown` (`lt.Opt<unknown>`); Python `object` (`_lt.Opt[object]`);
 Go `any` (`lt.Variant`). Only C and Rust use the nullable-pointer optimization;
-TypeScript, Python, and Go use their tagged `Option` runtime. The manifest stays
+TypeScript, Python, and Go use their tagged `Option` runtime. `api abi` C ABI
+v1 never uses a NULL niche for handles; it names them
+`lt_abi_<package>_<Name>` and represents `Option<Handle>` as an explicit tagged
+value. The manifest stays
 `kind: "handle"` with type string `handle(Name)`; C emits no dead `LtEq_*`,
 `LtCmp_*`, or `LtDisp_*` helpers for handles or handle-containing types.
 Variable-length payloads still use `Str` (JSON) or a fixed capacity plus a count.
@@ -244,8 +256,10 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 - **FFI profile**: a stricter subset for consumers that need trivially copyable
   layout (this early design names `Int`/`Bool`; current scalar names are
   fixed-width integers and `Bool`). Separate profile, not the default contract.
-  An `api abi` C ABI v1 proposal exists on the unmerged
-  `feat/api-abi-contract` branch; it is not part of current main or 0.18.0.
+  The opt-in `api abi` C ABI v1 refinement is specified in
+  [c-abi.md](c-abi.md): export-only v1 with `lt_abi_`-namespaced public C names,
+  strict validation wrappers, `lt_ctx` ownership, explicit tags (no NULL niche),
+  and no foreign imports, collections across the ABI, or symbol versioning.
 
 ## Breaking changes recorded for v2.2
 

@@ -7,6 +7,7 @@
 //! `lt_gen.c` holds every definition. Package headers are thin wrappers so a
 //! consumer can include one package at a time.
 
+mod abi;
 mod emit;
 mod json;
 mod meta;
@@ -315,6 +316,10 @@ pub(crate) struct Ctx<'a> {
     pub usage_locals: Option<HashSet<String>>,
     /// The usage example prints a displayed value through `lt_print_utf8`.
     pub force_text: bool,
+    /// Emit the isolated ABI implementation model: all Option/Result values
+    /// (including Option<handle> and Option<fnptr>) are explicit tagged
+    /// structs, and internal function symbols use an implementation prefix.
+    pub abi_mode: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -349,7 +354,81 @@ impl<'a> Ctx<'a> {
             with_tests,
             usage_locals: None,
             force_text: false,
+            abi_mode: false,
         }
+    }
+
+    pub(crate) fn new_abi(program: &'a IrProgram, with_tests: bool) -> Self {
+        let mut ctx = Self::new(program, with_tests);
+        ctx.abi_mode = true;
+        ctx
+    }
+
+    /// A prelude built-in enum exposed through a stable runtime enum name.
+    pub(crate) fn abi_prelude_enum_ctype(&self, ty: &Ty) -> Option<&'static str> {
+        if !self.abi_mode {
+            return None;
+        }
+        let Ty::Named(name, _) = ty else {
+            return None;
+        };
+        let module = self.program.modules.iter().find(|m| m.id == name.module)?;
+        if module.name != "value" {
+            return None;
+        }
+        match name.name.as_str() {
+            "NumError" => Some("lt_num_error"),
+            "Rounding" => Some("lt_rounding"),
+            "Ordering" => Some("lt_ordering"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn nullable_fnptr(&self, ty: &Ty) -> bool {
+        !self.abi_mode && crate::emit::nullable_fnptr(ty)
+    }
+
+    pub(crate) fn abi_impl_symbol(&self, base: String) -> String {
+        if self.abi_mode {
+            format!("LtAbiImpl_{base}")
+        } else {
+            base
+        }
+    }
+
+    /// Namespace a generated C identifier for the isolated ABI artifacts.
+    /// Native C output keeps its existing names unchanged.
+    pub(crate) fn abi_symbol(&self, base: String) -> String {
+        if self.abi_mode {
+            format!("lt_abi_{base}")
+        } else {
+            base
+        }
+    }
+
+    /// C name for a generated named type or handle: `lt_abi_<pkg>_<Name>` in
+    /// ABI mode, unchanged for the native C target.
+    pub(crate) fn named_base(&self, package: &str, name: &str, is_api: bool) -> String {
+        self.abi_symbol(named_base(package, name, is_api))
+    }
+
+    /// Public ABI wrapper procedure name, e.g. `lt_abi_p_id`.
+    pub(crate) fn public_function_base(&self, package: &str, name: &str) -> String {
+        self.abi_symbol(function_base(package, name, true))
+    }
+
+    /// Generated metadata helper name (`LtEq_*`, `LtCmp_*`, `LtDisp_*`) or
+    /// container callback (`LtEqCb_*`, ...). ABI helpers use `LtAbi*` so they
+    /// do not collide with the native `lt_gen.c` helpers.
+    pub(crate) fn meta_symbol(&self, tag: &str, mangle: &str) -> String {
+        let prefix = if self.abi_mode { "LtAbi" } else { "Lt" };
+        format!("{prefix}{tag}_{mangle}")
+    }
+
+    /// File-local helper (lambda, adaptor, environment) name.
+    pub(crate) fn helper_symbol(&self, tag: &str, id: usize) -> String {
+        let prefix = if self.abi_mode { "LtAbi" } else { "Lt" };
+        format!("{prefix}{tag}_{id}")
     }
 
     /// Name a fresh local in the usage `main`. The example keeps every test in
@@ -452,7 +531,14 @@ impl<'a> Ctx<'a> {
     pub(crate) fn type_ref(&mut self, ty: &Ty) -> String {
         let ty = self.resolve(ty);
         match &ty {
-            Ty::Handle(_) => "void *".to_string(),
+            Ty::Handle(name) => {
+                if self.abi_mode {
+                    let package = package_of(self.program, name.module);
+                    self.named_base(&package, &name.name, true)
+                } else {
+                    "void *".to_string()
+                }
+            }
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type is not produced by the language surface")
             }
@@ -485,7 +571,8 @@ impl<'a> Ctx<'a> {
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
             Ty::Option(inner)
-                if matches!(**inner, Ty::FnPtr(..)) || matches!(**inner, Ty::Handle(..)) =>
+                if !self.abi_mode
+                    && (matches!(**inner, Ty::FnPtr(..)) || matches!(**inner, Ty::Handle(..))) =>
             {
                 // A nullable contract pointer is just the pointer; `NULL` is
                 // `None`. This matches the Rust null niche.
@@ -497,6 +584,9 @@ impl<'a> Ctx<'a> {
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
             Ty::Named(name, args) => {
+                if let Some(ctype) = self.abi_prelude_enum_ctype(&ty) {
+                    return ctype.to_string();
+                }
                 let generic = self
                     .find_struct(name.module, &name.name)
                     .map(|decl| !decl.generics.is_empty())
@@ -516,7 +606,7 @@ impl<'a> Ctx<'a> {
                                     .map(|decl| decl.is_api)
                             })
                             .unwrap_or(false);
-                        named_base(&package, &name.name, is_api)
+                        self.named_base(&package, &name.name, is_api)
                     } else {
                         self.named_instance_name(name, args)
                     };
@@ -532,7 +622,7 @@ impl<'a> Ctx<'a> {
                                 .map(|decl| decl.is_api)
                         })
                         .unwrap_or(false);
-                    named_base(&package, &name.name, is_api)
+                    self.named_base(&package, &name.name, is_api)
                 })
             }
             Ty::Generic(name) => c_ident(name),
@@ -552,7 +642,11 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn structural_name(&self, ty: &Ty) -> String {
-        format!("Lt_{}", self.mangle(ty))
+        if self.abi_mode {
+            format!("lt_abi_{}", self.mangle(ty))
+        } else {
+            format!("Lt_{}", self.mangle(ty))
+        }
     }
 
     fn named_instance_name(&self, name: &lt_hir::TypeName, args: &[Ty]) -> String {
@@ -565,7 +659,7 @@ impl<'a> Ctx<'a> {
                     .map(|decl| decl.is_api)
             })
             .unwrap_or(false);
-        let mut out = named_base(&package, &name.name, is_api);
+        let mut out = self.named_base(&package, &name.name, is_api);
         for arg in args {
             out.push('_');
             out.push_str(&self.mangle(arg));
@@ -575,7 +669,14 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn mangle(&self, ty: &Ty) -> String {
         match ty {
-            Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
+            Ty::Handle(name) => {
+                if self.abi_mode {
+                    let package = package_of(self.program, name.module);
+                    format!("h_{}_{}", c_ident(&package), c_ident(&name.name))
+                } else {
+                    format!("h_{}_{}", name.module, name.name)
+                }
+            }
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type is not produced by the language surface")
             }
@@ -642,11 +743,11 @@ impl<'a> Ctx<'a> {
     }
 
     fn closure_name(&self, ty: &Ty) -> String {
-        format!("Lt_{}", self.mangle(ty))
+        self.structural_name(ty)
     }
 
     fn fnptr_name(&self, ty: &Ty) -> String {
-        format!("Lt_{}", self.mangle(ty))
+        self.structural_name(ty)
     }
 
     fn ensure_node(&mut self, ty: &Ty, name: String) {
@@ -710,6 +811,12 @@ impl<'a> Ctx<'a> {
     }
 
     fn ensure_named(&mut self, name: &lt_hir::TypeName, args: &[Ty], cname: String) {
+        if self
+            .abi_prelude_enum_ctype(&Ty::Named(name.clone(), args.to_vec()))
+            .is_some()
+        {
+            return;
+        }
         let resolved_args: Vec<Ty> = args.iter().map(|a| self.resolve(a)).collect();
         let key = self.mangle(&Ty::Named(name.clone(), resolved_args.clone()));
         if self.node_index.contains_key(&key) {
@@ -791,11 +898,12 @@ impl<'a> Ctx<'a> {
     /* --- function instances ------------------------------------------- */
 
     pub(crate) fn function_symbol(&self, module: ModuleId, function: &IrFn) -> String {
-        function_base(
+        let base = function_base(
             &package_of(self.program, module),
             &function.name,
             function.is_api,
-        )
+        );
+        self.abi_impl_symbol(base)
     }
 
     pub(crate) fn fn_symbol(&mut self, module: ModuleId, name: &str, args: &[IrExpr]) -> String {
@@ -818,10 +926,12 @@ impl<'a> Ctx<'a> {
                     .map(|e| e.is_api)
             });
         if let Some(is_api) = generated_api {
-            return function_base(&package_of(self.program, module), name, is_api);
+            let base = function_base(&package_of(self.program, module), name, is_api);
+            return self.abi_impl_symbol(base);
         }
         let Some(function) = self.find_fn(module, name) else {
-            return function_base(&package_of(self.program, module), name, false);
+            let base = function_base(&package_of(self.program, module), name, false);
+            return self.abi_impl_symbol(base);
         };
         if function.generics.is_empty() {
             return self.function_symbol(module, function);
@@ -848,6 +958,9 @@ impl<'a> Ctx<'a> {
     ) -> String {
         let package = package_of(self.program, module);
         let mut symbol = function_base(&package, name, function.is_api);
+        if self.abi_mode {
+            symbol = format!("LtAbiImpl_{symbol}");
+        }
         let mut key = symbol.clone();
         for arg in type_args {
             symbol.push_str("__");
@@ -1081,6 +1194,11 @@ impl<'a> Ctx<'a> {
     ) -> Vec<EmittedFile> {
         let json_file = self.json_file();
         let plan = self.runtime_plan();
+        let abi_files = if abi::has_abi(self.program) {
+            Some(abi::emit_abi_files(self.program))
+        } else {
+            None
+        };
         let mut files = vec![
             EmittedFile {
                 path: PathBuf::from("lt_runtime.h"),
@@ -1108,9 +1226,12 @@ impl<'a> Ctx<'a> {
             },
             EmittedFile {
                 path: PathBuf::from("Makefile"),
-                contents: self.makefile_with_sources(extra_sources),
+                contents: self.makefile_with_sources(extra_sources, abi_files.is_some()),
             },
         ];
+        if let Some(abi_files) = abi_files {
+            files.extend(abi_files);
+        }
         if plan.fixed {
             files.push(EmittedFile {
                 path: PathBuf::from("lt_fixed.h"),

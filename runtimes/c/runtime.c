@@ -36,6 +36,20 @@ static LT_THREAD_LOCAL size_t lt_arena_live = 0;
 static LT_THREAD_LOCAL size_t lt_arena_max = 0;
 static LT_THREAD_LOCAL size_t lt_arena_max_bytes = 0;
 static LT_THREAD_LOCAL bool lt_arena_limit_loaded = false;
+static LT_THREAD_LOCAL jmp_buf *lt_alloc_jmp = NULL;
+
+jmp_buf *lt_alloc_set_jmp(jmp_buf *handler) {
+    jmp_buf *previous = lt_alloc_jmp;
+    lt_alloc_jmp = handler;
+    return previous;
+}
+
+static void lt_alloc_failed(void) {
+    if (lt_alloc_jmp != NULL) {
+        longjmp(*lt_alloc_jmp, 1);
+    }
+    abort();
+}
 
 static void lt_arena_load_limit(void) {
     if (lt_arena_limit_loaded) return;
@@ -71,7 +85,8 @@ void *lt_alloc(size_t bytes) {
                 "lt: arena exhausted: allocation of %zu bytes overflows the "
                 "arena counter; call lt_arena_reset() between batches\n",
                 bytes);
-        abort();
+        lt_alloc_failed();
+        return NULL;
     }
     if (lt_arena_max_bytes != 0 && lt_arena_live + bytes > lt_arena_max_bytes) {
         fprintf(stderr,
@@ -79,7 +94,8 @@ void *lt_alloc(size_t bytes) {
                 "LT_ARENA_LIMIT_BYTES=%zu; call lt_arena_reset() between "
                 "batches or raise the limit\n",
                 lt_arena_live, bytes, lt_arena_max_bytes);
-        abort();
+        lt_alloc_failed();
+        return NULL;
     }
     LtBlock *block = lt_thread_blocks;
     if (block == NULL || block->cap - block->used < bytes) {
@@ -88,14 +104,17 @@ void *lt_alloc(size_t bytes) {
         if (block == NULL) {
             fprintf(stderr, "lt: arena block header allocation of %zu bytes failed\n",
                     sizeof(LtBlock));
-            abort();
+            lt_alloc_failed();
+            return NULL;
         }
         block->data = (unsigned char *)malloc(cap);
         if (block->data == NULL) {
             fprintf(stderr, "lt: arena block allocation of %zu bytes failed; "
                             "call lt_arena_reset() between batches\n",
                     cap);
-            abort();
+            free(block);
+            lt_alloc_failed();
+            return NULL;
         }
         block->used = 0;
         block->cap = cap;
@@ -125,6 +144,19 @@ void lt_arena_reset(void) {
     }
     lt_thread_blocks = NULL;
     lt_arena_live = 0;
+}
+
+void *lt_arena_exchange(void *blocks) {
+    void *previous = (void *)lt_thread_blocks;
+    lt_thread_blocks = (LtBlock *)blocks;
+    /* Keep the accounting attached to whichever arena list is installed. */
+    size_t live = 0;
+    for (LtBlock *block = lt_thread_blocks; block != NULL; block = block->next) {
+        live += block->used;
+    }
+    lt_arena_live = live;
+    if (live > lt_arena_max) lt_arena_max = live;
+    return previous;
 }
 
 /* --- UTF-8 ------------------------------------------------------------- */
@@ -1662,14 +1694,31 @@ void lt_print_utf32(lt_utf32 value) {
 
 /* --- validation -------------------------------------------------------- */
 
+bool lt_ascii_valid(lt_ascii value) {
+    return lt_text_ascii_valid(value.data, value.len);
+}
+
+bool lt_utf8_valid(lt_utf8 value) {
+    return lt_text_utf8_valid(value.data, value.len);
+}
+
+bool lt_utf16_valid(lt_utf16 value) {
+    (void)value;
+    return true;
+}
+
+bool lt_utf32_valid(lt_utf32 value) {
+    return lt_text_utf32_valid(value.data, value.len);
+}
+
 void lt_validate_ascii(lt_ascii value) {
-    if (!lt_text_ascii_valid(value.data, value.len)) {
+    if (!lt_ascii_valid(value)) {
         lt_panic("Ascii contains a byte above 0x7F");
     }
 }
 
 void lt_validate_utf8(lt_utf8 value) {
-    if (!lt_text_utf8_valid(value.data, value.len)) {
+    if (!lt_utf8_valid(value)) {
         lt_panic("Utf8 contains invalid UTF-8");
     }
 }
@@ -1679,7 +1728,7 @@ void lt_validate_utf16(lt_utf16 value) {
 }
 
 void lt_validate_utf32(lt_utf32 value) {
-    if (!lt_text_utf32_valid(value.data, value.len)) {
+    if (!lt_utf32_valid(value)) {
         lt_panic("Utf32 contains a lone surrogate or out-of-range scalar");
     }
 }

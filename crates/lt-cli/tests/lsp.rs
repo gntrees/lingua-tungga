@@ -1819,3 +1819,87 @@ fn document_links_ignore_dependency_key_strings() {
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(response(&responses, 2), &json!([]));
 }
+
+#[test]
+fn hover_survives_multibyte_punctuation_before_member() {
+    let text = "demo :: package {\n  //\u{1F600}foo.bar\n  export value :: () -> I64 { 1 }\n}\n";
+    let line = 1;
+    let character = text.lines().nth(line).unwrap().find("bar").unwrap();
+    let responses = open_text("hover-utf8", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character}
+            }}),
+        ]
+    });
+    assert_eq!(response(&responses, 2), &json!(null));
+}
+
+#[test]
+fn renaming_an_import_alias_skips_shadowing_parameters() {
+    let dir = temp_dir("rename-alias-shadow");
+    let lib = dir.join("lib.lt");
+    let main = dir.join("main.lt");
+    std::fs::write(
+        &lib,
+        "lib :: package {\n  export double :: (n: I64) -> Result<I64, NumError> { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let text = "main :: package {\n  lib as l { double } :: import\n\n  Box :: struct {\n    double: I64\n  }\n\n  export real :: (n: I64) -> Result<I64, NumError> { l.double(n) }\n\n  export shadow :: (l: Box) -> I64 { l.double }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let decl_line = 1;
+    let decl_col = text
+        .lines()
+        .nth(decl_line)
+        .unwrap()
+        .find("lib as l")
+        .unwrap()
+        + "lib as ".len();
+    let responses = open(
+        &uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri.clone()},
+                "position": {"line": decl_line, "character": decl_col},
+                "newName": "lib2"
+            }}),
+        ],
+    );
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes[&uri].as_array().unwrap();
+    assert_eq!(
+        edits.len(),
+        2,
+        "alias declaration and real qualifier: {changes}"
+    );
+    let starts: Vec<(u64, u64)> = edits
+        .iter()
+        .map(|edit| {
+            (
+                edit["range"]["start"]["line"].as_u64().unwrap(),
+                edit["range"]["start"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(starts.contains(&(1, decl_col as u64)), "{changes}");
+    let real_line = text
+        .lines()
+        .position(|line| line.contains("l.double(n)"))
+        .unwrap();
+    assert!(
+        starts.iter().any(|(line, _)| *line == real_line as u64),
+        "{changes}"
+    );
+    let shadow_line = text
+        .lines()
+        .position(|line| line.contains("l.double }"))
+        .unwrap();
+    assert!(
+        !starts.iter().any(|(line, _)| *line == shadow_line as u64),
+        "{changes}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

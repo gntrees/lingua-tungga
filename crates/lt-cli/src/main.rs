@@ -181,8 +181,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
     print_manager_warnings(&manager);
 
     if out.diagnostics.is_empty() {
-        if let Err(error) = validate_native_manifest(&out.program, &manager.manifest, &manager.root)
-        {
+        if let Err(error) = validate_native_manifest(&out.program, &mut manager) {
             eprintln!("lt: {error}");
             return 1;
         }
@@ -568,8 +567,7 @@ fn prepare(
         print_file_diagnostics(&checked);
         return Err(1);
     }
-    if let Err(error) = validate_native_manifest(&checked.program, &manager.manifest, &manager.root)
-    {
+    if let Err(error) = validate_native_manifest(&checked.program, &mut manager) {
         eprintln!("lt: {error}");
         return Err(1);
     }
@@ -747,7 +745,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (checked, mut ir, manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
+    let (checked, mut ir, mut manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -759,7 +757,7 @@ fn cmd_test(args: &[String]) -> i32 {
 
     let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
-    let files = match emit_with_native(&target, &mut ir, &checked, &manager, true, usage) {
+    let files = match emit_with_native(&target, &mut ir, &checked, &mut manager, true, usage) {
         Ok(files) => files,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -1104,7 +1102,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, mut ir, manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
+    let (checked, mut ir, mut manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -1117,7 +1115,7 @@ fn cmd_build(args: &[String]) -> i32 {
     // `build` emits no tests, so test-name collisions are not its concern.
     let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
-    let files = match emit_with_native(&target, &mut ir, &checked, &manager, false, false) {
+    let files = match emit_with_native(&target, &mut ir, &checked, &mut manager, false, false) {
         Ok(files) => files,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -1188,7 +1186,7 @@ fn api_param_name(name: &str, target: &str) -> String {
     }
 }
 
-fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool) -> String {
+fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool, is_abi: bool) -> String {
     match target {
         "ts" => lt_emit_ts::ts::camel(name),
         "py" => {
@@ -1200,10 +1198,15 @@ fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool) -> String
         }
         "go" => lt_emit_go::go::export_name(name),
         "c" => {
-            if is_fn {
+            let base = if is_fn {
                 lt_emit_c::function_base(package, name, true)
             } else {
                 lt_emit_c::named_base(package, name, true)
+            };
+            if is_abi {
+                format!("lt_abi_{base}")
+            } else {
+                base
             }
         }
         _ => name.to_string(),
@@ -1211,8 +1214,27 @@ fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool) -> String
 }
 
 fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
+    api_c_mangle_with(ty, program, false)
+}
+
+fn api_c_abi_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
+    api_c_mangle_with(ty, program, true)
+}
+
+fn api_c_mangle_with(ty: &Ty, program: &lt_hir::Program, abi: bool) -> String {
     match ty {
-        Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
+        Ty::Handle(name) => {
+            if abi {
+                let pkg = api_package(program, name.module);
+                format!(
+                    "h_{}_{}",
+                    lt_emit_c::c_ident(&pkg),
+                    lt_emit_c::c_ident(&name.name)
+                )
+            } else {
+                format!("h_{}_{}", name.module, name.name)
+            }
+        }
         Ty::Int => "i".to_string(),
         Ty::Fixed(kind) => kind.name().to_lowercase(),
         Ty::Decimal => "dec".to_string(),
@@ -1230,44 +1252,44 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
         },
         Ty::Bytes => "by".to_string(),
         Ty::Unit => "u".to_string(),
-        Ty::List(inner) => format!("l_{}", api_c_mangle(inner, program)),
+        Ty::List(inner) => format!("l_{}", api_c_mangle_with(inner, program, abi)),
         Ty::Map(k, v) => format!(
             "m_{}_{}",
-            api_c_mangle(k, program),
-            api_c_mangle(v, program)
+            api_c_mangle_with(k, program, abi),
+            api_c_mangle_with(v, program, abi)
         ),
-        Ty::Set(inner) => format!("st_{}", api_c_mangle(inner, program)),
-        Ty::Dict(inner) => format!("d_{}", api_c_mangle(inner, program)),
+        Ty::Set(inner) => format!("st_{}", api_c_mangle_with(inner, program, abi)),
+        Ty::Dict(inner) => format!("d_{}", api_c_mangle_with(inner, program, abi)),
         Ty::Array(inner, dims) => {
-            let mut out = format!("a_{}", api_c_mangle(inner, program));
+            let mut out = format!("a_{}", api_c_mangle_with(inner, program, abi));
             for dim in dims {
                 out.push('_');
                 out.push_str(&dim.to_string());
             }
             out
         }
-        Ty::Option(inner) => format!("o_{}", api_c_mangle(inner, program)),
+        Ty::Option(inner) => format!("o_{}", api_c_mangle_with(inner, program, abi)),
         Ty::Result(ok, err) => format!(
             "r_{}_{}",
-            api_c_mangle(ok, program),
-            api_c_mangle(err, program)
+            api_c_mangle_with(ok, program, abi),
+            api_c_mangle_with(err, program, abi)
         ),
         Ty::Fn(params, ret) => {
             let mut out = String::from("fn_");
             for p in params {
-                out.push_str(&api_c_mangle(p, program));
+                out.push_str(&api_c_mangle_with(p, program, abi));
                 out.push('_');
             }
-            out.push_str(&api_c_mangle(ret, program));
+            out.push_str(&api_c_mangle_with(ret, program, abi));
             out
         }
         Ty::FnPtr(params, ret) => {
             let mut out = String::from("fp_");
             for p in params {
-                out.push_str(&api_c_mangle(p, program));
+                out.push_str(&api_c_mangle_with(p, program, abi));
                 out.push('_');
             }
-            out.push_str(&api_c_mangle(ret, program));
+            out.push_str(&api_c_mangle_with(ret, program, abi));
             out
         }
         Ty::Named(name, args) => {
@@ -1279,7 +1301,7 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
             );
             for arg in args {
                 out.push('_');
-                out.push_str(&api_c_mangle(arg, program));
+                out.push_str(&api_c_mangle_with(arg, program, abi));
             }
             out
         }
@@ -1789,6 +1811,98 @@ fn api_type(
     }
 }
 
+/// C ABI type spelling mirroring `lt-emit-c`'s ABI emitter (`lt_abi_` names
+/// for user types/handles and structural wrappers, runtime names for prelude
+/// enums and shared value types).
+fn api_abi_c_type(ty: &Ty, program: &lt_hir::Program) -> String {
+    match ty {
+        Ty::Int => "int64_t".to_string(),
+        Ty::Fixed(kind) => match kind {
+            lt_hir::FixedInt::U8 => "uint8_t",
+            lt_hir::FixedInt::U16 => "uint16_t",
+            lt_hir::FixedInt::U32 => "uint32_t",
+            lt_hir::FixedInt::U64 => "uint64_t",
+            lt_hir::FixedInt::I8 => "int8_t",
+            lt_hir::FixedInt::I16 => "int16_t",
+            lt_hir::FixedInt::I32 => "int32_t",
+            lt_hir::FixedInt::I64 => "int64_t",
+            lt_hir::FixedInt::I128 => "lt_i128",
+            lt_hir::FixedInt::U128 => "lt_u128",
+        }
+        .to_string(),
+        Ty::Decimal => "lt_decimal".to_string(),
+        Ty::DecimalFixed { scale, width } => {
+            format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
+        }
+        Ty::JsonNumber => "lt_json_number".to_string(),
+        Ty::Bool => "bool".to_string(),
+        Ty::Str => "void *".to_string(),
+        Ty::Text(kind) => match kind {
+            TextType::Ascii => "lt_ascii",
+            TextType::Utf8 => "lt_utf8",
+            TextType::Utf16 => "lt_utf16",
+            TextType::Utf32 => "lt_utf32",
+        }
+        .to_string(),
+        Ty::Bytes => "lt_bytes".to_string(),
+        Ty::Unit => "void".to_string(),
+        Ty::List(_) => "lt_list".to_string(),
+        Ty::Map(_, _) => "lt_map".to_string(),
+        Ty::Set(_) => "lt_set".to_string(),
+        Ty::Dict(_) => "lt_dict".to_string(),
+        Ty::Handle(name) => {
+            let pkg = api_package(program, name.module);
+            format!("lt_abi_{}", lt_emit_c::named_base(&pkg, &name.name, true))
+        }
+        Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {
+            format!("lt_abi_{}", api_c_abi_mangle(ty, program))
+        }
+        Ty::Named(name, args) => {
+            let is_runtime_enum = program
+                .modules
+                .iter()
+                .find(|module| module.id == name.module)
+                .is_some_and(|module| module.name == "value")
+                && matches!(name.name.as_str(), "NumError" | "Rounding" | "Ordering");
+            if is_runtime_enum {
+                return match name.name.as_str() {
+                    "NumError" => "lt_num_error",
+                    "Rounding" => "lt_rounding",
+                    _ => "lt_ordering",
+                }
+                .to_string();
+            }
+            let pkg = api_package(program, name.module);
+            let mut base = format!(
+                "lt_abi_{}",
+                lt_emit_c::named_base(&pkg, &name.name, api_is_api_type(program, name))
+            );
+            for arg in args {
+                base.push('_');
+                base.push_str(&api_c_abi_mangle(arg, program));
+            }
+            base
+        }
+        Ty::Generic(name) => lt_emit_c::c_ident(name),
+        Ty::Var(_) | Ty::Error => "void *".to_string(),
+    }
+}
+
+fn api_decl_type(
+    ty: &Ty,
+    target: &str,
+    package: &str,
+    program: &lt_hir::Program,
+    module: lt_hir::ModuleId,
+    is_abi: bool,
+) -> String {
+    if target == "c" && is_abi {
+        api_abi_c_type(ty, program)
+    } else {
+        api_type(ty, target, package, program, module)
+    }
+}
+
 /// `lt api`: the contract surface of the root packages, as deterministic JSON.
 /// Only `api` declarations appear; `export` without `api` is ABI-internal.
 fn cmd_api(args: &[String]) -> i32 {
@@ -1838,6 +1952,7 @@ fn cmd_api(args: &[String]) -> i32 {
     };
 
     let mut packages = Vec::new();
+    let mut has_abi = false;
     for module in &checked.program.modules {
         if !checked.program.dependencies[module.dependency].is_root
             || module.path == Path::new(lt_hir::PRELUDE_PATH)
@@ -1854,12 +1969,16 @@ fn cmd_api(args: &[String]) -> i32 {
         let mut decl_items: Vec<(usize, serde_json::Value)> = Vec::new();
         for handle in &module.handles {
             let name = match target.as_deref() {
-                Some(t) => api_item_name(&handle.name, t, &pkg, false),
+                Some(t) => api_item_name(&handle.name, t, &pkg, false, handle.is_abi),
                 None => handle.name.clone(),
             };
+            has_abi |= handle.is_abi;
             decl_items.push((
                 handle.ast_index,
-                serde_json::json!({ "kind": "handle", "name": name }),
+                abi_item(
+                    serde_json::json!({ "kind": "handle", "name": name }),
+                    handle.is_abi,
+                ),
             ));
         }
         for strukt in &module.structs {
@@ -1875,19 +1994,30 @@ fn cmd_api(args: &[String]) -> i32 {
                         None => field.name.clone(),
                     };
                     let ty = match target.as_deref() {
-                        Some(t) => api_type(&field.ty, t, &pkg, &checked.program, module.id),
+                        Some(t) => api_decl_type(
+                            &field.ty,
+                            t,
+                            &pkg,
+                            &checked.program,
+                            module.id,
+                            strukt.is_abi,
+                        ),
                         None => field.ty.to_string(),
                     };
                     serde_json::json!({ "name": name, "type": ty })
                 })
                 .collect();
             let name = match target.as_deref() {
-                Some(t) => api_item_name(&strukt.name, t, &pkg, false),
+                Some(t) => api_item_name(&strukt.name, t, &pkg, false, strukt.is_abi),
                 None => strukt.name.clone(),
             };
+            has_abi |= strukt.is_abi;
             decl_items.push((
                 strukt.ast_index,
-                serde_json::json!({ "kind": "struct", "name": name, "fields": fields }),
+                abi_item(
+                    serde_json::json!({ "kind": "struct", "name": name, "fields": fields }),
+                    strukt.is_abi,
+                ),
             ));
         }
         decl_items.sort_by_key(|(index, _)| *index);
@@ -1904,7 +2034,14 @@ fn cmd_api(args: &[String]) -> i32 {
                         .payload
                         .iter()
                         .map(|ty| match target.as_deref() {
-                            Some(t) => api_type(ty, t, &pkg, &checked.program, module.id),
+                            Some(t) => api_decl_type(
+                                ty,
+                                t,
+                                &pkg,
+                                &checked.program,
+                                module.id,
+                                enumeration.is_abi,
+                            ),
                             None => ty.to_string(),
                         })
                         .collect();
@@ -1920,10 +2057,14 @@ fn cmd_api(args: &[String]) -> i32 {
                 })
                 .collect();
             let name = match target.as_deref() {
-                Some(t) => api_item_name(&enumeration.name, t, &pkg, false),
+                Some(t) => api_item_name(&enumeration.name, t, &pkg, false, enumeration.is_abi),
                 None => enumeration.name.clone(),
             };
-            items.push(serde_json::json!({ "kind": "enum", "name": name, "variants": variants }));
+            has_abi |= enumeration.is_abi;
+            items.push(abi_item(
+                serde_json::json!({ "kind": "enum", "name": name, "variants": variants }),
+                enumeration.is_abi,
+            ));
         }
         for function in &module.functions {
             if !function.is_api {
@@ -1938,23 +2079,34 @@ fn cmd_api(args: &[String]) -> i32 {
                         None => name.clone(),
                     };
                     let ty = match target.as_deref() {
-                        Some(t) => api_type(ty, t, &pkg, &checked.program, module.id),
+                        Some(t) => {
+                            api_decl_type(ty, t, &pkg, &checked.program, module.id, function.is_abi)
+                        }
                         None => ty.to_string(),
                     };
                     serde_json::json!({ "name": n, "type": ty })
                 })
                 .collect();
             let name = match target.as_deref() {
-                Some(t) => api_item_name(&function.name, t, &pkg, true),
+                Some(t) => api_item_name(&function.name, t, &pkg, true, function.is_abi),
                 None => function.name.clone(),
             };
             let ret = match target.as_deref() {
-                Some(t) => api_type(&function.ret, t, &pkg, &checked.program, module.id),
+                Some(t) => api_decl_type(
+                    &function.ret,
+                    t,
+                    &pkg,
+                    &checked.program,
+                    module.id,
+                    function.is_abi,
+                ),
                 None => function.ret.to_string(),
             };
-            items.push(
+            has_abi |= function.is_abi;
+            items.push(abi_item(
                 serde_json::json!({ "kind": "fn", "name": name, "params": params, "ret": ret }),
-            );
+                function.is_abi,
+            ));
         }
         packages.push(serde_json::json!({
             "name": module.name,
@@ -1962,11 +2114,17 @@ fn cmd_api(args: &[String]) -> i32 {
         }));
     }
 
-    let manifest = if let Some(t) = &target {
+    let mut manifest = if let Some(t) = &target {
         serde_json::json!({ "version": 1, "target": t, "packages": packages })
     } else {
         serde_json::json!({ "version": 1, "packages": packages })
     };
+    if has_abi {
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .insert("abi_version".to_string(), serde_json::json!(1));
+    }
     match serde_json::to_string_pretty(&manifest) {
         Ok(text) => {
             println!("{text}");
@@ -1977,6 +2135,15 @@ fn cmd_api(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+fn abi_item(mut item: serde_json::Value, is_abi: bool) -> serde_json::Value {
+    if is_abi {
+        if let Some(object) = item.as_object_mut() {
+            object.insert("abi".to_string(), serde_json::json!(true));
+        }
+    }
+    item
 }
 
 fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
@@ -3520,23 +3687,23 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
 
 fn validate_native_manifest(
     program: &lt_hir::Program,
-    manifest: &lt_pkg::Manifest,
-    project_root: &Path,
+    manager: &mut Manager,
 ) -> Result<(), String> {
-    if manifest.native.is_empty() {
+    if manager.manifest.native.is_empty() {
         return Ok(());
     }
-    let root_packages = root_project_packages(project_root);
-    for key in manifest.native.keys() {
+    let root_packages = root_project_packages(&manager.root);
+    let keys: Vec<NativePackageId> = manager.manifest.native.keys().cloned().collect();
+    for key in keys {
         if let Some(dependency) = &key.dependency {
-            if !manifest.dependencies.contains_key(dependency) {
+            if !manager.manifest.dependencies.contains_key(dependency) {
                 return Err(format!(
                     "[native] key `{key}` names unknown dependency `{dependency}`"
                 ));
             }
             if let Some(module) =
                 program.modules.iter().enumerate().find_map(|(id, module)| {
-                    (native_identity(program, id) == *key).then_some(module)
+                    (native_identity(program, id) == key).then_some(module)
                 })
             {
                 if !module.is_native {
@@ -3544,6 +3711,26 @@ fn validate_native_manifest(
                         "[native] key `{key}` names a package that is not declared `native`"
                     ));
                 }
+                continue;
+            }
+            // The dependency package may not be imported by this entry, so
+            // resolve the dependency manifest and check its declared packages.
+            let from = manager.root.clone();
+            let resolved =
+                <Manager as lt_hir::DependencyResolver>::resolve(manager, &from, dependency)?;
+            let dep_packages = root_project_packages(&resolved.root);
+            match dep_packages.iter().find(|(name, _)| name == &key.package) {
+                None => {
+                    return Err(format!(
+                        "[native] key `{key}` does not name a native package in dependency `{dependency}`"
+                    ))
+                }
+                Some((_, false)) => {
+                    return Err(format!(
+                        "[native] key `{key}` names a package that is not declared `native`"
+                    ))
+                }
+                Some((_, true)) => {}
             }
             continue;
         }
@@ -3586,9 +3773,9 @@ fn topological_modules(program: &lt_hir::Program) -> Vec<usize> {
 fn native_tasks(
     target: &str,
     checked: &lt_hir::CheckOutput,
-    manager: &Manager,
+    manager: &mut Manager,
 ) -> Result<Vec<NativeTask>, String> {
-    validate_native_manifest(&checked.program, &manager.manifest, &manager.root)?;
+    validate_native_manifest(&checked.program, manager)?;
     let mut tasks = Vec::new();
     for module_id in topological_modules(&checked.program) {
         let module = &checked.program.modules[module_id];
@@ -4055,7 +4242,7 @@ fn emit_with_native(
     target: &str,
     ir: &mut IrProgram,
     checked: &lt_hir::CheckOutput,
-    manager: &Manager,
+    manager: &mut Manager,
     with_tests: bool,
     with_usage: bool,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {

@@ -154,6 +154,7 @@ pub struct IrStruct {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub fields: Vec<IrField>,
     /// Ghost `api struct` invariant, retained for the runtime constructor.
     pub invariant: Option<IrPredicate>,
@@ -163,6 +164,7 @@ pub struct IrStruct {
 pub struct IrHandle {
     pub name: String,
     pub is_export: bool,
+    pub is_abi: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +180,7 @@ pub struct IrFn {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     /// True for a bodyless declaration from a native package.
     pub is_native: bool,
     pub boundary: BoundaryMode,
@@ -201,6 +204,7 @@ pub struct IrEnum {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub variants: Vec<IrVariant>,
     /// Ghost `api enum` invariant, retained for the runtime constructor.
     pub invariant: Option<IrPredicate>,

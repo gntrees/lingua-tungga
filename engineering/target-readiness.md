@@ -3,19 +3,13 @@
 Status: source of truth for expanding Lingua Tungga beyond the current five
 targets. Last updated: 2026-12-30.
 
-## Current scope: catch-up only
+## Current scope: no target expansion planned
 
-The immediate scope is catch-up work only:
-
-- release `0.18.0`;
-- settle the status of `feat/api-abi-contract`;
-- sync repository and site documentation;
-- update the portability matrix;
-- write this readiness gate.
-
-No new target is planned, selected, or scheduled. The current targets remain
-TypeScript, Python, Go, C, and Rust. The five-target subset is the baseline for
-conformance and verification evidence.
+Catch-up (`0.18.0`, docs sync, portability matrix, readiness gate) is complete,
+and the opt-in `api abi` C ABI v1 refinement ships in `0.19.0`. No new target is
+planned, selected, or scheduled. The current targets remain TypeScript, Python,
+Go, C, and Rust. The five-target subset is the baseline for conformance and
+verification evidence.
 
 Current baseline facts:
 
@@ -30,21 +24,23 @@ Current baseline facts:
   effect. Completing D12 validates the verification feature; it is not a
   decision to reopen feature or target work.
 
-## `feat/api-abi-contract` status
+## `api abi` status
 
-At the 2026-12-30 audit, `feat/api-abi-contract` is an unmerged branch:
+Decision updated 2026-12-30: **ship** `api abi` C ABI v1 under the explicit
+one-off feature-freeze exception. The old unmerged `feat/api-abi-contract`
+branch was ported to the current surface on `feat/api-abi-v1` and ships in
+`0.19.0`; the old branch is deleted after that release.
 
-- 8 commits ahead of `main` and 30 commits behind `main`;
-- about 20 conflicting files against `main`;
-- proposes `api abi` as an opt-in C ABI refinement.
+Scope is export-only v1: `api abi` is an opt-in refinement of `api`, default
+`api` stays target-native, all five targets parse/type-check and record
+`abi`/`abi_version` in the manifest, and C emits `lt_abi.h`, `liblt_abi.a`,
+`liblt_abi.so` (soname `liblt_abi.so.1`), and `lt_abi_layout.json`. `api abi` is
+rejected in `native` packages for v1. Foreign C imports, collections across the
+ABI, and per-symbol symbol versioning are deferred.
 
-Decision for catch-up: **do not merge now**. Keep it as a deferred feature
-candidate, record its status here, and do not delete the remote branch.
-
-If it is merged later, `api abi` is an opt-in refinement; default `api` stays
-target-native. For future target readiness, parse/type-check support and
-manifest metadata are required for every target, while full C ABI artifacts are
-required only for targets that claim runtime-free/ABI support.
+For future target readiness, parse/type-check support and manifest metadata are
+required for every target, while full C ABI artifacts are required only for
+targets that claim runtime-free/ABI support.
 
 ## Entry prerequisites before starting any target addition
 
@@ -56,8 +52,8 @@ All of these must hold and be recorded before a target addition may start:
    pending breaking redesign.
 3. Repository and site docs are synced with the released surface.
 4. The portability matrix is current with the language semantics it scores.
-5. `api abi` is decided: either merged as an opt-in feature with its scope
-   recorded, or explicitly kept deferred with that status recorded.
+5. `api abi` is decided and merged as an opt-in C ABI v1 feature with its scope
+   recorded (`0.19.0`).
 
 ## Future target definition of done
 

@@ -46,6 +46,7 @@
 - [Design notes](design/struct-subtyping.md)
   - [Dependency management v2](design/dependency-v2.md)
   - [API surface](design/api-surface.md)
+  - [C ABI](design/c-abi.md)
   - [Native types and namespaces](design/native-types.md)
   - [Native packages and compiler plugins](design/native-packages.md)
   - [Importable stdlib packages and import v5](design/stdlib-packages.md)

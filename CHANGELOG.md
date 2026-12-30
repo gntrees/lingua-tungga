@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Self-contained C ABI v1 (`api abi`).** New opt-in refinement `[export] api abi Name :: ...` for ABI-safe `struct`, `enum`, `handle`, and procedures (`abi` is an active keyword; `api abi` is rejected in `native` packages for v1). It adds nominal ABI-safe types, explicit tag-plus-payload layout with no NULL/pointer niche optimization, strict `lt_status` validation with out-parameters and trailing `lt_ctx *ctx` for dynamic results, and global ABI version `1` (`LT_ABI_VERSION 1u`, `uint32_t lt_abi_version(void)`, shared soname major `1`). All five targets parse/type-check it and record `abi`/`abi_version` in the manifest; C also emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json` alongside the native `lt_api.h` output. C ABI v1 is export-only; foreign C imports, collections across the ABI, and per-symbol symbol versioning remain deferred. See `docs/design/c-abi.md`, spec §6.7, and `docs/backends/c.md`.
+
 ## 0.18.0 — 2026-12-30
 
 ### Breaking changes — import v5 and explicit standard library

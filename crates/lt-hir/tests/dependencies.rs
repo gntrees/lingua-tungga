@@ -254,3 +254,29 @@ fn unknown_std_package_is_rejected() {
         "{messages:#?}"
     );
 }
+
+#[test]
+fn dependency_parse_error_is_reported_when_package_lookup_fails() {
+    let output = check(
+        &[
+            (
+                "app.lt",
+                "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+            ),
+            (
+                "acme/broken.lt",
+                "user :: package {\n  export x :: () -> I64 {\n",
+            ),
+        ],
+        FakeDependencies::new(".").edge(".", "acme", "acme"),
+        "app.lt",
+    );
+    let messages = messages(&output);
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|file| { file.path.ends_with(Path::new("acme").join("broken.lt")) }),
+        "expected the dependency parse diagnostic, got {messages:#?}"
+    );
+}

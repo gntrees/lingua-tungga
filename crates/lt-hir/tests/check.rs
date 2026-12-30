@@ -2230,6 +2230,41 @@ api Node :: struct {
 }
 
 #[test]
+fn api_reference_to_a_recursive_type_is_not_itself_recursive() {
+    let body = r#"
+api A :: struct {
+  b: B
+}
+
+api B :: struct {
+  a: Option<A>
+}
+
+api C :: struct {
+  b: B
+}
+"#;
+    let messages = run(&one("shop", body), "shop.lt");
+    let recursive: Vec<&String> = messages
+        .iter()
+        .filter(|message| message.contains("is recursive"))
+        .collect();
+    assert_eq!(recursive.len(), 2, "{messages:#?}");
+    assert!(
+        recursive.iter().any(|message| message.contains("`A`")),
+        "{messages:#?}"
+    );
+    assert!(
+        recursive.iter().any(|message| message.contains("`B`")),
+        "{messages:#?}"
+    );
+    assert!(
+        !recursive.iter().any(|message| message.contains("`C`")),
+        "{messages:#?}"
+    );
+}
+
+#[test]
 fn api_recursion_through_generic_argument_is_rejected() {
     let body = r#"
 api Box<T> :: struct {
@@ -4735,5 +4770,232 @@ export show :: (n: I64) -> Utf8 {
     assert_ok(
         &one("generic_override_non_generic_fallback", body),
         "generic_override_non_generic_fallback.lt",
+    );
+}
+
+#[test]
+fn abi_surface_accepts_abi_safe_types() {
+    let body = r#"
+json { JsonNumber } :: import "std"
+
+api abi Store :: handle
+
+api abi Label :: enum {
+  Empty
+  Text(Utf8)
+  Raw(Bytes)
+}
+
+api abi Detail :: struct {
+  count: U32
+  label: Label
+}
+
+api abi Book :: struct {
+  title: Ascii
+  title16: Utf16
+  title32: Utf32
+  pages: U64
+  delta: I128
+  small: I8
+  active: Bool
+  price: Decimal<2, I64>
+  ratio: Decimal<2>
+  json: JsonNumber
+  data: Bytes
+  flags: U8[4]
+  detail: Detail
+  label: Option<Label>
+  score: Result<I64, NumError>
+  callback: (I64) -> I64
+  store: Store
+}
+
+api abi apply :: (f: (I64) -> I64, x: I64) -> I64 {
+  f(x)
+}
+
+export api abi lookup :: (id: I64, book: Option<Book>) -> Result<I64, NumError> {
+  Ok(id)
+}
+
+api abi pass_store :: (s: Store) -> Store {
+  s
+}
+
+api abi ping :: () {
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}
+
+#[test]
+fn abi_surface_rejects_collections_and_native_scalars() {
+    for ty in ["List<I64>", "Map<Utf8, I64>", "Dict<I64>", "Set<I64>"] {
+        let imports = match &ty[..ty.find('<').unwrap()] {
+            "List" => "list { List } :: import \"std\"\n\n",
+            "Map" => "map { Map } :: import \"std\"\n\n",
+            "Dict" => "dict { Dict } :: import \"std\"\n\n",
+            "Set" => "set { Set } :: import \"std\"\n\n",
+            _ => "",
+        };
+        let body = format!("{imports}api abi Bad :: struct {{\n  value: {ty}\n}}\n");
+        let messages = run(&one("ffi", &body), "ffi.lt");
+        assert_eq!(messages.len(), 1, "{ty}: {messages:#?}");
+        assert!(
+            messages[0].contains(&format!("`{ty}` is native-only and not ABI-safe")),
+            "{ty}: {messages:#?}"
+        );
+        assert!(
+            messages[0].contains("collections are outside C ABI v1"),
+            "{ty}: {messages:#?}"
+        );
+    }
+}
+
+#[test]
+fn abi_surface_rejects_unsafe_types_nested_in_composites() {
+    for ty in [
+        "Option<List<I64>>",
+        "Result<I64, Map<Utf8, I64>>",
+        "List<I64>[2]",
+        "(List<I64>) -> I64",
+        "(I64) -> List<I64>",
+    ] {
+        let imports = if ty.contains("Map") {
+            "map { Map } :: import \"std\"\n\n"
+        } else {
+            "list { List } :: import \"std\"\n\n"
+        };
+        let body = format!("{imports}api abi Bad :: struct {{\n  value: {ty}\n}}\n");
+        let messages = run(&one("ffi", &body), "ffi.lt");
+        assert_eq!(messages.len(), 1, "{ty}: {messages:#?}");
+        assert!(
+            messages[0].contains("is native-only and not ABI-safe"),
+            "{ty}: {messages:#?}"
+        );
+    }
+}
+
+#[test]
+fn abi_surface_rejects_generic_declarations() {
+    for body in [
+        "api abi Box<T> :: struct {\n  value: T\n}\n",
+        "api abi Either<T> :: enum {\n  Empty\n  Just(T)\n}\n",
+        "api abi identity<T> :: (value: T) -> T {\n  value\n}\n",
+    ] {
+        let messages = run(&one("ffi", body), "ffi.lt");
+        assert_eq!(messages.len(), 1, "{body}: {messages:#?}");
+        assert!(
+            messages[0].contains("cannot be generic"),
+            "{body}: {messages:#?}"
+        );
+        assert!(
+            messages[0].contains("generic declarations are not ABI-safe"),
+            "{body}: {messages:#?}"
+        );
+    }
+}
+
+#[test]
+fn abi_recursive_by_value_types_are_rejected_once() {
+    let body = "api abi Node :: enum {\n  Leaf\n  Next(Node)\n}\n";
+    let messages = run(&one("ffi", body), "ffi.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(messages[0].contains("is recursive"), "{messages:#?}");
+}
+
+#[test]
+fn abi_surface_rejects_api_types_not_marked_abi() {
+    let body = r#"
+api Book :: struct {
+  title: Utf8
+}
+
+api abi label :: (b: Book) -> Utf8 {
+  b.title
+}
+"#;
+    let messages = run(&one("ffi", body), "ffi.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0].contains("`Book` is an `api` type but not ABI-safe"),
+        "{messages:#?}"
+    );
+    assert!(
+        messages[0].contains("declare it `api abi`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn abi_surface_rejects_non_api_types() {
+    let body = r#"
+Native :: struct {
+  value: I64
+}
+
+api abi read :: (n: Native) -> I64 {
+  n.value
+}
+"#;
+    let messages = run(&one("ffi", body), "ffi.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0].contains("`Native` is not an `api abi` type"),
+        "{messages:#?}"
+    );
+    assert!(
+        messages[0].contains("declare `api abi Native :: struct`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn abi_surface_rejects_non_abi_handles() {
+    let body = r#"
+api Store :: handle
+
+api abi read :: (s: Store) -> I64 {
+  1
+}
+"#;
+    let messages = run(&one("ffi", body), "ffi.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0].contains("`Store` is an `api` handle but not ABI-safe"),
+        "{messages:#?}"
+    );
+    assert!(
+        messages[0].contains("declare it `api abi Store :: handle`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn abi_procedures_reject_boundary_modes_and_native_packages() {
+    let messages = run(
+        &one("ffi", "api(convert) abi f :: () -> I64 { 1 }\n"),
+        "ffi.lt",
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("cannot be combined with `abi`")),
+        "{messages:#?}"
+    );
+
+    let messages = run(
+        &[(
+            "nat.lt",
+            "nat :: native {\n  api abi f :: () -> I64\n}\n".to_string(),
+        )],
+        "nat.lt",
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`api abi` is not supported in a `native` package")),
+        "{messages:#?}"
     );
 }

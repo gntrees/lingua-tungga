@@ -574,3 +574,14 @@ fn a_long_run_of_unexpected_characters_does_not_overflow_the_stack() {
     assert_eq!(tokens.len(), 1);
     assert_eq!(tokens[0].kind, TokenKind::Eof);
 }
+
+#[test]
+fn abi_is_an_active_keyword() {
+    assert_eq!(
+        kinds("abi api export"),
+        vec![TokenKind::Abi, TokenKind::Api, TokenKind::Export]
+    );
+    assert_eq!(TokenKind::Abi.spelling(), "abi");
+    assert!(TokenKind::Abi.is_keyword());
+    assert_eq!(TokenKind::Abi.describe(), "`abi`");
+}

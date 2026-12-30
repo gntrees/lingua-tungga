@@ -7,8 +7,9 @@ native `api`, C `const char*` / `Option<Str>` niche, recursive boundary
 validation, `Bytes` native type, and M5 test coverage; remaining follow-ups
 listed under [Implementation status](#implementation-status)).
 Companion to [api-surface.md](api-surface.md). This note supersedes the
-C-ABI-driven parts of `api-surface.md` for the default build; a C-compatible
-FFI profile is deferred to a later design note.
+C-ABI-driven parts of `api-surface.md` for the default build. The deferred
+C-compatible FFI profile is specified separately in
+[c-abi.md](c-abi.md) as the opt-in `api abi` C ABI v1 refinement.
 
 > **Historical scope note (current state: 0.18.x).** This document records the
 > original M1–M5 native-types design. Its `Int`, `Str`, dynamic `Decimal`
@@ -19,10 +20,10 @@ FFI profile is deferred to a later design note.
 > 0.18.0 moved stdlib types and functions to explicit `std` imports (see
 > [stdlib-packages.md](stdlib-packages.md)) and added native packages and
 > plugins (see [native-packages.md](native-packages.md)). C text values now use
-> length-prefixed `lt_*` structs, not `const char *`. The unmerged
-> `feat/api-abi-contract` branch proposes a C ABI v1 (`api abi`); it is not part
-> of current main or the 0.18.0 release. The default `api` surface remains
-> target-native as summarized in spec §6.7 and [backends/index.md](../backends/index.md).
+> length-prefixed `lt_*` structs, not `const char *`. The opt-in `api abi`
+> C ABI v1 refinement is specified in [c-abi.md](c-abi.md); the default `api`
+> surface remains target-native as summarized in spec §6.7 and
+> [backends/index.md](../backends/index.md).
 
 ## Implementation status
 
@@ -497,9 +498,9 @@ must be updated accordingly.
 
 ## Deferred
 
-- **FFI profile**: a separate C-compatible adapter (e.g. `LtStr { data, len }`,
-  arena ownership, `extern "C"` wrappers, flat C header) generated from the
-  canonical manifest or opt-in declarations. Revisit after native `api` ships.
+- **FFI profile**: the opt-in `api abi` C ABI v1 refinement ([c-abi.md](c-abi.md))
+  is shipped for export-only C consumers; broader C-compatible adapters over all
+  native `api` constructs remain separate from the default contract.
 - **String performance extras**: `str.byte_len`/`str.utf16_len` or cached
   code-point length wrappers if profiling shows a need.
 - **Recursive-by-value representation strategy**: per target diagnostic in
