@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 — 2026-12-30
 
 ### Breaking changes — import v5 and explicit standard library
 

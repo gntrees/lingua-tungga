@@ -33,7 +33,7 @@ Documentation: **<https://lingua-tungga.gntrees.com/>**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# pin a version: LT_VERSION=v0.17.3 ... | bash
+# pin a version: LT_VERSION=v0.18.0 ... | bash
 # from source: cargo install --path crates/lt-cli
 ```
 
@@ -49,6 +49,7 @@ lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt update foo                      # re-resolve one dependency, rewrite lt.lock
 lt update --all                    # re-resolve the whole graph
 lt vendor                          # copy locked sources into vendor/
+lt verify src/money.lt            # verify contracts and models (add --level smt --solver builtin for SMT)
 lt migrate --write                 # migrate v3 imports to v5 syntax
 lt lsp                             # LSP over stdio
 lt playground                      # write the corpus JSON for the docs site -> out/corpus.json
@@ -64,7 +65,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 | | |
 |---|---|
-| Phase | 0.17.x — Decimal and checked numeric `Result` |
+| Phase | 0.18.x — import v5, explicit `std` packages, native packages, and verification |
 | Status | **experimental** — no compatibility promise before 1.0 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
@@ -90,7 +91,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ./scripts/check.sh          # fmt + clippy + workspace tests
 ./scripts/check.sh --full   # + five-target conformance + C/Rust consumers + playground (read-only)
 ./scripts/check.sh --refresh # same as --full, regenerate playground usage/evidence
-./scripts/release.sh v0.17.3 # bump and open the release PR
+./scripts/release.sh v0.18.0 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
 cd site && npm run dev      # live docs at http://127.0.0.1:3000
 ```
