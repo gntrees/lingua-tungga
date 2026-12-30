@@ -181,8 +181,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
     print_manager_warnings(&manager);
 
     if out.diagnostics.is_empty() {
-        if let Err(error) = validate_native_manifest(&out.program, &manager.manifest, &manager.root)
-        {
+        if let Err(error) = validate_native_manifest(&out.program, &mut manager) {
             eprintln!("lt: {error}");
             return 1;
         }
@@ -568,8 +567,7 @@ fn prepare(
         print_file_diagnostics(&checked);
         return Err(1);
     }
-    if let Err(error) = validate_native_manifest(&checked.program, &manager.manifest, &manager.root)
-    {
+    if let Err(error) = validate_native_manifest(&checked.program, &mut manager) {
         eprintln!("lt: {error}");
         return Err(1);
     }
@@ -747,7 +745,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (checked, mut ir, manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
+    let (checked, mut ir, mut manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -759,7 +757,7 @@ fn cmd_test(args: &[String]) -> i32 {
 
     let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
-    let files = match emit_with_native(&target, &mut ir, &checked, &manager, true, usage) {
+    let files = match emit_with_native(&target, &mut ir, &checked, &mut manager, true, usage) {
         Ok(files) => files,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -1104,7 +1102,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, mut ir, manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
+    let (checked, mut ir, mut manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -1117,7 +1115,7 @@ fn cmd_build(args: &[String]) -> i32 {
     // `build` emits no tests, so test-name collisions are not its concern.
     let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
-    let files = match emit_with_native(&target, &mut ir, &checked, &manager, false, false) {
+    let files = match emit_with_native(&target, &mut ir, &checked, &mut manager, false, false) {
         Ok(files) => files,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -3689,23 +3687,23 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
 
 fn validate_native_manifest(
     program: &lt_hir::Program,
-    manifest: &lt_pkg::Manifest,
-    project_root: &Path,
+    manager: &mut Manager,
 ) -> Result<(), String> {
-    if manifest.native.is_empty() {
+    if manager.manifest.native.is_empty() {
         return Ok(());
     }
-    let root_packages = root_project_packages(project_root);
-    for key in manifest.native.keys() {
+    let root_packages = root_project_packages(&manager.root);
+    let keys: Vec<NativePackageId> = manager.manifest.native.keys().cloned().collect();
+    for key in keys {
         if let Some(dependency) = &key.dependency {
-            if !manifest.dependencies.contains_key(dependency) {
+            if !manager.manifest.dependencies.contains_key(dependency) {
                 return Err(format!(
                     "[native] key `{key}` names unknown dependency `{dependency}`"
                 ));
             }
             if let Some(module) =
                 program.modules.iter().enumerate().find_map(|(id, module)| {
-                    (native_identity(program, id) == *key).then_some(module)
+                    (native_identity(program, id) == key).then_some(module)
                 })
             {
                 if !module.is_native {
@@ -3713,6 +3711,26 @@ fn validate_native_manifest(
                         "[native] key `{key}` names a package that is not declared `native`"
                     ));
                 }
+                continue;
+            }
+            // The dependency package may not be imported by this entry, so
+            // resolve the dependency manifest and check its declared packages.
+            let from = manager.root.clone();
+            let resolved =
+                <Manager as lt_hir::DependencyResolver>::resolve(manager, &from, dependency)?;
+            let dep_packages = root_project_packages(&resolved.root);
+            match dep_packages.iter().find(|(name, _)| name == &key.package) {
+                None => {
+                    return Err(format!(
+                        "[native] key `{key}` does not name a native package in dependency `{dependency}`"
+                    ))
+                }
+                Some((_, false)) => {
+                    return Err(format!(
+                        "[native] key `{key}` names a package that is not declared `native`"
+                    ))
+                }
+                Some((_, true)) => {}
             }
             continue;
         }
@@ -3755,9 +3773,9 @@ fn topological_modules(program: &lt_hir::Program) -> Vec<usize> {
 fn native_tasks(
     target: &str,
     checked: &lt_hir::CheckOutput,
-    manager: &Manager,
+    manager: &mut Manager,
 ) -> Result<Vec<NativeTask>, String> {
-    validate_native_manifest(&checked.program, &manager.manifest, &manager.root)?;
+    validate_native_manifest(&checked.program, manager)?;
     let mut tasks = Vec::new();
     for module_id in topological_modules(&checked.program) {
         let module = &checked.program.modules[module_id];
@@ -4224,7 +4242,7 @@ fn emit_with_native(
     target: &str,
     ir: &mut IrProgram,
     checked: &lt_hir::CheckOutput,
-    manager: &Manager,
+    manager: &mut Manager,
     with_tests: bool,
     with_usage: bool,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {

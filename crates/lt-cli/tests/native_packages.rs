@@ -978,3 +978,63 @@ out.joinpath("result.json").write_text(
         String::from_utf8_lossy(&run_py.stderr)
     );
 }
+
+#[test]
+fn dependency_native_key_must_name_a_native_package_even_when_not_imported() {
+    let dir = temp_project("dep-native-ghost");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\ndep = { path = \"dep\" }\n\n[native.\"dep/ghost\"]\nts = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+    );
+    write(
+        &dir,
+        "dep/lt.toml",
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n",
+    );
+    write(
+        &dir,
+        "dep/src/dep.lt",
+        "dep :: native {\n  export value :: () -> I64\n}\n",
+    );
+    let check = run(&dir, &["check", "src/app.lt"]);
+    assert_eq!(check.status.code(), Some(1));
+    let err = stderr(&check);
+    assert!(
+        err.contains("does not name a native package in dependency"),
+        "{err}"
+    );
+    assert!(err.contains("dep/ghost"), "{err}");
+}
+
+#[test]
+fn dependency_native_key_accepts_a_declared_native_package_without_import() {
+    let dir = temp_project("dep-native-ok");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\ndep = { path = \"dep\" }\n\n[native.\"dep/dep\"]\nts = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+    );
+    write(
+        &dir,
+        "dep/lt.toml",
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n",
+    );
+    write(
+        &dir,
+        "dep/src/dep.lt",
+        "dep :: native {\n  export value :: () -> I64\n}\n",
+    );
+    let check = run(&dir, &["check", "src/app.lt"]);
+    assert!(check.status.success(), "check failed: {}", stderr(&check));
+}
