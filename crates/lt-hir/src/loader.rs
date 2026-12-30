@@ -301,6 +301,7 @@ pub fn load_with_dependencies(
         by_file: HashMap::new(),
         by_name: HashMap::new(),
         package_index: HashMap::new(),
+        std_dependency: None,
         diagnostics,
     };
 
@@ -308,51 +309,11 @@ pub fn load_with_dependencies(
         let _ = state.load_local(normalize(entry.clone()), 0);
     }
 
-    // The prelude loads last so existing module ids (and the `m1`, `m2` aliases
-    // in generated code) do not shift when it appeared.
-    // Pseudo-package names are reserved for the stdlib namespaces.
-    const PSEUDO_PACKAGES: &[&str] = &[
-        "utf8", "ascii", "utf16", "utf32", "list", "map", "dict", "set", "array", "option",
-        "result", "display", "ord", "json", "expect", "bytes", "int", "decimal", "eq",
-    ];
-    for module in &state.modules {
-        if PSEUDO_PACKAGES.contains(&module.name.as_str()) {
-            let span = module.ast.span;
-            let loc = line_col_at(&module.source, span.start);
-            state.diagnostics.push((
-                module.path.clone(),
-                Diagnostic::error(
-                    format!(
-                        "package name `{}` is reserved for the standard library namespace",
-                        module.name
-                    ),
-                    span,
-                    loc.line,
-                    loc.col,
-                ),
-            ));
-        }
-    }
-
-    match state.by_name.get(&(0, "value".to_string())).copied() {
-        Some(module) => {
-            let path = state.modules[module].path.clone();
-            let span = state.modules[module].ast.span;
-            let loc = line_col_at(&state.modules[module].source, span.start);
-            state.diagnostics.push((
-                path,
-                Diagnostic::error(
-                    "package name `value` is reserved for the built-in prelude".to_string(),
-                    span,
-                    loc.line,
-                    loc.col,
-                ),
-            ));
-        }
-        None => {
-            state.load_file(PathBuf::from(PRELUDE_PATH), PRELUDE_SOURCE.to_string(), 0);
-        }
-    }
+    // The compiler core prelude loads last so existing module ids (and the
+    // `m1`, `m2` aliases in generated code) do not shift when it appeared.
+    // Pseudo-package names are no longer reserved: stdlib packages are imported
+    // explicitly from the built-in `std` dependency.
+    state.load_prelude();
 
     check_import_cycles(&state.modules, &mut state.diagnostics);
 
@@ -377,10 +338,93 @@ struct Loader<'a> {
     by_name: HashMap<(DependencyId, String), ModuleId>,
     /// Lazily built `package name -> declaring file` index per dependency.
     package_index: HashMap<DependencyId, HashMap<String, PathBuf>>,
+    /// Built-in dependency id for the compiler-shipped `std` packages.
+    std_dependency: Option<DependencyId>,
     diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
 
 impl<'a> Loader<'a> {
+    fn load_prelude(&mut self) {
+        let parsed = parse(PRELUDE_SOURCE);
+        self.diagnostics
+            .extend(parsed.diagnostics.into_iter().map(|d| (PathBuf::from(PRELUDE_PATH), d)));
+        let Some(package) = parsed.file.packages.first() else {
+            return;
+        };
+        let id = self.modules.len();
+        self.modules.push(Module {
+            id,
+            path: PathBuf::from(PRELUDE_PATH),
+            dependency: 0,
+            source: PRELUDE_SOURCE.to_string(),
+            name: package.name.clone(),
+            is_native: false,
+            is_stdlib: false,
+            ast: package.clone(),
+            imports: Vec::new(),
+            structs: Vec::new(),
+            enums: Vec::new(),
+            handles: Vec::new(),
+            functions: Vec::new(),
+            ghost_functions: Vec::new(),
+            bindings: Vec::new(),
+            tests: Vec::new(),
+            refines: Vec::new(),
+            models: Vec::new(),
+        });
+    }
+
+    fn ensure_std_dependency(&mut self) -> DependencyId {
+        if let Some(id) = self.std_dependency {
+            return id;
+        }
+        let id = self.dependencies.len();
+        self.dependencies.push(Dependency {
+            id,
+            key: "std".to_string(),
+            source: "std".to_string(),
+            root: PathBuf::from("__std__"),
+            is_root: false,
+        });
+        self.std_dependency = Some(id);
+        id
+    }
+
+    fn ensure_std_module(&mut self, package: &str) -> ModuleId {
+        let dependency = self.ensure_std_dependency();
+        if let Some(id) = self.by_name.get(&(dependency, package.to_string())).copied() {
+            return id;
+        }
+        let source = format!("{package} :: package {{\n}}\n");
+        let parsed = parse(&source);
+        let Some(ast_package) = parsed.file.packages.first().cloned() else {
+            return usize::MAX;
+        };
+        let id = self.modules.len();
+        self.modules.push(Module {
+            id,
+            path: PathBuf::from(format!("__std__/{package}.lt")),
+            dependency,
+            source,
+            name: package.to_string(),
+            is_native: false,
+            is_stdlib: true,
+            ast: ast_package,
+            imports: Vec::new(),
+            structs: Vec::new(),
+            enums: Vec::new(),
+            handles: Vec::new(),
+            functions: Vec::new(),
+            ghost_functions: Vec::new(),
+            bindings: Vec::new(),
+            tests: Vec::new(),
+            refines: Vec::new(),
+            models: Vec::new(),
+        });
+        self.by_name.insert((dependency, package.to_string()), id);
+        id
+    }
+
     fn load_local(&mut self, path: PathBuf, dependency: DependencyId) -> Vec<ModuleId> {
         let path = normalize(path);
         if let Some(modules) = self.by_file.get(&path) {
@@ -471,6 +515,7 @@ impl<'a> Loader<'a> {
                 source: source.clone(),
                 name: package.name.clone(),
                 is_native: package.is_native(),
+                is_stdlib: false,
                 ast: package.clone(),
                 imports: Vec::new(),
                 structs: Vec::new(),
@@ -500,7 +545,7 @@ impl<'a> Loader<'a> {
                         path.clone(),
                         Diagnostic::error(
                             format!(
-                                "path import `{}` was removed in v4; write `import {}` or `import {} from \"<key>\"` (run `lt migrate`)",
+                                "path import `{}` is not supported; write `{} :: import` or `{} :: import \"<key>\"`",
                                 decl.path, decl.package, decl.package
                             ),
                             decl.span,
@@ -538,10 +583,10 @@ impl<'a> Loader<'a> {
                                     name: item.name.clone(),
                                     binding: item.binding().to_string(),
                                     alias: item.alias.clone(),
+                                    is_export: item.is_export,
                                     span: item.span,
                                 })
                                 .collect(),
-                            is_export: decl.is_export,
                             group_span: decl.group_span,
                             group_size: decl.group_size,
                             span: decl.span,
@@ -567,6 +612,18 @@ impl<'a> Loader<'a> {
         importing: DependencyId,
         dependency_root: &Path,
     ) -> Result<ModuleId, String> {
+        if decl.from.as_deref() == Some("std") {
+            if !crate::std_catalog::is_std_package(&decl.package) {
+                return Err(format!(
+                    "`std` has no package `{}`",
+                    decl.package
+                ));
+            }
+            return Ok(self.ensure_std_module(&decl.package));
+        }
+        if decl.from.as_deref() == Some("std") {
+            return Err("dependency key `std` is reserved for the built-in standard library".to_string());
+        }
         let target_dependency = match &decl.from {
             Some(key) => {
                 let resolved = self.deps.resolve(dependency_root, key)?;

@@ -733,6 +733,7 @@ fn c_utf16_utf32_literals_are_non_empty_and_safe_to_return() {
             id: 0,
             name: "lits".to_string(),
             is_root: true,
+            is_stdlib: false,
             is_native: false,
             native_impl_entry: None,
             structs: Vec::new(),

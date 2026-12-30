@@ -304,6 +304,9 @@ fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     }
     if target == "c" {
         for module in &ir.modules {
+            if module.is_stdlib {
+                continue;
+            }
             for strukt in &module.structs {
                 if strukt.is_api && !strukt.generics.is_empty() {
                     return Some(format!(
@@ -332,6 +335,9 @@ fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     }
     let mut seen = std::collections::HashSet::new();
     for module in &ir.modules {
+        if module.is_stdlib {
+            continue;
+        }
         let package = module.name.rsplit('/').next().unwrap_or(&module.name);
         if !seen.insert(package) {
             let namespace = if target == "c" {

@@ -7,6 +7,7 @@ pub mod check;
 pub mod loader;
 pub mod predicate;
 pub mod program;
+pub mod std_catalog;
 pub mod types;
 
 use std::path::PathBuf;

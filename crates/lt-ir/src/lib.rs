@@ -238,7 +238,7 @@ pub fn prelude_is_referenced(program: &IrProgram) -> bool {
         return false;
     };
     program.modules.iter().any(|module| {
-        module.id != prelude
+        !module.is_stdlib && module.id != prelude
             && (module.structs.iter().any(|decl| {
                 decl.fields
                     .iter()

@@ -125,6 +125,7 @@ pub fn lower_with_boundary(
             id: module_id,
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
+            is_stdlib: module.is_stdlib,
             is_native: module.is_native,
             native_impl_entry: None,
             structs,
@@ -453,11 +454,8 @@ struct Lowerer<'a> {
 
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
     for import in &program.modules[module].imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 return Some((import.module, item.name.clone()));
             }
         }

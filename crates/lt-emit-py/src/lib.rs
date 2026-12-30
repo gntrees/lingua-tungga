@@ -168,7 +168,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     let mut directories: BTreeSet<String> = BTreeSet::new();
     let skip_prelude = !lt_ir::prelude_is_referenced(program);
     for module in &program.modules {
-        if skip_prelude && module.is_root && module.name == "value" {
+        if module.is_stdlib || (skip_prelude && module.is_root && module.name == "value") {
             continue;
         }
         let mut prefix = String::from("gen");

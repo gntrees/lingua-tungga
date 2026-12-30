@@ -316,7 +316,7 @@ fn mentions_in_module(
         }
     }
     for imp in &m.imports {
-        if !follow_all_imports && !imp.is_export {
+        if !follow_all_imports && !imp.items.iter().any(|item| item.is_export) {
             continue;
         }
         for import_item in &imp.items {
@@ -750,18 +750,7 @@ fn is_reserved_builtin_type_name(name: &str) -> bool {
         || TextType::from_name(name).is_some()
         || matches!(
             name,
-            "Bool"
-                | "Bytes"
-                | "Decimal"
-                | "JsonNumber"
-                | "NumError"
-                | "Rounding"
-                | "List"
-                | "Set"
-                | "Dict"
-                | "Option"
-                | "Map"
-                | "Result"
+            "Bool" | "Bytes" | "Decimal" | "NumError" | "Option" | "Result" | "Pair"
         )
 }
 
@@ -2109,6 +2098,71 @@ fn resolve_fn(
 
 /// Resolve a syntactic type annotation against the module's scope.
 #[allow(clippy::too_many_arguments)]
+fn std_package_binding_name(program: &Program, module_id: ModuleId, package: &str) -> Option<String> {
+    for import in &program.modules[module_id].imports {
+        if program.std_package_name(import.module) == Some(package) {
+            return Some(import.binding.clone());
+        }
+    }
+    None
+}
+
+
+/// Follow exports/imports until reaching a std package export.
+fn std_origin(program: &Program, module_id: ModuleId, name: &str) -> Option<(&'static str, String)> {
+    if let Some(pkg_owned) = program.std_package_name(module_id) {
+        let pkg = crate::std_catalog::PACKAGES
+            .iter()
+            .find(|p| p.name == pkg_owned)
+            .map(|p| p.name)?;
+        return crate::std_catalog::is_exported_name(pkg, name)
+            .then(|| (pkg, name.to_string()));
+    }
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.is_export && item.binding == name {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Package + source item name of an unqualified import binding that points at
+/// a standard-library package export (directly or through a re-export).
+fn std_imported_item(
+    program: &Program,
+    module_id: ModuleId,
+    binding: &str,
+) -> Option<(&'static str, String)> {
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.binding == binding {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn imported_std_package(
+    program: &Program,
+    module_id: ModuleId,
+    qualifier: Option<&str>,
+    name: &str,
+) -> Option<(&'static str, String)> {
+    if let Some(qualifier) = qualifier {
+        let module = qualifier_module(program, module_id, qualifier)?;
+        return std_origin(program, module, name);
+    }
+    let (pkg, item) = std_imported_item(program, module_id, name)?;
+    crate::std_catalog::has_type(pkg, &item).then_some((pkg, item))
+}
+
 fn resolve_type(
     program: &Program,
     module_id: ModuleId,
@@ -2279,9 +2333,106 @@ fn resolve_type(
         } else {
             Ty::Error
         }
-    } else if qualifier.is_none() && primitive_type(&name).is_some() {
+    } else if {
+        let is_prelude = Some(module_id) == program.prelude();
+        !is_prelude && imported_std_package(program, module_id, qualifier, &name).is_some()
+    } {
+        let (pkg, item_name) = imported_std_package(program, module_id, qualifier, &name).unwrap();
+        let prelude = program.prelude();
+        let built = match (pkg, item_name.as_str()) {
+            ("list", "List") => {
+                if args.len() != 1 { arity_error(1, diagnostics); Ty::Error }
+                else { Ty::list(args[0].clone()) }
+            }
+            ("array", "Array") => {
+                if args.len() != 1 { arity_error(1, diagnostics); Ty::Error }
+                else { Ty::Array(Box::new(args[0].clone()), Vec::new()) }
+            }
+            ("map", "Map") => {
+                if args.len() != 2 { arity_error(2, diagnostics); Ty::Error }
+                else { Ty::map(args[0].clone(), args[1].clone()) }
+            }
+            ("dict", "Dict") => {
+                if args.len() != 1 { arity_error(1, diagnostics); Ty::Error }
+                else { Ty::dict(args[0].clone()) }
+            }
+            ("set", "Set") => {
+                if args.len() != 1 { arity_error(1, diagnostics); Ty::Error }
+                else { Ty::set(args[0].clone()) }
+            }
+            ("json", "JsonNumber") => {
+                if !args.is_empty() { arity_error(0, diagnostics); Ty::Error }
+                else { Ty::JsonNumber }
+            }
+            ("map", "Entry") => {
+                if args.len() != 2 { arity_error(2, diagnostics); Ty::Error }
+                else {
+                    match prelude {
+                        Some(p) => Ty::Named(TypeName { module: p, name: "Entry".to_string() }, args.clone()),
+                        None => Ty::Error,
+                    }
+                }
+            }
+            (_, "Ordering" | "Rounding" | "Value") => {
+                if !args.is_empty() { arity_error(0, diagnostics); Ty::Error }
+                else {
+                    match prelude {
+                        Some(p) => Ty::Named(TypeName { module: p, name: item_name.clone() }, Vec::new()),
+                        None => Ty::Error,
+                    }
+                }
+            }
+            _ => Ty::Error,
+        };
+        if args.iter().any(contains_function) && !matches!(built, Ty::Error) {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function cannot be stored inside a collection or `Option`/`Result`"
+                    .to_string(),
+            );
+            Ty::Error
+        } else if matches!(built, Ty::Error) {
+            built
+        } else {
+            let mut seen = HashSet::new();
+            match &built {
+                Ty::Set(element)
+                    if check_keys
+                        && type_contains_non_comparable(program, element, &mut seen) =>
+                {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "`Set` elements must support `Eq` and `Ord`; this element type contains a function or opaque handle"
+                            .to_string(),
+                    );
+                    Ty::Error
+                }
+                Ty::Map(key, _)
+                    if check_keys && type_contains_non_comparable(program, key, &mut seen) =>
+                {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "`Map` keys must support `Eq` and `Ord`; this key type contains a function or opaque handle"
+                            .to_string(),
+                    );
+                    Ty::Error
+                }
+                _ => built,
+            }
+        }
+    } else if qualifier.is_none() && primitive_type(&name).is_some()
+        && (name != "JsonNumber" || Some(module_id) == program.prelude())
+    {
         primitive_type(&name).unwrap()
-    } else if qualifier.is_none() && builtin_arity(&name).is_some() {
+    } else if qualifier.is_none() && builtin_arity(&name).is_some()
+        && (matches!(name.as_str(), "Option" | "Result") || Some(module_id) == program.prelude())
+    {
         let expected = builtin_arity(&name).unwrap();
         if args.len() != expected {
             arity_error(expected, diagnostics);
@@ -2525,11 +2676,8 @@ fn qualifier_module(program: &Program, module_id: ModuleId, qualifier: &str) -> 
 /// The public name `name` in `module` is re-exported from `(target, target_name)`.
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
     for import in &program.modules[module].imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 return Some((import.module, item.name.clone()));
             }
         }
@@ -2797,7 +2945,8 @@ fn lookup_type(
         }
     }
 
-    // Fall back to the built-in prelude so `Value`/`Entry` are nameable everywhere.
+    // Only the true core prelude types stay globally nameable without import.
+    if matches!(name, "Pair" | "NumError") {
     if let Some(module) = program.prelude() {
         if let Some((owner, decl)) = find_public_struct(program, module, name) {
             return Some((
@@ -2835,6 +2984,7 @@ fn lookup_type(
                 0,
             ));
         }
+    }
     }
 
     None
@@ -2960,6 +3110,50 @@ fn check_imports(
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
+                if let Some((pkg, origin_name)) = std_origin(program, import.module, &item.name) {
+                    let is_type = crate::std_catalog::has_type(pkg, &origin_name);
+                    let is_value = !is_type
+                        && crate::std_catalog::has_function(pkg, &origin_name);
+                    if !is_type && !is_value {
+                        let loc = line_col_at(&module.source, item.span.start);
+                        diagnostics.push((
+                            module_id,
+                            Diagnostic::error(
+                                format!("package `{}` has no `{}`", target.name, item.name),
+                                item.span,
+                                loc.line,
+                                loc.col,
+                            ),
+                        ));
+                        continue;
+                    }
+                    if item.alias.is_some() {
+                        let alias = &item.binding;
+                        let valid = if is_type {
+                            is_pascal_case(alias)
+                        } else {
+                            is_snake_case(alias)
+                        };
+                        if !valid {
+                            let expected = if is_type { "PascalCase" } else { "snake_case" };
+                            let kind = if is_type { "type" } else { "value" };
+                            let loc = line_col_at(&module.source, item.span.start);
+                            diagnostics.push((
+                                module_id,
+                                Diagnostic::error(
+                                    format!(
+                                        "import alias `{alias}` for {kind} `{}` must be `{expected}`",
+                                        item.name
+                                    ),
+                                    item.span,
+                                    loc.line,
+                                    loc.col,
+                                ),
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 let is_type = find_public_struct(program, import.module, &item.name).is_some()
                     || find_public_enum(program, import.module, &item.name).is_some()
                     || find_public_handle(program, import.module, &item.name).is_some()
@@ -3070,7 +3264,7 @@ fn check_imports(
 
         let used = used_import_bindings(&module.source, module.ast.span, &module.imports);
         for (index, import) in module.imports.iter().enumerate() {
-            if import.is_export || used.contains(&index) {
+            if import.items.iter().any(|item| item.is_export) || used.contains(&index) {
                 continue;
             }
             let loc = line_col_at(&module.source, import.span.start);
@@ -4080,6 +4274,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn has_std_package(&self, package: &str) -> bool {
+        self.program.modules[self.module]
+            .imports
+            .iter()
+            .any(|import| self.program.std_package_name(import.module) == Some(package))
+    }
+
     // ------------------------------------------------------------- utilities
 
     fn diag(&mut self, span: Span, message: impl Into<String>) {
@@ -4660,15 +4861,27 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if let Some(module) = program.prelude() {
-            if let Some((owner, decl)) = find_public_struct(program, module, name) {
-                return Some((
-                    decl,
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ));
+        // Std-owned structs live in the compiler core prelude.
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_struct(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName { module: prelude, name: item },
+                        ));
+                    }
+                }
+            }
+        }
+        if name == "Pair" {
+            if let Some(module) = program.prelude() {
+                if let Some((owner, decl)) = find_public_struct(program, module, name) {
+                    return Some((
+                        decl,
+                        TypeName { module: owner, name: decl.name.clone() },
+                    ));
+                }
             }
         }
         None
@@ -4714,15 +4927,26 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if let Some(module) = program.prelude() {
-            if let Some((owner, decl)) = find_public_enum(program, module, name) {
-                return Some((
-                    decl,
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ));
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_enum(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName { module: prelude, name: item },
+                        ));
+                    }
+                }
+            }
+        }
+        if name == "NumError" {
+            if let Some(module) = program.prelude() {
+                if let Some((owner, decl)) = find_public_enum(program, module, name) {
+                    return Some((
+                        decl,
+                        TypeName { module: owner, name: decl.name.clone() },
+                    ));
+                }
             }
         }
         None
@@ -6543,9 +6767,9 @@ impl<'a> Checker<'a> {
         let matches =
             if path.len() == 3 {
                 match self.package_ref(&path[0]) {
-                    Some(module) => find_public_enum(self.program, module, &path[1]).is_some_and(
-                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
-                    ),
+                    Some(module) => self
+                        .qualified_enum(module, &path[1])
+                        .is_some_and(|(_, tn)| tn == type_name),
                     None => {
                         self.diag(span, format!("unknown package `{}`", path[0]));
                         return;
@@ -6578,6 +6802,19 @@ impl<'a> Checker<'a> {
     /// An exported enum reachable through a package qualifier, following
     /// explicit re-exports.
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(EnumInfo, TypeName)> {
+        if let Some(pkg) = self.program.std_package_name(module) {
+            if crate::std_catalog::has_type(pkg, name) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_enum(prelude, name) {
+                        return Some((
+                            decl.clone(),
+                            TypeName { module: prelude, name: name.to_string() },
+                        ));
+                    }
+                }
+            }
+            return None;
+        }
         let (owner, decl) = find_public_enum(self.program, module, name)?;
         Some((
             decl.clone(),
@@ -6873,6 +7110,23 @@ impl<'a> Checker<'a> {
                     self.record_type(callee, &ty);
                     return self.call_value(&ty, args, span);
                 }
+                if let Some((pkg, item)) = std_imported_item(self.program, self.module, name) {
+                    if crate::std_catalog::has_function(pkg, &item) {
+                        if let Some(binding) =
+                            std_package_binding_name(self.program, self.module, pkg)
+                        {
+                            let fake = ast::Expr::Field {
+                                base: Box::new(ast::Expr::Ident {
+                                    name: binding,
+                                    span: *name_span,
+                                }),
+                                name: item,
+                                span,
+                            };
+                            return self.check_call(&fake, args, span, expected);
+                        }
+                    }
+                }
                 self.diag(span, format!("unknown function or type `{name}`"));
                 Ty::Error
             }
@@ -6920,24 +7174,53 @@ impl<'a> Checker<'a> {
                 {
                     // A local value keeps the qualifier branch out of the way, so
                     // `x.method()` still reaches receiver-call resolution below.
+                    let mut namespace_owner: &str = "";
                     if self.lookup_var(owner).is_none() {
                         if let Some(module) = self.package_ref(owner) {
-                            return self.call_package_member(module, name, args, span, expected);
+                            if let Some(pkg) = self.program.std_package_name(module) {
+                                namespace_owner = pkg;
+                            } else {
+                                return self.call_package_member(module, name, args, span, expected);
+                            }
                         }
                     }
-                    if let Some((decl, type_name)) = self.enum_ref(owner) {
-                        let target = (type_name.module, decl.span);
-                        let decl = decl.clone();
-                        self.refs.insert(self.module, *owner_span, target);
-                        return self
-                            .construct_variant(&decl, type_name, name, args, span, expected);
+                    if namespace_owner.is_empty() {
+                        if let Some((decl, type_name)) = self.enum_ref(owner) {
+                            let target = (type_name.module, decl.span);
+                            let decl = decl.clone();
+                            self.refs.insert(self.module, *owner_span, target);
+                            return self
+                                .construct_variant(&decl, type_name, name, args, span, expected);
+                        }
                     }
-                    let namespace_owner = if self.lookup_var(owner).is_none() {
-                        owner.as_str()
-                    } else {
-                        ""
-                    };
                     match namespace_owner {
+                        owner_pkg
+                            if !owner_pkg.is_empty()
+                                && crate::std_catalog::has_type(owner_pkg, name) =>
+                        {
+                            let Some(prelude) = self.program.prelude() else {
+                                self.diag(span, "the core prelude is missing");
+                                return Ty::Error;
+                            };
+                            if let Some(decl) = self.program.find_struct(prelude, name).cloned() {
+                                let type_name = TypeName {
+                                    module: prelude,
+                                    name: decl.name.clone(),
+                                };
+                                let token = self.name_token(span, name);
+                                self.refs.insert(self.module, token, (prelude, decl.span));
+                                return self.construct_struct(&decl, type_name, args, span, expected);
+                            }
+                            if self.program.find_enum(prelude, name).is_some() {
+                                self.diag(
+                                    span,
+                                    format!("`{name}` is an enum; construct a variant, e.g. `{name}.Some(...)`"),
+                                );
+                                return Ty::Error;
+                            }
+                            self.diag(span, format!("`{owner_pkg}.{name}` is not constructible"));
+                            return Ty::Error;
+                        }
                         "map" if name == "from" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
@@ -6999,11 +7282,11 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             if !items.is_empty() {
-                                self.diag(span, format!("`{owner}.empty` takes no arguments"));
+                                self.diag(span, format!("`{namespace_owner}.empty` takes no arguments"));
                                 return Ty::Error;
                             }
                             let expected = expected.map(|ty| self.resolve_deep(ty));
-                            if owner == "map" {
+                            if namespace_owner == "map" {
                                 if let Some(Ty::Map(key, value)) = expected {
                                     if self.type_contains_fnptr(&key) {
                                         self.diag(
@@ -7141,7 +7424,7 @@ impl<'a> Checker<'a> {
                         "display" => return self.call_display(name, args, span, expected),
                         "utf8" | "ascii" | "utf16" | "utf32" | "list" | "map" | "dict" | "set"
                         | "array" | "option" | "result" => {
-                            return self.call_builtin_namespace(owner, name, args, span, expected);
+                            return self.call_builtin_namespace(namespace_owner, name, args, span, expected);
                         }
                         "bytes" => return self.call_bytes_namespace(name, args, span, expected),
                         "decimal" => {
@@ -7772,6 +8055,25 @@ impl<'a> Checker<'a> {
         expected: Option<&Ty>,
     ) -> Ty {
         let receiver_ty = self.resolve_deep(receiver);
+        if let Some(home) = crate::std_catalog::home_package(&receiver_ty) {
+            let is_core_conversion = match &receiver_ty {
+                Ty::Fixed(_) | Ty::Int => {
+                    name.starts_with("to_") || name.starts_with("try_to_")
+                }
+                Ty::Text(_) | Ty::Str | Ty::Bytes => name.starts_with("to_"),
+                _ => false,
+            };
+            if !is_core_conversion && !self.has_std_package(home) {
+                let shown = self.display_ty(&receiver_ty);
+                self.diag(
+                    span,
+                    format!(
+                        "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{home}`; add `{home} :: import \"std\"` to this package"
+                    ),
+                );
+                return Ty::Error;
+            }
+        }
         if name == "fold" && expected.is_some() {
             if let Ty::List(element) = &receiver_ty {
                 let element = (**element).clone();
@@ -7863,6 +8165,15 @@ impl<'a> Checker<'a> {
                 self.diag(
                     span,
                     "a value containing a function or opaque handle cannot be converted to `Utf8`",
+                );
+                return Ty::Error;
+            }
+            if !self.has_std_package("display") {
+                self.diag(
+                    span,
+                    format!(
+                        "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package"
+                    ),
                 );
                 return Ty::Error;
             }

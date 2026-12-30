@@ -1182,6 +1182,9 @@ impl<'a> Emitter<'a> {
         out.push_str("}\n\n");
         self.collect_function_bounds();
         for module in &self.program.modules {
+            if module.is_stdlib {
+                continue;
+            }
             self.current = module.id;
             out.push_str(&self.module(module));
         }
