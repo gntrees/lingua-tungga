@@ -142,6 +142,43 @@ metadata.
   C type names and field layouts are frozen by `lt_abi.h` and
   `lt_abi_layout.json`.
 
+`lt_abi_layout.json` is a deterministic JSON object with this shape:
+
+```json
+{
+  "abi_version": 1,
+  "assumption": "LP64: 64-bit pointers and size_t, 32-bit int/enum, max alignment 8",
+  "types": [
+    {
+      "name": "...",
+      "kind": "enum",
+      "size": 0,
+      "align": 0,
+      "fields": [{ "name": "tag", "type": "uint8_t", "offset": 0 }],
+      "variants": [
+        {
+          "name": "...",
+          "tag": 0,
+          "payload": [{ "name": "...", "type": "...", "offset": 0 }]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Top-level keys are `abi_version`, `assumption`, and `types`. Each `types` entry
+has `name`, `kind`, `size`, `align`, `fields`, and `variants`; `kind` records
+the entry category (for example `struct`, `enum`, `option`, `result`, `array`,
+`fnptr`, `handle`, or `decimal`). Field entries record `name`, `type`, and
+`offset`; array fields also record `count`. Struct and aggregate entries put
+their fields in `fields` with an empty `variants` array. Enum payloads live in
+the enclosing type's `variants` entries, which record `name`, `tag`, and an
+optional `payload` array of `name`/`type`/`offset` entries.
+Entries, names, tags, and offsets are emitted deterministically, so re-emitting
+the same program produces byte-identical JSON. The `assumption` string records
+the layout assumption (LP64).
+
 ## Ownership and `lt_ctx`
 
 The caller never depends on a TLS arena. The native C target keeps its
@@ -173,6 +210,12 @@ reset; a context is not shared implicitly between threads.
 `api abi` has no `convert` or `trap` boundary mode. Every ABI entry point
 validates its inputs and returns a stable status; no LT panic, host exception,
 or abort may cross an ABI procedure boundary.
+
+The generated ABI wrapper is the strict boundary: it validates every incoming
+raw ABI value and out-parameter (pointer/length, text, tag, numeric, handle,
+and function-pointer invariants) before calling the lowered procedure body.
+The procedure body then receives those already-validated raw values directly;
+`api abi` wrappers never run `convert`/`trap` boundary conversion.
 
 ABI v1 status model (the implementation contract):
 
@@ -232,15 +275,18 @@ emits the self-contained C ABI artifacts.
 The self-contained C ABI artifacts are independent of the native C runtime:
 
 - `lt_abi.h` declares the ABI version, status constants, `lt_ctx`, ABI types,
-  and unmangled package-prefixed procedure symbols. It does not include the
-  native runtime headers.
+  and `lt_abi_`-namespaced procedure symbols (`lt_abi_<package>_<name>`); user
+  types and handles are `lt_abi_<package>_<Name>`, and internal generated
+  helpers use the `LtAbi*` prefix. It does not include the native runtime
+  headers.
 - `liblt_abi.a` and `liblt_abi.so` (soname `liblt_abi.so.1`) contain the ABI
   procedures and ABI runtime; the caller-facing lifetime is owned by `lt_ctx`,
   never by `lt_arena_reset`.
 - `lt_abi_layout.json` is deterministic layout metadata emitted by the C
-  emitter: ABI version, declarations, type sizes/alignments, field and payload
-  offsets, and tag values. Non-C targets keep the `api` emission native and
-  record only the `abi` marker and `abi_version` in the manifest.
+  emitter with top-level `abi_version`, `assumption`, and `types`: each type
+  entry records `name`, `kind`, `size`, `align`, `fields`, and `variants` (with
+  enum payloads in variant entries). Non-C targets keep the `api` emission
+  native and record only the `abi` marker and `abi_version` in the manifest.
 
 The native `lt_api.h` surface and `liblt.a` remain the default C output and
 keep their existing target-native representations, including nullable
@@ -258,9 +304,15 @@ uint32_t lt_abi_version(void);
 
 The shared library has soname major `1` (`liblt_abi.so.1`). Any breaking
 layout, signature, or semantic change bumps the integer; compatible additions
-may stay on the same version. Symbol names stay package-prefixed and
-unmangled, for example `shop_parse`, `shop_lookup`, and `shop_Book`-related
-helpers. v1 has no per-symbol ELF versioning.
+may stay on the same version.
+
+ABI-generated public C names are namespaced with `lt_abi_` so they coexist
+with native `lt_api.h` output: procedures are `lt_abi_<package>_<name>` (for
+example `lt_abi_shop_lookup`) and user types/handles are
+`lt_abi_<package>_<Name>` (for example `lt_abi_shop_Book`). Internal generated
+helpers use the `LtAbi*` prefix. Default native `api` names stay unchanged
+(for example `shop_parse` and `shop_Book`), and both headers and libraries can
+coexist in the same build. v1 has no per-symbol ELF versioning.
 
 ## Example
 
@@ -284,11 +336,11 @@ Illustrative C consumer shape (final names and structs are frozen in
 #include "lt_abi.h"
 
 lt_ctx *ctx = lt_ctx_new();
-shop_Book book;
-lt_status st = shop_lookup(42, &book, ctx); /* status + Option out-param + trailing ctx */
+lt_abi_shop_Book book;
+lt_status st = lt_abi_shop_lookup(42, &book, ctx); /* status + Option out-param + trailing ctx */
 if (st == LT_ABI_OK) {
   lt_utf8 text;
-  lt_status ls = shop_label(&book, &text, ctx); /* trailing ctx: dynamic Utf8 result */
+  lt_status ls = lt_abi_shop_label(&book, &text, ctx); /* trailing ctx: dynamic Utf8 result */
   if (ls == LT_ABI_OK) {
     /* consume text.data[0..text.len] before reset/free */
   }
