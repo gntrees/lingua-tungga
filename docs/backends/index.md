@@ -9,6 +9,7 @@ the same typed IR and emits an ordinary library. The build output for one packag
 | Python | `out/py/gen/<package>.py` | `out/py/lt_runtime/{core,num,decimal,display,option,result,list,set,map,dict,utf8,bytes,json,ord,expect}.py` + `__init__.py` |
 | Go | `out/go/gen/<package>/<package>.go` | `out/go/lt/{core,num_error,decimal,option,result,list,set,map,dict,utf8,bytes,json,expect}.go` |
 | C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` + `lt_{core,int,list,utf8,display,map,dict,set,expect}.h`, plus `lt_bytes.{h,c}`, `lt_decimal.{h,c}`, and `lt_json_number.{h,c}` when used |
+| C (`api abi`) | `out/c/lt_abi.h` + `out/c/lt_abi_layout.json` | self-contained `out/c/liblt_abi.a` / `out/c/liblt_abi.so` (soname `liblt_abi.so.1`); emitted alongside native C files when `api abi` is declared |
 | Rust | `out/rs/src/lib.rs` + `out/rs/Cargo.toml` | inline `lt::*` domain modules in `src/lib.rs` |
 
 The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. Dependency packages do not expose their tests.
@@ -44,9 +45,10 @@ The package name, not the file name, determines the module. A file may declare o
 | `Handle` (`Name :: handle`) | `unknown` | `object` | `any` | `void *` | `*mut core::ffi::c_void` |
 | `Option<Handle>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) | `Option<*mut core::ffi::c_void>` |
 
-\* `Option<(..) -> ..>` and `Option<handle>` are nullable pointers in C and Rust, not
-tagged structs; TypeScript, Python, and Go use their tagged `Option` runtime for
-`Option<Handle>`. A handle is an opaque host-owned value, not a pointer or an integer ID;
+\* This table is the target-native `api` mapping. `Option<(..) -> ..>` and `Option<handle>`
+are nullable pointers in native C and Rust, not tagged structs; TypeScript, Python, and Go
+use their tagged `Option` runtime for `Option<Handle>`. The `api abi` C layout v1 uses
+explicit tag-plus-payload values with no null-pointer niche for all of these. A handle is an opaque host-owned value, not a pointer or an integer ID;
 the host creates, owns, and frees it, while LT only stores, passes, returns, and hands it
 to host callbacks. Types containing a handle lose `Eq`/`Ord`/`Display`, and C emits no
 dead `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers for handles or handle-containing types.
@@ -55,7 +57,32 @@ C/Go use a portable multi-limb runtime (no `__int128` dependency) for 128-bit ar
 
 Fixed-width arithmetic and `Decimal<S,W>` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` is a core enum and `Rounding` is exported by the `std` package `decimal`, and `NumError.InvalidScale` is removed. `Decimal<S,W>` stores only the coefficient; `S` and `W` are compile-time. `Value` and `JsonNumber` are exported by the `std` package `json`. `Value` uses the variants `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type). The legacy `Int`, `Str`, and dynamic `Decimal` types were removed in 0.17.0 and replaced by fixed-width integers, text types, `Decimal<S, W>`, and `JsonNumber`; collection/text functions require their explicit `std` package imports.
 
-Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation; a C-compatible FFI profile is a separate future adapter. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
+Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation. `api abi` is the opt-in self-contained C ABI v1 refinement: it compiles on all five targets and every target records `"abi": true` and top-level `"abi_version": 1` in the manifest, while only C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json`; the other targets emit ordinary native `api` without those C artifacts. It is rejected in `native` packages for v1 and is export-only (no foreign C imports, collections across the ABI, or per-symbol ELF versioning). Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
+
+## C ABI (`api abi`)
+
+`api abi` is an opt-in refinement of `api` written `[export] api abi Name :: ...` only
+(`abi` is an active keyword; bare `api` is unchanged). Bare `export abi`,
+`export api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`,
+`api abi(trap)`, and `abi` on bindings, tests, imports, or `native` packages are rejected.
+It marks `struct`, `enum`, `handle`, and procedures with ABI-safe nominal types:
+fixed-width integers, `Bool`, `Decimal<S,W>`, text/`Bytes`/`JsonNumber`, fixed arrays,
+thin function pointers, `NumError`, `Unit`, and `api abi` handles. `List`/`Map`/`Dict`/`Set`,
+closures, generic declarations, recursive by-value types, and non-`api abi` named user
+types are rejected in ABI positions.
+
+ABI v1 uses explicit tag-plus-payload layout with no NULL/pointer niche optimization
+(including `Option<handle>` and `Option<(A, ...) -> R>`), returns `lt_status` from every
+procedure with out-parameter(s) for results (top-level `Option`/`Result` use the status
+for `Some`/`None` and `Ok`/`Err`), and keeps the caller's native TLS arena out of the
+ABI contract: dynamic procedures take trailing `lt_ctx *ctx` created/reset/freed by the
+caller. The boundary is strict with no convert/trap mode and no panic/abort across FFI.
+Status `0` is success (`LT_ABI_OK`/`Some`/`Ok`), `1` is `LT_ABI_NONE`/`LT_ABI_ERR`
+(interpreted by the procedure signature and layout), and negative `LT_ABI_ERR_*` values
+are boundary errors. One global integer ABI version starts at `1` (`LT_ABI_VERSION 1u`,
+`uint32_t lt_abi_version(void)`, soname major `1`).
+
+See [C backend](c.md) and [design/c-abi.md](../design/c-abi.md).
 
 ## Boundary `api`
 

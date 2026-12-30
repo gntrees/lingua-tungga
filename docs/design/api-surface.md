@@ -9,16 +9,14 @@ fallbacks), and the type vocabulary uses fixed-width integers, text types,
 initial design landed through P3 (syntax, checker, manifest, TS/Python/Go
 snapshots, Go plain types, target-name mangling); C and Rust followed in
 0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and opaque handles in
-0.13.0.
+0.13.0. The opt-in `api abi` C ABI v1 refinement is specified in
+[c-abi.md](c-abi.md); the default `api` surface remains target-native.
 
 > **Historical scope note (current state: 0.18.x).** The `ApiTy` subset,
 > `Int`/`Str` spellings, C-ABI shape rules, Go monomorphisation plan, and
 > `LtStr`/`lt_api.h` details below are the historical v2.2/v3 design record;
 > current `api` rules and target-native mappings are in spec §6.7 and the
-> [backend pages](../backends/index.md). The unmerged
-> `feat/api-abi-contract` branch proposes an opt-in `api abi` C ABI v1; it is
-> **not** part of current main or the 0.18.0 release. A C-compatible FFI/ABI
-> profile remains deferred.
+> [backend pages](../backends/index.md).
 
 ## Problem
 
@@ -244,8 +242,8 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 - **FFI profile**: a stricter subset for consumers that need trivially copyable
   layout (this early design names `Int`/`Bool`; current scalar names are
   fixed-width integers and `Bool`). Separate profile, not the default contract.
-  An `api abi` C ABI v1 proposal exists on the unmerged
-  `feat/api-abi-contract` branch; it is not part of current main or 0.18.0.
+  The opt-in `api abi` C ABI v1 refinement is specified in
+  [c-abi.md](c-abi.md).
 
 ## Breaking changes recorded for v2.2
 

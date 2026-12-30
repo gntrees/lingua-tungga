@@ -1,8 +1,12 @@
 # Rust
 
 Rust is the second native target (shipped in 0.11.0). Status: **shipped**. Both `api` and non-`api` code are idiomatic Rust
-(`Option`, `Result`, `Vec`, `BTreeMap`, `BTreeSet`) with nominal low-level types. A
-C-compatible FFI profile is a future, separate adapter.
+(`Option`, `Result`, `Vec`, `BTreeMap`, `BTreeSet`) with nominal low-level types.
+`api abi` is accepted and emitted as ordinary native `api` on Rust; the manifest marks
+it with `"abi": true` and top-level `"abi_version": 1`, while the self-contained C ABI
+artifacts (`lt_abi.h`, `liblt_abi.*`, `lt_abi_layout.json`) are C-only (`api abi` still
+enforces the ABI-safe type rules during checking and is rejected in `native` packages
+for v1).
 
 ## Layout
 
@@ -100,4 +104,4 @@ targets the C backend; Rust output is a native rlib without a C header.
 ## Notes
 
 - Managed-profile targets (TypeScript/Python) remain heap-based by design; Rust follows the native profile.
-- A future C-compatible FFI profile is a separate adapter over the canonical `api` manifest.
+- `api abi` emits ordinary native `api` on Rust; the self-contained C ABI files (`lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, `lt_abi_layout.json`) are emitted only by the C target.

@@ -22,8 +22,9 @@ and addressing remain import v4. v2.4 adds C as a first-class target in 0.10.0, 
 and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native
 Rust for both `api` and non-`api` declarations, native generics, and target-native `api`
 surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime
-fallbacks). A future C-compatible FFI profile is separate. v2.6 adds function
-pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of
+fallbacks). The opt-in `api abi` refinement defines a self-contained C ABI v1
+([design/c-abi.md](./design/c-abi.md)); `api` remains the target-native surface. v2.6 adds
+function pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of
 truth for package addressing is [`import-v4.md`](./import-v4.md); current import spelling
 and explicit stdlib packages are in [`import-v5.md`](./import-v5.md) and §13/§17. The
 dependency, manifest,
@@ -45,6 +46,15 @@ The 0.16.x line made the default `api` surface target-native for all five target
 and split generated runtime helpers into per-domain modules; v5 makes those packages
 explicit imports from the built-in `std` dependency (§13, §17). See
 [`design/native-types.md`](./design/native-types.md).
+
+The `api abi` refinement adds an opt-in self-contained C ABI v1: ABI-safe nominal types,
+explicit tag-plus-payload layout, caller-owned `lt_ctx` for dynamic results instead of the
+caller managing a TLS arena, strict negative error statuses, and one global ABI version
+starting at 1. C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json`
+alongside the native `lt_api.h` output; all five targets record `"abi": true` and
+top-level `"abi_version": 1` in the manifest, while the other targets emit ordinary
+native `api` and do not emit the C artifacts. See §6.7 and
+[`design/c-abi.md`](./design/c-abi.md).
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
@@ -129,9 +139,11 @@ without fear of cycles.
 - Indentation has no syntactic meaning.
 - Statements are separated by newlines: two statements on the same line are a compile error.
 
-**Active keywords:** `package`, `import`, `export`, `api`, `struct`, `enum`,
-`test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`,
-`true`, `false`, `None`, `_`. `from` is no longer an active keyword.
+**Active keywords:** `package`, `import`, `export`, `api`, `abi`, `struct`,
+`enum`, `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`,
+`match`, `true`, `false`, `None`, `_`. `abi` is active only as the `api abi`
+refinement; bare `abi` is not a declaration modifier. `from` is no longer an active
+keyword.
 
 **Contextual keywords and freed identifiers:** `as` is contextual only in alias
 positions: import package bindings (`list as arr :: import "std"`), import item aliases
@@ -561,10 +573,12 @@ Restrictions that keep `Eq`/`Ord` total:
 - Closures **must not** be stored in struct fields, enum payloads, or inside
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
 - In an `api` position, `(A, B) -> R` instead means a **thin C function
-  pointer**: no captured environment, parameters and result are `api`-legal types, and
-  the value crosses the contract boundary as a plain host function pointer.
-  `Option<(A, B) -> R>` is a nullable pointer: `None` is `NULL` and `Some`
-  is the pointer, in both C and Rust. A non-`Option` pointer is never null. Only a top-level `api` procedure can be used as such a value.
+  pointer**: no captured environment, parameters and result are `api`-legal types (and
+  ABI-safe types when refined as `api abi`), and the value crosses the contract boundary
+  as a plain host function pointer. In the target-native `api` surface,
+  `Option<(A, B) -> R>` is a nullable pointer: `None` is `NULL` and `Some` is the
+  pointer, in both C and Rust. The `api abi` layout v1 uses an explicit tag plus payload
+  with no NULL niche (§6.7). A non-`Option` pointer is never null. Only a top-level `api` procedure can be used as such a value.
 - Functions cannot be compared (`==`, `<`) or `to_string`-ed; a struct or
   enum that contains a function pointer loses `Eq`/`Ord`/`Display`.
 - A lambda captures **values** at the time the lambda is created, including mutable `:=` locals: later changes
@@ -592,8 +606,15 @@ A file contains only package declarations. Every value-bearing package item is n
 ```
 
 Import declarations have their own syntax and per-item `export` (§13); prefix `export`
-on an import is rejected. An `api` procedure may write `api(convert)` or `api(trap)` to
-override the boundary mode (§6.7). Struct, enum, and handle declarations use bare `api`.
+on an import is rejected. The C ABI refinement is written `[export] api abi Name :: ...`
+only: `abi` is an active keyword and must follow bare `api`. Bare `export abi`,
+`export api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`, and
+`api abi(trap)` are compile errors, as is `abi` on bindings, tests, imports, or `native`
+packages. An `api` procedure may write `api(convert)` or `api(trap)` to override the
+boundary mode (§6.7). `api abi` has no convert/trap mode and applies only to
+non-generic `struct`, `enum`, `handle`, and procedure declarations whose signatures
+satisfy the ABI-safe rules (§6.7). Struct, enum, and handle declarations use bare `api`
+or `api abi`.
 
 ### 6.1 Package
 
@@ -631,12 +652,16 @@ Rules:
   file's directory (§16).
 - Package contents: `struct`s, `enum`s, `handle`s, procedures, package-level bindings, `test`s,
   and `import`s. No classes, no methods inside types.
-- `export` and `api` are prefix modifiers on package items. `struct`, `enum`, `handle`,
-  `binding`, `procedure`, and `test` are the allowed package-item RHS declaration forms;
-  `api` applies only to `struct`, `enum`, `handle`, and procedures (not bindings, tests, or
-  imports). Procedures may qualify `api` with `(convert)` or `(trap)`; this mode is not
-  valid on types, bindings, tests, or imports. Imports have no prefix `export`; a
-  re-export is written per item inside the item list (`pkg { export Name as Alias }`) (§13).
+- `export` and `api` are prefix modifiers in canonical order `export api`; `abi` is an
+  active keyword and is accepted only as the `api abi` refinement. `struct`, `enum`,
+  `handle`, `binding`, `procedure`, and `test` are the allowed package-item RHS
+  declaration forms; `api` applies only to `struct`, `enum`, `handle`, and procedures
+  (not bindings, tests, or imports). Bare `export abi`, `export api ffi_safe`,
+  `api(convert) abi`, `api(trap) abi`, and `abi` on bindings, tests, imports, or `native`
+  packages are compile errors. Procedures may qualify `api` with `(convert)` or `(trap)`;
+  this mode is not valid on types, bindings, tests, imports, or ABI declarations (§6.7).
+  Imports have no prefix `export`; a re-export is written per item inside the item list
+  (`pkg { export Name as Alias }`) (§13).
 - Visibility inside LT is determined by per-declaration `export`; default private (visible only in
   that package). This rule applies to **every** call path: bare names, qualified paths, and
   receiver sugar `p.f()` — a private procedure cannot be called from another package through any
@@ -802,7 +827,8 @@ without an init function, and a facade package cannot re-export contract items. 
 may write `api(convert)` or `api(trap)` to override the boundary mode; a bare `api` uses the
 project default.
 
-**Surface rule.** `api` is the public target-native surface, not a C ABI. Every
+**Surface rule.** `api` is the public target-native surface, not a C ABI; the opt-in
+`api abi` refinement below adds the self-contained C ABI v1 contract. Every
 named user type in an `api` signature, field, or payload must itself be declared
 `api` (explicit closure); core types (`Bool`, fixed-width integers, `Decimal<S, W>`,
 text types, `Bytes`, fixed-size arrays `T[N]`, `Option`, `Result`, `NumError`, `Pair`)
@@ -884,10 +910,11 @@ to LT imports and generated tests but leaves the contract namespace:
 Package bindings follow the `UPPER_SNAKE_CASE` target mapping in §4. Freed-keyword
 identifiers are escaped when a host target reserves them.
 `lt api <entry>` prints the canonical semantic manifest as deterministic JSON;
-the manifest lists only `api` declarations. Generated boundary wrappers implement each
-procedure's effective `convert`/`trap` mode rather than applying a global string
-validation. A C-compatible FFI profile is a separate future adapter over this manifest, not
-part of the default output.
+the manifest lists only `api` declarations, with `"abi": true` on `api abi` items and
+top-level `"abi_version": 1` when any ABI declaration is present. Generated boundary
+wrappers implement each procedure's effective `convert`/`trap` mode rather than applying
+a global string validation. The opt-in `api abi` refinement below is the self-contained
+C ABI v1 contract over this manifest, not part of the default native output.
 
 **Native scalar representations.** Fixed-width integers map to `number` (≤32-bit) or
 `bigint` (`asIntN`/`asUintN`, 64/128-bit) in TypeScript, `int` with masks/sign helpers in
@@ -903,10 +930,70 @@ Go/C, and the `Decimal<S, W>` newtype in Rust; the scale is never stored at runt
 `type JsonNumber string`, C `lt_json_number {ptr,len}`, and a Rust newtype. Core enum
 `NumError` and imported enum `Rounding` (from `std` package `decimal`) also require target
 mappings when they appear in `api` signatures or in `Result<T, NumError>` values across
-the contract. Text `Option` types
-are ordinary tagged optionals; in C and Rust, `Option<handle>` and nullable function
-pointers use null-pointer representations, while TypeScript, Python, and Go use their
-tagged `Option` runtime.
+the contract. Text `Option` types are ordinary tagged optionals; in the target-native
+`api` surface of C and Rust, `Option<handle>` and nullable function pointers use
+null-pointer representations, while TypeScript, Python, and Go use their tagged `Option`
+runtime. The `api abi` layout v1 uses explicit tag-plus-payload values instead (§6.7).
+
+#### `api abi` — self-contained C ABI v1
+
+`api abi` is an opt-in refinement of `api`, not a separate declaration kind and not the
+native `api` surface. Syntax is `[export] api abi Name :: ...` only; `abi` is an active
+keyword and must follow bare `api`. Bare `export abi`, `export api ffi_safe`,
+`api(convert) abi`, `api(trap) abi`, `api abi(convert)`, `api abi(trap)`, and `abi` on
+bindings, tests, imports, or `native` packages are compile errors. `export` keeps LT
+import visibility; `api abi` is contract membership plus ABI export.
+
+**ABI-safe types.** ABI safety is nominal and opt-in. Allowed built-ins are fixed-width
+integers (`I8`..`I128`, `U8`..`U128`), `Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/
+`Utf32`/`Bytes`, `JsonNumber`, fixed arrays `T[N]`, thin function pointers `(A, ...) -> R`,
+`NumError`, `Unit`/empty result, and handles declared `api abi`. `Option`, `Result`,
+`struct`, and `enum` composed from ABI-safe types are allowed. Rejected in ABI positions:
+`List`/`Map`/`Dict`/`Set`, closures, generic declarations, recursive by-value types, and
+any named user type not itself declared `api abi` (explicit nominal closure). Procedure
+bodies remain unrestricted.
+
+**Layout v1.** The C emitter owns layout. Enums, `Option`, `Result`, handles, and thin
+function pointers use explicit tag-plus-payload representations in fields, array elements,
+and payloads; there is no NULL/pointer niche optimization, including for `Option<handle>`
+and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a non-`Unit` result
+is written through out-parameter(s), and top-level `Option`/`Result` use the status to
+carry `Some`/`None` and `Ok`/`Err`. Nested `Option`/`Result` stay tagged structs. Sizes,
+alignments, offsets, and tags are recorded in `lt_abi_layout.json`.
+
+**Ownership.** The caller never manages a native TLS arena. ABI procedures that return or
+emit dynamically allocated data take a trailing `lt_ctx *ctx` parameter; scalar and
+plain-old-data procedures do not. The ABI implementation isolates the runtime allocation
+state per call and restores the caller's state on return. The caller creates, resets, and
+frees the context: `lt_ctx *lt_ctx_new(void)`, `void lt_ctx_reset(lt_ctx *)`,
+`void lt_ctx_free(lt_ctx *)`. Returned data remains valid until reset/free.
+
+**Strict boundary.** There is no convert/trap mode and no panic/abort across FFI. Invalid
+UTF-8/ASCII/UTF-32, invalid enum/`Option`/`Result` tags, `Bool` values other than `0`/`1`,
+invalid pointers/lengths, invalid `Decimal` values, invalid handles/function pointers,
+and allocation failures return stable status codes. `LT_ABI_OK` (`0`) means success
+(`Some`/`Ok`), `LT_ABI_NONE`/`LT_ABI_ERR` (`1`) mean absence/domain result (interpreted
+by the procedure signature and layout), and negative `LT_ABI_ERR_*` values are stable
+boundary error codes (defined in `lt_abi.h`). No value out-parameter is valid on negative
+status.
+
+**Targets and emission.** `api abi` parses, type-checks, and compiles on all five targets
+without error; every target records `"abi": true` on each ABI declaration and top-level
+`"abi_version": 1` when any ABI declaration is present. Only C emits separate
+self-contained ABI artifacts alongside existing native output:
+`out/c/lt_abi.h`, `out/c/liblt_abi.a`, `out/c/liblt_abi.so` (soname
+`liblt_abi.so.1`), and `out/c/lt_abi_layout.json`; the native `lt_api.h`/`liblt.a` output
+is unchanged. TypeScript, Python, Go, and Rust emit `api abi` as ordinary native `api`
+declarations and do not emit the C ABI artifacts.
+
+**Versioning.** One global integer ABI version starts at `1`, independent of compiler
+and package semver. Headers define `LT_ABI_VERSION 1u` and declare
+`uint32_t lt_abi_version(void)`; the shared soname has major `1` (`liblt_abi.so.1`).
+Any breaking layout, signature, or semantic change bumps the integer. Symbol names stay
+package-prefixed and unmangled (for example `shop_parse`); v1 has no per-symbol ELF
+symbol versioning. C ABI v1 is export-only: importing C foreign functions into LT,
+collections across the ABI, and per-symbol symbol versioning are deferred beyond v1.
+See [`design/c-abi.md`](./design/c-abi.md).
 
 ---
 
@@ -1375,7 +1462,10 @@ from LT):
 - FFI misuse
 - Test-runner `expect.*` assertion failures (reported by the test harness)
 
-Default `api(convert)` conversion is lossy according to §6.7 and is not a trap. Collection
+Default `api(convert)` conversion is lossy according to §6.7 and is not a trap. The
+`api abi` C ABI boundary is always strict: invalid inputs and failures (including
+allocation failure) return negative status codes instead of trapping, and no panic or
+abort crosses FFI (§6.7). Collection
 index out of bounds does **not** trap: `xs[i]`, `m[k]`, `d["k"]`, and `s[i]` return `None`.
 Traps are mapped to the target's native mechanism (panic/exception) but are **never** used as
 normal flow.
@@ -1436,14 +1526,20 @@ normal flow.
   C uses plain structs, length-prefixed `lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`/`lt_bytes`/
   `lt_json_number` structs, fixed-width C integers plus portable `lt_i128`/`lt_u128`, named
   monomorphized `Decimal<S,W>` coefficient structs, array wrappers, tag-plus-payload enums,
-  and runtime containers; in C, `Option<(..) -> ..>` and `Option<handle>` are nullable
-  pointers, while text options are tagged structs and TS/Python/Go use their tagged `Option`
-  runtime. `Decimal<S, W>` stores only its coefficient
+  and runtime containers; in the target-native `api` surface of C, `Option<(..) -> ..>`
+  and `Option<handle>` are nullable pointers, while text options are tagged structs and
+  TS/Python/Go use their tagged `Option` runtime; the `api abi` v1 layout uses explicit
+  tag-plus-payload values instead (§6.7). `Decimal<S, W>` stores only its coefficient
   (`bigint`/`int` on TypeScript/Python, monomorphized named `int64`/128 type on Go/C,
   newtype on Rust), with `S/W` compile-time. `JsonNumber` preserves the exact lexeme on all
   targets. Boundary `convert`/`trap` modes determine parameter coercion/validation per
-  procedure (§6.7), not a global string validation rule. A future C-compatible FFI profile is
-  a separate adapter over the semantic manifest.
+  procedure (§6.7), not a global string validation rule. `api abi` declarations compile on
+  all targets; only C additionally emits the self-contained `out/c/lt_abi.h`,
+  `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and `out/c/lt_abi_layout.json` ABI artifacts,
+  while the other targets emit ordinary native `api` output and mark the manifest with
+  `abi` markers and `abi_version`. ABI v1 procedures return `lt_status`, use out-parameters
+  for results, and take trailing `lt_ctx *ctx` for dynamic outputs instead of the native
+  runtime arena (§6.7).
 - Every output tree has a self-contained runtime split into per-domain modules (only the used domains plus core are emitted, including `utf8`, `bytes`, fixed-width/128-bit helpers when used, `decimal` when `Decimal<S,W>` is used, and `json_number` when `JsonNumber` is used): TypeScript `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C `lt_runtime.{h,c}` with per-domain headers and `lt_bytes.{h,c}` / `lt_decimal.{h,c}` / `lt_json_number.{h,c}`, and inline `lt::*` modules in the Rust crate.
 - Type & construction mapping table: see [design/low-level-types.md](design/low-level-types.md) and the per-backend pages.
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.

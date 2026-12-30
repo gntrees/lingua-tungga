@@ -1,14 +1,16 @@
 (* =====================================================================
    Lingua Tungga — Grammar v5.0 (low-level types; breaking post-v4)
    Scope: `name :: package { ... }` and `name :: native { ... }` packages,
-   `[export] [api] Name [<Generics>] :: <declaration>` package items,
+   `[export] [api] Name [<Generics>] :: <declaration>` package items
+   (and the `[export] api abi` C ABI refinement),
    `::` immutable bindings/definitions, `:=` mutable locals, `=`
    assignment only, and no `let`/`fn` keywords.
    v5 adds fixed-width integer types U8..U128, text types Ascii/Utf8/
    Utf16/Utf32, fixed-scale Decimal<S[,W]> built-in syntax, bitwise/shift
    operators, receiver conversions (ordinary method calls such as
-   `to_U8`/`try_to_I32`), and `api(convert)`/`api(trap)` procedure
-   modifiers. `Int`, `Str`, and dynamic `Decimal` are removed.
+   `to_U8`/`try_to_I32`), `api(convert)`/`api(trap)` procedure modifiers,
+   and the `api abi` self-contained C ABI v1 refinement. `Int`, `Str`, and
+   dynamic `Decimal` are removed.
    See docs/spec.md §5.1a-§5.1c, §6.7, and docs/design/low-level-types.md.
    Import v5 amendment: several packages per file, imports scoped to a
    package block, package-addressed imports, source-first import specs,
@@ -70,47 +72,56 @@ ImportItem     = [ "export" ] , Identifier , [ "as" , Identifier ] ;
 
 (* Every value-bearing package item is name-first with `::`. `export` and `api`
    are prefix modifiers in canonical order `export api` on package items;
-   import declarations use per-item `export` inside `{ ... }` instead.
-   `struct`, `enum`, `handle`, `binding`, `procedure`, and `test` are the allowed
-   package-item RHS declaration forms. `api` applies to struct, enum, handle,
-   and procedure only; it does not apply to bindings, tests, or imports.
-   Procedures may write `api(convert)` or `api(trap)` to override the boundary
-   mode (§6.7). *)
+   import declarations use per-item `export` inside `{ ... }` instead. The ABI
+   contract refinement is written `export api abi` (the only accepted spelling
+   of `abi`). `struct`, `enum`, `handle`, `binding`, `procedure`, and `test`
+   are the allowed package-item RHS declaration forms. `api` applies to struct,
+   enum, handle, and procedure only; it does not apply to bindings, tests, or
+   imports. Procedures may write `api(convert)` or `api(trap)` to override the
+   boundary mode (§6.7). `abi` is an active keyword, applies only to struct,
+   enum, handle, and procedures, is rejected after `api(convert)`/`api(trap)`,
+   and is rejected on bindings, tests, imports, and `native` packages. Bare
+   `export abi` and `export api ffi_safe` are rejected. *)
 PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | GhostProcDecl
                | BindingDecl | TestDecl | RefineDecl | ModelDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
-   `[api] boundary` default in lt.toml ("convert" when absent). Struct, enum,
-   and handle declarations use bare `api` only. *)
-ApiModifier    = "api" , [ "(" , ( "convert" | "trap" ) , ")" ] ;
+   `[api] boundary` default in lt.toml ("convert" when absent). `api abi` is the
+   strict self-contained C ABI v1 refinement; it takes no convert/trap mode.
+   Struct, enum, and handle declarations allow bare `api` or `api abi` only. *)
+ContractModifier = "api" , [ "abi" ] ;
+
+ApiModifier    = "api" , [ ( "(" , ( "convert" | "trap" ) , ")" ) | "abi" ] ;
 
 (* ---------- Declarations ---------- *)
 
-StructDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+StructDecl     = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
                  "::" , "struct" , "{" , { FieldDecl } , "}" , [ "invariant" , Expr ] ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
-EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+EnumDecl       = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
                  "::" , "enum" , "{" , { Variant } , "}" , [ "invariant" , Expr ] ;
 
-(* Opaque handles are contract types: `[export] api Name :: handle`.
+(* Opaque handles are contract types: `[export] api [abi] Name :: handle`.
    `api` is required; `Name :: handle` without `api` is an ordinary binding.
-   `handle` is contextual after `::`, not a reserved keyword, and remains
-   usable as an ordinary identifier; only `api ... :: handle` declares a
-   handle. Handles take no generics, fields, or constructor.
-   Example: `export api Store :: handle`. *)
-HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
+   `api abi` makes the handle ABI-safe and ABI-exported. `handle` is
+   contextual after `::`, not a reserved keyword, and remains usable as an
+   ordinary identifier; only `api ... :: handle` declares a handle. Handles
+   take no generics, fields, or constructor.
+   Example: `export api Store :: handle`; `export api abi Store :: handle`. *)
+HandleDecl     = [ "export" ] , ContractModifier , Identifier , "::" , "handle" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
 (* Native package items: struct/enum/handle/import declarations keep their
    normal form, but procedures have no body, bindings require a type and have
    no initializer, tests are rejected, and procedures/bindings take no type
-   parameters. A `native { ... }` package block cannot be nested inside
-   another package. See docs/design/native-packages.md. *)
+   parameters. `api abi` is rejected in native packages for ABI v1. A
+   `native { ... }` package block cannot be nested inside another package.
+   See docs/design/native-packages.md. *)
 NativeProcDecl    = [ "export" ] , [ ApiModifier ] , Identifier ,
                     "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses ;
 NativeBindingDecl = [ "export" ] , Identifier , ":" , Type ;
@@ -376,8 +387,10 @@ Comment        = "//" , { any - newline } , newline
 
 (* ---------- Keywords (reserved) ---------- *)
 (* Active keyword set:
-   package import export api struct enum test break continue return
+   package import export api abi struct enum test break continue return
    if else for in while match true false None _
+   `abi` is active only as the `api abi` refinement and never replaces bare
+   `api`; bare `abi` is not a declaration modifier.
    `as` is contextual only in alias positions (import package binding, import
    item alias, and destructuring field alias); it is not an active keyword.
    `convert` and `trap` are contextual only inside `api(...)`. `native` is
