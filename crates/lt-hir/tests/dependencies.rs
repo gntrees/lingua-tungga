@@ -276,7 +276,7 @@ fn dependency_parse_error_is_reported_when_package_lookup_fails() {
         output
             .diagnostics
             .iter()
-            .any(|file| file.path.to_string_lossy().contains("acme/broken.lt")),
+            .any(|file| { file.path.ends_with(Path::new("acme").join("broken.lt")) }),
         "expected the dependency parse diagnostic, got {messages:#?}"
     );
 }
