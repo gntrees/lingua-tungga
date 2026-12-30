@@ -437,7 +437,7 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
 }
 
 /// Checks every target needs before emitting code.
-fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     if target != "c" && target != "rs" {
         return None;
     }
@@ -4626,7 +4626,7 @@ fn emitted_files(
         .map(|file| (file.path, file.contents))
         .collect(),
         "c" => if export_private && !with_tests {
-            lt_emit_c::emit_package_for_call(ir)
+            lt_emit_c::emit_package_for_call_with_sources(ir, native_c_sources)
         } else {
             lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
         }

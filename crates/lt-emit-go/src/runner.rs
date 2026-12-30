@@ -1777,7 +1777,18 @@ func __jCheckRange(n *big.Int, p string, minText string, maxText string, name st
 }
 
 func __jByteInt(v __jval, p string) byte {
-	n := __jParseInt(v, p)
+	raw, ok := v.(__jnum)
+	if !ok {
+		__jFail(p, "expected exact integer byte")
+	}
+	text := string(raw)
+	if !__jIsInteger(text) {
+		__jFail(p, "expected an exact integer, got `"+text+"`")
+	}
+	n, ok := new(big.Int).SetString(text, 10)
+	if !ok {
+		__jFail(p, "expected an exact integer, got `"+text+"`")
+	}
 	__jCheckRange(n, p, "0", "255", "byte")
 	return byte(n.Uint64())
 }

@@ -281,11 +281,33 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn meta_name(&mut self, ty: &Ty, kind: MetaKind) -> String {
         let ty = self.resolve(ty);
-        // `Unit` has no storable value. Its only speculative caller is a
-        // closure result, whose meta is unsupported anyway; emitting a
-        // `void`-parameter function would not compile.
+        // `Unit` has no storable value in normal emission (a `void`-parameter
+        // function would not compile). For host-runner call emission, Unit can
+        // appear inside containers as a byte placeholder (see runner
+        // `storage_type`), so synthesize byte-based meta functions.
         if matches!(ty, Ty::Unit) {
-            return String::new();
+            if !self.for_call {
+                return String::new();
+            }
+            let mangle = self.mangle(&ty);
+            let name = self.meta_symbol(kind.tag(), &mangle);
+            if self.meta_done.contains(&name) {
+                return name;
+            }
+            self.meta_done.insert(name.clone());
+            let cdecl = match kind {
+                MetaKind::Eq => format!("bool {name}(uint8_t a, uint8_t b)"),
+                MetaKind::Cmp => format!("int {name}(uint8_t a, uint8_t b)"),
+                MetaKind::Disp => format!("lt_utf8 {name}(uint8_t a)"),
+            };
+            self.meta_decls.push(format!("{cdecl};"));
+            let body = match kind {
+                MetaKind::Eq => format!("{cdecl} {{ (void)a; (void)b; return true; }}\n"),
+                MetaKind::Cmp => format!("{cdecl} {{ (void)a; (void)b; return 0; }}\n"),
+                MetaKind::Disp => format!("{cdecl} {{ (void)a; return lt_disp_unit(); }}\n"),
+            };
+            self.meta_defs.push_str(&body);
+            return name;
         }
         if self.ty_contains_handle(&ty, &mut std::collections::HashSet::new()) {
             return String::new();
@@ -311,7 +333,30 @@ impl<'a> Ctx<'a> {
     pub(crate) fn callback_name(&mut self, ty: &Ty, kind: MetaKind) -> String {
         let ty = self.resolve(ty);
         if matches!(ty, Ty::Unit) {
-            return String::new();
+            if !self.for_call {
+                return String::new();
+            }
+            let mangle = self.mangle(&ty);
+            let name = self.meta_symbol(kind.cb_tag(), &mangle);
+            if self.meta_done.contains(&name) {
+                return name;
+            }
+            self.meta_done.insert(name.clone());
+            let cdecl = match kind {
+                MetaKind::Eq => format!("bool {name}(const void *pa, const void *pb)"),
+                MetaKind::Cmp => format!("int {name}(const void *pa, const void *pb)"),
+                MetaKind::Disp => format!("lt_utf8 {name}(const void *pa)"),
+            };
+            self.meta_decls.push(format!("{cdecl};"));
+            let body = match kind {
+                MetaKind::Eq => format!("{cdecl} {{ (void)pa; (void)pb; return true; }}\n"),
+                MetaKind::Cmp => format!("{cdecl} {{ (void)pa; (void)pb; return 0; }}\n"),
+                MetaKind::Disp => {
+                    format!("{cdecl} {{ (void)pa; return lt_disp_unit(); }}\n")
+                }
+            };
+            self.meta_defs.push_str(&body);
+            return name;
         }
         if self.ty_contains_handle(&ty, &mut std::collections::HashSet::new()) {
             return String::new();

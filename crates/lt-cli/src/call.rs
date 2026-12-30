@@ -1403,6 +1403,10 @@ fn run_host_call(options: &CallOptions) -> i32 {
             Ok(prepared) => prepared,
             Err(code) => return code,
         };
+    if let Some(error) = crate::target_validation(target, &ir) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
     let resolved = match resolve_selector(&checked, &ir, selector) {
         Ok(resolved) => resolved,
         Err(error) => {

@@ -1648,9 +1648,18 @@ pub fn emit_usage_with_sources(
 /// are already callable; extra metadata callbacks are generated for container
 /// element types used by runner decoding.
 pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_for_call_with_sources(program, &[])
+}
+
+/// Like [`emit_package_for_call`], threading native provider `.c` sources into
+/// the emitted Makefile so a kept `--target c` build stays rebuildable.
+pub fn emit_package_for_call_with_sources(
+    program: &IrProgram,
+    native_c_sources: &[String],
+) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new_for_call(program);
     ctx.build();
-    ctx.package_files_with_sources(&[])
+    ctx.package_files_with_sources(native_c_sources)
 }
 
 pub use runner::emit_runner;

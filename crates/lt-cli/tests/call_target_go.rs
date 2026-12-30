@@ -445,6 +445,7 @@ fn host_call_parity_and_host_only_types() {
         ),
         ("app.choice_echo", r#"{"c": {"One": [1]}}"#),
         ("app.ascii_echo", r#"{"s": "é"}"#),
+        ("app.bytes_echo", r#"{"b": ["1", 2]}"#),
     ] {
         let output = expect_code(
             &dir,

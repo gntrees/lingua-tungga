@@ -1,6 +1,6 @@
 # Project scripts and pure-code invocation — locked design & implementation plan
 
-> Status: **planned** (not implemented).
+> Status: **implemented** (see §11 for implementation notes/deviations).
 > This note records the decisions agreed in the design grilling. It covers
 > `[scripts]` project scripts (`lt run`), symbol invocation (`lt call`), the
 > host backend for native packages (`lt call --target`), and the extraction of
@@ -522,3 +522,28 @@ only when all five targets pass the common runner test suite.
 - Moving AST/spec evaluator into `lt-interp`; using `lt-interp` from
   `lt-wasm`/playground for browser evaluation.
 - FFI/WASM/RPC runtime bridge for native packages inside the interpreter.
+
+## 11. Implementation notes / deviations
+
+- Shared interpreter extracted to `crates/lt-interp` (`lt-interp`); `lt-verify`
+  keeps the AST/spec evaluator and solver and depends on `lt-interp`. `lt-cli`
+  depends on both for `lt verify` and `lt call`.
+- Source-level receiver function overloading remains rejected by `lt-hir` /
+  `lt-ir`: all five emitters key function symbols by bare name, so accepting
+  overloads produced duplicate/invalid target output. `lt call` keeps
+  `pkg.Type.fn` receiver-type selectors and ambiguity diagnostics for when
+  overload support lands, but tests use single receiver functions per name.
+- Host runners live in each `lt-emit-*` crate as `emit_runner(program, module,
+  RunnerTarget)` returning the fixed runner paths (`_lt_runner/runner.ts`,
+  `runner.py`, `_lt_runner/main.go`, `_lt_runner/runner.c`,
+  `examples/lt_runner.rs`); `emit_package_for_call` exposes private call
+  targets (no-op for C/Rust, whose declarations are already reachable).
+- `lt call --target` temp dirs live under `std::env::temp_dir()` as
+  `lt-call-<target>-<pid>-<nanos>` with layout `<temp>/<target>/...`, created
+  only after selector/arg/target validation, cleaned via RAII and an
+  async-signal-safe SIGINT/SIGTERM pipe dispatcher; `--keep` retains and prints
+  the path. Nothing is written under the project's `out/`.
+- `Option<Unit>` is handled structurally in the runners/tagging rule, but
+  cannot currently be spelled in LT source (`Unit` is not a type name).
+- Added `RunnerTarget` in `lt-ir`; `lt call` target validation reuses
+  `target_validation` for C/Rust before host execution.

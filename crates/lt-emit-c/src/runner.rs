@@ -581,7 +581,7 @@ impl<'a> RunnerCodegen<'a> {
                 );
                 lines.push(format!("    lt_list list = lt_list_new(sizeof({elem}));"));
                 lines.push("    for (size_t i = 0; i < v->len; i++) {".to_string());
-                lines.push(format!("        {elem} item;"));
+                lines.push(format!("        {elem} item = {{0}};"));
                 lines.push(format!(
                     "        if (!{inner_fn}(v->items[i], jpath_index(path, i), &item)) return false;"
                 ));
@@ -602,7 +602,7 @@ impl<'a> RunnerCodegen<'a> {
                     "    lt_set set = lt_set_new(sizeof({elem}), {cmp});"
                 ));
                 lines.push("    for (size_t i = 0; i < v->len; i++) {".to_string());
-                lines.push(format!("        {elem} item;"));
+                lines.push(format!("        {elem} item = {{0}};"));
                 lines.push(format!(
                     "        if (!{inner_fn}(v->items[i], jpath_index(path, i), &item)) return false;"
                 ));
@@ -632,8 +632,8 @@ impl<'a> RunnerCodegen<'a> {
                     "        if (entry->kind != J_ARR || entry->len != 2) return jfail(entry_path, \"map entry must be a 2-element array\");"
                         .to_string(),
                 );
-                lines.push(format!("        {key_c} key;"));
-                lines.push(format!("        {value_c} item;"));
+                lines.push(format!("        {key_c} key = {{0}};"));
+                lines.push(format!("        {value_c} item = {{0}};"));
                 lines.push(format!(
                     "        if (!{key_fn}(entry->items[0], jpath_index(entry_path, 0), &key)) return false;"
                 ));
@@ -662,7 +662,7 @@ impl<'a> RunnerCodegen<'a> {
                     "        lt_utf8 key = {(const uint8_t *)member->key, member->key_len};"
                         .to_string(),
                 );
-                lines.push(format!("        {value_c} item;"));
+                lines.push(format!("        {value_c} item = {{0}};"));
                 lines.push(
                     "        char *child = jpath_field_n(path, member->key, member->key_len);"
                         .to_string(),
