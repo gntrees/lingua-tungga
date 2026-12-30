@@ -133,9 +133,9 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
                 if options.target.is_some() {
                     return Err(usage_error("`--target` may only be given once"));
                 }
-                if value != "ts" {
+                if !matches!(value.as_str(), "ts" | "py" | "go" | "c" | "rs") {
                     return Err(usage_error(format!(
-                        "unknown target `{value}`; available targets: ts"
+                        "unknown target `{value}`; available targets: ts, py, go, c, rs"
                     )));
                 }
                 options.target = Some(value);
@@ -1175,11 +1175,61 @@ mod signals {
     pub fn unregister() {}
 }
 
-fn run_ts_runner(out_dir: &Path, runner_path: &Path, args_json: &str) -> Result<String, i32> {
-    let mut child = match Command::new("node")
-        .arg("--experimental-strip-types")
-        .arg(runner_path)
-        .current_dir(out_dir)
+const HOST_TARGETS: [&str; 5] = ["ts", "py", "go", "c", "rs"];
+
+fn target_label(target: &str) -> &'static str {
+    match target {
+        "ts" => "TypeScript",
+        "py" => "Python",
+        "go" => "Go",
+        "c" => "C",
+        "rs" => "Rust",
+        _ => "host",
+    }
+}
+
+/// Output-relative path of the runner harness each emitter's `emit_runner`
+/// produces and the CLI invokes.
+fn host_runner_path(target: &str) -> PathBuf {
+    match target {
+        "ts" => PathBuf::from("_lt_runner/runner.ts"),
+        "py" => PathBuf::from("runner.py"),
+        "go" => PathBuf::from("_lt_runner/main.go"),
+        "c" => PathBuf::from("_lt_runner/runner.c"),
+        "rs" => PathBuf::from("examples/lt_runner.rs"),
+        _ => PathBuf::from("_lt_runner/runner"),
+    }
+}
+
+fn emit_host_runner(
+    target: &str,
+    ir: &IrProgram,
+    module: usize,
+    runner_target: RunnerTarget,
+) -> Result<(PathBuf, String), String> {
+    match target {
+        "ts" => lt_emit_ts::emit_runner(ir, module, runner_target)
+            .map(|file| (file.path, file.contents)),
+        "py" => lt_emit_py::emit_runner(ir, module, runner_target)
+            .map(|file| (file.path, file.contents)),
+        "go" => lt_emit_go::emit_runner(ir, module, runner_target)
+            .map(|file| (file.path, file.contents)),
+        "c" => {
+            lt_emit_c::emit_runner(ir, module, runner_target).map(|file| (file.path, file.contents))
+        }
+        "rs" => lt_emit_rs::emit_runner(ir, module, runner_target)
+            .map(|file| (file.path, file.contents)),
+        _ => Err(format!("unknown target `{target}`")),
+    }
+}
+
+fn run_child_with_stdin(
+    command: &mut Command,
+    args_json: &str,
+    label: &str,
+    tool: &str,
+) -> Result<String, i32> {
+    let mut child = match command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1187,9 +1237,7 @@ fn run_ts_runner(out_dir: &Path, runner_path: &Path, args_json: &str) -> Result<
     {
         Ok(child) => child,
         Err(error) => {
-            eprintln!(
-                "lt: cannot run Node.js (`node`) for `--target ts`: {error}; install Node.js 22.12 or newer"
-            );
+            eprintln!("lt: cannot run {label} runner (`{tool}`): {error}");
             return Err(1);
         }
     };
@@ -1199,7 +1247,7 @@ fn run_ts_runner(out_dir: &Path, runner_path: &Path, args_json: &str) -> Result<
     let output = match child.wait_with_output() {
         Ok(output) => output,
         Err(error) => {
-            eprintln!("lt: cannot wait for the TypeScript runner: {error}");
+            eprintln!("lt: cannot wait for the {label} runner (`{tool}`): {error}");
             return Err(1);
         }
     };
@@ -1215,17 +1263,125 @@ fn run_ts_runner(out_dir: &Path, runner_path: &Path, args_json: &str) -> Result<
             .code()
             .map(|code| code.to_string())
             .unwrap_or_else(|| "terminated by signal".to_string());
-        eprintln!("lt: TypeScript runner failed (exit {status})");
+        eprintln!("lt: {label} runner failed (exit {status})");
         return Err(1);
     }
     String::from_utf8(output.stdout).map_err(|error| {
-        eprintln!("lt: TypeScript runner returned non-UTF-8 output: {error}");
+        eprintln!("lt: {label} runner returned non-UTF-8 output: {error}");
         1
     })
 }
 
+fn run_host_runner(
+    target: &str,
+    temp_root: &Path,
+    out_dir: &Path,
+    runner_file: &Path,
+    files: &[(PathBuf, Vec<u8>)],
+    args_json: &str,
+) -> Result<String, i32> {
+    let label = target_label(target);
+    let tool = match target {
+        "ts" => "node",
+        "py" => "python3",
+        "go" => "go",
+        "c" => "cc",
+        "rs" => "cargo",
+        _ => target,
+    };
+    match target {
+        "ts" => {
+            let mut command = Command::new("node");
+            command
+                .arg("--experimental-strip-types")
+                .arg(runner_file)
+                .current_dir(out_dir);
+            run_child_with_stdin(&mut command, args_json, label, tool)
+        }
+        "py" => {
+            let mut command = Command::new("python3");
+            command.arg("runner.py").current_dir(out_dir);
+            run_child_with_stdin(&mut command, args_json, label, tool)
+        }
+        "go" => {
+            let mut command = Command::new("go");
+            command.arg("run").arg("./_lt_runner").current_dir(out_dir);
+            run_child_with_stdin(&mut command, args_json, label, tool)
+        }
+        "c" => {
+            let mut sources: Vec<PathBuf> = files
+                .iter()
+                .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+                .map(|(path, _)| out_dir.join(path))
+                .collect();
+            sources.sort();
+            sources.dedup();
+            let binary_dir = out_dir.join("_lt_runner");
+            if let Err(error) = std::fs::create_dir_all(&binary_dir) {
+                eprintln!("lt: cannot create `{}`: {error}", binary_dir.display());
+                return Err(1);
+            }
+            let binary = binary_dir.join("lt_runner_bin");
+            let build = Command::new("cc")
+                .arg("-std=c11")
+                .arg("-O2")
+                .arg("-I")
+                .arg(out_dir)
+                .args(&sources)
+                .arg("-o")
+                .arg(&binary)
+                .arg("-lm")
+                .output();
+            match build {
+                Ok(output) => {
+                    if !output.stderr.is_empty() {
+                        let _ = std::io::stderr().write_all(&output.stderr);
+                        if !output.stderr.ends_with(b"\n") {
+                            eprintln!();
+                        }
+                    }
+                    if !output.status.success() {
+                        eprintln!("lt: C runner compilation failed");
+                        return Err(1);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("lt: cannot run the C compiler (`cc`) for `--target c`: {error}");
+                    return Err(1);
+                }
+            }
+            let mut command = Command::new(&binary);
+            command.current_dir(out_dir);
+            run_child_with_stdin(&mut command, args_json, label, tool)
+        }
+        "rs" => {
+            let mut command = Command::new("cargo");
+            command
+                .arg("run")
+                .arg("--quiet")
+                .arg("--example")
+                .arg("lt_runner")
+                .current_dir(out_dir)
+                .env("CARGO_TARGET_DIR", temp_root.join("target"));
+            run_child_with_stdin(&mut command, args_json, label, tool)
+        }
+        _ => {
+            eprintln!("lt: unknown target `{target}`");
+            Err(1)
+        }
+    }
+}
+
 fn run_host_call(options: &CallOptions) -> i32 {
     let selector = options.selector.as_deref().unwrap_or_default();
+    let target = match options.target.as_deref() {
+        Some(target) if HOST_TARGETS.contains(&target) => target,
+        Some(target) => {
+            eprintln!("lt: unknown target `{target}`");
+            return 2;
+        }
+        None => unreachable!("run_host_call requires --target"),
+    };
     let entries = match resolve_entries(options) {
         Ok(entries) => entries,
         Err(code) => return code,
@@ -1252,13 +1408,14 @@ fn run_host_call(options: &CallOptions) -> i32 {
         ResolvedItem::Function { function_index, .. } => RunnerTarget::Function(*function_index),
         ResolvedItem::Binding { binding_index, .. } => RunnerTarget::Binding(*binding_index),
     };
-    let runner = match lt_emit_ts::emit_runner(&ir, ir_module_index, runner_target) {
-        Ok(runner) => runner,
-        Err(error) => {
-            eprintln!("lt: cannot call `{selector}`: {error}");
-            return 1;
-        }
-    };
+    let (runner_path, runner_contents) =
+        match emit_host_runner(target, &ir, ir_module_index, runner_target) {
+            Ok(runner) => runner,
+            Err(error) => {
+                eprintln!("lt: cannot call `{selector}`: {error}");
+                return 1;
+            }
+        };
     let args_json = match parse_args_object(options) {
         Ok(args) => args,
         Err(code) => return code,
@@ -1279,42 +1436,53 @@ fn run_host_call(options: &CallOptions) -> i32 {
     };
     let canonical_args_text = canonical_args.to_string();
 
-    let temp = match TempBuildDir::create("ts", options.keep) {
+    let temp = match TempBuildDir::create(target, options.keep) {
         Ok(temp) => temp,
         Err(error) => {
             eprintln!("lt: {error}");
             return 1;
         }
     };
-    let out_dir = temp.path().join("ts");
+    let out_dir = temp.path().join(target);
     let mut files =
-        match crate::emit_with_native_in_base("ts", &mut ir, &checked, &mut manager, temp.path()) {
+        match crate::emit_with_native_in_base(target, &mut ir, &checked, &mut manager, temp.path())
+        {
             Ok(files) => files,
             Err(error) => {
                 eprintln!("lt: {error}");
                 return 1;
             }
         };
-    files.push((runner.path.clone(), runner.contents.into_bytes()));
-    for (path, contents) in &mut files {
-        if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
-            let text = String::from_utf8_lossy(contents);
-            *contents = patch_ts_node_imports(&text).into_bytes();
+    files.push((runner_path, runner_contents.into_bytes()));
+    if target == "ts" {
+        for (path, contents) in &mut files {
+            if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+                let text = String::from_utf8_lossy(contents);
+                *contents = patch_ts_node_imports(&text).into_bytes();
+            }
         }
     }
     if let Err(error) = crate::write_output_files(&out_dir, &files) {
         eprintln!("lt: {error}");
         return 1;
     }
-    let runner_file = out_dir.join("_lt_runner").join("runner.ts");
-    let stdout = match run_ts_runner(&out_dir, &runner_file, &canonical_args_text) {
+    let runner_file = out_dir.join(host_runner_path(target));
+    let stdout = match run_host_runner(
+        target,
+        temp.path(),
+        &out_dir,
+        &runner_file,
+        &files,
+        &canonical_args_text,
+    ) {
         Ok(stdout) => stdout,
         Err(code) => return code,
     };
+    let label = target_label(target);
     let parsed = match lt_interp::parse_json(&stdout) {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("lt: TypeScript runner produced invalid JSON: {error}");
+            eprintln!("lt: {label} runner produced invalid JSON: {error}");
             return 1;
         }
     };
@@ -1325,7 +1493,7 @@ fn run_host_call(options: &CallOptions) -> i32 {
     let canonical = match lt_interp::canonicalize_json_at(ret_ty, &parsed, &ir, "$") {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("lt: TypeScript runner result does not match return type: {error}");
+            eprintln!("lt: {label} runner result does not match return type: {error}");
             return 1;
         }
     };

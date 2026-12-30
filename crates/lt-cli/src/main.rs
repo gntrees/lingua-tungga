@@ -77,9 +77,9 @@ usage:
                             run one script (argv-only, no shell)
   lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
           [--json] [--fuel N] [--entry <file>]... [--offline]
-          [--target ts] [--keep]
+          [--target ts|py|go|c|rs] [--keep]
                             invoke a function or binding (interpreter by default;
-                            --target ts runs the host backend)
+                            --target runs the host backend)
   lt call --list [package]  list callable packages, functions, and bindings
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
@@ -4348,7 +4348,7 @@ pub(crate) fn emit_with_native_in_base(
     manager: &mut Manager,
     base: &Path,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
-    let for_call = target == "ts";
+    let for_call = true;
     let Some(initial) = emitted_files(target, ir, false, false, &[], for_call) else {
         return Err(format!("unknown target `{target}`"));
     };
@@ -4607,6 +4607,8 @@ fn emitted_files(
         .collect(),
         "py" => if with_tests {
             lt_emit_py::emit_package_with_tests(ir)
+        } else if export_private {
+            lt_emit_py::emit_package_for_call(ir)
         } else {
             lt_emit_py::emit_package(ir)
         }
@@ -4615,18 +4617,26 @@ fn emitted_files(
         .collect(),
         "go" => if with_tests {
             lt_emit_go::emit_package_with_tests(ir)
+        } else if export_private {
+            lt_emit_go::emit_package_for_call(ir)
         } else {
             lt_emit_go::emit_package(ir)
         }
         .into_iter()
         .map(|file| (file.path, file.contents))
         .collect(),
-        "c" => lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
-            .into_iter()
-            .map(|file| (file.path, file.contents))
-            .collect(),
+        "c" => if export_private && !with_tests {
+            lt_emit_c::emit_package_for_call(ir)
+        } else {
+            lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
         "rs" => if with_tests {
             lt_emit_rs::emit_package_with_tests(ir)
+        } else if export_private {
+            lt_emit_rs::emit_package_for_call(ir)
         } else {
             lt_emit_rs::emit_package(ir)
         }

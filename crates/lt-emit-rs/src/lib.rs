@@ -5158,6 +5158,23 @@ const JSON_MODULE: &str = r#"
     }
 "#;
 
+/// Emit the library package with every declaration reachable by the host
+/// runner harness (private call targets included).
+pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package(program)
+}
+
+/// Emit the host runner harness for `lt call --target` (PR to be implemented
+/// per target).
+pub fn emit_runner(
+    program: &IrProgram,
+    module: usize,
+    target: lt_ir::RunnerTarget,
+) -> Result<EmittedFile, String> {
+    let _ = (program, module, target);
+    Err("host runner for this target is not implemented yet".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::strip_crate_paths;

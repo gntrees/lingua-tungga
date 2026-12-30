@@ -235,3 +235,20 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
 fn pyproject() -> String {
     "[project]\nname = \"lingua-tungga-generated\"\nversion = \"0.0.0\"\nrequires-python = \">=3.11\"\n\n[tool.pytest.ini_options]\npythonpath = [\".\"]\ntestpaths = [\"tests\"]\n".to_string()
 }
+
+/// Emit the library package with every declaration reachable by the host
+/// runner harness (private call targets included).
+pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package(program)
+}
+
+/// Emit the host runner harness for `lt call --target` (PR to be implemented
+/// per target).
+pub fn emit_runner(
+    program: &IrProgram,
+    module: usize,
+    target: lt_ir::RunnerTarget,
+) -> Result<EmittedFile, String> {
+    let _ = (program, module, target);
+    Err("host runner for this target is not implemented yet".to_string())
+}
