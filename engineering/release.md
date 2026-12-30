@@ -45,13 +45,13 @@ the release step, so a partial matrix is not published silently.
 ## Commands
 
 ```sh
-./scripts/release.sh v0.17.3              # bump on a branch, open a PR
-./scripts/release.sh v0.17.3 --dry-run    # print the plan, touch nothing
-./scripts/release.sh v0.17.3 --finish     # after the PR merges: tag and push
-./scripts/release.sh v0.17.3 --finish --no-bump   # dispatch CI for an existing tag
-./scripts/release.sh v0.17.3 --finish --local-upload   # fallback: build/upload locally
-./scripts/release.sh v0.17.3 --quick      # phase one, gate without --full
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.17.3 --finish --local-upload
+./scripts/release.sh v0.18.0              # bump on a branch, open a PR
+./scripts/release.sh v0.18.0 --dry-run    # print the plan, touch nothing
+./scripts/release.sh v0.18.0 --finish     # after the PR merges: tag and push
+./scripts/release.sh v0.18.0 --finish --no-bump   # dispatch CI for an existing tag
+./scripts/release.sh v0.18.0 --finish --local-upload   # fallback: build/upload locally
+./scripts/release.sh v0.18.0 --quick      # phase one, gate without --full
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.18.0 --finish --local-upload
 ```
 
 ## Two phases
