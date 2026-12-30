@@ -1,8 +1,10 @@
 //! Python backend for Lingua Tungga.
 
 pub mod py;
+mod runner;
 
 pub use py::native_contract_type;
+pub use runner::emit_runner;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -237,18 +239,9 @@ fn pyproject() -> String {
 }
 
 /// Emit the library package with every declaration reachable by the host
-/// runner harness (private call targets included).
+/// runner harness (private call targets included). Generated Python modules
+/// expose every top-level declaration as a module attribute, so the package
+/// output is already callable; no private-name mangling is needed.
 pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
     emit_package(program)
-}
-
-/// Emit the host runner harness for `lt call --target` (PR to be implemented
-/// per target).
-pub fn emit_runner(
-    program: &IrProgram,
-    module: usize,
-    target: lt_ir::RunnerTarget,
-) -> Result<EmittedFile, String> {
-    let _ = (program, module, target);
-    Err("host runner for this target is not implemented yet".to_string())
 }
