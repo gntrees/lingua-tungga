@@ -197,11 +197,11 @@ struct value is native inside Go, but crossing `c-shared` marshals it.
 
 ## Recommendation
 
-**Target expansion is deferred.** No target is selected or scheduled; see
+**Target expansion is not planned or selected.** The 2026-12-31 feature-freeze
+lift removed the policy block, but no target is chosen or scheduled; see
 [engineering/target-readiness.md](../../engineering/target-readiness.md) for
 entry prerequisites and the definition of done. This ranking is analysis input
-only if a future decision explicitly lifts the freeze and authorizes target
-work.
+once target work is authorized.
 
 **Existing baseline (S):** TypeScript, Python, Go, C, and Rust are the shipped
 five targets. Do not re-port; keep them as the conformance baseline and the

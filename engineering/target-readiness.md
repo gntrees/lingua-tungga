@@ -1,35 +1,34 @@
 # Target readiness gate
 
 Status: source of truth for expanding Lingua Tungga beyond the current five
-targets. Last updated: 2026-12-30.
+targets. Last updated: 2026-12-31.
 
 ## Current scope: no target expansion planned
 
 Catch-up (`0.18.0`, docs sync, portability matrix, readiness gate) is complete,
-and the opt-in `api abi` C ABI v1 refinement ships in `0.19.0`. No new target is
-planned, selected, or scheduled. The current targets remain TypeScript, Python,
-Go, C, and Rust. The five-target subset is the baseline for conformance and
-verification evidence.
+and the opt-in `api abi` C ABI v1 refinement shipped in `0.19.0`. No new target
+is planned, selected, or scheduled. The current targets remain TypeScript,
+Python, Go, C, and Rust. The five-target subset is the baseline for conformance
+and verification evidence.
 
 Current baseline facts:
 
-- `0.18.0` is the release baseline with import v5, explicit `std` packages,
-  native packages/plugins, v5 low-level types, and target-native `api`.
+- `0.19.0` is the release baseline: import v5 with explicit `std` packages,
+  native packages/plugins, v5 low-level types, target-native `api`, and the
+  opt-in `api abi` C ABI v1 refinement.
 - The D12 verification pilot gate is complete: commit `2b0092d` in this repo and
   `gntrees-sql-builder` PR #60 (merged as `0a87a38`, evidence in that repo's
   `engineering/verify-pilot.md`).
-- The overall feature freeze / pilot-driven policy is **not lifted**
-  ([`PLAN.md`](../PLAN.md) §9/§9b). The sql-builder
-  `pilot-findings-legacy-2026-12-22.md` document still records the freeze in
-  effect. Completing D12 validates the verification feature; it is not a
-  decision to reopen feature or target work.
+- The feature freeze / pilot-driven policy was **lifted on 2026-12-31**
+  ([`PLAN.md`](../PLAN.md) §9/§9b). Feature work is no longer gated on pilot
+  evidence; the pilot remains the first real user and useful validation input.
 
 ## `api abi` status
 
-Decision updated 2026-12-30: **ship** `api abi` C ABI v1 under the explicit
-one-off feature-freeze exception. The old unmerged `feat/api-abi-contract`
-branch was ported to the current surface on `feat/api-abi-v1` and ships in
-`0.19.0`; the old branch is deleted after that release.
+Decision updated 2026-12-30: **ship** `api abi` C ABI v1. The old unmerged
+`feat/api-abi-contract` branch was ported to the current surface on
+`feat/api-abi-v1` and shipped in `0.19.0`; the old branch and PR were closed and
+deleted after that release.
 
 Scope is export-only v1: `api abi` is an opt-in refinement of `api`, default
 `api` stays target-native, all five targets parse/type-check and record
@@ -46,8 +45,9 @@ targets that claim runtime-free/ABI support.
 
 All of these must hold and be recorded before a target addition may start:
 
-1. An explicit freeze/pilot decision authorizes target expansion, with the
-   rationale recorded against the current policy.
+1. An explicit owner decision authorizes target expansion and records the
+   candidate/profile choice (the 2026-12-31 freeze lift removed the policy
+   block, but target selection is still required).
 2. The released surface is stable: the current release is cut and there is no
    pending breaking redesign.
 3. Repository and site docs are synced with the released surface.
@@ -62,8 +62,8 @@ subset names refer to the current five-target baseline and must be refreshed if
 the suite grows first.
 
 - [ ] Full parity on the conformance suite: all 51 conformance files (183
-      `:: test` declarations at the 0.18.0 baseline) pass on the target's native
-      runner.
+      `:: test` declarations at the current five-target baseline) pass on the
+      target's native runner.
 - [ ] `api` manifest and native API emission match the current contract surface.
 - [ ] Boundary `convert`/`trap` behavior matches current `api(convert)` and
       `api(trap)` semantics; cross-domain conversions stay explicit.

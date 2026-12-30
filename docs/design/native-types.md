@@ -11,7 +11,7 @@ C-ABI-driven parts of `api-surface.md` for the default build. The deferred
 C-compatible FFI profile is specified separately in
 [c-abi.md](c-abi.md) as the opt-in `api abi` C ABI v1 refinement.
 
-> **Historical scope note (current state: 0.18.x).** This document records the
+> **Historical scope note (current state: 0.19.x).** This document records the
 > original M1–M5 native-types design. Its `Int`, `Str`, dynamic `Decimal`
 > mapping tables, ambient lowercase pseudo-package calls, and `Str` NUL-free
 > invariant are historical: 0.17.0 replaced those types with fixed-width
@@ -21,8 +21,8 @@ C-compatible FFI profile is specified separately in
 > [stdlib-packages.md](stdlib-packages.md)) and added native packages and
 > plugins (see [native-packages.md](native-packages.md)). C text values now use
 > length-prefixed `lt_*` structs, not `const char *`. The opt-in `api abi`
-> C ABI v1 refinement is specified in [c-abi.md](c-abi.md); the default `api`
-> surface remains target-native as summarized in spec §6.7 and
+> C ABI v1 refinement shipped in 0.19.0 and is specified in [c-abi.md](c-abi.md);
+> the default `api` surface remains target-native as summarized in spec §6.7 and
 > [backends/index.md](../backends/index.md).
 
 ## Implementation status

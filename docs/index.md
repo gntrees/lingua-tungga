@@ -43,7 +43,7 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.18.x — explicit stdlib imports, native packages, and verification |
+| Phase | 0.19.x — explicit stdlib imports, native packages, verification, and `api abi` C ABI v1 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |
