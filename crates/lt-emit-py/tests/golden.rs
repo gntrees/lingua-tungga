@@ -6,6 +6,7 @@ use lt_ir::lower_program;
 
 const PROGRAM: &str = r#"
 user :: package {
+  expect :: import "std"
 
 export Role :: enum {
   Admin

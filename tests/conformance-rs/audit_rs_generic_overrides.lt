@@ -1,4 +1,6 @@
 generic_struct_override :: package {
+  expect :: import "std"
+
   Holder<T> :: struct {
     value: T
   }
@@ -19,6 +21,8 @@ generic_struct_override :: package {
 }
 
 generic_enum_override :: package {
+  expect :: import "std"
+
   Maybe<T> :: enum {
     Empty
     One(T)
@@ -41,24 +45,28 @@ generic_enum_override :: package {
 }
 
 override_display_bounds :: package {
-  Pair<T> :: struct {
+  expect :: import "std"
+
+  PairBox<T> :: struct {
     a: T
   }
 
-  to_string<T> :: (p: Pair<T>) -> Utf8 {
+  to_string<T> :: (p: PairBox<T>) -> Utf8 {
     if p.a == p.a { "eq" } else { "no" }
   }
 
-  export show_pair<T> :: (p: Pair<T>) -> Utf8 {
+  export show_pair<T> :: (p: PairBox<T>) -> Utf8 {
     `${p}`
   }
 
   override_display_bounds_check :: test {
-    expect.eq(show_pair(Pair(a: 7)), "eq")
+    expect.eq(show_pair(PairBox(a: 7)), "eq")
   }
 }
 
 generic_callee_return_inference :: package {
+  expect, list { List } :: import "std"
+
   sorted_from<T> :: (items: List<T>) -> List<T> {
     items.sort()
   }

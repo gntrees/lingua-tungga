@@ -1,6 +1,7 @@
 reexport_case :: package {
   facade { Price } :: import
   money :: import
+  expect :: import "std"
 
   export api describe :: (amount: I64) -> Utf8 {
     price: Price :: Price(amount: amount)

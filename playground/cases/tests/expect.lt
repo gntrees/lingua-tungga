@@ -1,4 +1,6 @@
 expect_case :: package {
+  expect :: import "std"
+
   export api clamp :: (n: I64) -> I64 {
     if n < 0 {
       0

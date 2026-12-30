@@ -1,4 +1,6 @@
 arrays :: package {
+  array, display, expect, option :: import "std"
+
   Point :: struct {
     coords: I64[2]
   }

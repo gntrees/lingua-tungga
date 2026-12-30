@@ -66,7 +66,7 @@ Things to note:
 
 Language notes:
 
-- Imports live inside the package block, before the first non-import item, and are name-first: `book { Book } :: import` takes `Book` from the package `book` in the same dependency (source defaults to the binding). Without `{ … }`, the package is bound as a qualifier (`book.Book`). A dependency adds `from "<key>"`, for example `post { Post } :: import from "blog"`.
+- Imports live inside the package block, before the first non-import item, and are source-first: `book { Book } :: import` takes `Book` from the package `book` in the same dependency. Without `{ … }`, the package is bound as a qualifier (`book.Book`); `book as b { Book } :: import` renames that qualifier. A dependency adds a trailing key string, for example `post { Post } :: import "blog"`. Standard-library packages use the built-in `std` key: `list, map, utf8 :: import "std"` (no `lt.toml` entry or lock entry). Multi-import is comma-separated on one line; re-export is per item, e.g. `money { export Price as P } :: import "wallet"`. There is no wildcard import.
 - Collections are immutable: `push` and `add` return a new value.
 - A function whose parameters are not struct-typed is an ordinary function: call `empty()`.
 - Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
@@ -82,7 +82,7 @@ Language notes:
 
 - Tests are package items written `name :: test { … }` with a `snake_case` identifier; test names share the package namespace and collision rules.
 - `sample :: () -> I64 { … }` is a private helper because it has no `export`.
-- Assertions use `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
+- `expect.*` assertions are valid only in tests and require importing `expect` from `std`: `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
 
 ## 6. Check and format
 
@@ -143,10 +143,10 @@ External dependencies are declared in `lt.toml`:
 foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 ```
 
-The import uses the dependency key with `from` and the package name inside that repository:
+The import uses a trailing dependency key and the package name inside that repository:
 
 ```lt
-user { User } :: import from "foo"
+user { User } :: import "foo"
 ```
 
 `lt update` resolves versions and writes `lt.lock` (commit and SHA-256). `lt build` and `lt check` never write the lock; an incomplete lock is an error. Related commands:
@@ -158,7 +158,7 @@ lt update --all
 lt vendor          # copy locked sources into vendor/ for offline CI
 ```
 
-See [Packages and dependencies](package-manager.md) and the [import v4 design note](import-v4.md).
+See [Packages and dependencies](package-manager.md), the [import v5 design note](import-v5.md), and the [import v4 design note](import-v4.md) for identity and addressing.
 
 ## 9. What this language does not do
 

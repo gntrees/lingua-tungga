@@ -1,5 +1,6 @@
 qualified_case :: package {
   shapes :: import
+  expect :: import "std"
 
   export api bump :: (p: shapes.Priority) -> Result<shapes.Priority, NumError> {
     match p {

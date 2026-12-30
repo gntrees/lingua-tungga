@@ -574,7 +574,7 @@ fn a9_imported_public_bad_predicate_obligation_and_function_reason_mapping() {
     fs::write(
         &app_path,
         r#"app :: package {
-  b :: import base
+  base as b :: import
 
   take :: (m: b.Bad) -> U8
     ensures true

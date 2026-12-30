@@ -1,4 +1,6 @@
 enum_override_a :: package {
+  expect :: import "std"
+
   export Color :: enum {
     Red
     Blue
@@ -21,6 +23,8 @@ enum_override_a :: package {
 }
 
 enum_override_b :: package {
+  expect :: import "std"
+
   export Color :: enum {
     Red
     Blue

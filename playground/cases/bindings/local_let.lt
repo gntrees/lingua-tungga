@@ -1,4 +1,6 @@
 local_let :: package {
+  expect :: import "std"
+
   export api count_up :: (limit: I64) -> Result<I64, NumError> {
     total := 0
     index := 0

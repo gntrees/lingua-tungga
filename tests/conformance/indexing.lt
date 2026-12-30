@@ -1,4 +1,6 @@
 indexing :: package {
+  dict { Dict }, expect, list { List }, map { Map } :: import "std"
+
   export first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
   }

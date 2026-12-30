@@ -1,4 +1,6 @@
 loops_case :: package {
+  dict { Dict }, expect, list { List } :: import "std"
+
   export api newest_first :: (version: Utf8) -> Utf8 {
     "v"
   }

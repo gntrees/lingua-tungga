@@ -1,4 +1,6 @@
 generic_container_impl_bounds_rs :: package {
+  expect, list { List }, map { Map, Entry }, ord { Ordering }, set { Set } :: import "std"
+
   export show_map<T> :: (m: Map<T, I64>) -> Utf8 {
     `${m}`
   }

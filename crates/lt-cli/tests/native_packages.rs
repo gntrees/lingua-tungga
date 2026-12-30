@@ -402,6 +402,7 @@ rs = ["python3", "plugin.py"]
         &dir,
         "src/app.lt",
         r#"app :: package {
+  expect, json :: import "std"
   fs :: import
 
   export greet :: (name: Utf8) -> Utf8 {
@@ -547,6 +548,11 @@ if package == "fs":
     assert imported == {"base", "util"}, contract["imports"]
     assert all(entry["target_module"] for entry in contract["imports"]), contract["imports"]
     assert any(entry["package"] == "util" and entry["target_module"] == "./util" for entry in contract["imports"]), contract["imports"]
+    assert any(
+        entry["package"] == "util"
+        and entry["items"] == [{"name": "Extra", "binding": "Extra", "is_export": False}]
+        for entry in contract["imports"]
+    ), contract["imports"]
 functions = {entry["name"]: entry for entry in contract["functions"]}
 echo = functions.get("echo") or next(iter(functions.values()))
 impl = echo["impl_name"]
@@ -608,7 +614,7 @@ ts = ["python3", "plugin.py"]
   base :: import
   util { Extra } :: import
 
-  export Pair :: struct {
+  export PairInfo :: struct {
     tag: base.Tag
     extra: Extra
   }
@@ -654,6 +660,7 @@ fn native_api_proxy_runs_under_c() {
         &dir,
         "src/app.lt",
         r#"app :: package {
+  expect :: import "std"
   fs :: import
 
   smoke :: test {
@@ -740,7 +747,7 @@ fn dependency_native_table_is_ignored() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  dep { value } :: import from "dep"
+  dep { value } :: import "dep"
 
   export run :: () -> I64 {
     value()
@@ -830,7 +837,7 @@ fn c_usage_program_links_with_library() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: import \"std\"\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     );
     let emit = run(&dir, &["test", "-t", "c", "--usage", "src/app.lt"]);
     assert!(emit.status.success(), "emit failed: {}", stderr(&emit));

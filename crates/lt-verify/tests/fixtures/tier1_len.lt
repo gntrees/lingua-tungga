@@ -1,4 +1,5 @@
 len_probe :: package {
+  list { List } :: import "std"
   export api Bag :: struct {
     xs: List<I64>
   }

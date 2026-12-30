@@ -1,4 +1,6 @@
 export_fn :: package {
+  expect :: import "std"
+
   export api greet :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }

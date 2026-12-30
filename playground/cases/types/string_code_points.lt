@@ -1,4 +1,6 @@
 string_code_points :: package {
+  expect, utf8 :: import "std"
+
   export api length :: (text: Utf8) -> U64 {
     text.len()
   }

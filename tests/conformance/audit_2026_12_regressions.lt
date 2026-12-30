@@ -1,4 +1,6 @@
 audit_2026_12_regressions :: package {
+  expect, json, utf8 :: import "std"
+
   // Non-Float regressions from the 2026-12 Python audit that still apply.
 
   export trailing_is_error :: () -> Bool {

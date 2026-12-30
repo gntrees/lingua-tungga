@@ -1,4 +1,6 @@
 canonical :: package {
+  array, dict { Dict }, display, expect, json { Value }, list { List }, map { Map, Entry }, option, ord, result, set, utf8 :: import "std"
+
   export demo :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8) -> Utf8 {
     ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
     n :: utf8.len(s).to_I64()

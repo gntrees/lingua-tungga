@@ -1,4 +1,6 @@
 destructuring_case :: package {
+  expect :: import "std"
+
   Point :: struct {
     x: I64
     y: I64
@@ -15,7 +17,7 @@ destructuring_case :: package {
 
   export api sum_coords :: (horizontal: I64, vertical: I64) -> Result<I64, NumError> {
     p :: Point(x: horizontal, y: vertical)
-    Point { x, py :: y } :: p
+    Point { x, y as py } :: p
     x + py
   }
 

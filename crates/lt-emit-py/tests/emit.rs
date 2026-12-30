@@ -167,6 +167,7 @@ fn imports_between_modules_are_absolute() {
 const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
+  list { List } :: import "std"
 
 export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
@@ -193,6 +194,7 @@ export all :: (users: List<User>) -> List<Result<User, Utf8>> {
 fn try_option_and_result_use_tags() {
     let src = r#"
 main :: package {
+  utf8 { parse_int } :: import "std"
 
 go :: (value: Option<I64>) -> Option<I64> {
   inner :: value?
@@ -234,6 +236,7 @@ run :: () -> Result<I64, Utf8> {
 fn tests_are_emitted_to_pytest_files() {
     let src = r#"
 suite :: package {
+  expect :: import "std"
 
 export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
@@ -307,6 +310,7 @@ fn emission_is_deterministic() {
 fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
+  display { to_string } :: import "std"
 
 f :: (x: I64) -> Utf8 {
   x.to_string()
@@ -352,6 +356,7 @@ export pick :: (c: Color) -> I64 {
 fn a_lambda_parameter_shadows_an_arm_binding() {
     let src = r#"
 a :: package {
+  list { List } :: import "std"
 
 E :: enum { B(I64) }
 
@@ -379,6 +384,7 @@ export run :: (x: I64, e: E) -> List<I64> {
 fn a_private_name_does_not_overwrite_the_runtime_import() {
     let src = r#"
 a :: package {
+  display { to_string } :: import "std"
 
 T :: struct {
   y: I64
@@ -480,6 +486,7 @@ export run :: (p: P) -> I64 {
 fn a_field_named_lt_cmp_is_renamed() {
     let src = r#"
 a :: package {
+  list { List } :: import "std"
 
 S :: struct {
   lt_cmp: I64
@@ -761,6 +768,8 @@ lambda_param :: package {
 fn usage_result_match_is_compact() {
     let src = r#"
 compact :: package {
+  expect :: import "std"
+
   export api pick :: (o: Option<I64>) -> Result<I64, NumError> {
     Ok(match o {
       Some(value) => value

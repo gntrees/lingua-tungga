@@ -1,4 +1,6 @@
 list_query :: package {
+  expect, list { List } :: import "std"
+
   index_of :: (xs: List<I64>, needle: I64) -> Option<U64> {
     xs.index_of(needle)
   }

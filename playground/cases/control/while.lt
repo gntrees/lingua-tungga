@@ -1,4 +1,6 @@
 while_case :: package {
+  expect :: import "std"
+
   export api count_to :: (limit: I64) -> Result<I64, NumError> {
     index := 0
     total := 0

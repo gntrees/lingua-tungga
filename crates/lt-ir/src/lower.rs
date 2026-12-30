@@ -125,6 +125,8 @@ pub fn lower_with_boundary(
             id: module_id,
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
+            is_stdlib: module.is_stdlib,
+            is_prelude: module.path.to_str() == Some(lt_hir::PRELUDE_PATH),
             is_native: module.is_native,
             native_impl_entry: None,
             structs,
@@ -453,11 +455,8 @@ struct Lowerer<'a> {
 
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
     for import in &program.modules[module].imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 return Some((import.module, item.name.clone()));
             }
         }
@@ -534,6 +533,47 @@ fn destructured_import(
         for item in &import.items {
             if item.binding == name {
                 return Some((import.module, item.name.clone()));
+            }
+        }
+    }
+    None
+}
+
+fn std_origin(
+    program: &Program,
+    module_id: ModuleId,
+    name: &str,
+) -> Option<(&'static str, String)> {
+    if let Some(pkg_owned) = program.std_package_name(module_id) {
+        let pkg = lt_hir::std_catalog::PACKAGES
+            .iter()
+            .find(|p| p.name == pkg_owned)
+            .map(|p| p.name)?;
+        return lt_hir::std_catalog::is_exported_name(pkg, name).then(|| (pkg, name.to_string()));
+    }
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.is_export && item.binding == name {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn std_imported_item(
+    program: &Program,
+    module_id: ModuleId,
+    binding: &str,
+) -> Option<(&'static str, String)> {
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.binding == binding {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
             }
         }
     }
@@ -1538,6 +1578,38 @@ impl<'a> Lowerer<'a> {
     }
 
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(&'a EnumInfo, TypeName)> {
+        if let Some(pkg_owned) = self.program.std_package_name(module) {
+            let pkg = lt_hir::std_catalog::PACKAGES
+                .iter()
+                .find(|p| p.name == pkg_owned)
+                .map(|p| p.name)?;
+            if lt_hir::std_catalog::has_type(pkg, name) {
+                let prelude = self.program.prelude()?;
+                let decl = self.program.find_enum(prelude, name)?;
+                return Some((
+                    decl,
+                    TypeName {
+                        module: prelude,
+                        name: name.to_string(),
+                    },
+                ));
+            }
+            return None;
+        }
+        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+            if lt_hir::std_catalog::has_type(pkg, &item) {
+                let prelude = self.program.prelude()?;
+                if let Some(decl) = self.program.find_enum(prelude, &item) {
+                    return Some((
+                        decl,
+                        TypeName {
+                            module: prelude,
+                            name: item,
+                        },
+                    ));
+                }
+            }
+        }
         let (owner, decl) = find_public_enum(self.program, module, name)?;
         Some((
             decl,
@@ -1573,15 +1645,33 @@ impl<'a> Lowerer<'a> {
                 ));
             }
         }
-        let module = program.prelude()?;
-        let (owner, decl) = find_public_struct(program, module, name)?;
-        Some((
-            decl,
-            TypeName {
-                module: owner,
-                name: decl.name.clone(),
-            },
-        ))
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if lt_hir::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_struct(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        if name == "Pair" {
+            let prelude = program.prelude()?;
+            let (owner, decl) = find_public_struct(program, prelude, name)?;
+            return Some((
+                decl,
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+            ));
+        }
+        None
     }
 
     fn fn_ref(&self, name: &str) -> Option<(ModuleId, &'a FnInfo)> {
@@ -1632,18 +1722,35 @@ impl<'a> Lowerer<'a> {
                 ));
             }
         }
-        let module = program.prelude()?;
-        let decl = program.find_enum(module, name)?;
-        if !decl.is_export {
-            return None;
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if lt_hir::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_enum(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
         }
-        Some((
-            decl,
-            TypeName {
-                module,
-                name: name.to_string(),
-            },
-        ))
+        if name == "NumError" {
+            let module = program.prelude()?;
+            let decl = program.find_enum(module, name)?;
+            if decl.is_export {
+                return Some((
+                    decl,
+                    TypeName {
+                        module,
+                        name: name.to_string(),
+                    },
+                ));
+            }
+        }
+        None
     }
 
     fn variants_of(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
@@ -3304,6 +3411,11 @@ impl<'a> Lowerer<'a> {
                     };
                 }
 
+                if let Some((pkg, item)) = std_imported_item(self.program, self.module, name) {
+                    if lt_hir::std_catalog::has_function(pkg, &item) {
+                        return self.std_call(pkg, &item, args, span, ty);
+                    }
+                }
                 self.unsupported(span, format!("unsupported call of `{name}`"))
             }
             ast::Expr::Field { base, name, .. } => {
@@ -3341,9 +3453,17 @@ impl<'a> Lowerer<'a> {
                 }
                 if let ast::Expr::Ident { name: owner, .. } = base.as_ref() {
                     let is_local = self.scopes.iter().any(|scope| scope.contains_key(owner));
+                    let mut std_pkg: Option<&str> = None;
                     if !is_local {
                         if let Some(module) = self.package_ref(owner) {
-                            return self.package_call(module, name, args, span, ty);
+                            if let Some(pkg) = self.program.std_package_name(module) {
+                                std_pkg = lt_hir::std_catalog::PACKAGES
+                                    .iter()
+                                    .find(|p| p.name == pkg)
+                                    .map(|p| p.name);
+                            } else {
+                                return self.package_call(module, name, args, span, ty);
+                            }
                         }
                     }
                     if let Some((decl, type_name)) = self.enum_ref(owner) {
@@ -3363,264 +3483,20 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if !is_local && owner == "map" && name == "from" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let Some(prelude) = self.program.prelude() else {
-                            self.diag(span, "the `value` prelude is missing");
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let (key_ty, value_ty) = match ty {
-                            Ty::Map(ref key, ref value) => ((**key).clone(), (**value).clone()),
-                            _ => (Ty::Error, Ty::Error),
-                        };
-                        return IrExpr::MapFrom {
-                            entries: Box::new(self.expr(items[0])),
-                            key_ty,
-                            value_ty,
-                            ty,
-                            prelude,
-                        };
-                    }
-                    if !is_local
-                        && (owner == "map" || owner == "set" || owner == "bytes")
-                        && name == "empty"
-                    {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if !items.is_empty() {
-                            self.diag(span, format!("`{owner}.empty` takes no arguments"));
-                        }
-                        return IrExpr::EmptyCollection { ty };
-                    }
-                    if !is_local
-                        && owner == "bytes"
-                        && matches!(
-                            name.as_str(),
-                            "from_utf8"
-                                | "from_ascii"
-                                | "from_utf16_le"
-                                | "from_utf16_be"
-                                | "from_utf32_le"
-                                | "from_utf32_be"
-                        )
-                    {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if items.len() != 1 {
-                            self.diag(
-                                span,
-                                format!("`bytes.{name}` expects 1 argument, found {}", items.len()),
-                            );
-                            return IrExpr::Var("undefined".to_string());
-                        }
-                        let (from, endian) = match name.as_str() {
-                            "from_utf8" => (TextType::Utf8, None),
-                            "from_ascii" => (TextType::Ascii, None),
-                            "from_utf16_le" => (TextType::Utf16, Some(true)),
-                            "from_utf16_be" => (TextType::Utf16, Some(false)),
-                            "from_utf32_le" => (TextType::Utf32, Some(true)),
-                            _ => (TextType::Utf32, Some(false)),
-                        };
-                        let value = self.expr(items[0]);
-                        return IrExpr::Builtin {
-                            kind: Builtin::TextToBytes {
-                                from,
-                                endian,
-                                optional: false,
-                            },
-                            receiver: Box::new(value),
-                            recv_ty: Ty::Text(from),
-                            args: Vec::new(),
-                            ty,
-                        };
-                    }
-                    if !is_local && owner == "bytes" && name == "from_str" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if items.len() != 1 {
-                            self.diag(
-                                span,
-                                format!(
-                                    "`bytes.from_str` expects 1 argument, found {}",
-                                    items.len()
-                                ),
-                            );
-                            return IrExpr::Var("undefined".to_string());
-                        }
-                        return IrExpr::Builtin {
-                            kind: Builtin::BytesFromStr,
-                            receiver: Box::new(self.expr(items[0])),
-                            recv_ty: Ty::Str,
-                            args: Vec::new(),
-                            ty,
-                        };
-                    }
-                    if !is_local && owner == "ord" && name == "cmp" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let Some(prelude) = self.program.prelude() else {
-                            self.diag(span, "the `value` prelude is missing");
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let left_ty = self.ty_of(items[0]);
-                        let right_ty = self.ty_of(items[1]);
-                        let numeric_mix = matches!(
-                            (&left_ty, &right_ty),
-                            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
-                        );
-                        let mut left = self.expr(items[0]);
-                        let mut right = self.expr(items[1]);
-                        if numeric_mix {
-                            if matches!(left_ty, Ty::Int) {
-                                left = self.coerce(left, &left_ty, &Ty::Decimal);
-                            }
-                            if matches!(right_ty, Ty::Int) {
-                                right = self.coerce(right, &right_ty, &Ty::Decimal);
+                    if let Some(pkg) = std_pkg {
+                        if lt_hir::std_catalog::has_type(pkg, name) {
+                            if let Some(prelude) = self.program.prelude() {
+                                if let Some(decl) = self.program.find_struct(prelude, name).cloned()
+                                {
+                                    let type_name = TypeName {
+                                        module: prelude,
+                                        name: decl.name.clone(),
+                                    };
+                                    return self.struct_new(&decl, type_name, args, span, ty);
+                                }
                             }
                         }
-                        return IrExpr::OrdCmp {
-                            left: Box::new(left),
-                            right: Box::new(right),
-                            prelude,
-                            ty,
-                        };
-                    }
-                    if !is_local && owner == "json" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if name == "number" {
-                            let receiver_ty = items
-                                .first()
-                                .map(|item| self.ty_of(item))
-                                .unwrap_or(Ty::Error);
-                            let receiver = items
-                                .first()
-                                .map(|item| self.expr(item))
-                                .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
-                            return IrExpr::Builtin {
-                                kind: Builtin::JsonNumber,
-                                receiver: Box::new(receiver),
-                                recv_ty: receiver_ty,
-                                args: Vec::new(),
-                                ty,
-                            };
-                        }
-                        let Some(prelude) = self.program.prelude() else {
-                            self.diag(span, "the `value` prelude is missing");
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let mut lowered = Vec::new();
-                        for (index, item) in items.iter().enumerate() {
-                            let actual = self.ty_of(item);
-                            let value = self.expr(item);
-                            let expected = match (name.as_str(), index) {
-                                ("parse", 0) => Some(Ty::Text(TextType::Utf8)),
-                                ("pretty", 1) => Some(Ty::Fixed(FixedInt::U64)),
-                                _ => None,
-                            };
-                            let value = match expected {
-                                Some(expected) => self.coerce(value, &actual, &expected),
-                                None => value,
-                            };
-                            lowered.push(value);
-                        }
-                        return IrExpr::Json {
-                            parse: name == "parse",
-                            pretty: name == "pretty",
-                            args: lowered,
-                            prelude,
-                            ty,
-                        };
-                    }
-                    if !is_local && owner == "expect" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        let lowered: Vec<IrExpr> =
-                            items.iter().map(|item| self.expr(item)).collect();
-                        let tys: Vec<Ty> = items.iter().map(|item| self.ty_of(item)).collect();
-                        if matches!(name.as_str(), "eq" | "not_equal") && items.len() == 2 {
-                            return self.expect_with_results(name, lowered, tys);
-                        }
-                        return IrExpr::Expect {
-                            name: name.clone(),
-                            args: lowered,
-                            tys,
-                        };
-                    }
-                    if !is_local && owner == "display" && name == "to_string" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if let Some(first) = items.first() {
-                            let value_ty = self.ty_of(first);
-                            let value = self.expr(first);
-                            return IrExpr::ToStr {
-                                value: Box::new(value),
-                                ty: value_ty,
-                                out: self.ty_of(whole),
-                            };
-                        }
-                        return IrExpr::Var("undefined".to_string());
-                    }
-                    if !is_local && owner == "decimal" {
-                        return self.decimal_namespace_call(name, args, span, ty);
-                    }
-                    if !is_local && owner == "int" {
-                        return self.int_namespace_call(name, args, span, ty);
-                    }
-                    if !is_local && owner == "eq" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if items.len() == 2 {
-                            let op = if name == "eq" { BinOp::Eq } else { BinOp::Ne };
-                            return self.comparison_bin(op, items[0], items[1], ty);
-                        }
-                    }
-                    if !is_local
-                        && owner == "ord"
-                        && matches!(name.as_str(), "lt" | "le" | "gt" | "ge")
-                    {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        if items.len() == 2 {
-                            let op = match name.as_str() {
-                                "lt" => BinOp::Lt,
-                                "le" => BinOp::Le,
-                                "gt" => BinOp::Gt,
-                                _ => BinOp::Ge,
-                            };
-                            return self.comparison_bin(op, items[0], items[1], ty);
-                        }
-                    }
-                    if !is_local
-                        && matches!(
-                            owner.as_str(),
-                            "str"
-                                | "utf8"
-                                | "ascii"
-                                | "utf16"
-                                | "utf32"
-                                | "list"
-                                | "map"
-                                | "dict"
-                                | "set"
-                                | "array"
-                                | "option"
-                                | "result"
-                                | "bytes"
-                        )
-                    {
-                        return self.builtin_namespace_call(name, args, span, ty);
+                        return self.std_call(pkg, name, args, span, ty);
                     }
                 }
 
@@ -3765,6 +3641,256 @@ impl<'a> Lowerer<'a> {
 
     /// Lower a canonical `namespace.fn(receiver, args…)` call to the same
     /// `Builtin` node that receiver sugar produces.
+    fn std_call(&mut self, pkg: &str, name: &str, args: &ast::Args, span: Span, ty: Ty) -> IrExpr {
+        if pkg == "map" && name == "from" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            let Some(prelude) = self.program.prelude() else {
+                self.diag(span, "the `value` prelude is missing");
+                return IrExpr::Var("undefined".to_string());
+            };
+            let (key_ty, value_ty) = match ty {
+                Ty::Map(ref key, ref value) => ((**key).clone(), (**value).clone()),
+                _ => (Ty::Error, Ty::Error),
+            };
+            return IrExpr::MapFrom {
+                entries: Box::new(self.expr(items[0])),
+                key_ty,
+                value_ty,
+                ty,
+                prelude,
+            };
+        }
+        if (pkg == "map" || pkg == "set" || pkg == "bytes") && name == "empty" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if !items.is_empty() {
+                self.diag(span, format!("`{pkg}.empty` takes no arguments"));
+            }
+            return IrExpr::EmptyCollection { ty };
+        }
+        if pkg == "bytes"
+            && matches!(
+                name,
+                "from_utf8"
+                    | "from_ascii"
+                    | "from_utf16_le"
+                    | "from_utf16_be"
+                    | "from_utf32_le"
+                    | "from_utf32_be"
+            )
+        {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() != 1 {
+                self.diag(
+                    span,
+                    format!("`bytes.{name}` expects 1 argument, found {}", items.len()),
+                );
+                return IrExpr::Var("undefined".to_string());
+            }
+            let (from, endian) = match name {
+                "from_utf8" => (TextType::Utf8, None),
+                "from_ascii" => (TextType::Ascii, None),
+                "from_utf16_le" => (TextType::Utf16, Some(true)),
+                "from_utf16_be" => (TextType::Utf16, Some(false)),
+                "from_utf32_le" => (TextType::Utf32, Some(true)),
+                _ => (TextType::Utf32, Some(false)),
+            };
+            let value = self.expr(items[0]);
+            return IrExpr::Builtin {
+                kind: Builtin::TextToBytes {
+                    from,
+                    endian,
+                    optional: false,
+                },
+                receiver: Box::new(value),
+                recv_ty: Ty::Text(from),
+                args: Vec::new(),
+                ty,
+            };
+        }
+        if pkg == "bytes" && name == "from_str" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() != 1 {
+                self.diag(
+                    span,
+                    format!("`bytes.from_str` expects 1 argument, found {}", items.len()),
+                );
+                return IrExpr::Var("undefined".to_string());
+            }
+            return IrExpr::Builtin {
+                kind: Builtin::BytesFromStr,
+                receiver: Box::new(self.expr(items[0])),
+                recv_ty: Ty::Str,
+                args: Vec::new(),
+                ty,
+            };
+        }
+        if pkg == "ord" && name == "cmp" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            let Some(prelude) = self.program.prelude() else {
+                self.diag(span, "the `value` prelude is missing");
+                return IrExpr::Var("undefined".to_string());
+            };
+            let left_ty = self.ty_of(items[0]);
+            let right_ty = self.ty_of(items[1]);
+            let numeric_mix = matches!(
+                (&left_ty, &right_ty),
+                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+            );
+            let mut left = self.expr(items[0]);
+            let mut right = self.expr(items[1]);
+            if numeric_mix {
+                if matches!(left_ty, Ty::Int) {
+                    left = self.coerce(left, &left_ty, &Ty::Decimal);
+                }
+                if matches!(right_ty, Ty::Int) {
+                    right = self.coerce(right, &right_ty, &Ty::Decimal);
+                }
+            }
+            return IrExpr::OrdCmp {
+                left: Box::new(left),
+                right: Box::new(right),
+                prelude,
+                ty,
+            };
+        }
+        if pkg == "json" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if name == "number" {
+                let receiver_ty = items
+                    .first()
+                    .map(|item| self.ty_of(item))
+                    .unwrap_or(Ty::Error);
+                let receiver = items
+                    .first()
+                    .map(|item| self.expr(item))
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                return IrExpr::Builtin {
+                    kind: Builtin::JsonNumber,
+                    receiver: Box::new(receiver),
+                    recv_ty: receiver_ty,
+                    args: Vec::new(),
+                    ty,
+                };
+            }
+            let Some(prelude) = self.program.prelude() else {
+                self.diag(span, "the `value` prelude is missing");
+                return IrExpr::Var("undefined".to_string());
+            };
+            let mut lowered = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let actual = self.ty_of(item);
+                let value = self.expr(item);
+                let expected = match (name, index) {
+                    ("parse", 0) => Some(Ty::Text(TextType::Utf8)),
+                    ("pretty", 1) => Some(Ty::Fixed(FixedInt::U64)),
+                    _ => None,
+                };
+                let value = match expected {
+                    Some(expected) => self.coerce(value, &actual, &expected),
+                    None => value,
+                };
+                lowered.push(value);
+            }
+            return IrExpr::Json {
+                parse: name == "parse",
+                pretty: name == "pretty",
+                args: lowered,
+                prelude,
+                ty,
+            };
+        }
+        if pkg == "expect" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            let lowered: Vec<IrExpr> = items.iter().map(|item| self.expr(item)).collect();
+            let tys: Vec<Ty> = items.iter().map(|item| self.ty_of(item)).collect();
+            if matches!(name, "eq" | "not_equal") && items.len() == 2 {
+                return self.expect_with_results(name, lowered, tys);
+            }
+            return IrExpr::Expect {
+                name: name.to_string(),
+                args: lowered,
+                tys,
+            };
+        }
+        if pkg == "display" && name == "to_string" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if let Some(first) = items.first() {
+                let value_ty = self.ty_of(first);
+                let value = self.expr(first);
+                return IrExpr::ToStr {
+                    value: Box::new(value),
+                    ty: value_ty,
+                    out: ty,
+                };
+            }
+            return IrExpr::Var("undefined".to_string());
+        }
+        if pkg == "decimal" {
+            return self.decimal_namespace_call(name, args, span, ty);
+        }
+        if pkg == "int" {
+            return self.int_namespace_call(name, args, span, ty);
+        }
+        if pkg == "eq" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() == 2 {
+                let op = if name == "eq" { BinOp::Eq } else { BinOp::Ne };
+                return self.comparison_bin(op, items[0], items[1], ty);
+            }
+        }
+        if pkg == "ord" && matches!(name, "lt" | "le" | "gt" | "ge") {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() == 2 {
+                let op = match name {
+                    "lt" => BinOp::Lt,
+                    "le" => BinOp::Le,
+                    "gt" => BinOp::Gt,
+                    _ => BinOp::Ge,
+                };
+                return self.comparison_bin(op, items[0], items[1], ty);
+            }
+        }
+        if matches!(
+            pkg,
+            "str"
+                | "utf8"
+                | "ascii"
+                | "utf16"
+                | "utf32"
+                | "list"
+                | "map"
+                | "dict"
+                | "set"
+                | "array"
+                | "option"
+                | "result"
+                | "bytes"
+        ) {
+            return self.builtin_namespace_call(name, args, span, ty);
+        }
+        self.unsupported(span, format!("unsupported std call `{pkg}.{name}`"))
+    }
+
     fn builtin_namespace_call(
         &mut self,
         name: &str,

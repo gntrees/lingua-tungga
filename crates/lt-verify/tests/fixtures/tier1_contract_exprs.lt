@@ -1,5 +1,6 @@
 contract_exprs :: package {
-  export api Pair :: struct {
+  ascii, map { Entry } :: import "std"
+  export api ContractPair :: struct {
     x: I64
     y: I64
   }
@@ -9,7 +10,7 @@ contract_exprs :: package {
     Rgb(U8, U8)
   }
 
-  export api sample :: (o: Option<I64>, r: Result<I64, NumError>, p: Pair, c: Color, s: Ascii) -> I64
+  export api sample :: (o: Option<I64>, r: Result<I64, NumError>, p: ContractPair, c: Color, s: Ascii) -> I64
     requires true
     ensures out == 0
   { 0 }
@@ -24,12 +25,12 @@ contract_exprs :: package {
 
   export api struct_contract :: (x: I64, y: I64) -> Bool
     requires true
-    ensures Pair(y: y, x: x) == Pair(x: x, y: y)
-    ensures Pair(x: x, y: y).x == x
-    ensures Pair(x: x, y: y).y == y
+    ensures ContractPair(y: y, x: x) == ContractPair(x: x, y: y)
+    ensures ContractPair(x: x, y: y).x == x
+    ensures ContractPair(x: x, y: y).y == y
   { true }
 
-  export api match_contract :: (o: Option<I64>, p: Pair, c: Color) -> Bool
+  export api match_contract :: (o: Option<I64>, p: ContractPair, c: Color) -> Bool
     requires true
     ensures (match o {
       Some(v) if v > 0 => v > 0
@@ -37,15 +38,15 @@ contract_exprs :: package {
       None => true
     })
     ensures (match p {
-      Pair { x, y } => x >= -1000 && y >= -1000
+      ContractPair { x, y } => x >= -1000 && y >= -1000
     })
     ensures (match c {
       Red => true
       Rgb(r, g) => r <= 255 && g <= 255
     })
     ensures (match o {
-      Some(n) => match Pair(x: n, y: 1) {
-        Pair { x, y } => x == n
+      Some(n) => match ContractPair(x: n, y: 1) {
+        ContractPair { x, y } => x == n
       }
       None => true
     })

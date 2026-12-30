@@ -1,4 +1,6 @@
 guards_case :: package {
+  expect, result :: import "std"
+
   export E :: enum {
     A(I64)
     B(I64)

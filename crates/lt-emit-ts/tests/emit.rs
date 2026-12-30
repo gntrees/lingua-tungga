@@ -176,6 +176,7 @@ fn imports_between_modules_are_relative() {
 const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
+  list { List } :: import "std"
 
 export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
@@ -307,6 +308,7 @@ go :: (x: Option<I64>) -> Option<I64> {
 fn errors_and_lists_render() {
     let src = r#"
 main :: package {
+  list { List } :: import "std"
 
 total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
@@ -342,6 +344,7 @@ fn emission_is_deterministic() {
 fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
+  display { to_string } :: import "std"
 
 f :: (x: I64) -> Utf8 {
   x.to_string()
@@ -385,6 +388,8 @@ fn empty_collection_types_settle_before_emission() {
     // print `unknown` here.
     let source = r#"
 infer :: package {
+  map { Map } :: import "std"
+
   export build :: () -> Map<Utf8, I64> {
     map.empty().insert("a", 1)
   }
@@ -499,7 +504,7 @@ fn distinct_spellings_stay_distinct() {
     // underscores or case under the HIR collision rule.
     let source = r#"
 names :: package {
-  export Pair :: struct {
+  export Record :: struct {
     foo: I64
     foo_: I64
   }
@@ -538,6 +543,8 @@ names :: package {
 fn build_hides_private_declarations_and_test_output_exports_them() {
     let source = r#"
 priv :: package {
+  expect :: import "std"
+
   Point :: struct {
     x: I64
   }
@@ -634,6 +641,8 @@ fn globals_are_reached_through_the_runtime() {
     // so generated code goes through the runtime instead.
     let source = r#"
 globals :: package {
+  array { len } :: import "std"
+
   BigInt :: struct {
     x: I64
   }
@@ -815,7 +824,7 @@ fn runtime_helpers_cover_the_audit_edges() {
     let files = emit(
         &[(
             "a.lt",
-            "a :: package {\nexport size :: (s: Utf8) -> U64 { utf8.len(s) }\n}\n",
+            "a :: package {\n  utf8 :: import \"std\"\nexport size :: (s: Utf8) -> U64 { utf8.len(s) }\n}\n",
         )],
         "a.lt",
     );
@@ -907,6 +916,8 @@ temps :: package {
 fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
     let lib = r#"
 money :: package {
+  expect :: import "std"
+
   export MAX_AMOUNT: I64 :: 1_000_000
   LIMIT: I64 :: 42
 
@@ -1024,6 +1035,8 @@ fn ir_module(name: &str, functions: Vec<IrFn>) -> IrProgram {
             id: 0,
             name: name.to_string(),
             is_root: true,
+            is_stdlib: false,
+            is_prelude: false,
             is_native: false,
             native_impl_entry: None,
             structs: Vec::new(),
@@ -1261,6 +1274,8 @@ guard_shadow :: package {
 fn usage_match_bindings_use_the_declared_collision_free_name() {
     let source = r#"
 usage :: package {
+  expect :: import "std"
+
   Kind :: enum {
     Value(I64)
     Other
@@ -1444,6 +1459,8 @@ catch_all :: package {
 fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
     let src = r#"
 main :: package {
+  list { List }, map { Map } :: import "std"
+
   SEED: List<I64> :: [1, 2]
 
   export push_one :: (xs: List<I64>, value: I64) -> List<I64> {

@@ -109,7 +109,7 @@ fn punctuation_and_arrows() {
 #[test]
 fn keywords() {
     assert_eq!(
-        kinds("package test enum return if else for in while match import from true false None"),
+        kinds("package test enum return if else for in while match import true false None"),
         vec![
             TokenKind::Package,
             TokenKind::Test,
@@ -122,7 +122,6 @@ fn keywords() {
             TokenKind::While,
             TokenKind::Match,
             TokenKind::Import,
-            TokenKind::From,
             TokenKind::True,
             TokenKind::False,
             TokenKind::NoneKw,
@@ -133,7 +132,7 @@ fn keywords() {
 #[test]
 fn freed_keywords_are_ordinary_identifiers() {
     assert_eq!(
-        kinds("let fn mut as class pub static self"),
+        kinds("let fn mut as class pub static self from"),
         vec![
             TokenKind::Ident("let".into()),
             TokenKind::Ident("fn".into()),
@@ -143,6 +142,7 @@ fn freed_keywords_are_ordinary_identifiers() {
             TokenKind::Ident("pub".into()),
             TokenKind::Ident("static".into()),
             TokenKind::Ident("self".into()),
+            TokenKind::Ident("from".into()),
         ]
     );
 }

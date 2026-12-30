@@ -1,4 +1,6 @@
 control_flow :: package {
+  dict { Dict }, expect, list { List }, map { Map } :: import "std"
+
   export sum_until_big :: (xs: List<I64>) -> Result<I64, NumError> {
     total: I64 := 0
     for x in xs {

@@ -1,4 +1,6 @@
 c_edges :: package {
+  dict { Dict }, expect, option, result :: import "std"
+
   export make_adder :: (n: I64) -> (I64) -> I64 {
     (x) => result.unwrap_or(x + n, 0)
   }

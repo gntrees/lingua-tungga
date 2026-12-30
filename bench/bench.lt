@@ -3,6 +3,8 @@
 // expectations are the checksums that keep the work from being optimised away.
 // The timing comes from the host, not from the program.
 bench :: package {
+  dict { Dict }, expect, json { Value }, list { List }, map { Map, Entry } :: import "std"
+
   export fill :: (n: U64) -> Result<Map<U64, U64>, NumError> {
     pairs: List<Entry<U64, U64>> := []
     i: U64 := 0

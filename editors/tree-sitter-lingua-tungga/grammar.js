@@ -4,12 +4,13 @@
 // suite runs (`tests/`, `examples/`, `playground/cases`, `bench/`) can be parsed
 // as a drift check — see `editors/README.md`.
 //
-// Note: Lingua Tungga has contextual keywords (`from` and `in` are legal field,
-// function and binding names, and `test`/`handle` are contextual after `::`),
-// so this grammar does *not* declare `word: $ => $.identifier`. Tree-sitter
-// lexes state-dependently, which lets an identifier be read as a keyword only
-// where the keyword is expected. The old `let`, `fn`, `mut`, `as`, `class`,
-// `pub`, `static` and `self` keywords are ordinary identifiers.
+// Note: Lingua Tungga has contextual keywords (`in` is a legal field/function/
+// binding name, `test`/`handle` are contextual after `::`, and `as` is
+// contextual only in import/destructuring alias positions), so this grammar
+// does *not* declare `word: $ => $.identifier`. Tree-sitter lexes
+// state-dependently, which lets an identifier be read as a keyword only where
+// the keyword is expected. `from`, `let`, `fn`, `mut`, `class`, `pub`,
+// `static` and `self` are ordinary identifiers.
 
 module.exports = grammar({
   name: "lingua_tungga",
@@ -18,7 +19,16 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.return_statement],
-    [$.import_declaration],
+    [
+      $.import_spec,
+      $.struct_declaration,
+      $.enum_declaration,
+      $.handle_declaration,
+      $.function_declaration,
+      $.binding_declaration,
+      $.test_declaration,
+    ],
+    [$.struct_declaration, $.enum_declaration, $.handle_declaration, $.api_modifier],
     [$._primary, $.lambda_parameter],
     [$._primary, $.type_path],
     [$.parameter, $.lambda_parameter],
@@ -38,20 +48,24 @@ module.exports = grammar({
     identifier: ($) => /[A-Za-z_][A-Za-z0-9_]*/,
 
     // ---------------------------------------------------------------- imports
-    // Name-first import declaration, inside a package block:
+    // Source-first import declaration, inside a package block:
     //   user :: import
-    //   user { User, fmt :: format } :: import
-    //   cash { P :: Price } :: import money from "wallet"
-    //   export money { P :: Price } :: import from "wallet"
+    //   user { User, format as fmt } :: import
+    //   money as cash { Price as P } :: import "wallet"
+    //   json { export Value as JSONValue, parse } :: import "std"
     import_declaration: ($) =>
       seq(
-        optional("export"),
-        field("binding", $.identifier),
-        optional($.import_items),
+        commaSep1($.import_spec),
         "::",
         "import",
-        optional(field("source", $.identifier)),
-        optional(seq("from", field("dependency", $.string))),
+        optional(field("dependency", $.string)),
+      ),
+
+    import_spec: ($) =>
+      seq(
+        field("package", $.identifier),
+        optional(seq("as", field("binding", $.identifier))),
+        optional($.import_items),
       ),
 
     import_items: ($) =>
@@ -63,8 +77,9 @@ module.exports = grammar({
 
     import_item: ($) =>
       seq(
-        field("local", $.identifier),
-        optional(seq("::", field("source", $.identifier))),
+        optional("export"),
+        field("name", choice($.identifier, "true", "false", "None")),
+        optional(seq("as", field("alias", $.identifier))),
       ),
 
     // --------------------------------------------------------------- packages
@@ -263,8 +278,8 @@ module.exports = grammar({
 
     destructure_item: ($) =>
       seq(
-        field("local", $.identifier),
-        optional(seq("::", field("source", $.identifier))),
+        field("source", $.identifier),
+        optional(seq("as", field("local", $.identifier))),
       ),
 
     assignment: ($) => prec(-1, seq(field("target", $.identifier), "=", field("value", $._expression))),

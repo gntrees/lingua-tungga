@@ -1,4 +1,6 @@
 replace :: package {
+  expect, utf8 :: import "std"
+
   export api dash_to_plus :: (text: Utf8) -> Utf8 {
     text.replace("-", "+")
   }

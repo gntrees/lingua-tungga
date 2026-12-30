@@ -1,4 +1,5 @@
 collections :: package {
+  dict { Dict }, list { List }, map { Map, Entry }, set { Set } :: import "std"
   export api Grade :: enum {
     Low
     Mid

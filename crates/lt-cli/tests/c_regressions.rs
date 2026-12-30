@@ -115,6 +115,7 @@ fn c_generic_equality_runs() {
     std::fs::write(
         &entry,
         r#"c_gen :: package {
+  expect :: import "std"
   export Duo<T> :: struct { a: T b: T }
 
   export same<T> :: (x: Duo<T>, y: Duo<T>) -> Bool {
@@ -161,6 +162,7 @@ fn c_container_order_and_map_key_lookup() {
     std::fs::write(
         &entry,
         r#"audit_c_containers :: package {
+  dict { Dict }, list, map { Map }, ord { Ordering }, set { Set }, expect :: import "std"
   containers_compare_and_sort :: test {
     m1: Map<I64, Utf8> :: map.empty().insert(1, "a")
     m2: Map<I64, Utf8> :: map.empty().insert(2, "a")
@@ -236,6 +238,7 @@ fn c_display_override_and_handle_reads_compile_and_run() {
     std::fs::write(
         &entry,
         r#"audit_c_generic :: package {
+  dict { Dict }, list { List }, map { Map }, expect :: import "std"
   export api Session :: handle
 
   Boxed<T> :: struct {
@@ -276,6 +279,7 @@ fn c_display_override_and_handle_reads_compile_and_run() {
 }
 
 audit_c_special :: package {
+  expect :: import "std"
   Wrap<T> :: struct {
     value: T
   }
@@ -347,6 +351,7 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
     std::fs::write(
         &entry,
         r#"c_usage :: package {
+  expect :: import "std"
   api greet :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
@@ -400,6 +405,7 @@ fn c_trap_api_dict_keys_validate_utf8() {
     std::fs::write(
         &entry,
         r#"trap_dict :: package {
+  dict { Dict } :: import "std"
   export api(trap) echo_dict :: (d: Dict<I64>) -> Dict<I64> { d }
   export api(trap) dict_len :: (d: Dict<I64>) -> U64 { d.len() }
 }
@@ -462,6 +468,7 @@ fn c_bytes_slice_uses_unsigned_clamping() {
     std::fs::write(
         &entry,
         r#"bytes_u64 :: package {
+  bytes :: import "std"
   export api slice_bytes :: (b: Bytes, start: U64, end: U64) -> Bytes {
     bytes.slice(b, start, end)
   }
@@ -520,6 +527,7 @@ fn c_text_preserves_nul_in_templates_display_and_print() {
     std::fs::write(
         &entry,
         r#"text_nul :: package {
+  display, expect :: import "std"
   export api template_nul :: (s: Utf8) -> Utf8 {
     `a\u{0}${s}c\u{0}`
   }
@@ -733,6 +741,8 @@ fn c_utf16_utf32_literals_are_non_empty_and_safe_to_return() {
             id: 0,
             name: "lits".to_string(),
             is_root: true,
+            is_stdlib: false,
+            is_prelude: false,
             is_native: false,
             native_impl_entry: None,
             structs: Vec::new(),
@@ -842,6 +852,7 @@ fn c_container_growth_uses_linear_arena_and_the_limit_guard_trips() {
     std::fs::write(
         &entry,
         r#"c_arena :: package {
+  dict { Dict }, map { Map }, expect :: import "std"
   export dict_build :: (n: I64) -> Result<U64, NumError> {
     d: Dict<I64> := [:]
     i: I64 := 0

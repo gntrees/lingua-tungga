@@ -1,4 +1,6 @@
 loops :: package {
+  expect, list { List } :: import "std"
+
   export sum :: (xs: List<I64>) -> Result<I64, NumError> {
     total: I64 := 0
     for x in xs {

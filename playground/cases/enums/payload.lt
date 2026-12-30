@@ -1,4 +1,6 @@
 payload :: package {
+  expect :: import "std"
+
   export api Shape :: enum {
     Circle(I64)
     Rect(I64, I64)

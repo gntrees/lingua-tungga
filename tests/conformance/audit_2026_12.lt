@@ -1,4 +1,6 @@
 audit_2026_12 :: package {
+  expect, json { Value }, list { List }, option, ord, result, utf8 :: import "std"
+
   // Regressions for the 2026-12 audit (units lt-ir, lt-emit-go, lt-emit-py).
   // Every case here produced wrong output or did not compile before the fix.
 
@@ -189,6 +191,8 @@ audit_2026_12 :: package {
 }
 
 ts2 :: package {
+  expect, list { List } :: import "std"
+
   export count :: (xs: List<Option<I64>>) -> Result<I64, NumError> {
     total: I64 := 0
     for x in xs {
@@ -213,24 +217,28 @@ ts2 :: package {
 }
 
 ts3 :: package {
-  Pair<A, B> :: enum {
+  expect :: import "std"
+
+  Duo<A, B> :: enum {
     Both(A, B)
     Empty
   }
 
-  export empty :: () -> Pair<I64, Utf8> {
-    Pair.Empty
+  export empty :: () -> Duo<I64, Utf8> {
+    Duo.Empty
   }
 
   nullary_variant_of_a_two_parameter_enum :: test {
     match empty() {
-      Pair.Empty => expect.eq(true, true)
-      Pair.Both(_, _) => expect.eq(true, false)
+      Duo.Empty => expect.eq(true, true)
+      Duo.Both(_, _) => expect.eq(true, false)
     }
   }
 }
 
 ts15 :: package {
+  expect :: import "std"
+
   export guard :: (flag: Bool, o: Option<I64>) -> Option<Bool> {
     Some(flag && o? == 1)
   }
@@ -241,6 +249,8 @@ ts15 :: package {
 }
 
 ts16 :: package {
+  expect :: import "std"
+
   V :: enum {
     Int(I64)
     Other
@@ -262,6 +272,8 @@ ts16 :: package {
 }
 
 ts16b :: package {
+  expect :: import "std"
+
   V :: enum {
     Int(I64)
     Other
@@ -282,6 +294,8 @@ ts16b :: package {
 }
 
 ts16exact :: package {
+  expect :: import "std"
+
   E :: enum {
     A(I64)
     B
@@ -302,16 +316,18 @@ ts16exact :: package {
 }
 
 wave3_ir :: package {
-  Pair :: struct {
+  expect :: import "std"
+
+  IntPair :: struct {
     left: I64
     right: I64
   }
 
-  export mk :: () -> Pair {
-    Pair(left: 1, right: 2)
+  export mk :: () -> IntPair {
+    IntPair(left: 1, right: 2)
   }
 
-  export sum :: (p: Pair) -> Result<I64, NumError> {
+  export sum :: (p: IntPair) -> Result<I64, NumError> {
     p.left + p.right
   }
 
@@ -330,6 +346,8 @@ wave3_ir :: package {
 }
 
 wave3_names :: package {
+  array, expect, json { Value } :: import "std"
+
   export shadow :: (xs: I64[2], len: U64, string: U64) -> Result<U64, NumError> {
     xs.len() + len + string
   }
@@ -345,6 +363,8 @@ wave3_names :: package {
 }
 
 wave3_ir_nits :: package {
+  expect, list { List } :: import "std"
+
   Base :: struct {
     id: I64
   }

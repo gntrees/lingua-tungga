@@ -1,4 +1,6 @@
 capture_case :: package {
+  expect, list { List } :: import "std"
+
   snapshot :: () -> List<Result<I64, NumError>> {
     total := 1
     add :: (x: I64) => x + total

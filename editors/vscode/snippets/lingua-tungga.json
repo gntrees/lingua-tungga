@@ -121,14 +121,14 @@
   "Import": {
     "prefix": "import",
     "body": [
-      "${1:module} { ${2:Item} } :: import from \"${3:key}\""
+      "${1:package} { ${2:Item} } :: import \"${3:key}\""
     ],
     "description": "A named import"
   },
   "Export import": {
     "prefix": "exportimport",
     "body": [
-      "export ${1:module} { ${2:Item} } :: import from \"${3:key}\""
+      "${1:package} { export ${2:Item} } :: import \"${3:key}\""
     ],
     "description": "Re-export a name as part of this package API"
   },

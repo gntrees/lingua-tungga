@@ -1,4 +1,6 @@
 types_bytes_case :: package {
+  bytes, display, expect, option :: import "std"
+
   export api encoded_len :: (text: Utf8) -> U64 {
     data :: bytes.from_utf8(text)
     bytes.len(data)

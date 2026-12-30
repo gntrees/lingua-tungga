@@ -1,4 +1,6 @@
 audit_2026_12_rs :: package {
+  bytes, decimal { Rounding }, dict { Dict }, display, expect, list { List }, map { Map }, set { Set } :: import "std"
+
   // Fixed-scale division with a negative denominator rounds by sign.
   export div_round_negative :: () -> Result<Decimal<2>, NumError> {
     decimal.div_round(1.00, -3.00, Rounding.HalfEven)
@@ -27,7 +29,7 @@ audit_2026_12_rs :: package {
   }
 
 
-  Pair<T> :: struct {
+  PairBox<T> :: struct {
     a: T
   }
 
@@ -43,7 +45,7 @@ audit_2026_12_rs :: package {
     }
   }
 
-  export same_a<T> :: (x: Pair<T>, y: Pair<T>) -> Bool {
+  export same_a<T> :: (x: PairBox<T>, y: PairBox<T>) -> Bool {
     x.a == y.a
   }
 
@@ -77,8 +79,8 @@ audit_2026_12_rs :: package {
     expect.eq(div_round_negative_floor(), Ok(-0.34))
     expect.eq(get_twice([1, 2]), [1, 2])
     expect.eq(get_twice([1]), [1])
-    expect.eq(same_a(Pair(a: 1), Pair(a: 1)), true)
-    expect.eq(same_a(Pair(a: 1), Pair(a: 2)), false)
+    expect.eq(same_a(PairBox(a: 1), PairBox(a: 1)), true)
+    expect.eq(same_a(PairBox(a: 1), PairBox(a: 2)), false)
     expect.eq(sort_any([3, 1, 2]), [1, 2, 3])
     expect.eq(show_generic(7), "7")
     expect.eq(show_generic("hi"), "hi")
@@ -90,6 +92,8 @@ audit_2026_12_rs :: package {
 }
 
 nine_arg_boundary :: package {
+  expect :: import "std"
+
   export api nine_callback :: (f: (I64, I64, I64, I64, I64, I64, I64, I64, I64) -> I64, x: I64) -> I64 {
     f(x, 1, 2, 3, 4, 5, 6, 7, 8)
   }
@@ -100,6 +104,8 @@ nine_arg_boundary :: package {
 }
 
 host_names :: package {
+  expect, list, map, ord, set :: import "std"
+
   export String :: struct { text: I64 }
   export Vec :: struct { n: I64 }
   export Box :: struct { n: I64 }

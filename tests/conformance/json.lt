@@ -1,4 +1,6 @@
 json_case :: package {
+  dict, expect, json { Value }, list :: import "std"
+
   export round_trip :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.stringify(value)

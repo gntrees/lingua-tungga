@@ -1,4 +1,6 @@
 int_wrapping :: package {
+  expect :: import "std"
+
   export api max_int :: () -> I64 {
     9223372036854775807
   }

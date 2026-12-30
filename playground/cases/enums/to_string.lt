@@ -1,4 +1,6 @@
 enum_to_string_override :: package {
+  expect :: import "std"
+
   export api Tier :: enum {
     Free
     Paid(I64)

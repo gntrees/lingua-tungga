@@ -1,4 +1,6 @@
 split :: package {
+  expect, list { List }, utf8 :: import "std"
+
   csv :: (line: Utf8) -> List<Utf8> {
     line.split(",")
   }

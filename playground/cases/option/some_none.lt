@@ -1,4 +1,6 @@
 some_none :: package {
+  expect, option :: import "std"
+
   export api one :: () -> Option<I64> {
     Some(1)
   }

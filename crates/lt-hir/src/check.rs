@@ -33,6 +33,7 @@ pub fn check_program(
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_spec_items(&program, &mut diagnostics, &mut types, &mut refs);
+    check_unused_imports(&program, &types, &mut diagnostics);
     crate::predicate::check_predicate_support(&program, &types, &mut diagnostics);
     check_ghost_rules(&program, &mut diagnostics);
     (program, diagnostics, types, refs)
@@ -316,7 +317,7 @@ fn mentions_in_module(
         }
     }
     for imp in &m.imports {
-        if !follow_all_imports && !imp.is_export {
+        if !follow_all_imports && !imp.items.iter().any(|item| item.is_export) {
             continue;
         }
         for import_item in &imp.items {
@@ -750,18 +751,7 @@ fn is_reserved_builtin_type_name(name: &str) -> bool {
         || TextType::from_name(name).is_some()
         || matches!(
             name,
-            "Bool"
-                | "Bytes"
-                | "Decimal"
-                | "JsonNumber"
-                | "NumError"
-                | "Rounding"
-                | "List"
-                | "Set"
-                | "Dict"
-                | "Option"
-                | "Map"
-                | "Result"
+            "Bool" | "Bytes" | "Decimal" | "NumError" | "Option" | "Result" | "Pair"
         )
 }
 
@@ -2107,6 +2097,65 @@ fn resolve_fn(
     }
 }
 
+/// Follow exports/imports until reaching a std package export.
+fn std_origin(
+    program: &Program,
+    module_id: ModuleId,
+    name: &str,
+) -> Option<(&'static str, String)> {
+    if let Some(pkg_owned) = program.std_package_name(module_id) {
+        let pkg = crate::std_catalog::PACKAGES
+            .iter()
+            .find(|p| p.name == pkg_owned)
+            .map(|p| p.name)?;
+        return crate::std_catalog::is_exported_name(pkg, name).then(|| (pkg, name.to_string()));
+    }
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.is_export && item.binding == name {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Package + source item name of an unqualified import binding that points at
+/// a standard-library package export (directly or through a re-export).
+fn std_imported_item(
+    program: &Program,
+    module_id: ModuleId,
+    binding: &str,
+) -> Option<(&'static str, String)> {
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.binding == binding {
+                if let Some(found) = std_origin(program, import.module, &item.name) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn imported_std_package(
+    program: &Program,
+    module_id: ModuleId,
+    qualifier: Option<&str>,
+    name: &str,
+) -> Option<(&'static str, String)> {
+    if let Some(qualifier) = qualifier {
+        let module = qualifier_module(program, module_id, qualifier)?;
+        let (pkg, item) = std_origin(program, module, name)?;
+        return crate::std_catalog::has_type(pkg, &item).then_some((pkg, item));
+    }
+    let (pkg, item) = std_imported_item(program, module_id, name)?;
+    crate::std_catalog::has_type(pkg, &item).then_some((pkg, item))
+}
+
 /// Resolve a syntactic type annotation against the module's scope.
 #[allow(clippy::too_many_arguments)]
 fn resolve_type(
@@ -2228,6 +2277,8 @@ fn resolve_type(
         );
     };
 
+    let std_import = Some(module_id) != program.prelude()
+        && imported_std_package(program, module_id, qualifier, &name).is_some();
     let base = if qualifier.is_none() && generics.iter().any(|generic| generic == &name) {
         Ty::Generic(name)
     } else if qualifier.is_none() && name == "Decimal" && !ty.decimal_args.is_empty() {
@@ -2279,9 +2330,135 @@ fn resolve_type(
         } else {
             Ty::Error
         }
-    } else if qualifier.is_none() && primitive_type(&name).is_some() {
+    } else if std_import {
+        let (pkg, item_name) = imported_std_package(program, module_id, qualifier, &name).unwrap();
+        let prelude = program.prelude();
+        let built = match (pkg, item_name.as_str()) {
+            ("list", "List") => {
+                if args.len() != 1 {
+                    arity_error(1, diagnostics);
+                    Ty::Error
+                } else {
+                    Ty::list(args[0].clone())
+                }
+            }
+            ("map", "Map") => {
+                if args.len() != 2 {
+                    arity_error(2, diagnostics);
+                    Ty::Error
+                } else {
+                    Ty::map(args[0].clone(), args[1].clone())
+                }
+            }
+            ("dict", "Dict") => {
+                if args.len() != 1 {
+                    arity_error(1, diagnostics);
+                    Ty::Error
+                } else {
+                    Ty::dict(args[0].clone())
+                }
+            }
+            ("set", "Set") => {
+                if args.len() != 1 {
+                    arity_error(1, diagnostics);
+                    Ty::Error
+                } else {
+                    Ty::set(args[0].clone())
+                }
+            }
+            ("json", "JsonNumber") => {
+                if !args.is_empty() {
+                    arity_error(0, diagnostics);
+                    Ty::Error
+                } else {
+                    Ty::JsonNumber
+                }
+            }
+            ("map", "Entry") => {
+                if args.len() != 2 {
+                    arity_error(2, diagnostics);
+                    Ty::Error
+                } else {
+                    match prelude {
+                        Some(p) => Ty::Named(
+                            TypeName {
+                                module: p,
+                                name: "Entry".to_string(),
+                            },
+                            args.clone(),
+                        ),
+                        None => Ty::Error,
+                    }
+                }
+            }
+            (_, "Ordering" | "Rounding" | "Value") => {
+                if !args.is_empty() {
+                    arity_error(0, diagnostics);
+                    Ty::Error
+                } else {
+                    match prelude {
+                        Some(p) => Ty::Named(
+                            TypeName {
+                                module: p,
+                                name: item_name.clone(),
+                            },
+                            Vec::new(),
+                        ),
+                        None => Ty::Error,
+                    }
+                }
+            }
+            _ => Ty::Error,
+        };
+        if args.iter().any(contains_function) && !matches!(built, Ty::Error) {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function cannot be stored inside a collection or `Option`/`Result`".to_string(),
+            );
+            Ty::Error
+        } else if matches!(built, Ty::Error) {
+            built
+        } else {
+            let mut seen = HashSet::new();
+            match &built {
+                Ty::Set(element)
+                    if check_keys && type_contains_non_comparable(program, element, &mut seen) =>
+                {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "`Set` elements must support `Eq` and `Ord`; this element type contains a function or opaque handle"
+                            .to_string(),
+                    );
+                    Ty::Error
+                }
+                Ty::Map(key, _)
+                    if check_keys && type_contains_non_comparable(program, key, &mut seen) =>
+                {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "`Map` keys must support `Eq` and `Ord`; this key type contains a function or opaque handle"
+                            .to_string(),
+                    );
+                    Ty::Error
+                }
+                _ => built,
+            }
+        }
+    } else if qualifier.is_none()
+        && primitive_type(&name).is_some()
+        && (name != "JsonNumber" || Some(module_id) == program.prelude())
+    {
         primitive_type(&name).unwrap()
-    } else if qualifier.is_none() && builtin_arity(&name).is_some() {
+    } else if qualifier.is_none()
+        && builtin_arity(&name).is_some()
+        && (matches!(name.as_str(), "Option" | "Result") || Some(module_id) == program.prelude())
+    {
         let expected = builtin_arity(&name).unwrap();
         if args.len() != expected {
             arity_error(expected, diagnostics);
@@ -2525,11 +2702,8 @@ fn qualifier_module(program: &Program, module_id: ModuleId, qualifier: &str) -> 
 /// The public name `name` in `module` is re-exported from `(target, target_name)`.
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
     for import in &program.modules[module].imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 return Some((import.module, item.name.clone()));
             }
         }
@@ -2797,43 +2971,45 @@ fn lookup_type(
         }
     }
 
-    // Fall back to the built-in prelude so `Value`/`Entry` are nameable everywhere.
-    if let Some(module) = program.prelude() {
-        if let Some((owner, decl)) = find_public_struct(program, module, name) {
-            return Some((
-                TypeName {
-                    module: owner,
-                    name: decl.name.clone(),
-                },
-                decl.generics.len(),
-            ));
-        }
-        if let Some((owner, decl)) = find_public_handle(program, module, name) {
-            return Some((
-                TypeName {
-                    module: owner,
-                    name: decl.name.clone(),
-                },
-                0,
-            ));
-        }
-        if let Some((owner, decl)) = find_public_enum(program, module, name) {
-            return Some((
-                TypeName {
-                    module: owner,
-                    name: decl.name.clone(),
-                },
-                decl.generics.len(),
-            ));
-        }
-        if let Some((owner, decl)) = find_public_refine(program, module, name) {
-            return Some((
-                TypeName {
-                    module: owner,
-                    name: decl.name.clone(),
-                },
-                0,
-            ));
+    // Only the true core prelude types stay globally nameable without import.
+    if matches!(name, "Pair" | "NumError") {
+        if let Some(module) = program.prelude() {
+            if let Some((owner, decl)) = find_public_struct(program, module, name) {
+                return Some((
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                    decl.generics.len(),
+                ));
+            }
+            if let Some((owner, decl)) = find_public_handle(program, module, name) {
+                return Some((
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                    0,
+                ));
+            }
+            if let Some((owner, decl)) = find_public_enum(program, module, name) {
+                return Some((
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                    decl.generics.len(),
+                ));
+            }
+            if let Some((owner, decl)) = find_public_refine(program, module, name) {
+                return Some((
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                    0,
+                ));
+            }
         }
     }
 
@@ -2960,6 +3136,49 @@ fn check_imports(
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
+                if let Some((pkg, origin_name)) = std_origin(program, import.module, &item.name) {
+                    let is_type = crate::std_catalog::has_type(pkg, &origin_name);
+                    let is_value = !is_type && crate::std_catalog::has_function(pkg, &origin_name);
+                    if !is_type && !is_value {
+                        let loc = line_col_at(&module.source, item.span.start);
+                        diagnostics.push((
+                            module_id,
+                            Diagnostic::error(
+                                format!("package `{}` has no `{}`", target.name, item.name),
+                                item.span,
+                                loc.line,
+                                loc.col,
+                            ),
+                        ));
+                        continue;
+                    }
+                    if item.alias.is_some() {
+                        let alias = &item.binding;
+                        let valid = if is_type {
+                            is_pascal_case(alias)
+                        } else {
+                            is_snake_case(alias)
+                        };
+                        if !valid {
+                            let expected = if is_type { "PascalCase" } else { "snake_case" };
+                            let kind = if is_type { "type" } else { "value" };
+                            let loc = line_col_at(&module.source, item.span.start);
+                            diagnostics.push((
+                                module_id,
+                                Diagnostic::error(
+                                    format!(
+                                        "import alias `{alias}` for {kind} `{}` must be `{expected}`",
+                                        item.name
+                                    ),
+                                    item.span,
+                                    loc.line,
+                                    loc.col,
+                                ),
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 let is_type = find_public_struct(program, import.module, &item.name).is_some()
                     || find_public_enum(program, import.module, &item.name).is_some()
                     || find_public_handle(program, import.module, &item.name).is_some()
@@ -3067,10 +3286,33 @@ fn check_imports(
                 ));
             }
         }
+    }
+}
 
-        let used = used_import_bindings(&module.source, module.ast.span, &module.imports);
+/// Import indices with at least one binding referenced outside the import
+/// declarations. Comment and string contents are not identifier tokens, so a
+/// lexical scan is precise enough; shadowing is over-approximated (an import is
+/// considered used when its name also names a local).
+fn check_unused_imports(
+    program: &Program,
+    types: &TypeTable,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+) {
+    for module_id in 0..program.modules.len() {
+        let module = &program.modules[module_id];
+        if module.is_stdlib {
+            continue;
+        }
+        let used = used_import_bindings(
+            program,
+            module_id,
+            &module.source,
+            module.ast.span,
+            &module.imports,
+            types,
+        );
         for (index, import) in module.imports.iter().enumerate() {
-            if import.is_export || used.contains(&index) {
+            if import.items.iter().any(|item| item.is_export) || used.contains(&index) {
                 continue;
             }
             let loc = line_col_at(&module.source, import.span.start);
@@ -3090,11 +3332,61 @@ fn check_imports(
     }
 }
 
-/// Import indices with at least one binding referenced outside the import
-/// declarations. Comment and string contents are not identifier tokens, so a
-/// lexical scan is precise enough; shadowing is over-approximated (an import is
-/// considered used when its name also names a local).
-fn used_import_bindings(source: &str, span: Span, imports: &[ImportInfo]) -> HashSet<usize> {
+fn receiver_pattern_matches(param: &Ty, actual: &Ty, generics: &[String]) -> bool {
+    match param {
+        Ty::Generic(name) if generics.contains(name) => true,
+        Ty::Named(pname, pargs) => match actual {
+            Ty::Named(aname, aargs) => {
+                pname == aname
+                    && pargs.len() == aargs.len()
+                    && pargs
+                        .iter()
+                        .zip(aargs.iter())
+                        .all(|(p, a)| receiver_pattern_matches(p, a, generics))
+            }
+            _ => false,
+        },
+        Ty::List(inner) => {
+            matches!(actual, Ty::List(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Set(inner) => {
+            matches!(actual, Ty::Set(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Option(inner) => {
+            matches!(actual, Ty::Option(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Dict(inner) => {
+            matches!(actual, Ty::Dict(a) if receiver_pattern_matches(inner, a, generics))
+        }
+        Ty::Map(pk, pv) => matches!(
+            actual,
+            Ty::Map(ak, av)
+                if receiver_pattern_matches(pk, ak, generics)
+                    && receiver_pattern_matches(pv, av, generics)
+        ),
+        Ty::Result(pok, perr) => matches!(
+            actual,
+            Ty::Result(aok, aerr)
+                if receiver_pattern_matches(pok, aok, generics)
+                    && receiver_pattern_matches(perr, aerr, generics)
+        ),
+        Ty::Array(inner, dims) => matches!(
+            actual,
+            Ty::Array(a, adims)
+                if dims == adims && receiver_pattern_matches(inner, a, generics)
+        ),
+        other => other == actual,
+    }
+}
+
+fn used_import_bindings(
+    program: &Program,
+    module_id: ModuleId,
+    source: &str,
+    span: Span,
+    imports: &[ImportInfo],
+    types: &TypeTable,
+) -> HashSet<usize> {
     let (tokens, _) = lt_syntax::tokenize(source);
     let mut used = HashSet::new();
     for token in tokens {
@@ -3113,6 +3405,79 @@ fn used_import_bindings(source: &str, span: Span, imports: &[ImportInfo]) -> Has
         };
         for (index, import) in imports.iter().enumerate() {
             if import.binding == name || import.items.iter().any(|item| item.binding == name) {
+                used.insert(index);
+            }
+        }
+    }
+    // Receiver sugar: a recorded receiver expression followed by `.method`
+    // counts as using the std package that owns that receiver type.
+    for (m, type_span, ty) in types.iter() {
+        if m != module_id || type_span.start < span.start || type_span.end > span.end {
+            continue;
+        }
+        let Some(rest) = source.get(type_span.end..span.end) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(after_dot) = rest.strip_prefix('.') else {
+            continue;
+        };
+        let method: String = after_dot
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if method.is_empty() {
+            continue;
+        }
+        let mut segment = rest;
+        while segment.starts_with('.') {
+            segment = segment[1..].trim_start();
+            while segment
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+            {
+                segment = &segment[1..];
+            }
+            segment = segment.trim_start();
+        }
+        let home = crate::std_catalog::home_package(ty);
+        let is_conversion = method.starts_with("to_")
+            && matches!(
+                ty,
+                Ty::Fixed(_) | Ty::Int | Ty::Text(_) | Ty::Str | Ty::Bytes
+            );
+        let user_to_string_override = method == "to_string"
+            && matches!(
+                ty,
+                Ty::Named(type_name, _)
+                    if program.find_fn(type_name.module, "to_string").is_some_and(|decl| {
+                        let visible = decl.is_export || type_name.module == module_id;
+                        let receiver_matches = decl.params.first().is_some_and(|(_, param, _)| {
+                            receiver_pattern_matches(param, ty, &decl.generics)
+                        });
+                        visible && receiver_matches
+                    })
+            );
+        let method_home = if method == "to_string" {
+            if user_to_string_override {
+                None
+            } else {
+                Some("display")
+            }
+        } else if is_conversion {
+            None
+        } else {
+            home
+        };
+        let Some(pkg) = method_home else {
+            continue;
+        };
+        if method != "to_string" && !crate::std_catalog::has_function(pkg, &method) {
+            continue;
+        }
+        for (index, import) in imports.iter().enumerate() {
+            if program.std_package_name(import.module) == Some(pkg) {
                 used.insert(index);
             }
         }
@@ -4080,6 +4445,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn has_std_package(&self, package: &str) -> bool {
+        self.program.modules[self.module]
+            .imports
+            .iter()
+            .any(|import| self.program.std_package_name(import.module) == Some(package))
+    }
+
     // ------------------------------------------------------------- utilities
 
     fn diag(&mut self, span: Span, message: impl Into<String>) {
@@ -4660,15 +5032,33 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if let Some(module) = program.prelude() {
-            if let Some((owner, decl)) = find_public_struct(program, module, name) {
-                return Some((
-                    decl,
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ));
+        // Std-owned structs live in the compiler core prelude.
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_struct(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        if name == "Pair" {
+            if let Some(module) = program.prelude() {
+                if let Some((owner, decl)) = find_public_struct(program, module, name) {
+                    return Some((
+                        decl,
+                        TypeName {
+                            module: owner,
+                            name: decl.name.clone(),
+                        },
+                    ));
+                }
             }
         }
         None
@@ -4714,15 +5104,32 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
-        if let Some(module) = program.prelude() {
-            if let Some((owner, decl)) = find_public_enum(program, module, name) {
-                return Some((
-                    decl,
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ));
+        if let Some((pkg, item)) = std_imported_item(program, self.module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = program.prelude() {
+                    if let Some(decl) = program.find_enum(prelude, &item) {
+                        return Some((
+                            decl,
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        if name == "NumError" {
+            if let Some(module) = program.prelude() {
+                if let Some((owner, decl)) = find_public_enum(program, module, name) {
+                    return Some((
+                        decl,
+                        TypeName {
+                            module: owner,
+                            name: decl.name.clone(),
+                        },
+                    ));
+                }
             }
         }
         None
@@ -6485,18 +6892,18 @@ impl<'a> Checker<'a> {
 
     fn check_struct_pattern_path(&mut self, path: &[String], type_name: &TypeName, span: Span) {
         let matches = match path {
-            [name] => name == &type_name.name,
-            [package, name] => {
-                match self.package_ref(package) {
-                    Some(module) => find_public_struct(self.program, module, name).is_some_and(
-                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
-                    ),
-                    None => {
-                        self.diag(span, format!("unknown package `{package}`"));
-                        return;
-                    }
+            [name] => self
+                .struct_ref(name)
+                .is_some_and(|(_, resolved)| resolved == *type_name),
+            [package, name] => match self.package_ref(package) {
+                Some(module) => self
+                    .qualified_struct(module, name)
+                    .is_some_and(|(_, resolved)| resolved == *type_name),
+                None => {
+                    self.diag(span, format!("unknown package `{package}`"));
+                    return;
                 }
-            }
+            },
             _ => {
                 self.diag(
                     span,
@@ -6540,20 +6947,20 @@ impl<'a> Checker<'a> {
         let Some(Ty::Named(type_name, _)) = Some(ty.clone()) else {
             return;
         };
-        let matches =
-            if path.len() == 3 {
-                match self.package_ref(&path[0]) {
-                    Some(module) => find_public_enum(self.program, module, &path[1]).is_some_and(
-                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
-                    ),
-                    None => {
-                        self.diag(span, format!("unknown package `{}`", path[0]));
-                        return;
-                    }
+        let matches = if path.len() == 3 {
+            match self.package_ref(&path[0]) {
+                Some(module) => self
+                    .qualified_enum(module, &path[1])
+                    .is_some_and(|(_, tn)| tn == type_name),
+                None => {
+                    self.diag(span, format!("unknown package `{}`", path[0]));
+                    return;
                 }
-            } else {
-                path[0] == type_name.name
-            };
+            }
+        } else {
+            self.enum_ref(&path[0])
+                .is_some_and(|(_, resolved)| resolved == type_name)
+        };
         if matches {
             if let Some(decl) = self.program.enum_of(&type_name) {
                 let index = if path.len() == 3 { 1 } else { 0 };
@@ -6577,7 +6984,80 @@ impl<'a> Checker<'a> {
 
     /// An exported enum reachable through a package qualifier, following
     /// explicit re-exports.
+    fn qualified_struct(&self, module: ModuleId, name: &str) -> Option<(StructInfo, TypeName)> {
+        if let Some(pkg) = self.program.std_package_name(module) {
+            if crate::std_catalog::has_type(pkg, name) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_struct(prelude, name) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: name.to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+            return None;
+        }
+        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_struct(prelude, &item) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        let (owner, decl) = find_public_struct(self.program, module, name)?;
+        Some((
+            decl.clone(),
+            TypeName {
+                module: owner,
+                name: decl.name.clone(),
+            },
+        ))
+    }
+
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(EnumInfo, TypeName)> {
+        if let Some(pkg) = self.program.std_package_name(module) {
+            if crate::std_catalog::has_type(pkg, name) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_enum(prelude, name) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: name.to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+            return None;
+        }
+        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_enum(prelude, &item) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
         let (owner, decl) = find_public_enum(self.program, module, name)?;
         Some((
             decl.clone(),
@@ -6873,6 +7353,11 @@ impl<'a> Checker<'a> {
                     self.record_type(callee, &ty);
                     return self.call_value(&ty, args, span);
                 }
+                if let Some((pkg, item)) = std_imported_item(self.program, self.module, name) {
+                    if crate::std_catalog::has_function(pkg, &item) {
+                        return self.call_std_namespace(pkg, &item, args, span, expected);
+                    }
+                }
                 self.diag(span, format!("unknown function or type `{name}`"));
                 Ty::Error
             }
@@ -6920,322 +7405,34 @@ impl<'a> Checker<'a> {
                 {
                     // A local value keeps the qualifier branch out of the way, so
                     // `x.method()` still reaches receiver-call resolution below.
+                    let mut namespace_owner: &str = "";
                     if self.lookup_var(owner).is_none() {
                         if let Some(module) = self.package_ref(owner) {
-                            return self.call_package_member(module, name, args, span, expected);
+                            if let Some(pkg) = self.program.std_package_name(module) {
+                                namespace_owner = pkg;
+                            } else {
+                                return self
+                                    .call_package_member(module, name, args, span, expected);
+                            }
                         }
                     }
-                    if let Some((decl, type_name)) = self.enum_ref(owner) {
-                        let target = (type_name.module, decl.span);
-                        let decl = decl.clone();
-                        self.refs.insert(self.module, *owner_span, target);
-                        return self
-                            .construct_variant(&decl, type_name, name, args, span, expected);
+                    if namespace_owner.is_empty() {
+                        if let Some((decl, type_name)) = self.enum_ref(owner) {
+                            let target = (type_name.module, decl.span);
+                            let decl = decl.clone();
+                            self.refs.insert(self.module, *owner_span, target);
+                            return self
+                                .construct_variant(&decl, type_name, name, args, span, expected);
+                        }
                     }
-                    let namespace_owner = if self.lookup_var(owner).is_none() {
-                        owner.as_str()
-                    } else {
-                        ""
-                    };
-                    match namespace_owner {
-                        "map" if name == "from" => {
-                            let Some(items) = self.positional(args, span, name) else {
-                                return Ty::Error;
-                            };
-                            if items.len() != 1 {
-                                self.diag(span, "`map.from` expects 1 argument");
-                                return Ty::Error;
-                            }
-                            let Some(prelude) = self.program.prelude() else {
-                                self.diag(span, "the `value` prelude is missing");
-                                return Ty::Error;
-                            };
-                            let (key_ty, value_ty) = match expected.map(|ty| self.resolve_deep(ty))
-                            {
-                                Some(Ty::Map(key, value)) => (*key, *value),
-                                _ => (self.fresh(), self.fresh()),
-                            };
-                            let entry_ty = Ty::Named(
-                                TypeName {
-                                    module: prelude,
-                                    name: "Entry".to_string(),
-                                },
-                                vec![key_ty, value_ty],
-                            );
-                            let list = Ty::list(entry_ty);
-                            let arg_ty = self.check_expr(items[0], Some(&list));
-                            let arg_ty = self.resolve_deep(&arg_ty);
-                            if let Ty::List(inner) = &arg_ty {
-                                if let Ty::Named(name, args) = inner.as_ref() {
-                                    if name.module == prelude
-                                        && name.name == "Entry"
-                                        && args.len() == 2
-                                    {
-                                        if self.type_contains_fnptr(&args[0]) {
-                                            self.diag(
-                                            items[0].span(),
-                                            "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
-                                                .to_string(),
-                                        );
-                                            return Ty::Error;
-                                        }
-                                        return Ty::map(args[0].clone(), args[1].clone());
-                                    }
-                                }
-                            }
-                            if !arg_ty.is_error() {
-                                let found = self.display_ty(&arg_ty);
-                                self.diag(
-                                    items[0].span(),
-                                    format!(
-                                        "`map.from` expects `List<Entry<K, V>>`, found `{found}`"
-                                    ),
-                                );
-                            }
-                            return Ty::Error;
-                        }
-                        "map" | "set" if name == "empty" => {
-                            let Some(items) = self.positional(args, span, name) else {
-                                return Ty::Error;
-                            };
-                            if !items.is_empty() {
-                                self.diag(span, format!("`{owner}.empty` takes no arguments"));
-                                return Ty::Error;
-                            }
-                            let expected = expected.map(|ty| self.resolve_deep(ty));
-                            if owner == "map" {
-                                if let Some(Ty::Map(key, value)) = expected {
-                                    if self.type_contains_fnptr(&key) {
-                                        self.diag(
-                                        span,
-                                        "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
-                                            .to_string(),
-                                    );
-                                        return Ty::Error;
-                                    }
-                                    return Ty::map(*key, *value);
-                                }
-                                return Ty::map(self.fresh(), self.fresh());
-                            }
-                            if let Some(Ty::Set(inner)) = expected {
-                                if self.type_contains_fnptr(&inner) {
-                                    self.diag(
-                                    span,
-                                    "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle"
-                                        .to_string(),
-                                );
-                                    return Ty::Error;
-                                }
-                                return Ty::set(*inner);
-                            }
-                            return Ty::set(self.fresh());
-                        }
-                        "ord" => {
-                            if !matches!(name.as_str(), "cmp" | "lt" | "le" | "gt" | "ge") {
-                                self.diag(span, format!("`ord` has no function `{name}`"));
-                                return Ty::Error;
-                            }
-                            let Some(items) = self.positional(args, span, name) else {
-                                return Ty::Error;
-                            };
-                            if items.len() != 2 {
-                                self.diag(span, format!("`ord.{name}` expects 2 arguments"));
-                                return Ty::Error;
-                            }
-                            let Some(prelude) = self.program.prelude() else {
-                                self.diag(span, "the `value` prelude is missing");
-                                return Ty::Error;
-                            };
-                            let (left, right) = self.check_pair_expr(items[0], items[1], None);
-                            let left_res = self.resolve_deep(&left);
-                            let right_res = self.resolve_deep(&right);
-                            if matches!(&left_res, Ty::Result(_, _))
-                                || matches!(&right_res, Ty::Result(_, _))
-                            {
-                                self.diag(
-                                span,
-                                "Result operand must be handled with ? or match before comparison"
-                                    .to_string(),
-                            );
-                                return if name == "cmp" {
-                                    Ty::Named(
-                                        TypeName {
-                                            module: prelude,
-                                            name: "Ordering".to_string(),
-                                        },
-                                        Vec::new(),
-                                    )
-                                } else {
-                                    Ty::Bool
-                                };
-                            }
-                            if contains_function(&left_res)
-                                || contains_function(&right_res)
-                                || self.type_contains_fnptr(&left_res)
-                                || self.type_contains_fnptr(&right_res)
-                            {
-                                self.diag(
-                                span,
-                                "values containing a function or opaque handle cannot be ordered"
-                                    .to_string(),
-                            );
-                                return Ty::Error;
-                            }
-                            let numeric_mix = matches!(
-                                (&left_res, &right_res),
-                                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
-                            );
-                            if name == "cmp" {
-                                if !numeric_mix {
-                                    self.expect_same(
-                                        items[1].span(),
-                                        &left,
-                                        &right,
-                                        " in `ord.cmp`",
-                                    );
-                                }
-                                return Ty::Named(
-                                    TypeName {
-                                        module: prelude,
-                                        name: "Ordering".to_string(),
-                                    },
-                                    Vec::new(),
-                                );
-                            }
-                            let comparable = matches!(
-                                left_res,
-                                Ty::Int
-                                    | Ty::Fixed(_)
-                                    | Ty::Decimal
-                                    | Ty::DecimalFixed { .. }
-                                    | Ty::JsonNumber
-                                    | Ty::Str
-                                    | Ty::Text(_)
-                                    | Ty::Bytes
-                            ) && matches!(
-                                right_res,
-                                Ty::Int
-                                    | Ty::Fixed(_)
-                                    | Ty::Decimal
-                                    | Ty::DecimalFixed { .. }
-                                    | Ty::JsonNumber
-                                    | Ty::Str
-                                    | Ty::Text(_)
-                                    | Ty::Bytes
-                            );
-                            if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
-                                self.diag(
-                                span,
-                                format!(
-                                    "`ord.{name}` needs both sides to be the same fixed-width integer, Decimal<S, W>, text, or Bytes, found `{}` and `{}`",
-                                    self.display_ty(&left),
-                                    self.display_ty(&right)
-                                ),
-                            );
-                            }
-                            return Ty::Bool;
-                        }
-                        "eq" => return self.call_eq_namespace(name, args, span),
-                        "int" => return self.call_int_namespace(name, args, span),
-                        "expect" => return self.call_expect(name, args, span),
-                        "display" => return self.call_display(name, args, span, expected),
-                        "utf8" | "ascii" | "utf16" | "utf32" | "list" | "map" | "dict" | "set"
-                        | "array" | "option" | "result" => {
-                            return self.call_builtin_namespace(owner, name, args, span, expected);
-                        }
-                        "bytes" => return self.call_bytes_namespace(name, args, span, expected),
-                        "decimal" => {
-                            return self.call_decimal_namespace(name, args, span, expected)
-                        }
-                        "json" => {
-                            let Some(items) = self.positional(args, span, name) else {
-                                return Ty::Error;
-                            };
-                            let Some(prelude) = self.program.prelude() else {
-                                self.diag(*owner_span, "the `value` prelude is missing");
-                                return Ty::Error;
-                            };
-                            let value_ty = Ty::Named(
-                                TypeName {
-                                    module: prelude,
-                                    name: "Value".to_string(),
-                                },
-                                Vec::new(),
-                            );
-                            match name.as_str() {
-                                "parse" => {
-                                    if items.len() != 1 {
-                                        self.diag(span, "`json.parse` expects 1 argument");
-                                        return Ty::Error;
-                                    }
-                                    let arg =
-                                        self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
-                                    self.expect(
-                                        items[0].span(),
-                                        &Ty::Text(TextType::Utf8),
-                                        &arg,
-                                        " in `json.parse`",
-                                    );
-                                    return Ty::result(value_ty, Ty::Text(TextType::Utf8));
-                                }
-                                "pretty" => {
-                                    if items.len() != 2 {
-                                        self.diag(span, "`json.pretty` expects 2 arguments");
-                                        return Ty::Error;
-                                    }
-                                    let arg = self.check_expr(items[0], Some(&value_ty));
-                                    self.expect(
-                                        items[0].span(),
-                                        &value_ty,
-                                        &arg,
-                                        " in `json.pretty`",
-                                    );
-                                    let indent_ty = Ty::Fixed(FixedInt::U64);
-                                    let indent = self.check_expr(items[1], Some(&indent_ty));
-                                    self.expect(
-                                        items[1].span(),
-                                        &indent_ty,
-                                        &indent,
-                                        " in `json.pretty`",
-                                    );
-                                    return Ty::Text(TextType::Utf8);
-                                }
-                                "stringify" => {
-                                    if items.len() != 1 {
-                                        self.diag(span, "`json.stringify` expects 1 argument");
-                                        return Ty::Error;
-                                    }
-                                    let arg = self.check_expr(items[0], Some(&value_ty));
-                                    self.expect(
-                                        items[0].span(),
-                                        &value_ty,
-                                        &arg,
-                                        " in `json.stringify`",
-                                    );
-                                    return Ty::Text(TextType::Utf8);
-                                }
-                                "number" => {
-                                    if items.len() != 1 {
-                                        self.diag(span, "`json.number` expects 1 argument");
-                                        return Ty::Error;
-                                    }
-                                    let arg =
-                                        self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
-                                    self.expect(
-                                        items[0].span(),
-                                        &Ty::Text(TextType::Utf8),
-                                        &arg,
-                                        " in `json.number`",
-                                    );
-                                    return Ty::option(Ty::JsonNumber);
-                                }
-                                _ => {
-                                    self.diag(span, format!("`json` has no function `{name}`"));
-                                    return Ty::Error;
-                                }
-                            }
-                        }
-                        _ => {}
+                    if !namespace_owner.is_empty() {
+                        return self.call_std_namespace(
+                            namespace_owner,
+                            name,
+                            args,
+                            span,
+                            expected,
+                        );
                     }
                     if self.struct_ref(owner).is_some() {
                         self.diag(
@@ -7763,6 +7960,312 @@ impl<'a> Checker<'a> {
         self.unify(&head, receiver).then_some(subst)
     }
 
+    /// Dispatch a call to a function or constructor exported by a `std` package.
+    fn call_std_namespace(
+        &mut self,
+        owner: &str,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        match owner {
+            owner_pkg if !owner_pkg.is_empty() && crate::std_catalog::has_type(owner_pkg, name) => {
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the core prelude is missing");
+                    return Ty::Error;
+                };
+                if let Some(decl) = self.program.find_struct(prelude, name).cloned() {
+                    let type_name = TypeName {
+                        module: prelude,
+                        name: decl.name.clone(),
+                    };
+                    let token = self.name_token(span, name);
+                    self.refs.insert(self.module, token, (prelude, decl.span));
+                    return self.construct_struct(&decl, type_name, args, span, expected);
+                }
+                if self.program.find_enum(prelude, name).is_some() {
+                    self.diag(
+                        span,
+                        format!(
+                            "`{name}` is an enum; construct a variant, e.g. `{name}.Some(...)`"
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                self.diag(span, format!("`{owner_pkg}.{name}` is not constructible"));
+                return Ty::Error;
+            }
+            "map" if name == "from" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`map.from` expects 1 argument");
+                    return Ty::Error;
+                }
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the `value` prelude is missing");
+                    return Ty::Error;
+                };
+                let (key_ty, value_ty) = match expected.map(|ty| self.resolve_deep(ty)) {
+                    Some(Ty::Map(key, value)) => (*key, *value),
+                    _ => (self.fresh(), self.fresh()),
+                };
+                let entry_ty = Ty::Named(
+                    TypeName {
+                        module: prelude,
+                        name: "Entry".to_string(),
+                    },
+                    vec![key_ty, value_ty],
+                );
+                let list = Ty::list(entry_ty);
+                let arg_ty = self.check_expr(items[0], Some(&list));
+                let arg_ty = self.resolve_deep(&arg_ty);
+                if let Ty::List(inner) = &arg_ty {
+                    if let Ty::Named(name, args) = inner.as_ref() {
+                        if name.module == prelude && name.name == "Entry" && args.len() == 2 {
+                            if self.type_contains_fnptr(&args[0]) {
+                                self.diag(
+                                            items[0].span(),
+                                            "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                                                .to_string(),
+                                        );
+                                return Ty::Error;
+                            }
+                            return Ty::map(args[0].clone(), args[1].clone());
+                        }
+                    }
+                }
+                if !arg_ty.is_error() {
+                    let found = self.display_ty(&arg_ty);
+                    self.diag(
+                        items[0].span(),
+                        format!("`map.from` expects `List<Entry<K, V>>`, found `{found}`"),
+                    );
+                }
+                return Ty::Error;
+            }
+            "map" | "set" if name == "empty" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if !items.is_empty() {
+                    self.diag(span, format!("`{owner}.empty` takes no arguments"));
+                    return Ty::Error;
+                }
+                let expected = expected.map(|ty| self.resolve_deep(ty));
+                if owner == "map" {
+                    if let Some(Ty::Map(key, value)) = expected {
+                        if self.type_contains_fnptr(&key) {
+                            self.diag(
+                                        span,
+                                        "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                                            .to_string(),
+                                    );
+                            return Ty::Error;
+                        }
+                        return Ty::map(*key, *value);
+                    }
+                    return Ty::map(self.fresh(), self.fresh());
+                }
+                if let Some(Ty::Set(inner)) = expected {
+                    if self.type_contains_fnptr(&inner) {
+                        self.diag(
+                                    span,
+                                    "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle"
+                                        .to_string(),
+                                );
+                        return Ty::Error;
+                    }
+                    return Ty::set(*inner);
+                }
+                return Ty::set(self.fresh());
+            }
+            "ord" => {
+                if !matches!(name, "cmp" | "lt" | "le" | "gt" | "ge") {
+                    self.diag(span, format!("`ord` has no function `{name}`"));
+                    return Ty::Error;
+                }
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 2 {
+                    self.diag(span, format!("`ord.{name}` expects 2 arguments"));
+                    return Ty::Error;
+                }
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the `value` prelude is missing");
+                    return Ty::Error;
+                };
+                let (left, right) = self.check_pair_expr(items[0], items[1], None);
+                let left_res = self.resolve_deep(&left);
+                let right_res = self.resolve_deep(&right);
+                if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return if name == "cmp" {
+                        Ty::Named(
+                            TypeName {
+                                module: prelude,
+                                name: "Ordering".to_string(),
+                            },
+                            Vec::new(),
+                        )
+                    } else {
+                        Ty::Bool
+                    };
+                }
+                if contains_function(&left_res)
+                    || contains_function(&right_res)
+                    || self.type_contains_fnptr(&left_res)
+                    || self.type_contains_fnptr(&right_res)
+                {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                let numeric_mix = matches!(
+                    (&left_res, &right_res),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                );
+                if name == "cmp" {
+                    if !numeric_mix {
+                        self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
+                    }
+                    return Ty::Named(
+                        TypeName {
+                            module: prelude,
+                            name: "Ordering".to_string(),
+                        },
+                        Vec::new(),
+                    );
+                }
+                let comparable = matches!(
+                    left_res,
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::Bytes
+                ) && matches!(
+                    right_res,
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::Bytes
+                );
+                if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
+                    self.diag(
+                                span,
+                                format!(
+                                    "`ord.{name}` needs both sides to be the same fixed-width integer, Decimal<S, W>, text, or Bytes, found `{}` and `{}`",
+                                    self.display_ty(&left),
+                                    self.display_ty(&right)
+                                ),
+                            );
+                }
+                return Ty::Bool;
+            }
+            "eq" => return self.call_eq_namespace(name, args, span),
+            "int" => return self.call_int_namespace(name, args, span),
+            "expect" => return self.call_expect(name, args, span),
+            "display" => return self.call_display(name, args, span, expected),
+            "utf8" | "ascii" | "utf16" | "utf32" | "list" | "map" | "dict" | "set" | "array"
+            | "option" | "result" => {
+                return self.call_builtin_namespace(owner, name, args, span, expected);
+            }
+            "bytes" => return self.call_bytes_namespace(name, args, span, expected),
+            "decimal" => return self.call_decimal_namespace(name, args, span, expected),
+            "json" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the `value` prelude is missing");
+                    return Ty::Error;
+                };
+                let value_ty = Ty::Named(
+                    TypeName {
+                        module: prelude,
+                        name: "Value".to_string(),
+                    },
+                    Vec::new(),
+                );
+                match name {
+                    "parse" => {
+                        if items.len() != 1 {
+                            self.diag(span, "`json.parse` expects 1 argument");
+                            return Ty::Error;
+                        }
+                        let arg = self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
+                        self.expect(
+                            items[0].span(),
+                            &Ty::Text(TextType::Utf8),
+                            &arg,
+                            " in `json.parse`",
+                        );
+                        return Ty::result(value_ty, Ty::Text(TextType::Utf8));
+                    }
+                    "pretty" => {
+                        if items.len() != 2 {
+                            self.diag(span, "`json.pretty` expects 2 arguments");
+                            return Ty::Error;
+                        }
+                        let arg = self.check_expr(items[0], Some(&value_ty));
+                        self.expect(items[0].span(), &value_ty, &arg, " in `json.pretty`");
+                        let indent_ty = Ty::Fixed(FixedInt::U64);
+                        let indent = self.check_expr(items[1], Some(&indent_ty));
+                        self.expect(items[1].span(), &indent_ty, &indent, " in `json.pretty`");
+                        return Ty::Text(TextType::Utf8);
+                    }
+                    "stringify" => {
+                        if items.len() != 1 {
+                            self.diag(span, "`json.stringify` expects 1 argument");
+                            return Ty::Error;
+                        }
+                        let arg = self.check_expr(items[0], Some(&value_ty));
+                        self.expect(items[0].span(), &value_ty, &arg, " in `json.stringify`");
+                        return Ty::Text(TextType::Utf8);
+                    }
+                    "number" => {
+                        if items.len() != 1 {
+                            self.diag(span, "`json.number` expects 1 argument");
+                            return Ty::Error;
+                        }
+                        let arg = self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
+                        self.expect(
+                            items[0].span(),
+                            &Ty::Text(TextType::Utf8),
+                            &arg,
+                            " in `json.number`",
+                        );
+                        return Ty::option(Ty::JsonNumber);
+                    }
+                    _ => {
+                        self.diag(span, format!("`json` has no function `{name}`"));
+                        return Ty::Error;
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ty::Error
+    }
+
     fn call_method(
         &mut self,
         receiver: &Ty,
@@ -7772,6 +8275,45 @@ impl<'a> Checker<'a> {
         expected: Option<&Ty>,
     ) -> Ty {
         let receiver_ty = self.resolve_deep(receiver);
+        if let Some(home) = crate::std_catalog::home_package(&receiver_ty) {
+            let is_core_conversion = match &receiver_ty {
+                Ty::Fixed(_) | Ty::Int => name
+                    .strip_prefix("to_")
+                    .or_else(|| name.strip_prefix("try_to_"))
+                    .and_then(FixedInt::from_name)
+                    .is_some(),
+                Ty::Text(_) | Ty::Str => matches!(
+                    name,
+                    "to_ascii"
+                        | "to_utf8"
+                        | "to_utf16"
+                        | "to_utf32"
+                        | "to_bytes"
+                        | "to_bytes_le"
+                        | "to_bytes_be"
+                ),
+                Ty::Bytes => matches!(
+                    name,
+                    "to_utf8"
+                        | "to_ascii"
+                        | "to_utf16_le"
+                        | "to_utf16_be"
+                        | "to_utf32_le"
+                        | "to_utf32_be"
+                ),
+                _ => false,
+            };
+            if name != "to_string" && !is_core_conversion && !self.has_std_package(home) {
+                let shown = self.display_ty(&receiver_ty);
+                self.diag(
+                    span,
+                    format!(
+                        "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{home}`; add `{home} :: import \"std\"` to this package"
+                    ),
+                );
+                return Ty::Error;
+            }
+        }
         if name == "fold" && expected.is_some() {
             if let Ty::List(element) = &receiver_ty {
                 let element = (**element).clone();
@@ -7863,6 +8405,13 @@ impl<'a> Checker<'a> {
                 self.diag(
                     span,
                     "a value containing a function or opaque handle cannot be converted to `Utf8`",
+                );
+                return Ty::Error;
+            }
+            if !self.has_std_package("display") {
+                self.diag(
+                    span,
+                    "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package",
                 );
                 return Ty::Error;
             }
@@ -7985,14 +8534,7 @@ impl<'a> Checker<'a> {
                 .map(|(decl, type_name)| (decl.clone(), type_name)),
             [package, name] => {
                 let module = self.package_ref(package)?;
-                let (owner, decl) = find_public_struct(self.program, module, name)?;
-                Some((
-                    decl.clone(),
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ))
+                self.qualified_struct(module, name)
             }
             _ => None,
         }
@@ -8130,10 +8672,6 @@ impl<'a> Checker<'a> {
 
     // -------------------------------------------------------------- builtins
 
-    /// Canonical type-scoped call: `str.len(s)`, `list.map(xs, f)`,
-    /// `map.get(m, k)`, etc. The first positional argument is the receiver;
-    /// the rest are forwarded to the same builtin checker used by receiver
-    /// sugar so both spellings have identical typing and diagnostics.
     fn call_builtin_namespace(
         &mut self,
         owner: &str,

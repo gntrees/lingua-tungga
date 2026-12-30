@@ -32,9 +32,12 @@ pub fn used_domains(program: &IrProgram) -> Domains {
         ..Domains::default()
     };
     for module in &program.modules {
+        if module.is_stdlib {
+            continue;
+        }
         // The prelude defines Value with List/Dict payloads even when the
         // program never uses collections; it is emitted only when referenced.
-        if module.name == "value" && module.is_root {
+        if module.is_prelude {
             continue;
         }
         if module.has_runtime_checks() {

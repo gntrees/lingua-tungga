@@ -30,9 +30,9 @@ fn same_kind(a: &TokenKind, b: &TokenKind) -> bool {
 }
 
 /// Keywords that may stand in for a declaration name: none of them can begin a
-/// statement, an expression, a type, or an item, so the position is unambiguous
-/// (`from` in particular is no longer part of the import grammar).
-const SOFT_KEYWORDS: &[&str] = &["from", "in"];
+/// statement, an expression, a type, or an item, so the position is unambiguous.
+/// `from` is a plain identifier now, not a keyword.
+const SOFT_KEYWORDS: &[&str] = &["in"];
 
 /// `native` is contextual: it is an ordinary identifier everywhere except
 /// after `::` in a package header, where it names the native package kind.
@@ -165,6 +165,8 @@ struct Parser<'a> {
     /// Accept `(params) -> body` as a lambda inside `verify.model` fields
     /// (the locked D9 example uses `->`), while ordinary LT keeps `=>`.
     allow_arrow_lambda: bool,
+    /// Next id for a multi-spec `:: import` declaration group.
+    next_import_group: u32,
 }
 
 impl<'a> Parser<'a> {
@@ -181,6 +183,7 @@ impl<'a> Parser<'a> {
             last_end: 0,
             last_end_line: 1,
             allow_arrow_lambda: false,
+            next_import_group: 0,
         }
     }
 
@@ -576,7 +579,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Name-first import: `[export] binding [{ items }] :: import …`.
+    /// Source-first import declaration lookahead:
+    /// `spec ("," spec)* "::" "import"`, where a spec is
+    /// `package ["as" binding] ["{" items "}"]`. The leading `export` shape is
+    /// also matched so the parser can reject it with a targeted diagnostic.
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
         if matches!(
@@ -585,21 +591,32 @@ impl<'a> Parser<'a> {
         ) {
             index += 1;
         }
-        let Some(binding) = self.tokens.get(index) else {
-            return false;
-        };
-        if !is_soft_name_token(&binding.kind) {
+        if !self
+            .tokens
+            .get(index)
+            .is_some_and(|token| is_soft_name_token(&token.kind))
+        {
             return false;
         }
-        index += 1;
-        if matches!(
+        let Some(mut index) = self.scan_import_spec_end(index + 1) else {
+            return false;
+        };
+        while matches!(
             self.tokens.get(index).map(|t| &t.kind),
-            Some(TokenKind::LBrace)
+            Some(TokenKind::Comma)
         ) {
-            let Some(close) = self.matching_delimiters.get(index).copied().flatten() else {
+            index += 1;
+            if !self
+                .tokens
+                .get(index)
+                .is_some_and(|token| is_soft_name_token(&token.kind))
+            {
+                return false;
+            }
+            let Some(next) = self.scan_import_spec_end(index + 1) else {
                 return false;
             };
-            index = close + 1;
+            index = next;
         }
         matches!(
             self.tokens.get(index).map(|t| &t.kind),
@@ -610,130 +627,365 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn parse_import(&mut self, previous_line: Option<u32>) -> Option<ImportDecl> {
+    /// Advance past the optional `as binding` and optional `{ items }` of an
+    /// import spec in the lookahead token stream.
+    fn scan_import_spec_end(&self, mut index: usize) -> Option<usize> {
+        if self
+            .tokens
+            .get(index)
+            .is_some_and(|token| is_contextual_word(&token.kind, "as"))
+        {
+            index += 1;
+            if self
+                .tokens
+                .get(index)
+                .is_some_and(|token| is_soft_name_token(&token.kind))
+            {
+                index += 1;
+            }
+        }
+        if matches!(
+            self.tokens.get(index).map(|token| &token.kind),
+            Some(TokenKind::LBrace)
+        ) {
+            let close = self.matching_delimiters.get(index).copied().flatten()?;
+            index = close + 1;
+        }
+        Some(index)
+    }
+
+    fn star_import_follows(&self) -> bool {
+        matches!(self.peek().kind, TokenKind::Star)
+            && matches!(self.peek_at(1).kind, TokenKind::ColonColon)
+            && matches!(self.peek_at(2).kind, TokenKind::Import)
+    }
+
+    fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
+        let token_start = self.pos;
         let start = self.peek().span.start;
         let start_line = self.peek().line;
         let mut blank_before = false;
         if let Some(previous) = previous_line {
             blank_before = (previous + 1..start_line).any(|line| self.line_is_blank(line));
         }
-        let is_export = self.eat(&TokenKind::Export).is_some();
-        let (binding, _) = self.expect_soft_name("as import binding")?;
 
-        let mut items = Vec::new();
-        if let Some(open) = self.eat(&TokenKind::LBrace) {
-            while !self.at(&TokenKind::RBrace) && !self.at_eof() {
-                let (local, lspan) = self.expect_soft_name("as imported name")?;
-                if self.eat(&TokenKind::ColonColon).is_some() {
-                    let (source, _) = self.expect_soft_name("after `::` in an import item")?;
+        if let Some(export) = self.eat(&TokenKind::Export) {
+            self.error(
+                "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `money { export P } :: import`".to_string(),
+                export.span,
+                export.line,
+                export.col,
+            );
+        }
+
+        let mut specs: Vec<(String, Option<String>, Vec<ImportItem>, Span)> = Vec::new();
+        loop {
+            let spec_start = self.peek().span.start;
+            let Some((package, _)) = self.expect_soft_name("as import source package") else {
+                self.skip_line();
+                return Vec::new();
+            };
+            let mut alias = None;
+            if self.at_contextual("as") {
+                self.bump();
+                alias = self
+                    .expect_soft_name("as the local import binding")
+                    .map(|(name, _)| name);
+            }
+
+            let mut items = Vec::new();
+            if let Some(open) = self.eat(&TokenKind::LBrace) {
+                loop {
+                    if self.at(&TokenKind::RBrace) {
+                        break;
+                    }
+                    if self.at_eof() {
+                        self.error_here("unexpected end of file in an import list");
+                        break;
+                    }
+                    let before = self.pos;
+                    let item_start = self.peek().span.start;
+                    let mut item_export = false;
+                    if self.eat(&TokenKind::Export).is_some() {
+                        item_export = true;
+                        if self.at(&TokenKind::Star) {
+                            let token = self.bump();
+                            self.error(
+                                "`export *` is not supported in imports; list each exported item explicitly".to_string(),
+                                token.span,
+                                token.line,
+                                token.col,
+                            );
+                            if self.eat(&TokenKind::Comma).is_some() {
+                                continue;
+                            }
+                            continue;
+                        }
+                        if self.at(&TokenKind::RBrace) || self.at(&TokenKind::Comma) {
+                            self.error_here(
+                                "`export` in an import item needs a name: write `export Name`",
+                            );
+                            if self.eat(&TokenKind::Comma).is_some() {
+                                continue;
+                            }
+                            continue;
+                        }
+                    }
+                    if self.at(&TokenKind::Star) {
+                        let token = self.bump();
+                        self.error(
+                            "wildcard imports are not supported; name each imported item explicitly"
+                                .to_string(),
+                            token.span,
+                            token.line,
+                            token.col,
+                        );
+                        if self.eat(&TokenKind::Comma).is_some() {
+                            continue;
+                        }
+                        continue;
+                    }
+                    let Some((first_name, _)) = self.expect_any_name("as imported name") else {
+                        while !self.at_eof()
+                            && !self.at(&TokenKind::Comma)
+                            && !self.at(&TokenKind::RBrace)
+                        {
+                            self.bump();
+                        }
+                        if self.eat(&TokenKind::Comma).is_some() {
+                            continue;
+                        }
+                        if self.pos == before {
+                            self.bump();
+                        }
+                        continue;
+                    };
+                    let (name, item_alias) = if self.at(&TokenKind::ColonColon)
+                        || self.at(&TokenKind::ColonEq)
+                    {
+                        let mutable = self.at(&TokenKind::ColonEq);
+                        self.bump();
+                        let source = self
+                            .expect_soft_name("after the alias operator in an import item")
+                            .map(|(source, _)| source)
+                            .unwrap_or_else(|| first_name.clone());
+                        let (line, col) = self.position(item_start);
+                        let message = if mutable {
+                            format!(
+                                "`:=` is not allowed in imports; write `{source} as {first_name}`"
+                            )
+                        } else {
+                            format!(
+                                    "old import item alias `{first_name} :: {source}` is not supported; write `{source} as {first_name}`"
+                                )
+                        };
+                        self.error(message, Span::new(item_start, self.last_end), line, col);
+                        (source, Some(first_name))
+                    } else if self.at_contextual("as") {
+                        self.bump();
+                        let alias = self
+                            .expect_soft_name("as an import item alias")
+                            .map(|(alias, _)| alias);
+                        (first_name, alias)
+                    } else {
+                        (first_name, None)
+                    };
                     items.push(ImportItem {
-                        name: source,
-                        alias: Some(local),
-                        span: Span::new(lspan.start, self.last_end),
+                        name,
+                        alias: item_alias,
+                        is_export: item_export,
+                        span: Span::new(item_start, self.last_end),
                     });
-                } else if self.at(&TokenKind::ColonEq) {
-                    self.error_here(
-                        "`:=` is not allowed in imports; alias an item with `local :: source`",
-                    );
-                    self.bump();
-                    let (source, _) = self.expect_soft_name("after `:=` in an import item")?;
-                    items.push(ImportItem {
-                        name: source,
-                        alias: Some(local),
-                        span: Span::new(lspan.start, self.last_end),
-                    });
-                } else {
-                    items.push(ImportItem {
-                        name: local,
-                        alias: None,
-                        span: lspan,
-                    });
+                    if self.eat(&TokenKind::Comma).is_some() {
+                        if self.at(&TokenKind::RBrace) {
+                            self.error_here("expected an imported name after `,`");
+                        }
+                        continue;
+                    }
+                    if !self.at(&TokenKind::RBrace) && !self.at_eof() {
+                        self.error_here("expected `,` or `}` in an import list");
+                        while !self.at_eof()
+                            && !self.at(&TokenKind::Comma)
+                            && !self.at(&TokenKind::RBrace)
+                        {
+                            self.bump();
+                        }
+                        if self.eat(&TokenKind::Comma).is_some() {
+                            continue;
+                        }
+                    }
+                    if self.pos == before {
+                        self.bump();
+                    }
                 }
-                if self.eat(&TokenKind::Comma).is_none() {
+                let close = match self.expect(TokenKind::RBrace, "to close the import list") {
+                    Some(close) => close,
+                    None => return Vec::new(),
+                };
+                if items.is_empty() {
+                    self.error(
+                        "an empty import list does nothing; remove the braces or name at least one item",
+                        Span::new(open.span.start, close.span.end),
+                        open.line,
+                        open.col,
+                    );
+                }
+            }
+
+            let spec_end = self.last_end;
+            specs.push((package, alias, items, Span::new(spec_start, spec_end)));
+            if self.eat(&TokenKind::Comma).is_some() {
+                if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) || self.at_eof()
+                {
+                    self.error_here("expected a source package after `,` in an import declaration");
                     break;
                 }
+                continue;
             }
-            let close = self.expect(TokenKind::RBrace, "to close the import list")?;
-            if items.is_empty() {
-                self.error(
-                    "an empty import list does nothing; remove the braces or name at least one item",
-                    Span::new(open.span.start, close.span.end),
-                    open.line,
-                    open.col,
-                );
-            }
-        } else if is_export {
-            self.error_here(
-                "`export` imports need a non-empty item list; write `export pkg { Item } :: import …`",
-            );
+            break;
         }
 
         if self.at(&TokenKind::ColonEq) {
             self.error_here("`:=` is not allowed on imports; write `::`");
             self.bump();
-        } else if self
-            .expect(TokenKind::ColonColon, "before `import`")
+        } else if self.at(&TokenKind::ColonColon) {
+            self.bump();
+        } else {
+            self.error_here("expected `::` before `import` in an import declaration");
+            self.skip_line();
+            return Vec::new();
+        }
+        if self
+            .expect(TokenKind::Import, "in an import declaration")
             .is_none()
         {
-            return None;
-        }
-        self.expect(TokenKind::Import, "in an import declaration")?;
-
-        let mut source: Option<String> = None;
-        // `from` is a legal package name in the source slot; it is the
-        // dependency keyword only when a string literal follows it.
-        let from_is_keyword =
-            self.at(&TokenKind::From) && matches!(self.peek_at(1).kind, TokenKind::Str(_));
-        if self.peek().line == self.last_end_line
-            && !from_is_keyword
-            && is_soft_name_token(&self.peek().kind)
-        {
-            source = Some(self.expect_soft_name("as import source package")?.0);
+            self.skip_line();
+            return Vec::new();
         }
 
+        let import_line = self.last_end_line;
         let mut from = None;
-        if self.eat(&TokenKind::From).is_some() {
-            let token = self.peek().clone();
-            match token.kind {
-                TokenKind::Str(value) => {
-                    self.bump();
+        if self.peek().line == import_line {
+            if matches!(self.peek().kind, TokenKind::Str(_)) {
+                if let TokenKind::Str(value) = self.bump().kind {
                     from = Some(value);
                 }
-                _ => {
-                    self.error(
-                        format!(
-                            "expected a dependency key string after `from`, found {}",
-                            token.kind.describe()
-                        ),
-                        token.span,
-                        token.line,
-                        token.col,
-                    );
-                    return None;
-                }
+            } else if is_contextual_word(&self.peek().kind, "from")
+                && matches!(self.peek_at(1).kind, TokenKind::Str(_))
+                && self.peek_at(1).line == import_line
+            {
+                let at = self.peek().span;
+                self.bump();
+                let value = match self.bump().kind {
+                    TokenKind::Str(value) => value,
+                    _ => String::new(),
+                };
+                let (line, col) = self.position(at.start);
+                self.error(
+                    format!(
+                        "`from` was removed from imports; write the dependency key directly after `import`, e.g. `:: import \"{value}\"`"
+                    ),
+                    at,
+                    line,
+                    col,
+                );
+                from = Some(value);
+            } else if is_soft_name_token(&self.peek().kind) {
+                let token = self.peek().clone();
+                let trailing = match &token.kind {
+                    TokenKind::Ident(name) => name.clone(),
+                    kind => kind.spelling().to_string(),
+                };
+                let local = specs
+                    .first()
+                    .map(|spec| spec.1.clone().unwrap_or_else(|| spec.0.clone()))
+                    .unwrap_or_else(|| "local".to_string());
+                let suggestion = if trailing == local {
+                    format!("{trailing} :: import")
+                } else {
+                    format!("{trailing} as {local} :: import")
+                };
+                let message = if trailing == "from" {
+                    format!(
+                        "`from` is no longer part of import syntax; put the source package first and write the dependency key directly after `import`, e.g. `{suggestion} \"key\"`"
+                    )
+                } else {
+                    format!("import source must come before `:: import`; write `{suggestion}`")
+                };
+                self.error(message, token.span, token.line, token.col);
+                self.skip_line();
             }
         }
 
-        let package = source.unwrap_or_else(|| binding.clone());
-        let alias = if binding != package {
-            Some(binding)
+        self.reject_import_interior_comments(token_start, self.pos);
+
+        if specs.is_empty() {
+            return Vec::new();
+        }
+        let declaration_end = self.last_end;
+        let count = specs.len();
+        let group = if count > 1 {
+            let id = self.next_import_group;
+            self.next_import_group += 1;
+            Some(id)
         } else {
             None
         };
+        let group_span = if count > 1 {
+            Some(Span::new(start, declaration_end))
+        } else {
+            None
+        };
+        let group_size = if count > 1 { count } else { 0 };
+        specs
+            .into_iter()
+            .enumerate()
+            .map(|(index, (package, alias, items, spec_span))| ImportDecl {
+                package,
+                alias,
+                items,
+                from: from.clone(),
+                path: String::new(),
+                group,
+                group_span,
+                group_size,
+                blank_before: index == 0 && blank_before,
+                span: if count == 1 {
+                    Span::new(start, declaration_end)
+                } else {
+                    spec_span
+                },
+            })
+            .collect()
+    }
 
-        Some(ImportDecl {
-            package,
-            alias,
-            items,
-            is_export,
-            from,
-            path: String::new(),
-            group: None,
-            group_span: None,
-            group_size: 0,
-            blank_before,
-            span: Span::new(start, self.last_end),
-        })
+    /// Comments are only allowed before an import declaration, never between
+    /// comma-separated specs or items. The lexer drops comments, so inspect the
+    /// gaps between the tokens we just consumed.
+    fn reject_import_interior_comments(&mut self, token_start: usize, token_end: usize) {
+        if token_end <= token_start + 1 || token_end > self.tokens.len() {
+            return;
+        }
+        for index in token_start..token_end - 1 {
+            let gap_start = self.tokens[index].span.end;
+            let gap_end = self.tokens[index + 1].span.start;
+            if gap_start >= gap_end || gap_end > self.src.len() {
+                continue;
+            }
+            let gap = &self.src[gap_start..gap_end];
+            if let Some(rel) = gap.find(|c: char| !c.is_whitespace()) {
+                let at = gap_start + rel;
+                let (line, col) = self.position(at);
+                self.error(
+                    "comments are not allowed inside an import declaration; put the comment on its own line before the declaration"
+                        .to_string(),
+                    Span::new(at, gap_end),
+                    line,
+                    col,
+                );
+                break;
+            }
+        }
     }
 
     /// Consume the rest of the current line, so one rejected declaration does
@@ -796,8 +1048,20 @@ impl<'a> Parser<'a> {
                 || (self.at(&TokenKind::Export)
                     && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
             {
+                if self.at(&TokenKind::Export) {
+                    self.error_here(
+                        "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `pkg { export Item } :: import`",
+                    );
+                } else {
+                    self.error_here(
+                        "imports are declarations inside the package: write `source as local :: import` or `source { items } :: import`; import groups are removed",
+                    );
+                }
+                self.skip_line();
+                imports_closed = true;
+            } else if self.at(&TokenKind::Star) && self.star_import_follows() {
                 self.error_here(
-                    "imports are declarations inside the package: write `binding :: import` or `binding { items } :: import`; import groups are removed",
+                    "wildcard imports are not supported; name each imported package explicitly, e.g. `list :: import \"std\"`",
                 );
                 self.skip_line();
                 imports_closed = true;
@@ -807,7 +1071,7 @@ impl<'a> Parser<'a> {
             } else if self.starts_import_decl() {
                 let parsed = self.parse_import(last_import_line);
                 if imports_closed {
-                    let (span, line, col) = match &parsed {
+                    let (span, line, col) = match parsed.first() {
                         Some(import) => {
                             let (line, col) = self.position(import.span.start);
                             (import.span, line, col)
@@ -821,9 +1085,9 @@ impl<'a> Parser<'a> {
                         line,
                         col,
                     );
-                } else if let Some(import) = parsed {
+                } else if !parsed.is_empty() {
                     last_import_line = Some(self.last_end_line);
-                    imports.push(import);
+                    imports.extend(parsed);
                 }
             } else if let Some(item) = self.parse_package_item(is_native) {
                 imports_closed = true;
@@ -1979,15 +2243,29 @@ impl<'a> Parser<'a> {
                 self.error_here("unexpected end of file in a destructuring pattern");
                 return None;
             }
-            let (first, _) = self.expect_any_name("as a field to destructure")?;
-            if self.eat(&TokenKind::ColonColon).is_some() {
-                let (source, _) = self.expect_any_name("after `::` in a destructuring alias")?;
-                fields.push((source, Some(first)));
-            } else if self.at(&TokenKind::ColonEq) {
-                self.error_here("`:=` cannot alias a destructured field; write `local :: field`");
+            let (first, first_span) = self.expect_any_name("as a field to destructure")?;
+            if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
+                let op = if self.at(&TokenKind::ColonEq) {
+                    ":="
+                } else {
+                    "::"
+                };
                 self.bump();
-                let (source, _) = self.expect_any_name("after `:=` in a destructuring alias")?;
+                let (source, _) = self.expect_any_name("after the alias operator")?;
+                let (line, col) = self.position(first_span.start);
+                self.error(
+                    format!(
+                        "old destructuring alias `{first} {op} {source}` is not supported; write `{source} as {first}`"
+                    ),
+                    Span::new(first_span.start, self.last_end),
+                    line,
+                    col,
+                );
                 fields.push((source, Some(first)));
+            } else if self.at_contextual("as") {
+                self.bump();
+                let (alias, _) = self.expect_any_name("as a destructuring alias")?;
+                fields.push((first, Some(alias)));
             } else {
                 fields.push((first, None));
             }

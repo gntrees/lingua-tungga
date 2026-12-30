@@ -26,6 +26,7 @@ fn write_source(dir: &Path) -> PathBuf {
     std::fs::write(
         &entry,
         r#"go_low :: package {
+  bytes, dict { Dict }, display, json { JsonNumber }, list { List }, map { Map }, set { Set } :: import "std"
   export api TextKeys :: struct {
     ascii: Map<Ascii, I64>
     utf8: Map<Utf8, I64>

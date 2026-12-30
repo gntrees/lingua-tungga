@@ -1,6 +1,8 @@
 // Pattern shapes the emitters used to break on: a named catch-all arm and a
 // struct payload read from an enum variant.
 payload_patterns :: package {
+  expect :: import "std"
+
   export Point :: struct {
     x: I64
     y: I64

@@ -1,4 +1,6 @@
 list_api :: package {
+  expect, list { List } :: import "std"
+
   push_one :: (xs: List<I64>, value: I64) -> List<I64> {
     xs.push(value)
   }

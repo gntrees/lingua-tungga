@@ -1,4 +1,6 @@
 generic_fn :: package {
+  expect, list { List } :: import "std"
+
   identity<T> :: (value: T) -> T {
     value
   }

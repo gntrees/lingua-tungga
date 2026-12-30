@@ -1,4 +1,6 @@
 option_predicates :: package {
+  expect, option :: import "std"
+
   export api present :: (value: Option<I64>) -> Bool {
     value.is_some()
   }

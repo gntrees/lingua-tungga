@@ -1,4 +1,6 @@
 options :: package {
+  expect, list { List }, option, result, utf8 :: import "std"
+
   export find :: (xs: List<I64>, target: I64) -> Option<U64> {
     xs.index_of(target)
   }

@@ -106,6 +106,8 @@ fn match_guard_prelude_reference_is_seen() {
     let ir = lower(
         r#"
 p :: package {
+  ord { Ordering } :: import "std"
+
   export pick :: (a: Option<I64>, b: I64) -> I64 {
     match a {
       Some(x) if ord.cmp(x, b) == Ordering.Less => 1
@@ -123,6 +125,8 @@ fn builtin_result_type_prelude_reference_is_seen() {
     let ir = lower(
         r#"
 p :: package {
+  list { List } :: import "std"
+
   export count :: (xs: List<I64>) -> U64 { xs.enumerate().len() }
 }
 "#,

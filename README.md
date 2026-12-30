@@ -5,19 +5,17 @@ One source for pure logic and data models that behave **identically** in TypeScr
 ```lt
 money :: package {
   export Price :: struct {
-    amount: Int
-    currency: Str
+    amount: Decimal<2, I64>
+    currency: Utf8
   }
 
-  export format :: (p: Price) -> Result<Str, NumError> {
-    whole :: (p.amount / 100)?
-    cents :: (p.amount % 100)?
-    Ok(`${whole}.${cents} ${p.currency}`)
+  export format :: (p: Price) -> Utf8 {
+    `${p.amount} ${p.currency}`
   }
 }
 ```
 
-Declarations are Jai-shaped without Jai semantics: `name :: package { ... }` is the only top-level form; package items are name-first (`[export] [api] Name :: ...`); `::` is an immutable binding or definition (runtime expressions are allowed), `:=` declares a mutable local, `=` is assignment only, and procedures/lambdas/test declarations/imports use the same new forms (`f :: (params) -> Ret { }`, `(x) => expr`, `name :: test { }`, `binding { item } :: import ...`).
+Declarations are Jai-shaped without Jai semantics: `name :: package { ... }` is the only top-level form; package items are name-first (`[export] [api] Name :: ...`); `::` is an immutable binding or definition (runtime expressions are allowed), `:=` declares a mutable local, `=` is assignment only, procedures/lambdas/test declarations use the same new forms (`f :: (params) -> Ret { }`, `(x) => expr`, `name :: test { }`), and imports are source-first (`source [as local] { items } :: import ["key"]`, e.g. `list, map, utf8 :: import "std"` for explicit stdlib packages; item re-exports use `json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"`).
 
 The same file compiles to five ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
 
@@ -51,7 +49,7 @@ lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt update foo                      # re-resolve one dependency, rewrite lt.lock
 lt update --all                    # re-resolve the whole graph
 lt vendor                          # copy locked sources into vendor/
-lt migrate --write                 # migrate v3 imports to v4
+lt migrate --write                 # migrate v3 imports to v5 syntax
 lt lsp                             # LSP over stdio
 lt playground                      # write the corpus JSON for the docs site -> out/corpus.json
 ```
@@ -76,12 +74,13 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ## Documentation
 
 - [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Most pages are built from `docs/` by the Vite + Solid app in `site/`; the landing page is `site/src/routes/index.tsx`.
-- [`docs/spec.md`](docs/spec.md) — language specification v4.0
+- [`docs/spec.md`](docs/spec.md) — language specification v5.0
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
 - [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks
 - [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, agent policy)
-- [`docs/import-v4.md`](docs/import-v4.md) — package addressing and import syntax
+- [`docs/import-v5.md`](docs/import-v5.md) — import v5 syntax and explicit `std` packages
+- [`docs/import-v4.md`](docs/import-v4.md) — package identity and addressing
 - [`CHANGELOG.md`](CHANGELOG.md) — breaking syntax cut, naming/emitter changes, and migration script notes
 - [`docs/import-v3.md`](docs/import-v3.md) — dependency, manifest, and lock design
 

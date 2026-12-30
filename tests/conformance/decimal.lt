@@ -1,4 +1,6 @@
 decimal_cases :: package {
+  decimal, expect, json, option, ord { Ordering }, utf8 :: import "std"
+
   Money :: struct {
     amount: Decimal<2>
   }
@@ -22,34 +24,34 @@ decimal_cases :: package {
   }
 
   export round_even :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(2.5, Rounding.HalfEven)
+    decimal.round(2.5, decimal.Rounding.HalfEven)
   }
   export round_even_neg :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(-2.5, Rounding.HalfEven)
+    decimal.round(-2.5, decimal.Rounding.HalfEven)
   }
   export round_up_neg :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(-2.5, Rounding.HalfUp)
+    decimal.round(-2.5, decimal.Rounding.HalfUp)
   }
   export round_trunc_neg :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(-2.9, Rounding.Trunc)
+    decimal.round(-2.9, decimal.Rounding.Trunc)
   }
   export round_floor_neg :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(-2.1, Rounding.Floor)
+    decimal.round(-2.1, decimal.Rounding.Floor)
   }
   export round_ceil_neg :: () -> Result<Decimal<0>, NumError> {
-    decimal.round(-2.9, Rounding.Ceil)
+    decimal.round(-2.9, decimal.Rounding.Ceil)
   }
   export add_round :: () -> Result<Decimal<1>, NumError> {
-    decimal.add_round(1.25, 1.25, Rounding.HalfUp)
+    decimal.add_round(1.25, 1.25, decimal.Rounding.HalfUp)
   }
   export sub_round :: () -> Result<Decimal<1>, NumError> {
-    decimal.sub_round(5.55, 1.25, Rounding.Trunc)
+    decimal.sub_round(5.55, 1.25, decimal.Rounding.Trunc)
   }
   export mul_round :: () -> Result<Decimal<1>, NumError> {
-    decimal.mul_round(1.50, 2.0, Rounding.HalfEven)
+    decimal.mul_round(1.50, 2.0, decimal.Rounding.HalfEven)
   }
   export div_round :: () -> Result<Decimal<2>, NumError> {
-    decimal.div_round(1.00, 3.00, Rounding.HalfEven)
+    decimal.div_round(1.00, 3.00, decimal.Rounding.HalfEven)
   }
 
   export from_i64 :: () -> Result<Decimal<2>, NumError> { decimal.from_I64(-5) }

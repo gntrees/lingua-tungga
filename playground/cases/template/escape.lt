@@ -1,4 +1,6 @@
 escape :: package {
+  expect :: import "std"
+
   export api literal :: () -> Utf8 {
     `a \` b \${not} ${1}`
   }

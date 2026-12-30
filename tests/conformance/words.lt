@@ -1,6 +1,8 @@
 // Word frequency report: a small, end-to-end program that exercises Dict,
 // first-class functions, sort_by, Value and json.
 words_case :: package {
+  dict { Dict }, expect, json { Value }, list { List }, result, utf8 :: import "std"
+
   export count :: (text: Utf8) -> Dict<I64> {
     counts: Dict<I64> := [:]
     for word in words_of(text) {

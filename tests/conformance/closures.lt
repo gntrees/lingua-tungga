@@ -1,4 +1,6 @@
 closures :: package {
+  expect, list { List }, result :: import "std"
+
   export snapshot :: () -> List<I64> {
     total: I64 := 1
     add :: (x: I64) => result.unwrap_or(x + total, 0)

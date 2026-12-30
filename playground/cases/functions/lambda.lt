@@ -1,4 +1,6 @@
 lambda_case :: package {
+  expect, list { List }, utf8 :: import "std"
+
   doubled :: (xs: List<I64>) -> List<I64> {
     xs.map((x) => match x * 2 {
       Ok(value) => value

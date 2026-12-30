@@ -13,11 +13,43 @@
 | `Utf16` | Immutable sequence of 16-bit code units; unpaired surrogates are allowed. |
 | `Utf32` | Immutable sequence of Unicode scalar values; lone surrogates are rejected. |
 | `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant and no literal syntax. |
-| `JsonNumber` | Validated nominal JSON number lexeme (for example `1.50`, `-0`, `1e2`); constructed with `json.number(Utf8) -> Option<JsonNumber>`. |
 
 `Int`, `Str`, and dynamic `Decimal` are gone; there are no compatibility aliases. `Float`
 and `math` remain removed: there is no binary floating-point primitive and no exponent
 literal in source.
+
+## Core vs imported types
+
+Core types are always available without import: `Bool`, `U8`–`U128`, `I8`–`I128`,
+`Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`, `Option<T>`,
+`Result<T, E>`, `NumError`, and `Pair<A, B>`. Constructors `Some`, `None`, `Ok`, and
+`Err` are core expression/pattern syntax. Core operators, `?`, `match`, indexing,
+numeric/text/bytes conversion receivers, and `${…}` interpolation need no import.
+
+Library types are owned by `std` packages and must be imported (or qualified) when
+named in a type annotation:
+
+| Type | `std` package |
+|---|---|
+| `List<T>` | `list` |
+| `Map<K, V>`, `Entry<K, V>` | `map` |
+| `Dict<V>` | `dict` |
+| `Set<T>` | `set` |
+| `Ordering` | `ord` |
+| `Rounding` | `decimal` |
+| `Value`, `JsonNumber` | `json` |
+
+```lt
+list { List }, map { Map, Entry }, json { Value, JsonNumber } :: import "std"
+```
+
+Literals `[...]` and `[:]` still produce the library `List`/`Dict` types even before
+their type names are imported. Receiver sugar is also gated on importing the receiver
+type's home package from `std` (an alias still enables it).
+
+`JsonNumber`, owned by `json`, is a validated nominal JSON number lexeme (for example
+`1.50`, `-0`, `1e2`); construct it with `json.number(Utf8) -> Option<JsonNumber>` after
+importing `json`.
 
 ## Fixed-width integers
 
@@ -45,8 +77,11 @@ Conversions are receiver built-ins, not implicit coercions:
   `T`, otherwise `None`.
 - There are no `to_int` or `from_int` helpers.
 
-`Bytes` provides little- and big-endian helpers for every width, including 128-bit
-integers; decoding validates the byte length and range as `Option`/`Result`.
+`Bytes` provides little- and big-endian helpers (through the `bytes` package from
+`std`) for every width, including 128-bit integers; decoding validates the byte length
+and range as `Option`/`Result`. Core conversion receivers `x.to_utf8()`,
+`x.to_ascii()`, `x.to_utf16[_le|_be]()`, `x.to_utf32[_le|_be]()`, and
+`x.to_bytes[_le|_be]()` need no import.
 
 ## Text types
 
@@ -61,13 +96,14 @@ integers; decoding validates the byte length and range as `Option`/`Result`.
 `Utf8`/`Utf32` reject lone surrogates; `Utf16` and `Bytes` preserve them. There is no
 `Str`, `CStr`, `Text`, or `ZStr`. String literals and template interpolation produce
 `Utf8`, and `\u{0}` is allowed. `Dict` keys are `Utf8`. Full text operations live on
-`Utf8` in the `utf8.*` namespace; `Ascii`/`Utf16`/`Utf32` expose unit-level operations and
-explicit conversions only. Every conversion is explicit (`Option`/`Result`) and never
-replaces or rounds invalid input: no lossy text substitution happens inside the language.
+`Utf8` in the `utf8` package (import `utf8` from `std`); `Ascii`/`Utf16`/`Utf32` expose
+unit-level operations through their `ascii`/`utf16`/`utf32` packages plus explicit core
+conversions. Every conversion is explicit (`Option`/`Result`) and never replaces or
+rounds invalid input: no lossy text substitution happens inside the language.
 
-`Bytes` conversions use `bytes.to_utf8` / `bytes.from_utf8`; the old `to_str`/`from_str`
-names are gone. C `const char *` interop is boundary helpers only (`utf8_to_cstr`,
-`utf8_from_cstr`), not a language type.
+`bytes.to_utf8` / `bytes.from_utf8` (after importing `bytes` from `std`) replace the old
+`to_str`/`from_str` names. C `const char *` interop is boundary helpers only
+(`utf8_to_cstr`, `utf8_from_cstr`), not a language type.
 
 ## Fixed-scale Decimal
 
@@ -82,8 +118,8 @@ general const generics or default type parameters. Decimal literals are contextu
 typed: unconstrained, the scale defaults to the written fractional digit count and
 `W` defaults to `I128`. A non-zero digit beyond the target `S` is a compile error; excess
 trailing zeros may be trimmed. Fixed-width integers do not implicitly convert to
-`Decimal`; use `decimal.from_<T>(x) -> Result<Decimal<S, W>, NumError>` where `S/W` come
-from context.
+`Decimal`; use `decimal.from_<T>(x) -> Result<Decimal<S, W>, NumError>` (requires importing
+`decimal` from `std`) where `S/W` come from context.
 
 Operations only combine the same `(W, S)`:
 
@@ -98,18 +134,19 @@ Operations only combine the same `(W, S)`:
 - Unary `-` and `abs`: checked overflow at the coefficient minimum.
 
 Explicit rounding only: `decimal.round`, `decimal.add_round`, `decimal.sub_round`,
-`decimal.mul_round`, and `decimal.div_round` return `Result<Decimal<S, W>, NumError>`
-with the target `S/W` taken from context; if no context determines `S/W` it is a compile
-error. Conversion between Decimal scales or widths is explicit: widening is checked for
-overflow, narrowing is exact-only, and rounding must go through the explicit rounding
-functions.
+`decimal.mul_round`, and `decimal.div_round` (requiring `decimal :: import "std"`) return
+`Result<Decimal<S, W>, NumError>` with the target `S/W` taken from context; if no context
+determines `S/W` it is a compile error. Conversion between Decimal scales or widths is
+explicit: widening is checked for overflow, narrowing is exact-only, and rounding must go
+through the explicit rounding functions.
 
-`utf8.parse_decimal(Utf8) -> Option<Decimal<S, W>>` and conversion from `JsonNumber` to
-`Decimal<S, W>` are exact-only. They accept an optional sign, digits, a fraction, and an
-optional exponent (no underscores), trim excess trailing zeros minimally, never round,
-and return `None` on invalid syntax, overflow, or any non-zero digit beyond `S`.
+`utf8.parse_decimal(Utf8) -> Option<Decimal<S, W>>` (requires importing `utf8`) and
+conversion from `JsonNumber` (from `json`) to `Decimal<S, W>` are exact-only. They accept
+an optional sign, digits, a fraction, and an optional exponent (no underscores), trim
+excess trailing zeros minimally, never round, and return `None` on invalid syntax,
+overflow, or any non-zero digit beyond `S`.
 
-`NumError` is a built-in enum with no payload and deterministic structural `Display`:
+`NumError` is a core enum with no payload and deterministic structural `Display`:
 
 ```lt
 NumError :: enum {
@@ -121,8 +158,9 @@ NumError :: enum {
 ```
 
 `InvalidScale` is removed because scale is part of the type and checked at compile time.
-`Rounding` is a built-in enum: `HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward
-zero), `Floor` (`-infinity`), and `Ceil` (`+infinity`).
+`Rounding` is exported by `std` package `decimal` (import `decimal` to name it):
+`HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward zero), `Floor` (`-infinity`),
+and `Ceil` (`+infinity`).
 
 Arithmetic operator operands may be `T` or `Result<T, NumError>`; operands evaluate left
 to right, the first `Err` is returned directly, and otherwise operands are unwrapped and
@@ -131,10 +169,12 @@ other error types.
 
 ## JSON and `JsonNumber`
 
-`Value` is the prelude enum:
+All JSON types and functions require importing `json` from `std` (either as qualifier
+`json :: import "std"` or with an item list such as `json { Value, JsonNumber } :: import "std"`).
+`Value` and `JsonNumber` are exported by `json`, not by a prelude. `Value` is:
 
 ```lt
-Value :: enum {
+export Value :: enum {
   Null
   Bool(Bool)
   Int(I64)
@@ -156,15 +196,17 @@ order. `Bytes` is not JSON data.
 
 ## Collections
 
-| Type | Order | Literal |
-|---|---|---|
-| `List<T>` | insertion order | `[1, 2, 3]` |
-| `Map<K, V>` | sorted by `K` (`Ord`) | none; build with `map.empty()` |
-| `Dict<V>` | insertion order, `Utf8` keys | `["a": 1, "b": 2]`, empty `[:]` |
-| `Set<T>` | sorted by `T` | none; build with `set.empty()` |
+| Type | Owner | Order | Literal |
+|---|---|---|---|
+| `List<T>` | `list` | insertion order | `[1, 2, 3]` |
+| `Map<K, V>` | `map` | sorted by `K` (`Ord`) | none; build with `map.empty()` |
+| `Dict<V>` | `dict` | insertion order, `Utf8` keys | `["a": 1, "b": 2]`, empty `[:]` |
+| `Set<T>` | `set` | sorted by `T` | none; build with `set.empty()` |
 
-All collection operations return a new value. Lengths and indices are `U64`. Indexing is
-partial and returns `Option<T>`:
+Naming a collection type in an annotation requires its package import (or qualifier,
+e.g. `list.List<T>`); literals are core syntax. All collection operations require the
+matching `std` package import and return a new value. Lengths and indices are `U64`.
+Indexing is partial and returns `Option<T>`:
 
 ```lt
 xs[0]      // Option<T>, None when out of bounds
@@ -175,12 +217,14 @@ s[1]       // Option<Utf8>, one Unicode scalar value
 
 `Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps
 output identical across targets. `Dict` ignores order for equality but preserves it for
-display and iteration.
+display and iteration. `Entry<K, V> { key: K, value: V }` is exported by `map`.
 
 ## Fixed-size arrays
 
-`T[N]` is an array whose length is part of its type. Dimensions are written outermost
-first, so `I64[2][4]` is two rows of four.
+`T[N]` is core array syntax; its receiver functions (`len`/`get`) belong to the
+`array` package (`array :: import "std"`). There is no separate `Array<T, N>`
+type name. The length is part of the type. Dimensions
+are written outermost first, so `I64[2][4]` is two rows of four.
 
 ```lt
 Point :: struct {
@@ -191,7 +235,8 @@ grid: I64[2][2] :: [[1, 2], [3, 4]]
 ```
 
 - A literal must have exactly `N` elements; `[1, 2, 3]` does not fit `I64[2]`.
-- `xs.len()` is `U64`; `xs[i]` is `Option<T>`, `None` when out of bounds.
+- `array.len(xs)` (or receiver `xs.len()` after importing `array`) is `U64`; `xs[i]` is
+  `Option<T>`, `None` when out of bounds.
 - `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an index, or a
   `List` when the length is dynamic.
 - `Eq`, `Ord`, and `Display` are structural; arrays display as `Array(1, 2)`.
@@ -225,14 +270,18 @@ different dependencies are different types. Types, enum variants, and type param
 A struct may embed exactly one other struct:
 
 ```lt
-export TableInfo :: struct {
-  name: Utf8
-  columns: List<ColumnInfo>
-}
+tables :: package {
+  list { List } :: import "std"
 
-export UsersTable :: struct {
-  embed table_info: TableInfo
-  id: I64
+  export TableInfo :: struct {
+    name: Utf8
+    columns: List<ColumnInfo>
+  }
+
+  export UsersTable :: struct {
+    embed table_info: TableInfo
+    id: I64
+  }
 }
 ```
 
@@ -249,7 +298,10 @@ Option<T>     // Some(T) | None
 Result<T, E>  // Ok(T) | Err(E)
 ```
 
-`T?` is sugar for `Option<T>`. `Some`, `None`, `Ok`, and `Err` are always in scope.
+`T?` is sugar for `Option<T>`. `Option`/`Result`, `Some`, `None`, `Ok`, and `Err` are
+core and always in scope. Helper methods such as `is_some()`, `unwrap_or`, `map`, and
+`and_then` require importing `option` or `result` from `std`; receiver sugar is gated on
+that import.
 
 ## Procedures as values
 
@@ -288,6 +340,8 @@ same :: (value: I64) -> I64 { identity(value) }
 
 ```lt
 account :: package {
+  list { List } :: import "std"
+
   export api Balance :: struct {
     cents: Decimal<2, I64>
     label: Utf8
@@ -298,7 +352,7 @@ account :: package {
   }
 
   total :: (amounts: List<Decimal<2, I64>>) -> Result<Decimal<2, I64>, NumError> {
-    amounts.fold(0.00, (sum, amount) => sum + amount)
+    list.fold(amounts, 0.00, (sum, amount) => sum + amount)
   }
 }
 ```

@@ -1,4 +1,6 @@
 multiline :: package {
+  expect :: import "std"
+
   export api leading_newline :: () -> Utf8 {
     `
 line`

@@ -43,7 +43,7 @@ spec = "#15"
     write(
         root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         root,
@@ -184,7 +184,7 @@ fn corpus_includes_import_helpers_as_files() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    twice(n)? / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+        "ok :: package {\n  helper { twice } :: import\n  expect :: import \"std\"\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    twice(n)? / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 
@@ -209,7 +209,7 @@ fn rejects_cases_that_export_nothing() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  passes :: test {\n    expect.eq(1, 1)\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  passes :: test {\n    expect.eq(1, 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("exports nothing"), "{error}");
@@ -222,7 +222,7 @@ fn rejects_a_usage_test_that_calls_a_private_declaration() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  hidden :: () -> I64 {\n    1\n  }\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  hidden :: () -> I64 {\n    1\n  }\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `hidden`"), "{error}");
@@ -336,22 +336,34 @@ fn stale_evidence_is_rejected_unless_allowed() {
 }
 
 #[test]
-fn rejects_a_case_whose_module_is_skipped() {
+fn accepts_a_case_named_value() {
     let root = temp_root("value");
     fixture(&root);
     write(
         &root,
         "cases/demo/value.lt",
-        "case_value :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "case_value :: package {\n  expect :: import \"std\"\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         &root,
         "cases/demo/value.toml",
         "title = \"value\"\nfeature = \"demo/run\"\n",
     );
-    let error = generate(&options(&root, true)).unwrap_err();
-    assert!(error.contains("no ts output emitted"), "{error}");
-    assert!(error.contains("demo/value"), "{error}");
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\nintro = \"The first lesson\"\ncases = [\"demo/ok\", \"demo/value\", \"diag/bad\"]\n",
+    );
+    let summary = generate(&options(&root, true)).unwrap();
+    assert_eq!(summary.cases, 2);
+    let data = corpus(&root);
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/value")
+        .unwrap();
+    assert_eq!(case["title"], "value");
 }
 
 #[test]
@@ -361,7 +373,7 @@ fn rejects_a_case_file_with_two_packages() {
     write(
         &root,
         "cases/demo/multi.lt",
-        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: I64) -> Result<I64, NumError> {\n    twice(twice(n)?)\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n}\n",
+        "multi :: package {\n  helper { twice } :: import\n  expect :: import \"std\"\n\n  export quadruple :: (n: I64) -> Result<I64, NumError> {\n    twice(twice(n)?)\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
@@ -504,7 +516,7 @@ fn rejects_a_usage_test_that_matches_a_private_enum() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  Hidden :: enum {\n    A\n  }\n\n  export make :: () -> Hidden {\n    Hidden.A\n  }\n\n  passes :: test {\n    match make() {\n      Hidden.A => expect.true(true)\n    }\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  Hidden :: enum {\n    A\n  }\n\n  export make :: () -> Hidden {\n    Hidden.A\n  }\n\n  passes :: test {\n    match make() {\n      Hidden.A => expect.true(true)\n    }\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `Hidden`"), "{error}");
@@ -517,7 +529,7 @@ fn rejects_a_usage_test_with_a_private_binding_pattern_type() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  Hidden :: struct {\n    x: I64\n  }\n\n  export make :: () -> Hidden {\n    Hidden(x: 1)\n  }\n\n  passes :: test {\n    match make() {\n      hidden => expect.eq(hidden.x, 1)\n    }\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  Hidden :: struct {\n    x: I64\n  }\n\n  export make :: () -> Hidden {\n    Hidden(x: 1)\n  }\n\n  passes :: test {\n    match make() {\n      hidden => expect.eq(hidden.x, 1)\n    }\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `Hidden`"), "{error}");
@@ -535,7 +547,7 @@ fn imported_calls_do_not_cover_same_named_local_exports() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  helper :: import\n\n  export foo :: (n: I64) -> I64 {\n    n\n  }\n\n  export bar :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(helper.foo(1), 1)\n    expect.eq(bar(1), 1)\n  }\n\n}\n",
+        "ok :: package {\n  helper :: import\n  expect :: import \"std\"\n\n  export foo :: (n: I64) -> I64 {\n    n\n  }\n\n  export bar :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(helper.foo(1), 1)\n    expect.eq(bar(1), 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(
@@ -551,7 +563,7 @@ fn api_usage_allows_names_that_merely_contain_impl() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  export api imply :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implement :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implode :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(imply(1), 1)\n    expect.eq(implement(1), 1)\n    expect.eq(implode(1), 1)\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  export api imply :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implement :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implode :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(imply(1), 1)\n    expect.eq(implement(1), 1)\n    expect.eq(implode(1), 1)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 }
@@ -563,7 +575,7 @@ fn rejects_an_unknown_case_kind() {
     write(
         &root,
         "cases/demo/typo.lt",
-        "typo :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "typo :: package {\n  expect :: import \"std\"\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         &root,
@@ -592,7 +604,7 @@ fn corpus_omits_unimported_import_helpers() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  used { twice } :: import\n\n  export identity :: (n: I64) -> I64 {\n    twice(n)\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+        "ok :: package {\n  used { twice } :: import\n  expect :: import \"std\"\n\n  export identity :: (n: I64) -> I64 {\n    twice(n)\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 
@@ -615,7 +627,7 @@ fn allows_a_usage_test_matching_an_exported_enum_with_a_shared_variant_name() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  Hidden :: enum {\n    A\n    B\n  }\n\n  export Visible :: enum {\n    A\n    B\n  }\n\n  export make :: () -> Visible {\n    Visible.A\n  }\n\n  passes :: test {\n    match make() {\n      Visible.A => expect.true(true)\n      Visible.B => expect.true(true)\n    }\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  Hidden :: enum {\n    A\n    B\n  }\n\n  export Visible :: enum {\n    A\n    B\n  }\n\n  export make :: () -> Visible {\n    Visible.A\n  }\n\n  passes :: test {\n    match make() {\n      Visible.A => expect.true(true)\n      Visible.B => expect.true(true)\n    }\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 }
@@ -627,7 +639,7 @@ fn rejects_a_usage_binding_pattern_of_a_private_api_handle() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  api Secret :: handle\n\n  export make :: () -> Option<Secret> {\n    None\n  }\n\n  passes :: test {\n    match make() {\n      Some(secret) => expect.true(true)\n      None => expect.true(true)\n    }\n  }\n\n}\n",
+        "ok :: package {\n  expect :: import \"std\"\n\n  api Secret :: handle\n\n  export make :: () -> Option<Secret> {\n    None\n  }\n\n  passes :: test {\n    match make() {\n      Some(secret) => expect.true(true)\n      None => expect.true(true)\n    }\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `Secret`"), "{error}");
@@ -650,7 +662,7 @@ fn keeps_a_failing_import_helper_in_the_case_files() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  helper { x } :: import\n\n  passes :: test {\n    expect.eq(x(), 1)\n  }\n\n}\n",
+        "ok :: package {\n  helper { x } :: import\n  expect :: import \"std\"\n\n  passes :: test {\n    expect.eq(x(), 1)\n  }\n\n}\n",
     );
     write(
         &root,

@@ -1,4 +1,6 @@
 trim :: package {
+  expect, utf8 :: import "std"
+
   export api tidy :: (text: Utf8) -> Utf8 {
     text.trim()
   }

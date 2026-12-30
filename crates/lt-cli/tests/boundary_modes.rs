@@ -23,6 +23,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"bd :: package {
+  list { List } :: import "std"
   export api Holder :: struct {
     a: Ascii
     u: Utf8
@@ -392,6 +393,7 @@ fn main() {
 }
 
 const IMMUTABLE_SOURCE: &str = r#"immutable :: package {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
   export api Simple :: struct {
     a: Ascii
   }

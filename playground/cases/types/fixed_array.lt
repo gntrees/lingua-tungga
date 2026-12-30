@@ -1,4 +1,6 @@
 fixed_array :: package {
+  array, expect, option :: import "std"
+
   export api Point :: struct {
     coords: I64[2]
   }

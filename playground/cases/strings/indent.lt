@@ -1,4 +1,6 @@
 indent :: package {
+  expect, utf8 :: import "std"
+
   export api menu :: () -> Utf8 {
     `
       a

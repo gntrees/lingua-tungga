@@ -1,4 +1,6 @@
 division_truncation :: package {
+  expect :: import "std"
+
   export api half :: (x: I64) -> Result<I64, NumError> {
     x / 2
   }

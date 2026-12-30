@@ -1,4 +1,6 @@
 struct_embed :: package {
+  display, expect, list { List }, utf8 :: import "std"
+
   export ColumnInfo :: struct {
     name: Utf8
     sql_type: Utf8

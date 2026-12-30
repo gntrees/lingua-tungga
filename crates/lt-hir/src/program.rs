@@ -48,6 +48,8 @@ pub struct Module {
     pub name: String,
     /// True for `name :: native { … }` packages.
     pub is_native: bool,
+    /// True for compiler-shipped packages in the built-in `std` dependency.
+    pub is_stdlib: bool,
     pub ast: ast::PackageDecl,
     pub imports: Vec<ImportInfo>,
     pub structs: Vec<StructInfo>,
@@ -116,8 +118,6 @@ pub struct ImportInfo {
     pub binding: String,
     pub module: ModuleId,
     pub items: Vec<ImportItemInfo>,
-    /// The listed items join this package's API.
-    pub is_export: bool,
     /// Whole `import ( … )` block, when this entry came from a group.
     pub group_span: Option<Span>,
     /// Number of entries in that group; 0 for a standalone import.
@@ -130,8 +130,10 @@ pub struct ImportItemInfo {
     pub name: String,
     /// Local name (alias or `name`).
     pub binding: String,
-    /// Explicit `local :: source` alias, when one was written.
+    /// Explicit `source as local` alias, when one was written.
     pub alias: Option<String>,
+    /// This item is re-exported as part of the importing package's API.
+    pub is_export: bool,
     pub span: Span,
 }
 
@@ -344,12 +346,25 @@ impl Program {
             .find(|decl| decl.name == name.name)
     }
 
-    /// The built-in `value` package, which every program carries.
+    /// The compiler-shipped core prelude, which every program carries.
     pub fn prelude(&self) -> Option<ModuleId> {
         self.modules
             .iter()
-            .find(|module| module.dependency == 0 && module.name == "value")
+            .find(|module| module.path == std::path::Path::new(crate::loader::PRELUDE_PATH))
             .map(|module| module.id)
+    }
+
+    /// True for a compiler-shipped package in the built-in `std` dependency.
+    pub fn is_std_module(&self, module: ModuleId) -> bool {
+        self.modules.get(module).is_some_and(|m| m.is_stdlib)
+    }
+
+    /// Name of the `std` package a module represents, if it is one.
+    pub fn std_package_name(&self, module: ModuleId) -> Option<&str> {
+        self.modules
+            .get(module)
+            .filter(|m| m.is_stdlib)
+            .map(|m| m.name.as_str())
     }
 
     pub fn find_struct(&self, module: ModuleId, name: &str) -> Option<&StructInfo> {

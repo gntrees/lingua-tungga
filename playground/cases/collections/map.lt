@@ -1,4 +1,6 @@
 map_case :: package {
+  expect, list, map { Map } :: import "std"
+
   export api Point :: struct {
     x: I64
     y: I64

@@ -1,4 +1,6 @@
 handle_case :: package {
+  expect :: import "std"
+
   api Catalog :: handle
 
   export api present :: (c: Option<Catalog>) -> Bool {

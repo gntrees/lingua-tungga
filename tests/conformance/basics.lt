@@ -1,4 +1,6 @@
 basics :: package {
+  expect, result, utf8 :: import "std"
+
   export max_int :: () -> I64 {
     9223372036854775807
   }

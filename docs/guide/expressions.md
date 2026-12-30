@@ -8,7 +8,7 @@ Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x :=
 
 ```lt
 point :: Point(x: 1, y: 2)
-Point { pt_x :: x, y } :: point
+Point { x as pt_x, y } :: point
 total := 0
 match total + pt_x {
   Ok(next) => { total = next }
@@ -19,6 +19,7 @@ match total + pt_x {
 - `::` is an immutable binding/definition; it may hold a runtime expression.
 - `:=` declares a mutable local variable and is legal only for local declarations (including destructuring), never at package scope.
 - `=` is assignment only and only to mutable locals.
+- Destructuring aliases use the same `source as local` direction as imports: `Point { x as horizontal, y } :: p` and `Point { x as horizontal, y } := p`. `match` struct patterns are unchanged and keep `field: pattern` (`Point { x: px, y }`) because the right side is a subpattern, not an alias.
 
 Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, NumError>`; fixed-width bitwise/shift operators return plain values. Arithmetic operators accept `T` or
 `Result<T, NumError>` operands at expression level, evaluating left to right and returning
@@ -29,7 +30,7 @@ Only the body of a procedure, an `if` branch, and a `match` branch evaluates to 
 
 ## `match`
 
-`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames.
+`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))` — `Value` comes from `json { Value } :: import "std"`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames. Match struct patterns keep `field: pattern`; only statement destructuring uses `as`.
 
 ```lt
 match role {
@@ -58,15 +59,15 @@ while ready { … }
 
 ## Templates
 
-A plain template interpolates any value with `Display`:
+A plain template interpolates any value with `Display`; interpolation uses the core `Display` protocol and needs no import. A user receiver `to_string` override wins, including inside `${…}`. The explicit function is `display.to_string(v)`, which requires `display :: import "std"`; `v.to_string()` requires `display` unless the receiver's own package declares a user `to_string`.
 
 ```lt
 `Hi ${user.name}, total ${total}`
 ```
 
-Multiline templates are verbatim: newlines and indentation are preserved. Use `.trim_indent()` to remove indentation.
+Multiline templates are verbatim: newlines and indentation are preserved. To remove indentation, import `utf8` from `std` and use `utf8.trim_indent(s)` (or receiver `s.trim_indent()`).
 
-A **tagged template** calls a package-level function with signature `(List<Utf8>, List<T>) -> R`:
+A **tagged template** calls a package-level function with signature `(List<Utf8>, List<T>) -> R` (the package imports `list` from `std` for the `List` annotations):
 
 ```lt
 query :: sql`SELECT * FROM users WHERE id = ${Arg.I(id)}`

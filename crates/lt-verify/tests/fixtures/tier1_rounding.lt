@@ -1,4 +1,5 @@
 rounding_probe :: package {
+  decimal { Rounding } :: import "std"
   export api rounding_echo :: (r: Rounding) -> Rounding
     ensures out == r
   { r }

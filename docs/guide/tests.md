@@ -4,8 +4,10 @@ Tests are package items. They are compiled only by `lt test`, never by `lt build
 
 ```lt
 money :: package {
+  expect :: import "std"
+
   formats_with_currency :: test {
-    p :: Price(amount: 1250, currency: "IDR")
+    p :: Price(amount: 12.50, currency: "IDR")
     expect.eq(format_price(p), "12.50 IDR")
   }
 }
@@ -15,7 +17,7 @@ money :: package {
 - Test names are unique within its package and share the package namespace with all other package items under the casefold + underscore-insensitive collision rule. `export` and `api` are rejected on tests.
 - Target test function names derive from the identifier. The TypeScript `it(...)` display label humanises underscores to spaces (`formats with currency`); identifiers and functions keep the source identifier.
 - A test body is a normal statement block. It may call private declarations in the same package.
-- Assertions use the pseudo-package `expect`: `expect.eq(a, b)`, `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`.
+- Assertions use the `expect` package from `std`; the package must import `expect :: import "std"`. Assertions are valid only inside a test: `expect.eq(a, b)`, `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`.
 - There is no mocking, setup, teardown, or parallel execution. Tests must be deterministic and pure.
 
 ## Run the tests

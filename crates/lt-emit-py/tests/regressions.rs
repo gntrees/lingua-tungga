@@ -80,6 +80,8 @@ fn run_python(dir: &Path, script: &str) {
 #[test]
 fn json_number_only_packages_select_option_and_import() {
     let source = r#"json_only :: package {
+  json { JsonNumber } :: import "std"
+
   export Raw :: struct {
     raw: JsonNumber
   }
@@ -225,6 +227,8 @@ assert m.catchall_restore(m.E.b) == "E.B:true", m.catchall_restore(m.E.b)
 #[test]
 fn handle_bearing_api_structs_copy_mutable_fields_at_the_boundary() {
     let source = r#"handle_copy :: package {
+  list { List } :: import "std"
+
   export api Opaque :: handle
 
   export api Session :: struct {
@@ -279,6 +283,8 @@ assert m.via_mk_str() == "Wrap(value: s)", m.via_mk_str()
 #[test]
 fn nested_generic_instantiations_copy_mutable_fields_at_the_boundary() {
     let source = r#"nested_copy :: package {
+  list { List } :: import "std"
+
   export api Wrap<T> :: struct {
     inner: T
   }
@@ -304,6 +310,8 @@ assert value.inner.inner == [True], value.inner.inner
 #[test]
 fn nested_named_metadata_survives_generic_container_returns() {
     let source = r#"nested_meta :: package {
+  list { List } :: import "std"
+
   Wrap<T> :: struct {
     value: T
   }
@@ -342,6 +350,8 @@ assert m.list_loop() == "int-wrap", m.list_loop()
 #[test]
 fn named_metadata_survives_builtin_and_try_unwrapping() {
     let source = r#"payload_meta :: package {
+  option :: import "std"
+
   Wrap<T> :: struct {
     value: T
   }

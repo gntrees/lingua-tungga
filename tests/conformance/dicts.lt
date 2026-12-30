@@ -1,4 +1,6 @@
 dicts :: package {
+  dict { Dict }, expect, map { Map } :: import "std"
+
   export prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
   }

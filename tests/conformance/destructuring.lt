@@ -1,4 +1,6 @@
 destructuring_case :: package {
+  expect :: import "std"
+
   export Point :: struct {
     x: I64
     y: I64
@@ -10,7 +12,7 @@ destructuring_case :: package {
   }
 
   export renamed :: (p: Point) -> Result<I64, NumError> {
-    Point { horizontal :: x, y } :: p
+    Point { x as horizontal, y } :: p
     horizontal - y
   }
 

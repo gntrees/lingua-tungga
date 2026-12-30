@@ -232,13 +232,14 @@ pub fn prelude_is_referenced(program: &IrProgram) -> bool {
     let Some(prelude) = program
         .modules
         .iter()
-        .find(|module| module.is_root && module.name == "value")
+        .find(|module| module.is_prelude)
         .map(|module| module.id)
     else {
         return false;
     };
     program.modules.iter().any(|module| {
-        module.id != prelude
+        !module.is_stdlib
+            && module.id != prelude
             && (module.structs.iter().any(|decl| {
                 decl.fields
                     .iter()

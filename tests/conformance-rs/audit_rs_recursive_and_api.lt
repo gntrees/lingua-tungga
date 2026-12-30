@@ -1,4 +1,6 @@
 recursive_generic_enum :: package {
+  expect, list { List } :: import "std"
+
   K<T> :: enum {
     Marker(List<U8>)
     Raw(T)
@@ -18,6 +20,8 @@ recursive_generic_enum :: package {
 }
 
 generic_dict_bounds :: package {
+  dict { Dict }, expect, list { List }, ord { Ordering } :: import "std"
+
   DictHolder<T> :: struct {
     d: Dict<T>
   }
@@ -49,6 +53,8 @@ generic_dict_bounds :: package {
 }
 
 generic_api_bounds :: package {
+  expect, map { Map }, set { Set } :: import "std"
+
   export api(convert) conv_map<T> :: (m: Map<T, I64>) -> U64 {
     m.len()
   }

@@ -8,6 +8,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 targets="${OWNERSHIP_TARGETS:-ts py go c rs}"
+mkdir -p "$root/out/ownership"
 
 for target in $targets; do
   case "$target" in

@@ -1,5 +1,6 @@
 composites :: package {
-  export api Pair :: struct {
+  list { List } :: import "std"
+  export api CompositePair :: struct {
     a: I64
     b: Bool
   }
@@ -9,7 +10,7 @@ composites :: package {
     Rgb(U8, U8)
   }
 
-  export api combo :: (o: Option<I64>, r: Result<I64, U8>, xs: List<U8>, p: Pair, c: Color, x: I128, y: U128) -> I64
+  export api combo :: (o: Option<I64>, r: Result<I64, U8>, xs: List<U8>, p: CompositePair, c: Color, x: I128, y: U128) -> I64
     ensures true
   { 0 }
 
@@ -30,7 +31,7 @@ composites :: package {
     ensures out == xs
   { xs }
 
-  export api pair_echo :: (p: Pair) -> Pair
+  export api pair_echo :: (p: CompositePair) -> CompositePair
     requires p.a >= -1000000
     ensures out == p
   { p }
@@ -51,7 +52,7 @@ composites :: package {
     ensures true
   { r }
 
-  hidden :: (p: Pair, o: Option<I64>) -> I64
+  hidden :: (p: CompositePair, o: Option<I64>) -> I64
     requires p.a >= 0
     assume p.a >= 0
     ensures out == 0

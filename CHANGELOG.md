@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+### Breaking changes — import v5 and explicit standard library
+
+- **Import v5 syntax.** Imports are source-first with contextual `as`,
+  comma-separated multi-imports, a shared trailing dependency key string, and
+  per-item `export` inside braces:
+  `json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"`.
+  `from` is removed and freed as an identifier; `export` before an import
+  declaration is removed; wildcard imports (`*`) are rejected. Old v4 import
+  spellings are compile errors with new-form diagnostics (clean break, no
+  v4→v5 migrator; `lt migrate` v3 still works and renders v5 syntax).
+- **Destructuring aliases use `as`.** `Point { x as horizontal, y } :: p`
+  (source field first); `match` struct patterns keep `field: pattern` and `::`
+  remains the definition/binding operator.
+- **Explicit standard library packages.** `std` is the built-in dependency key
+  (no `lt.toml`/lock/network). Stdlib functions and library types are imported
+  per package (`list`, `map`, `dict`, `set`, `array`, `option`, `result`, `utf8`,
+  `ascii`, `utf16`, `utf32`, `bytes`, `display`, `int`, `decimal`, `eq`, `ord`,
+  `json`, `expect`), e.g. `list { List }, utf8 :: import "std"`. Core types and
+  syntax stay implicit (`Bool`, fixed ints, `Decimal<S,W>`, text types, `Bytes`,
+  `Option`, `Result`, `NumError`, `Pair`, literals, operators, `?`, patterns,
+  conversion receivers, interpolation).
+- **Type ownership and prelude dissolution.** `List`/`Map`/`Dict`/`Set` are
+  owned by their packages (`list`, `map`, `dict`, `set`); `Entry` by `map`;
+  `Ordering` by `ord`; `Rounding` by `decimal`; `Value` and `JsonNumber` by
+  `json`. Fixed-size arrays use core `T[N]` syntax; `array` owns only their
+  receiver functions (`len`/`get`). The hidden `value` prelude package is no longer user
+  visible; user packages may be named `list`, `map`, `std`, `value`, etc. Only
+  core syntax keywords/literals/core type names and dependency key `std` remain
+  reserved.
+- **Receiver sugar and protocols.** Receiver calls (`xs.map`, `s.len`,
+  `m.get`, …) require importing the receiver type's home package (aliases
+  still enable sugar); missing imports report the package to add. Core
+  conversion receivers (`x.to_*`/`x.try_to_*`) stay available without import.
+  `display.to_string(v)` and `x.to_string()` require `display` unless overridden
+  by a user receiver; interpolation `${x}` remains import-free; `expect.*`
+  requires `expect` and stays test-only.
+- **Unused imports and formatting.** Unused checking is strict per package spec
+  in a multi-import (item lists remain declaration-level, exported items are
+  always used); receiver-method use counts for the owning package. The
+  formatter emits one line per import declaration, sorts comma specs by source
+  package, preserves item order, and writes `export name as alias`.
+
 ### Added
 
 - **Verification TS harness runs on Node 22.12+.** `lt verify` invokes

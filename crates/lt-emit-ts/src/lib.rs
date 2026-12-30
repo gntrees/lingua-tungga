@@ -150,7 +150,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
 
     let skip_prelude = !lt_ir::prelude_is_referenced(program);
     for module in &program.modules {
-        if skip_prelude && module.is_root && module.name == "value" {
+        if module.is_stdlib || (skip_prelude && module.is_prelude) {
             continue;
         }
         files.push(EmittedFile {

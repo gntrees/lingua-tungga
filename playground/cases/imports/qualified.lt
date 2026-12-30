@@ -1,5 +1,6 @@
 qualified :: package {
   wallet :: import
+  expect :: import "std"
 
   export api checkout :: (subtotal: I64) -> Utf8 {
     wallet.format(wallet.add_vat(wallet.Money(amount: subtotal)))

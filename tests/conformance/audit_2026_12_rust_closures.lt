@@ -1,4 +1,6 @@
 audit_2026_12_rust_closures :: package {
+  expect, list { List }, result :: import "std"
+
   // Regressions for Rust capture snapshots (2026-12 audit, Rust target).
   // A lambda that assigns a captured `let mut` writes its snapshot; the
   // mutation must not leak out. The Rust emitter used to emit a plain

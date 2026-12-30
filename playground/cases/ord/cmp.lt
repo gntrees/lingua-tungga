@@ -1,4 +1,6 @@
 ord_cmp :: package {
+  expect, ord { Ordering } :: import "std"
+
   export api Size :: struct {
     width: I64
     height: I64

@@ -1,4 +1,6 @@
 api_array :: package {
+  array, expect :: import "std"
+
   api Grid :: struct {
     cells: I64[2]
   }

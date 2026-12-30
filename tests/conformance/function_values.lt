@@ -1,6 +1,7 @@
 // A named function used as a value, not called at the reference site.
 function_values :: package {
   function_values_extra { bump } :: import
+  expect :: import "std"
 
   export Flag :: enum {
     On(Utf8)

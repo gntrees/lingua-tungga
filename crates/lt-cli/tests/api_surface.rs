@@ -295,6 +295,7 @@ fn api_manifest_uses_emitted_c_names_for_prelude_enums() {
     std::fs::write(
         &entry,
         r#"prelude_c :: package {
+  decimal { Rounding } :: import "std"
   api keep_num_error :: (e: NumError) -> NumError { e }
   api keep_rounding :: (r: Rounding) -> Rounding { r }
 }
@@ -451,6 +452,7 @@ fn rust_plain_api_lowering_compiles() {
     std::fs::write(
         &entry,
         r#"plain_rs :: package {
+  array, option :: import "std"
   api G :: enum { A }
   api B :: struct { g: G }
   api E :: enum { V(I64, I64) }
@@ -522,6 +524,7 @@ fn rust_plain_str_lowering_compiles() {
     std::fs::write(
         &entry,
         r#"plain_str :: package {
+  utf8 :: import "std"
   api up :: (s: Utf8) -> Utf8 { s.upper() }
   api has :: (s: Utf8, x: Utf8) -> Bool { s.contains(x) }
   api label :: (n: I64) -> Utf8 { `n=${n}` }
@@ -906,6 +909,7 @@ fn api_manifest_maps_native_and_fallback_collections() {
     std::fs::write(
         &entry,
         r#"collections_map :: package {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
   export api Point :: struct {
     x: I64
     y: I64
@@ -1091,7 +1095,7 @@ fn api_manifest_qualifies_cross_package_named_types() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  alpha { Point } :: import from \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
+        "app :: package {\n  alpha { Point } :: import \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
     )
     .unwrap();
 

@@ -1,5 +1,6 @@
 validator :: package {
   user { User } :: import
+  list { List }, utf8 :: import "std"
 
   export check :: (u: User) -> Result<User, Utf8> {
     if u.age < 0 {

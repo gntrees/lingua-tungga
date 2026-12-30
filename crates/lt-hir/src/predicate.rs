@@ -517,11 +517,8 @@ fn destructured_import(
 
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
     for import in &program.modules[module].imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 return Some((import.module, item.name.clone()));
             }
         }

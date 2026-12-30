@@ -80,9 +80,41 @@ impl Attachment {
             param_close,
             ..Attachment::default()
         };
+        let mut import_spans: Vec<Span> = file
+            .imports
+            .iter()
+            .map(|import| import.group_span.unwrap_or(import.span))
+            .collect();
+        for package in &file.packages {
+            import_spans.extend(
+                package
+                    .imports
+                    .iter()
+                    .map(|import| import.group_span.unwrap_or(import.span)),
+            );
+        }
         for span in comments {
-            let text = normalize_comment(src, *span)?;
             let offset = span.start;
+            if import_spans
+                .iter()
+                .any(|import_span| import_span.start < offset && offset < import_span.end)
+            {
+                let line = src[..offset].matches('\n').count() as u32 + 1;
+                let col = src[..offset]
+                    .rsplit_once('\n')
+                    .map_or(&src[..offset], |(_, rest)| rest)
+                    .chars()
+                    .count() as u32
+                    + 1;
+                return Err(CommentError {
+                    message:
+                        "comments inside an import declaration are not supported; put the comment on its own line before the declaration"
+                            .to_string(),
+                    line,
+                    col,
+                });
+            }
+            let text = normalize_comment(src, *span)?;
 
             let container = containers
                 .iter()
@@ -589,49 +621,62 @@ fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
     Ok(out)
 }
 
-/// Grouping helpers for imports: a block is either the entries of one
-/// `import ( … )`, or a run of consecutive single `import` lines.
+/// Grouping helpers for imports: declarations are the output lines. Specs of
+/// one comma-separated `:: import` declaration share a group id and stay on one
+/// line; standalone imports are each their own declaration.
 struct ImportBlocks;
 
 impl ImportBlocks {
-    fn scan(imports: &[ImportDecl]) -> Vec<Vec<&ImportDecl>> {
-        let mut blocks: Vec<Vec<&ImportDecl>> = Vec::new();
-        for import in imports {
-            let join = blocks
-                .last()
-                .and_then(|block| block.first())
-                .is_some_and(|first| {
-                    first.group == import.group && first.is_export == import.is_export
-                });
+    fn declarations<'a>(imports: &[&'a ImportDecl]) -> Vec<Vec<&'a ImportDecl>> {
+        let mut declarations: Vec<Vec<&'a ImportDecl>> = Vec::new();
+        for &import in imports {
+            let join = import.group.is_some()
+                && declarations
+                    .last()
+                    .and_then(|last| last.first())
+                    .is_some_and(|first| first.group == import.group);
             if join {
-                blocks.last_mut().expect("non-empty").push(import);
+                declarations.last_mut().expect("non-empty").push(import);
             } else {
-                blocks.push(vec![import]);
+                declarations.push(vec![import]);
             }
         }
-        blocks
+        declarations
     }
 
     /// Split on blank lines so an author can keep related imports together.
-    fn subgroups<'a>(block: &[&'a ImportDecl]) -> Vec<Vec<&'a ImportDecl>> {
-        let mut out: Vec<Vec<&ImportDecl>> = Vec::new();
-        for (index, import) in block.iter().enumerate() {
-            if index == 0 || import.blank_before {
+    fn subgroups<'a>(declarations: Vec<Vec<&'a ImportDecl>>) -> Vec<Vec<Vec<&'a ImportDecl>>> {
+        let mut out: Vec<Vec<Vec<&'a ImportDecl>>> = Vec::new();
+        for (index, declaration) in declarations.into_iter().enumerate() {
+            if index == 0
+                || declaration
+                    .first()
+                    .is_some_and(|import| import.blank_before)
+            {
                 out.push(Vec::new());
             }
-            let current = out.last_mut().expect("just pushed");
-            current.push(import);
+            out.last_mut().expect("just pushed").push(declaration);
         }
         for subgroup in &mut out {
             subgroup.sort_by(|a, b| {
-                a.from
-                    .cmp(&b.from)
-                    .then_with(|| a.path.cmp(&b.path))
-                    .then_with(|| a.package.cmp(&b.package))
-                    .then_with(|| a.alias.cmp(&b.alias))
+                let (a_first, b_first) = (a[0], b[0]);
+                a_first
+                    .from
+                    .cmp(&b_first.from)
+                    .then_with(|| a_first.path.cmp(&b_first.path))
+                    .then_with(|| Self::spec_key(a).cmp(&Self::spec_key(b)))
             });
         }
         out
+    }
+
+    fn spec_key(declaration: &[&ImportDecl]) -> Vec<(String, Option<String>)> {
+        let mut specs: Vec<(String, Option<String>)> = declaration
+            .iter()
+            .map(|decl| (decl.package.clone(), decl.alias.clone()))
+            .collect();
+        specs.sort();
+        specs
     }
 }
 
@@ -702,11 +747,9 @@ impl Formatter<'_> {
     fn file(&self, file: &File) -> String {
         let mut out = String::new();
 
-        for (index, block) in ImportBlocks::scan(&file.imports).iter().enumerate() {
-            if index > 0 && block.first().is_some_and(|import| import.blank_before) {
-                out.push('\n');
-            }
-            self.import_block(&mut out, block, 0);
+        if !file.imports.is_empty() {
+            let imports: Vec<&ImportDecl> = file.imports.iter().collect();
+            self.import_block(&mut out, &imports, 0);
         }
         if !file.imports.is_empty() && !file.packages.is_empty() {
             out.push('\n');
@@ -733,52 +776,74 @@ impl Formatter<'_> {
         out
     }
 
-    /// Emit one import per line. Each blank-line separated subgroup is sorted
-    /// by dependency/path/package, so the output is stable and independent of
-    /// how the author ordered dependencies. Import groups are exploded.
-    fn import_block(&self, out: &mut String, block: &[&ImportDecl], indent: usize) {
-        for (index, subgroup) in ImportBlocks::subgroups(block).iter().enumerate() {
+    /// Emit one import declaration per line. A comma-separated multi-spec
+    /// declaration stays on one line with its specs sorted by source package.
+    /// Each blank-line separated subgroup is sorted by dependency/path/package,
+    /// so the output is stable and independent of how the author ordered imports.
+    fn import_block(&self, out: &mut String, imports: &[&ImportDecl], indent: usize) {
+        let declarations = ImportBlocks::declarations(imports);
+        for (index, subgroup) in ImportBlocks::subgroups(declarations).iter().enumerate() {
             if index > 0 {
                 out.push('\n');
             }
-            for import in subgroup {
-                self.comments(out, import.span.start, indent);
+            for declaration in subgroup {
+                let first = declaration[0];
+                self.comments(out, first.span.start, indent);
                 out.push_str(&pad(indent));
-                out.push_str(&self.import_text(import));
+                out.push_str(&self.import_line_text(declaration));
                 out.push('\n');
             }
         }
     }
 
-    fn import_text(&self, import: &ImportDecl) -> String {
-        let mut out = String::new();
-        if import.is_export {
-            out.push_str("export ");
+    fn import_line_text(&self, declaration: &[&ImportDecl]) -> String {
+        let mut specs: Vec<&ImportDecl> = declaration.to_vec();
+        specs.sort_by(|a, b| a.package.cmp(&b.package));
+        let mut out = specs
+            .iter()
+            .map(|spec| self.import_spec_text(spec))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(" :: import");
+        if let Some(from) = declaration.first().and_then(|decl| decl.from.as_ref()) {
+            out.push_str(" \"");
+            out.push_str(&escape_string(from));
+            out.push('"');
         }
-        let binding = import.binding();
-        out.push_str(binding);
+        out
+    }
+
+    fn import_spec_text(&self, import: &ImportDecl) -> String {
+        let mut out = String::new();
+        out.push_str(&import.package);
+        if let Some(alias) = &import.alias {
+            if alias != &import.package {
+                out.push_str(" as ");
+                out.push_str(alias);
+            }
+        }
         if !import.items.is_empty() {
             let items: Vec<String> = import
                 .items
                 .iter()
-                .map(|item| match &item.alias {
-                    Some(alias) if alias != &item.name => format!("{alias} :: {}", item.name),
-                    _ => item.name.clone(),
+                .map(|item| {
+                    let mut rendered = String::new();
+                    if item.is_export {
+                        rendered.push_str("export ");
+                    }
+                    rendered.push_str(&item.name);
+                    if let Some(alias) = &item.alias {
+                        if alias != &item.name {
+                            rendered.push_str(" as ");
+                            rendered.push_str(alias);
+                        }
+                    }
+                    rendered
                 })
                 .collect();
             out.push_str(" { ");
             out.push_str(&items.join(", "));
             out.push_str(" }");
-        }
-        out.push_str(" :: import");
-        if binding != import.package {
-            out.push(' ');
-            out.push_str(&import.package);
-        }
-        if let Some(from) = &import.from {
-            out.push_str(" from \"");
-            out.push_str(&escape_string(from));
-            out.push('"');
         }
         out
     }
@@ -787,11 +852,9 @@ impl Formatter<'_> {
         let head = format!("{} :: {}", package.name, package.kind.keyword());
 
         let mut body = String::new();
-        for (index, block) in ImportBlocks::scan(&package.imports).iter().enumerate() {
-            if index > 0 && block.first().is_some_and(|import| import.blank_before) {
-                body.push('\n');
-            }
-            self.import_block(&mut body, block, 1);
+        if !package.imports.is_empty() {
+            let imports: Vec<&ImportDecl> = package.imports.iter().collect();
+            self.import_block(&mut body, &imports, 1);
         }
         if !package.imports.is_empty() && !package.items.is_empty() {
             body.push('\n');
@@ -1157,7 +1220,7 @@ impl Formatter<'_> {
                 let rendered: Vec<String> = fields
                     .iter()
                     .map(|(field, alias)| match alias {
-                        Some(alias) if alias != field => format!("{alias} :: {field}"),
+                        Some(alias) if alias != field => format!("{field} as {alias}"),
                         _ => field.clone(),
                     })
                     .collect();

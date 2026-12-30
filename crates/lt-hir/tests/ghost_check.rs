@@ -556,7 +556,7 @@ checks :: package {
 "#;
     let facade = r#"
 facade :: package {
-  export checks { check_month, check_range, check_color } :: import
+  checks { export check_month, export check_range, export check_color } :: import
 }
 "#;
     let app = r#"

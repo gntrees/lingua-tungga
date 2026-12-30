@@ -1,5 +1,5 @@
 import_from :: package {
-  user :: import from "./user"
+  user :: import "./user"
 
   export Account :: struct {
     owner: Utf8

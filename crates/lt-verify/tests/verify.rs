@@ -1739,7 +1739,8 @@ fn native_harness_composite_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_composite_failing_shrink_case() {
     let src = r#"shrink_probe :: package {
-  export api Pair :: struct {
+  list { List } :: import "std"
+  export api CompositePair :: struct {
     a: I64
     b: Bool
   }
@@ -1749,7 +1750,7 @@ fn native_harness_composite_failing_shrink_case() {
     Rgb(U8, U8)
   }
 
-  export api bad_pair :: (p: Pair) -> I64
+  export api bad_pair :: (p: CompositePair) -> I64
     requires p.a >= 0
     ensures out == 99
   { 0 }
@@ -1830,11 +1831,12 @@ fn native_harness_composite_failing_shrink_case() {
 #[test]
 fn native_harness_composite_fallback_for_remaining_gaps() {
     let src = r#"fallback_probe :: package {
-  export api Pair :: struct {
+  dict { Dict }, map { Map }, set { Set } :: import "std"
+  export api FallbackPair :: struct {
     a: I64
   }
 
-  export api good :: (p: Pair) -> I64
+  export api good :: (p: FallbackPair) -> I64
     ensures out == p.a
   { p.a }
 
@@ -2291,6 +2293,7 @@ fn native_harness_collection_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_collection_failing_shrink_case() {
     let src = r#"shrink_collections :: package {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
   export api bad_map :: (m: Map<I64, I64>) -> I64
     requires m.len() >= 1
     ensures out == 99
@@ -2440,6 +2443,7 @@ fn assert_obligations_tested_across_targets(dir: &std::path::Path, tag: &str, id
 #[test]
 fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
     let src = r#"wave11_native :: package {
+  map, utf8 :: import "std"
   export api dict_contract_order :: () -> Bool
     requires true
     ensures map.empty().insert(["b": 1, "a": 9], 0).insert(["a": 9, "b": 2], 1).keys() == [["b": 1, "a": 9], ["a": 9, "b": 2]]
@@ -2490,6 +2494,7 @@ fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
 #[test]
 fn native_harness_wave11_enum_contract_ordering_across_targets() {
     let src = r#"wave11_enums :: package {
+  map :: import "std"
   export api ContractOnly :: enum {
     Zeta
     Alpha
@@ -2569,6 +2574,7 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
 #[test]
 fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets() {
     let src = r#"wave13_std :: package {
+  utf8 :: import "std"
   export api trim_tab :: () -> Bool
     requires true
     ensures "\ta\n\tb".trim_indent() == "a\nb"
@@ -2644,8 +2650,9 @@ fn native_harness_wave13_same_named_enums_use_distinct_qualified_identities() {
     )
     .unwrap();
     let entry_src = r#"pkg_entry :: package {
-  a :: import pkg_a
-  b :: import pkg_b
+  map :: import "std"
+  pkg_a as a :: import
+  pkg_b as b :: import
 
   export api echo_a :: (t: a.Tag) -> a.Tag
     requires true
@@ -2762,8 +2769,8 @@ fn native_harness_wave13_same_named_enums_different_variants_and_payload_arities
     )
     .unwrap();
     let entry_src = r#"pkg_entry :: package {
-  a :: import pkg_a
-  b :: import pkg_b
+  pkg_a as a :: import
+  pkg_b as b :: import
 
   export api check_a :: (x: I64, y: I64) -> Bool
     requires (match a.Tag.Pair(x, y) {
@@ -3002,16 +3009,17 @@ fn native_harness_contract_expression_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_contract_expression_failing_shrink_case() {
     let src = r#"shrink_contract_exprs :: package {
-  export api Pair :: struct {
+  ascii, map { Entry } :: import "std"
+  export api ContractPair :: struct {
     x: I64
     y: I64
   }
 
-  export api bad_match :: (p: Pair) -> I64
+  export api bad_match :: (p: ContractPair) -> I64
     requires (match p {
-      Pair { x, y } => x >= 0 && y >= 0
+      ContractPair { x, y } => x >= 0 && y >= 0
     })
-    ensures Pair(x: 0, y: 0).x == 1
+    ensures ContractPair(x: 0, y: 0).x == 1
   { 0 }
 
   export api bad_map_from :: () -> I64

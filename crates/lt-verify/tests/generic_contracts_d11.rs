@@ -291,7 +291,7 @@ fn imported_helper_owner_context_detects_generic_with_shadowing_package() {
     fs::write(
         &app,
         r#"app :: package {
-  a :: import apkg
+  apkg as a :: import
 
   export gen :: (x: I64) -> I64 { 0 }
   export api f :: (x: I64) -> I64

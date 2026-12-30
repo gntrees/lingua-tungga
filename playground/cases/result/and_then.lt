@@ -1,4 +1,6 @@
 result_and_then :: package {
+  expect, result :: import "std"
+
   export api halve :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.and_then((x) =>
       match x % 2 {
