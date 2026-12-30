@@ -71,7 +71,7 @@ fn dependency_imports_resolve_relative_to_their_root() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  acme_user { User } :: import user from \"acme\"\n\n  export App :: struct { user: User }\n}\n",
+                "app :: package {\n  user as acme_user { User } :: import \"acme\"\n\n  export App :: struct { user: User }\n}\n",
             ),
             ("acme/user.lt", USER),
             (
@@ -97,7 +97,7 @@ fn two_dependencies_may_share_a_package_name() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  acme_user { A :: User } :: import user from \"acme\"\n  other_user { B :: User } :: import user from \"other\"\n\n  export App :: struct {\n    a: A\n    b: B\n  }\n}\n",
+                "app :: package {\n  user as acme_user { User as A } :: import \"acme\"\n  user as other_user { User as B } :: import \"other\"\n\n  export App :: struct {\n    a: A\n    b: B\n  }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -116,7 +116,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user { A :: User } :: import from \"acme\"\n  user { B :: User } :: import from \"other\"\n\n  export App :: struct { a: A, b: B }\n}\n",
+                "app :: package {\n  user { User as A } :: import \"acme\"\n  user { User as B } :: import \"other\"\n\n  export App :: struct { a: A, b: B }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -141,7 +141,7 @@ fn unused_import_is_an_error() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+                "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
             ),
             ("acme/user.lt", USER),
         ],
@@ -162,7 +162,7 @@ fn external_import_needs_a_manifest() {
     let output = check(
         &[(
             "app.lt",
-            "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+            "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
         )],
         FakeDependencies::new("."),
         "app.lt",
@@ -182,11 +182,11 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  a :: import from \"a\"\n  bee :: import from \"bee\"\n  export f :: () -> Result<I64, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
+                "app :: package {\n  a :: import \"a\"\n  bee :: import \"bee\"\n  export f :: () -> Result<I64, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
             ),
             (
                 "a/a.lt",
-                "a :: package {\n  bee :: import from \"bee\"\n  export value :: () -> I64 { bee.value() }\n}\n",
+                "a :: package {\n  bee :: import \"bee\"\n  export value :: () -> I64 { bee.value() }\n}\n",
             ),
             (
                 "bee/bee.lt",
@@ -207,4 +207,50 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         .find(|dependency| dependency.root == Path::new("bee"))
         .expect("bee dependency");
     assert_eq!(bee.key, "bee");
+}
+
+#[test]
+fn built_in_std_resolves_without_a_manifest_dependency() {
+    let output = check(
+        &[(
+            "app.lt",
+            "app :: package {\n  list { List } :: import \"std\"\n\n  export f :: (xs: List<I64>) -> U64 {\n    xs.len()\n  }\n}\n",
+        )],
+        FakeDependencies::new(".").edge(".", "std", "evil"),
+        "app.lt",
+    );
+    assert!(output.is_ok(), "{:#?}", output.diagnostics);
+    let std_dep = output
+        .program
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.key == "std")
+        .expect("built-in std dependency");
+    assert_eq!(std_dep.source, "std");
+    assert!(output
+        .program
+        .modules
+        .iter()
+        .any(|module| module.is_stdlib && module.name == "list"));
+    assert!(!output
+        .program
+        .dependencies
+        .iter()
+        .any(|dependency| dependency.root == Path::new("evil")));
+}
+
+#[test]
+fn unknown_std_package_is_rejected() {
+    let output = check(
+        &[("app.lt", "app :: package {\n  nope :: import \"std\"\n}\n")],
+        FakeDependencies::new("."),
+        "app.lt",
+    );
+    let messages = messages(&output);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("`std` has no package `nope`")),
+        "{messages:#?}"
+    );
 }
