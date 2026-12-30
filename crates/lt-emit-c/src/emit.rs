@@ -147,7 +147,7 @@ impl<'a> Ctx<'a> {
             return;
         };
         let package = package_of(self.program, module);
-        let name = binding_base(&package, &binding.name);
+        let name = self.abi_impl_symbol(binding_base(&package, &binding.name));
         let ret = self.type_ref(&binding.ty);
         self.add_proto(&format!("{ret} {name}(void);"));
         let saved_ret = self.current_ret.clone();
@@ -266,8 +266,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn emit_refine_check(&mut self, package: &str, refine: &IrRefine) {
-        let symbol =
-            crate::function_base(package, &runtime_check_name(&refine.name), refine.is_api);
+        let base = crate::function_base(package, &runtime_check_name(&refine.name), refine.is_api);
+        let symbol = self.abi_impl_symbol(base);
         let param_ty = self.type_ref(&refine.base);
         let option_ty = self.type_ref(&Ty::Option(Box::new(refine.base.clone())));
         let param = local("n");
@@ -307,8 +307,8 @@ impl<'a> Ctx<'a> {
         strukt: &IrStruct,
         invariant: &IrPredicate,
     ) {
-        let symbol =
-            crate::function_base(package, &runtime_check_name(&strukt.name), strukt.is_api);
+        let base = crate::function_base(package, &runtime_check_name(&strukt.name), strukt.is_api);
+        let symbol = self.abi_impl_symbol(base);
         let named_ty = Ty::Named(
             TypeName {
                 module: module_id,
@@ -387,11 +387,12 @@ impl<'a> Ctx<'a> {
         enumeration: &IrEnum,
         invariant: &IrPredicate,
     ) {
-        let symbol = crate::function_base(
+        let base = crate::function_base(
             package,
             &runtime_check_name(&enumeration.name),
             enumeration.is_api,
         );
+        let symbol = self.abi_impl_symbol(base);
         let named_ty = Ty::Named(
             TypeName {
                 module: module_id,
@@ -985,7 +986,8 @@ impl<'a> Ctx<'a> {
             ),
             IrExpr::BindingRef { module, name, .. } => {
                 let package = package_of(self.program, *module);
-                Frag::plain(format!("{}()", binding_base(&package, name)))
+                let symbol = self.abi_impl_symbol(binding_base(&package, name));
+                Frag::plain(format!("{symbol}()"))
             }
             IrExpr::List { items, ty } => self.list_literal(items, ty),
             IrExpr::DictLit { entries, ty } => self.dict_literal(entries, ty),
@@ -1309,12 +1311,14 @@ impl<'a> Ctx<'a> {
                 let cmp = self.meta_name(&operand_ty, MetaKind::Cmp);
                 let c = self.temp("cmp");
                 prelude.push(format!("int {c} = {cmp}({}, {});", l.code, r.code));
-                Frag {
-                    prelude,
-                    code: format!(
+                let code = if self.abi_prelude_enum_ctype(ty).is_some() {
+                    format!("(({name})({c} < 0 ? {less} : ({c} > 0 ? {greater} : {equal})))")
+                } else {
+                    format!(
                         "({name}){{ .tag = ({c} < 0 ? {less} : ({c} > 0 ? {greater} : {equal})) }}"
-                    ),
-                }
+                    )
+                };
+                Frag { prelude, code }
             }
             IrExpr::Json {
                 parse, args, ty, ..
@@ -1512,7 +1516,7 @@ impl<'a> Ctx<'a> {
                 frag.code
             })
             .collect();
-        if matches!(target, VariantRef::Option) && nullable_fnptr(&ty) {
+        if matches!(target, VariantRef::Option) && self.nullable_fnptr(&ty) {
             let value = if variant == "Some" || variant == "some" {
                 rendered
                     .first()
@@ -1546,6 +1550,12 @@ impl<'a> Ctx<'a> {
                 .and_then(|decl| decl.variants.iter().position(|v| v.name == variant))
                 .unwrap_or(0),
         };
+        if self.abi_mode && self.abi_prelude_enum_ctype(&ty).is_some() {
+            return Frag {
+                prelude,
+                code: format!("(({name}){tag})"),
+            };
+        }
         let body = match target {
             VariantRef::Option => {
                 if tag == 1 {
@@ -1759,7 +1769,7 @@ impl<'a> Ctx<'a> {
                 }
             }
             IrPattern::Variant { variant, args, .. } => {
-                if nullable_fnptr(&ty) {
+                if self.nullable_fnptr(&ty) {
                     let (tag, payload) = self.variant_info(&ty, variant);
                     conds.push(if tag == 1 {
                         format!("{value} != NULL")
@@ -1772,6 +1782,11 @@ impl<'a> Ctx<'a> {
                             self.pattern_bind(pattern, value, &payload_ty, binds, conds);
                         }
                     }
+                    return;
+                }
+                if self.abi_mode && self.abi_prelude_enum_ctype(&ty).is_some() {
+                    let (tag, _) = self.variant_info(&ty, variant);
+                    conds.push(format!("{value} == {tag}"));
                     return;
                 }
                 let (tag, payload) = self.variant_info(&ty, variant);
@@ -1917,9 +1932,9 @@ impl<'a> Ctx<'a> {
         ));
         let ret = self.resolve(&self.current_ret.clone());
         match &source_ty {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(_) if self.nullable_fnptr(&source_ty) => {
                 let ret = self.resolve(&ret);
-                let none = if nullable_fnptr(&ret) {
+                let none = if self.nullable_fnptr(&ret) {
                     "NULL".to_string()
                 } else {
                     format!("({}){{ .tag = 0 }}", self.type_ref(&ret))
@@ -1929,7 +1944,7 @@ impl<'a> Ctx<'a> {
             }
             Ty::Option(_) => {
                 let ret_name = self.type_ref(&ret);
-                let none = if nullable_fnptr(&ret) {
+                let none = if self.nullable_fnptr(&ret) {
                     "NULL".to_string()
                 } else {
                     format!("({ret_name}){{ .tag = 0 }}")
@@ -2207,8 +2222,13 @@ impl<'a> Ctx<'a> {
             .replace("__OUT__", &out)
             .replace("__ERR__", &err);
         prelude.push(format!("bool {ok} = {call};"));
+        let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
+            err.clone()
+        } else {
+            format!("({err_c}){{ .tag = (uint8_t){err} }}")
+        };
         prelude.push(format!(
-            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {out} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {out} }} : ({result_c}){{ .tag = 1, .err = {err_init} }};"
         ));
         Frag { prelude, code: res }
     }
@@ -2268,8 +2288,13 @@ impl<'a> Ctx<'a> {
             DecimalWidth::I128 => out.to_string(),
         };
         prelude.push(format!("{ok_c} {ok_val} = {{ .coef = {coef} }};"));
+        let err_init = if self.abi_prelude_enum_ctype(&err_ty).is_some() {
+            err.clone()
+        } else {
+            format!("({err_c}){{ .tag = (uint8_t){err} }}")
+        };
         prelude.push(format!(
-            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {ok_val} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {ok_val} }} : ({result_c}){{ .tag = 1, .err = {err_init} }};"
         ));
         Frag { prelude, code: res }
     }
@@ -2907,9 +2932,14 @@ impl<'a> Ctx<'a> {
             } => {
                 let a = fx_coef(&recv.code, from_width);
                 let mode = rendered.first().cloned().unwrap_or_default();
+                let mode_arg = if self.abi_mode {
+                    format!("({mode})")
+                } else {
+                    format!("(lt_rounding)(({mode}).tag)")
+                };
                 self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
                     format!(
-                        "lt_decimal_fx_round({a}, {from_scale}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        "lt_decimal_fx_round({a}, {from_scale}, {to_scale}, {}, {mode_arg}, {out}, {err})",
                         to_width.bits()
                     )
                 })
@@ -2924,9 +2954,14 @@ impl<'a> Ctx<'a> {
                 let a = fx_coef(&recv.code, width);
                 let b = fx_coef(&rendered[0], width);
                 let mode = rendered.get(1).cloned().unwrap_or_default();
+                let mode_arg = if self.abi_mode {
+                    format!("({mode})")
+                } else {
+                    format!("(lt_rounding)(({mode}).tag)")
+                };
                 self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
                     format!(
-                        "lt_decimal_fx_add_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        "lt_decimal_fx_add_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, {mode_arg}, {out}, {err})",
                         to_width.bits()
                     )
                 })
@@ -2941,9 +2976,14 @@ impl<'a> Ctx<'a> {
                 let a = fx_coef(&recv.code, width);
                 let b = fx_coef(&rendered[0], width);
                 let mode = rendered.get(1).cloned().unwrap_or_default();
+                let mode_arg = if self.abi_mode {
+                    format!("({mode})")
+                } else {
+                    format!("(lt_rounding)(({mode}).tag)")
+                };
                 self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
                     format!(
-                        "lt_decimal_fx_sub_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        "lt_decimal_fx_sub_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, {mode_arg}, {out}, {err})",
                         to_width.bits()
                     )
                 })
@@ -2958,9 +2998,14 @@ impl<'a> Ctx<'a> {
                 let a = fx_coef(&recv.code, width);
                 let b = fx_coef(&rendered[0], width);
                 let mode = rendered.get(1).cloned().unwrap_or_default();
+                let mode_arg = if self.abi_mode {
+                    format!("({mode})")
+                } else {
+                    format!("(lt_rounding)(({mode}).tag)")
+                };
                 self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
                     format!(
-                        "lt_decimal_fx_mul_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        "lt_decimal_fx_mul_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, {mode_arg}, {out}, {err})",
                         to_width.bits()
                     )
                 })
@@ -2975,9 +3020,14 @@ impl<'a> Ctx<'a> {
                 let a = fx_coef(&recv.code, width);
                 let b = fx_coef(&rendered[0], width);
                 let mode = rendered.get(1).cloned().unwrap_or_default();
+                let mode_arg = if self.abi_mode {
+                    format!("({mode})")
+                } else {
+                    format!("(lt_rounding)(({mode}).tag)")
+                };
                 self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
                     format!(
-                        "lt_decimal_fx_div_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        "lt_decimal_fx_div_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, {mode_arg}, {out}, {err})",
                         to_width.bits()
                     )
                 })
@@ -3074,7 +3124,7 @@ impl<'a> Ctx<'a> {
                 let option = self.type_ref(&result_ty);
                 let value = self.temp("pop");
                 let src = self.container_temp(&mut prelude, &recv.code, &recv_ty, "src");
-                if nullable_fnptr(&result_ty) {
+                if self.nullable_fnptr(&result_ty) {
                     prelude.push(format!(
                         "{} {value} = lt_list_len(&{src}) > 0 ? *({elem} const *)lt_list_at(&{src}, lt_list_len(&{src}) - 1) : NULL;",
                         option
@@ -3482,7 +3532,7 @@ impl<'a> Ctx<'a> {
             Builtin::DictEntries => self.entries(prelude, &recv.code, &recv_ty, &result_ty, true),
             Builtin::OptionIsSome => Frag {
                 prelude,
-                code: if nullable_fnptr(&recv_ty) {
+                code: if self.nullable_fnptr(&recv_ty) {
                     format!("({} != NULL)", recv.code)
                 } else {
                     format!("({}.tag == 1)", recv.code)
@@ -3490,7 +3540,7 @@ impl<'a> Ctx<'a> {
             },
             Builtin::OptionIsNone => Frag {
                 prelude,
-                code: if nullable_fnptr(&recv_ty) {
+                code: if self.nullable_fnptr(&recv_ty) {
                     format!("({} == NULL)", recv.code)
                 } else {
                     format!("({}.tag == 0)", recv.code)
@@ -3505,7 +3555,7 @@ impl<'a> Ctx<'a> {
                 ));
                 Frag {
                     prelude,
-                    code: if nullable_fnptr(&recv_ty) {
+                    code: if self.nullable_fnptr(&recv_ty) {
                         format!("({value} != NULL ? {value} : {})", rendered[0])
                     } else {
                         format!("({value}.tag == 1 ? {value}.value : {})", rendered[0])
@@ -3570,7 +3620,7 @@ impl<'a> Ctx<'a> {
             "{value_c} const *{out}p = ({value_c} const *)lt_map_get(&{}, &{key_temp});",
             recv
         ));
-        if nullable_fnptr(result_ty) {
+        if self.nullable_fnptr(result_ty) {
             prelude.push(format!("{} {out} = {out}p ? *{out}p : NULL;", option));
         } else {
             prelude.push(format!(
@@ -3601,7 +3651,7 @@ impl<'a> Ctx<'a> {
             _ => Ty::Error,
         };
         let inner_c = self.type_ref(&inner);
-        if nullable_fnptr(result_ty) {
+        if self.nullable_fnptr(result_ty) {
             prelude.push(format!(
                 "{} {out} = {out}p ? *({inner_c} const *){out}p : NULL;",
                 option
@@ -3674,7 +3724,7 @@ impl<'a> Ctx<'a> {
         let out = self.temp("get");
         let idx = self.temp("idx");
         prelude.push(format!("int64_t {idx} = {index};"));
-        if nullable_fnptr(result_ty) {
+        if self.nullable_fnptr(result_ty) {
             match kind {
                 Builtin::ListGet => {
                     let src = self.temp("src");
@@ -3965,8 +4015,8 @@ impl<'a> Ctx<'a> {
             Ty::Option(inner) => inner.as_ref().clone(),
             _ => Ty::Error,
         };
-        let nullable = nullable_fnptr(recv_ty);
-        let nullable_result = nullable_fnptr(result_ty);
+        let nullable = self.nullable_fnptr(recv_ty);
+        let nullable_result = self.nullable_fnptr(result_ty);
         let src_ty = self.type_ref(recv_ty);
         let out_ty = self.type_ref(result_ty);
         let inner_c = self.type_ref(&inner);
@@ -4656,7 +4706,7 @@ impl<'a> Ctx<'a> {
             | Ty::Var(_)
             | Ty::Error => {}
             Ty::Option(inner) => {
-                if nullable_fnptr(&ty) {
+                if self.nullable_fnptr(&ty) {
                     if matches!(**inner, Ty::Text(_)) {
                         lines.push(format!("{pad}if ({target} != NULL) {{"));
                         let tmp = self.temp("opt");
@@ -4841,6 +4891,9 @@ impl<'a> Ctx<'a> {
                 }
             }
             Ty::Named(name, args) => {
+                if self.abi_prelude_enum_ctype(&ty).is_some() {
+                    return;
+                }
                 if stack.contains(name) {
                     return;
                 }
@@ -4941,7 +4994,7 @@ impl<'a> Ctx<'a> {
             | Ty::Var(_)
             | Ty::Error => {}
             Ty::Option(inner) => {
-                if nullable_fnptr(&ty) {
+                if self.nullable_fnptr(&ty) {
                 } else {
                     let ctype = self.type_ref(&ty);
                     let tmp = self.temp("vopt");
@@ -5055,6 +5108,9 @@ impl<'a> Ctx<'a> {
                 lines.push(format!("{pad}}}"));
             }
             Ty::Named(name, args) => {
+                if self.abi_prelude_enum_ctype(&ty).is_some() {
+                    return;
+                }
                 if let Some(decl) = self.find_struct(name.module, &name.name).cloned() {
                     let subst: HashMap<String, Ty> = decl
                         .generics
@@ -5234,7 +5290,7 @@ fn map_types(ty: &Ty) -> (Ty, Ty) {
     }
 }
 
-fn nullable_fnptr(ty: &Ty) -> bool {
+pub(crate) fn nullable_fnptr(ty: &Ty) -> bool {
     matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)))
 }
 
