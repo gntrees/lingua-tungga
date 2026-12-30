@@ -255,11 +255,12 @@ The formatter (`lt fmt`) produces the canonical form:
 | `Bytes` | Immutable byte sequence with no encoding or NUL invariant and no literal syntax; the `bytes` package `len(b)` counts bytes, equality/ordering compare unsigned bytes lexicographically, and `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is not JSON data. |
 
 Core types are `Bool`, `U8`–`U128`, `I8`–`I128`, `Decimal<S, W>`, `Ascii`, `Utf8`,
-`Utf16`, `Utf32`, `Bytes`, `Option<T>`, `Result<T, E>`, `NumError`, and `Pair<A, B>`;
+`Utf16`, `Utf32`, `Bytes`, fixed-size arrays `T[N]`, `Option<T>`, `Result<T, E>`,
+`NumError`, and `Pair<A, B>`;
 `Some`, `None`, `Ok`, and `Err` are core expression/pattern syntax. They are always
 available and never imported.
 
-Library types are **not** core: `List<T>` (package `list`), `Array<T, N>` (`array`),
+Library types are **not** core: `List<T>` (package `list`),
 `Map<K, V>`/`Entry<K, V>` (`map`), `Dict<V>` (`dict`), `Set<T>` (`set`), `Ordering`
 (`ord`), `Rounding` (`decimal`), and `Value`/`JsonNumber` (`json`) must be imported from
 `std` (or qualified such as `json.Value`) when named in annotations or path positions
@@ -470,9 +471,9 @@ Inserting an existing key preserves its position and overwrites its value.
 
 ### 5.2a Fixed-size arrays
 
-`T[N]` is core array syntax; the exported type name `Array<T, N>` and its
-receiver functions belong to `std` package `array`. The length is part of the
-type. Dimensions are written outermost first: `I64[2][4]` is two rows of four.
+`T[N]` is core array syntax; its receiver functions belong to `std` package
+`array` (`array :: import "std"`), and there is no separate `Array<T, N>` type
+name. The length is part of the type. Dimensions are written outermost first: `I64[2][4]` is two rows of four.
 `N` is a decimal integer literal and must be at least 1.
 
 ```lt
@@ -1533,7 +1534,7 @@ alias`, and rejects comments inside comma/item lists.
 |---|---|
 | `display` | `to_string(value) -> Utf8` for every value with `Display`; user receiver `to_string` wins, including in interpolation; requires `display` except for a user override |
 | `int` | `add`/`sub`/`mul`/`div`/`rem`/`neg` for fixed-width operand types `T`, returning `Result<T, NumError>`; checked with no wrapping. Conversion receivers `x.to_<T>()` (low-bit wrap/truncate) and `x.try_to_<T>() -> Option<T>` (range-checked) are core |
-| `decimal` | Exports `Rounding`. `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` → `Result<Decimal<S, W>, NumError>`; `round(d, mode)`, `add_round`/`sub_round`/`mul_round`/`div_round(a, b, mode)` → `Result<Decimal<S, W>, NumError>` with target `S/W` from context; `from_<fixedint>(x) -> Result<Decimal<S, W>, NumError>` |
+| `decimal` | Exports `Rounding`. `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` → `Result<Decimal<S, W>, NumError>`; `round(d, mode)`, `add_round`/`sub_round`/`mul_round`/`div_round(a, b, mode)` → `Result<Decimal<S, W>, NumError>` with target `S/W` from context; `from_<fixedint>(x) -> Result<Decimal<S, W>, NumError>`; `from_json_number(n) -> Result<Decimal<S, W>, NumError>` |
 | `utf8` | Home for `Utf8`. `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
 | `ascii` | Home for `Ascii`. `len`, `get`, `slice`, `chars` |
 | `utf16` | Home for `Utf16`. `len`, `get`, `slice`, `chars` |
@@ -1543,7 +1544,7 @@ alias`, and rejects comments inside comma/item lists.
 | `map` | Exports `Map<K, V>`, `Entry<K, V>`, home for `Map<K, V>`. `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
 | `dict` | Exports `Dict<V>`, home for `Dict<V>`. `len`, `get(Utf8) -> V?`, `insert(Utf8, V)`, `remove(Utf8)`, `keys() -> List<Utf8>`, `values() -> List<V>`, `entries() -> List<Pair<Utf8, V>>`, `contains_key(Utf8)`; built from the literal `["k": v]` |
 | `set` | Exports `Set<T>`, home for `Set<T>`. `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
-| `array` | Exports `Array<T, N>`, home for `Array<T, N>`. `len -> U64`, `get(U64) -> T?` (fixed-size arrays; indexing also works) |
+| `array` | Home for fixed-size arrays `T[N]`. `len -> U64`, `get(U64) -> T?` (fixed-size arrays; indexing also works) |
 | `option` | Home for `Option<T>`. `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | Home for `Result<T, E>`. `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | `eq(A, A) -> Bool`, `ne(A, A) -> Bool` (generic, requires `Eq`) |
@@ -1576,7 +1577,8 @@ coefficient overflow as `Err(Overflow)`; `div` is exact-only at scale `S`
 `rem` stays at scale `S` and uses integer remainder with the dividend's sign; `neg`/`abs`
 report `Err(Overflow)` at the coefficient minimum. Operations only combine the same
 `(W, S)`. There is no implicit fixed-width integer → `Decimal` conversion; use
-`decimal.from_<fixedint>(x)` (requires importing `decimal`).
+`decimal.from_<fixedint>(x)` and `decimal.from_json_number(n)` (requires importing
+`decimal`).
 
 `decimal.round(d, mode)` and `decimal.add_round`/`sub_round`/`mul_round`/`div_round(a, b,
 mode)` require importing `decimal`, perform explicit rounding, and return

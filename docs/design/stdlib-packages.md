@@ -5,7 +5,10 @@
 > `Pair`/`NumError` and imported library types (`Ordering`, `Rounding`, `Entry`,
 > `Value`), while the old user-visible `value` package is dissolved. When a user
 > package is named `value`, the internal prelude is emitted under a non-colliding
-> `lt_core` module name so generated targets never collide.
+> `lt_core` module name so generated targets never collide. Fixed-size array
+> types use core `T[N]` syntax; `std` package `array` owns their receiver
+> functions (`len`/`get`) and has no exported `Array<T, N>` type spelling.
+> `decimal.from_json_number` is part of the public decimal surface.
 > This document supersedes the earlier brainstorming mapping. Import *semantics*
 > (package identity, dependency loading, re-exports) remain the v4 model from
 > [`import-v4.md`](../import-v4.md); this document changes the import *spelling* and
@@ -134,7 +137,7 @@ Point { x, y } :: p                   // shorthand unchanged
 ### 4.1 Core types
 
 `Bool`, `U8`, `U16`, `U32`, `U64`, `U128`, `I8`, `I16`, `I32`, `I64`, `I128`,
-`Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`, `Option<T>`,
+`Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`, `T[N]` fixed arrays, `Option<T>`,
 `Result<T, E>`, `NumError`, `Pair<A, B>`.
 
 - `Option`/`Result` variants `Some`, `None`, `Ok`, `Err` are core expression/pattern
@@ -182,7 +185,7 @@ is removed. A user package may be named `list`, `map`, `std`, `value`, `json`, e
 |---|---|---|---|
 | `display` | — | — | `to_string(value)` |
 | `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg` on fixed-width integers |
-| `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>` |
+| `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>`, `from_json_number` |
 | `utf8` | `Utf8` | — | `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
 | `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
 | `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
@@ -192,7 +195,7 @@ is removed. A user package may be named `list`, `map`, `std`, `value`, `json`, e
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `dict` | `Dict<V>` | `Dict<V>` | `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
-| `array` | `Array<T, N>` | `Array<T, N>` | `len`, `get` |
+| `array` | `T[N]` (core syntax) | — | `len`, `get` |
 | `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | — | — | `eq`, `ne` |
@@ -212,8 +215,9 @@ is removed. A user package may be named `list`, `map`, `std`, `value`, `json`, e
 | `NumError` | core |
 | `Rounding` | `std` package `decimal` |
 
-`List`, `Array`, `Map`, `Dict`, `Set`, `Entry`, `Ordering`, `Rounding`, `Value`,
-`JsonNumber` are no longer reserved global type names. Core type names in §4.1 remain
+`List`, `Map`, `Dict`, `Set`, `Entry`, `Ordering`, `Rounding`, `Value`,
+`JsonNumber` are no longer reserved global type names; fixed-size arrays use core
+`T[N]` syntax and the `array` package owns only their receiver functions. Core type names in §4.1 remain
 built-in and reserved; package names such as `list`, `map`, `int`, `bool`, `decimal`,
 `utf8`, `json` remain free (only the dependency key `std` is reserved), and `json`
 owns `Value`/`JsonNumber`.
@@ -318,7 +322,7 @@ key `std` is reserved and cannot be declared as a user dependency. `from` is fre
 | S1 — Import v5 & destructuring syntax | AST/parser/formatter for source-first specs, multi-import, `as`, trailing dependency string, per-item `export`, no `from`, no wildcard, old-form diagnostics; statement destructuring `as`; keep match patterns unchanged | `crates/lt-syntax/src/{ast,parser,format}.rs`; `docs/grammar.ebnf` tests; parser/format tests | Parser accepts canonical forms; rejects all old forms, `from`, wildcard, empty/export-only lists, middle comments; formatter idempotent; destructuring tests pass |
 | S2 — HIR import model | `ImportSpec`/`ImportItem` spans and export flags; dependency-key resolution including built-in `std`; remove ambient pseudo-package reserved-name checks; per-spec unused checks; collision/visibility/re-export rules; `expect`/`display` import gating; consume destructuring `as` | `crates/lt-hir/src/{loader,program,check}.rs`; `lt-ir` import metadata if needed; `crates/lt-syntax` AST consumers | HIR tests for syntax rejection, resolution, aliases, per-item export, unused per spec, private/unknown imports, user package `list`/`std`, dependency per declaration |
 | S3 — Built-in `std` catalog | Compiler-shipped declaration catalog for all `std` packages in §5.1 with generic signatures, exports, owned types, home-package mapping, intrinsic lowering; no hidden prelude; load only when imported | `crates/lt-hir` checker/catalog module; intrinsic lowering paths now in `check.rs`; type table | Every §5.1 export resolves/type-checks only when imported; wrong/absent import errors with suggested import; catalog coverage tests |
-| S4 — Core boundary & receiver sugar | Make core §4 types/syntax implicit; move library types `List`/`Map`/`Dict`/`Set`/`Array`/`Entry`/`Ordering`/`Rounding`/`Value`/`JsonNumber` to imported ownership; dissolve `value` prelude; receiver lookup by home package gated on import; alias enables sugar; missing-import diagnostics; Display interpolation and user `to_string` override | `crates/lt-hir/src/{check,loader}.rs`; type display/diagnostics; prelude removal | Tests: unimported stdlib names/types/receivers fail; importing package enables qualified + receiver forms; core operators/`?`/patterns/conversions work without imports; `display`/`expect` rules |
+| S4 — Core boundary & receiver sugar | Make core §4 types/syntax implicit; move library types `List`/`Map`/`Dict`/`Set`/`Entry`/`Ordering`/`Rounding`/`Value`/`JsonNumber` to imported ownership (fixed-size arrays stay core `T[N]`); dissolve `value` prelude; receiver lookup by home package gated on import; alias enables sugar; missing-import diagnostics; Display interpolation and user `to_string` override | `crates/lt-hir/src/{check,loader}.rs`; type display/diagnostics; prelude removal | Tests: unimported stdlib names/types/receivers fail; importing package enables qualified + receiver forms; core operators/`?`/patterns/conversions work without imports; `display`/`expect` rules |
 | S5 — Emitters & runtime | Emit imported std type/function references and owned types across TS/Python/Go/C/Rust; preserve per-domain runtime helper emission; ensure API/boundary mappings for `Value`/`JsonNumber`/`Entry`/`Ordering`/`Rounding`; no ambient stdlib assumptions | `crates/lt-ir`, `crates/lt-emit-{ts,py,go,c,rs}`, runtime helper selection, tests | Workspace + 5-target conformance compile/run; API contract fixtures with std imports; deterministic output |
 | S6 — CLI/LSP/tooling | Update `lt check`/import diagnostics, LSP completions/document links/unused quick fix/import parsing, contract import metadata, and `lt migrate` v3 renderer to emit v5 syntax; old v4 forms produce helpful diagnostics (not migrated) | `crates/lt-cli/src/{main,lsp}.rs`; `lt-pkg`/native integration if affected | CLI/LSP tests updated; migrate v3 golden outputs use new syntax; old-v4 diagnostics snapshot |
 | S7 — Docs, examples, fixtures, changelog | Update `docs/spec.md` §13, `docs/stdlib.md`, `docs/guide/*`, `docs/import-v5.md` (new decision ledger) and `docs/import-v4.md` cross-link, `docs/tutorial.md`, `docs/getting-started.md`, playground cases, examples, conformance fixtures, bench, README/CHANGELOG; add stdlib/import-v5 coverage | `docs/`, `examples/`, `playground/`, `tests/conformance/`, `bench/`, `README.md`, `CHANGELOG.md` | No old import/destructuring spellings remain via grep; all docs examples parse/format; conformance suite passes |

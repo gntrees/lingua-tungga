@@ -10,6 +10,7 @@
 (named_argument name: (identifier) @variable.parameter)
 (binding_statement name: (identifier) @variable)
 (binding_declaration name: (identifier) @variable)
+(destructure_item source: (identifier) @variable)
 (destructure_item local: (identifier) @variable)
 (destructure_item source: (identifier) @property)
 (for_statement name: (identifier) @variable)
@@ -23,10 +24,10 @@
 (call_expression (identifier) @function)
 (call_expression (field_expression field: (identifier) @function))
 (field_expression field: (identifier) @property)
-(import_declaration binding: (identifier) @variable.import)
-(import_declaration source: (identifier) @variable.import)
-(import_item local: (identifier) @variable.import)
-(import_item source: (identifier) @variable.import)
+(import_spec package: (identifier) @variable.import)
+(import_spec binding: (identifier) @variable.import)
+(import_item name: (identifier) @variable.import)
+(import_item alias: (identifier) @variable.import)
 
 (struct_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)
@@ -52,7 +53,7 @@
 [
   "package"
   "import"
-  "from"
+  "as"
   "export"
   "api"
   "struct"

@@ -39,6 +39,7 @@ pub const PACKAGES: &[StdPackage] = &[
             "sub_round",
             "mul_round",
             "div_round",
+            "from_json_number",
         ],
     },
     StdPackage {
@@ -170,7 +171,7 @@ pub const PACKAGES: &[StdPackage] = &[
     },
     StdPackage {
         name: "array",
-        types: &["Array"],
+        types: &[],
         functions: &["len", "get"],
     },
     StdPackage {
@@ -225,34 +226,16 @@ pub fn has_function(pkg: &str, name: &str) -> bool {
         return true;
     }
     match pkg {
-        "decimal" => name
-            .strip_prefix("from_")
-            .and_then(crate::types::FixedInt::from_name)
-            .is_some(),
-        "bytes" => bytes_helper(name) || name.starts_with("from_") || name.starts_with("to_"),
+        "decimal" => {
+            name == "from_json_number"
+                || name
+                    .strip_prefix("from_")
+                    .and_then(crate::types::FixedInt::from_name)
+                    .is_some()
+        }
+        "bytes" => crate::types::parse_endian_helper(name).is_some(),
         _ => false,
     }
-}
-
-fn bytes_helper(name: &str) -> bool {
-    let rest = name
-        .strip_prefix("get_")
-        .or_else(|| name.strip_prefix("put_"));
-    let Some(rest) = rest else {
-        return false;
-    };
-    let mut chars = rest.chars();
-    let Some(kind) = chars.next() else {
-        return false;
-    };
-    if kind != 'u' && kind != 'i' {
-        return false;
-    }
-    let tail = chars.as_str();
-    matches!(
-        tail,
-        "8" | "16_le" | "16_be" | "32_le" | "32_be" | "64_le" | "64_be" | "128_le" | "128_be"
-    )
 }
 
 /// The std package that owns the receiver functions for a built-in type.

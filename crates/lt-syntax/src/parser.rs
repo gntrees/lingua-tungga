@@ -745,7 +745,7 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
-                    let Some((first_name, _)) = self.expect_soft_name("as imported name") else {
+                    let Some((first_name, _)) = self.expect_any_name("as imported name") else {
                         while !self.at_eof()
                             && !self.at(&TokenKind::Comma)
                             && !self.at(&TokenKind::RBrace)

@@ -40,7 +40,6 @@ when named in a type annotation:
 | Type | `std` package |
 |---|---|
 | `List<T>` | `list` |
-| `Array<T, N>` | `array` |
 | `Map<K, V>`, `Entry<K, V>` | `map` |
 | `Dict<V>` | `dict` |
 | `Set<T>` | `set` |
@@ -63,7 +62,7 @@ receiver functions it enables.
 |---|---|---|---|
 | `display` | — | — | `to_string(value)` |
 | `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg` on fixed-width integers |
-| `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>` |
+| `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>`, `from_json_number` |
 | `utf8` | `Utf8` | — | `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
 | `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
 | `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
@@ -73,7 +72,7 @@ receiver functions it enables.
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `dict` | `Dict<V>` | `Dict<V>` | `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
-| `array` | `Array<T, N>` | `Array<T, N>` | `len`, `get` |
+| `array` | `T[N]` (core syntax) | — | `len`, `get` |
 | `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | — | — | `eq`, `ne` |
@@ -203,6 +202,7 @@ functions require `decimal :: import "std"` (or destructuring/qualification).
 | `round(d, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context |
 | `add_round(a, b, mode)`, `sub_round(a, b, mode)`, `mul_round(a, b, mode)`, `div_round(a, b, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context; distinct names avoid same-name overloading |
 | `from_<fixedint>(x)` | `Result<Decimal<S, W>, NumError>` for every fixed-width integer type; `S/W` from context |
+| `from_json_number(n)` | `Result<Decimal<S, W>, NumError>` exact-only from `JsonNumber`; `S/W` from context |
 
 `Decimal` arithmetic is exact-only and never rounds silently: `add`/`sub` use
 checked coefficients; `div` is exact at scale `S` (`DivisionByZero`,
@@ -328,8 +328,8 @@ package import (or `list.List`). All functions below require
 
 ## Fixed-size arrays (`array`)
 
-`T[N]` is core array syntax; the name `Array<T, N>` and its receiver functions
-belong to the `array` package (`array :: import "std"`). Indexing `xs[i]` is core.
+`T[N]` is core array syntax; its receiver functions belong to the `array`
+package (`array :: import "std"`). Indexing `xs[i]` is core.
 
 | Method (`array.*`) | Result |
 |---|---|
@@ -517,7 +517,7 @@ Only valid inside a `test` block, and the package must import `expect` from `std
 - Core type names are reserved built-ins: `Bool`, `U8`, `U16`, `U32`, `U64`,
   `U128`, `I8`, `I16`, `I32`, `I64`, `I128`, `Decimal`, `Ascii`, `Utf8`,
   `Utf16`, `Utf32`, `Bytes`, `Option`, `Result`, `NumError`, `Pair`.
-- Imported stdlib type names (`List`, `Array`, `Map`, `Dict`, `Set`, `Entry`,
+- Imported stdlib type names (`List`, `Map`, `Dict`, `Set`, `Entry`,
   `Ordering`, `Rounding`, `Value`, `JsonNumber`) are **not** reserved; they are
   ordinary exported names of their packages.
 - Active syntax keywords are `package`, `import`, `export`, `api`, `struct`,

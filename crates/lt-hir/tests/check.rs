@@ -4547,3 +4547,120 @@ fn aliased_imported_struct_pattern_matches_its_type() {
     ];
     assert_ok(&files, "app.lt");
 }
+
+#[test]
+fn array_has_no_imported_type_spelling() {
+    let body = r#"
+array :: import "std"
+export f :: (xs: array.Array<I64>) -> U64 { 0 }
+"#;
+    assert_has(
+        &one("array_type", body),
+        "array_type.lt",
+        "unknown type `array.Array`",
+    );
+
+    let body = r#"
+array { Array } :: import "std"
+"#;
+    assert_has(
+        &one("array_item", body),
+        "array_item.lt",
+        "package `array` has no `Array`",
+    );
+}
+
+#[test]
+fn to_string_gate_prefers_display_for_collections() {
+    let body = r#"
+display :: import "std"
+export show :: () -> Utf8 { [1, 2].to_string() }
+"#;
+    assert_ok(&one("list_to_string", body), "list_to_string.lt");
+
+    let body = r#"
+export show :: () -> Utf8 { [1, 2].to_string() }
+"#;
+    assert_has(
+        &one("list_to_string_missing", body),
+        "list_to_string_missing.lt",
+        "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package",
+    );
+}
+
+#[test]
+fn display_is_unused_when_user_to_string_override_handles_call() {
+    let body = r#"
+display :: import "std"
+
+export Point :: struct {
+  x: I64
+}
+
+export to_string :: (p: Point) -> Utf8 {
+  `Point(${p.x})`
+}
+
+export show :: (p: Point) -> Utf8 {
+  p.to_string()
+}
+"#;
+    assert_has(
+        &one("display_unused_override", body),
+        "display_unused_override.lt",
+        "import `display` is never used",
+    );
+}
+
+#[test]
+fn qualified_std_struct_patterns_work() {
+    let body = r#"
+map { Entry } :: import "std"
+
+export get_value :: (e: Entry<Utf8, I64>) -> I64 {
+  match e {
+    map.Entry { key, value } => value
+  }
+}
+"#;
+    assert_ok(&one("std_struct_pattern", body), "std_struct_pattern.lt");
+}
+
+#[test]
+fn non_type_std_export_in_type_position_is_reported() {
+    let body = r#"
+json :: import "std"
+export f :: (v: json.parse) -> I64 { 0 }
+"#;
+    assert_has(
+        &one("std_non_type", body),
+        "std_non_type.lt",
+        "unknown type `json.parse`",
+    );
+}
+
+#[test]
+fn std_catalog_accepts_real_bytes_and_decimal_exports() {
+    let body = r#"
+bytes { get_u8_be, put_u8_be }, decimal { from_json_number }, json { JsonNumber } :: import "std"
+
+export read_be :: (b: Bytes) -> Option<U8> { get_u8_be(b, 0) }
+export write_be :: (b: Bytes) -> Option<Bytes> { put_u8_be(b, 0, 1) }
+export parse_num :: (n: JsonNumber) -> Option<Decimal<2>> {
+  from_json_number(n)
+}
+"#;
+    assert_ok(&one("std_bytes_decimal", body), "std_bytes_decimal.lt");
+}
+
+#[test]
+fn destructuring_keyword_named_std_exports_works() {
+    let body = r#"
+expect { true as check_true } :: import "std"
+
+passes :: test {
+  check_true(true)
+}
+"#;
+    assert_ok(&one("std_keyword_item", body), "std_keyword_item.lt");
+}

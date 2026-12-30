@@ -470,7 +470,7 @@ impl<'a> Loader<'a> {
             self.diagnostics.push((
                 path.clone(),
                 Diagnostic::error(
-                    "imports must be inside a `package` block in v4; move this import into the package that uses it (run `lt migrate`)"
+                    "imports must be inside a `package` block; move this import into the package that uses it"
                         .to_string(),
                     decl.span,
                     line,
@@ -625,11 +625,6 @@ impl<'a> Loader<'a> {
                 return Err(format!("`std` has no package `{}`", decl.package));
             }
             return Ok(self.ensure_std_module(&decl.package));
-        }
-        if decl.from.as_deref() == Some("std") {
-            return Err(
-                "dependency key `std` is reserved for the built-in standard library".to_string(),
-            );
         }
         let target_dependency = match &decl.from {
             Some(key) => {

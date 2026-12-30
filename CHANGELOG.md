@@ -23,10 +23,11 @@
   syntax stay implicit (`Bool`, fixed ints, `Decimal<S,W>`, text types, `Bytes`,
   `Option`, `Result`, `NumError`, `Pair`, literals, operators, `?`, patterns,
   conversion receivers, interpolation).
-- **Type ownership and prelude dissolution.** `List`/`Map`/`Dict`/`Set`/`Array`
-  are owned by their packages (`list`, `map`, `dict`, `set`, `array`);
-  `Entry` by `map`; `Ordering` by `ord`; `Rounding` by `decimal`; `Value` and
-  `JsonNumber` by `json`. The hidden `value` prelude package is no longer user
+- **Type ownership and prelude dissolution.** `List`/`Map`/`Dict`/`Set` are
+  owned by their packages (`list`, `map`, `dict`, `set`); `Entry` by `map`;
+  `Ordering` by `ord`; `Rounding` by `decimal`; `Value` and `JsonNumber` by
+  `json`. Fixed-size arrays use core `T[N]` syntax; `array` owns only their
+  receiver functions (`len`/`get`). The hidden `value` prelude package is no longer user
   visible; user packages may be named `list`, `map`, `std`, `value`, etc. Only
   core syntax keywords/literals/core type names and dependency key `std` remain
   reserved.

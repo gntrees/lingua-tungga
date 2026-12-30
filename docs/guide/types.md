@@ -32,7 +32,6 @@ named in a type annotation:
 | Type | `std` package |
 |---|---|
 | `List<T>` | `list` |
-| `Array<T, N>` | `array` |
 | `Map<K, V>`, `Entry<K, V>` | `map` |
 | `Dict<V>` | `dict` |
 | `Set<T>` | `set` |
@@ -222,8 +221,9 @@ display and iteration. `Entry<K, V> { key: K, value: V }` is exported by `map`.
 
 ## Fixed-size arrays
 
-`T[N]` is core array syntax; `Array<T, N>` and its receiver functions belong to the
-`array` package (`array :: import "std"`). The length is part of the type. Dimensions
+`T[N]` is core array syntax; its receiver functions (`len`/`get`) belong to the
+`array` package (`array :: import "std"`). There is no separate `Array<T, N>`
+type name. The length is part of the type. Dimensions
 are written outermost first, so `I64[2][4]` is two rows of four.
 
 ```lt

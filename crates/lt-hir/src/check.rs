@@ -2149,7 +2149,8 @@ fn imported_std_package(
 ) -> Option<(&'static str, String)> {
     if let Some(qualifier) = qualifier {
         let module = qualifier_module(program, module_id, qualifier)?;
-        return std_origin(program, module, name);
+        let (pkg, item) = std_origin(program, module, name)?;
+        return crate::std_catalog::has_type(pkg, &item).then_some((pkg, item));
     }
     let (pkg, item) = std_imported_item(program, module_id, name)?;
     crate::std_catalog::has_type(pkg, &item).then_some((pkg, item))
@@ -2339,14 +2340,6 @@ fn resolve_type(
                     Ty::Error
                 } else {
                     Ty::list(args[0].clone())
-                }
-            }
-            ("array", "Array") => {
-                if args.len() != 1 {
-                    arity_error(1, diagnostics);
-                    Ty::Error
-                } else {
-                    Ty::Array(Box::new(args[0].clone()), Vec::new())
                 }
             }
             ("map", "Map") => {
@@ -3407,8 +3400,20 @@ fn used_import_bindings(
                 ty,
                 Ty::Fixed(_) | Ty::Int | Ty::Text(_) | Ty::Str | Ty::Bytes
             );
+        let user_to_string_override = method == "to_string"
+            && matches!(
+                ty,
+                Ty::Named(type_name, _)
+                    if program.find_fn(type_name.module, "to_string").is_some_and(|decl| {
+                        decl.is_export || type_name.module == module_id
+                    })
+            );
         let method_home = if method == "to_string" {
-            Some("display")
+            if user_to_string_override {
+                None
+            } else {
+                Some("display")
+            }
         } else if is_conversion {
             None
         } else {
@@ -6839,17 +6844,15 @@ impl<'a> Checker<'a> {
             [name] => self
                 .struct_ref(name)
                 .is_some_and(|(_, resolved)| resolved == *type_name),
-            [package, name] => {
-                match self.package_ref(package) {
-                    Some(module) => find_public_struct(self.program, module, name).is_some_and(
-                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
-                    ),
-                    None => {
-                        self.diag(span, format!("unknown package `{package}`"));
-                        return;
-                    }
+            [package, name] => match self.package_ref(package) {
+                Some(module) => self
+                    .qualified_struct(module, name)
+                    .is_some_and(|(_, resolved)| resolved == *type_name),
+                None => {
+                    self.diag(span, format!("unknown package `{package}`"));
+                    return;
                 }
-            }
+            },
             _ => {
                 self.diag(
                     span,
@@ -6930,6 +6933,48 @@ impl<'a> Checker<'a> {
 
     /// An exported enum reachable through a package qualifier, following
     /// explicit re-exports.
+    fn qualified_struct(&self, module: ModuleId, name: &str) -> Option<(StructInfo, TypeName)> {
+        if let Some(pkg) = self.program.std_package_name(module) {
+            if crate::std_catalog::has_type(pkg, name) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_struct(prelude, name) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: name.to_string(),
+                            },
+                        ));
+                    }
+                }
+            }
+            return None;
+        }
+        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+            if crate::std_catalog::has_type(pkg, &item) {
+                if let Some(prelude) = self.program.prelude() {
+                    if let Some(decl) = self.program.find_struct(prelude, &item) {
+                        return Some((
+                            decl.clone(),
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        let (owner, decl) = find_public_struct(self.program, module, name)?;
+        Some((
+            decl.clone(),
+            TypeName {
+                module: owner,
+                name: decl.name.clone(),
+            },
+        ))
+    }
+
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(EnumInfo, TypeName)> {
         if let Some(pkg) = self.program.std_package_name(module) {
             if crate::std_catalog::has_type(pkg, name) {
@@ -8181,11 +8226,33 @@ impl<'a> Checker<'a> {
         let receiver_ty = self.resolve_deep(receiver);
         if let Some(home) = crate::std_catalog::home_package(&receiver_ty) {
             let is_core_conversion = match &receiver_ty {
-                Ty::Fixed(_) | Ty::Int => name.starts_with("to_") || name.starts_with("try_to_"),
-                Ty::Text(_) | Ty::Str | Ty::Bytes => name.starts_with("to_"),
+                Ty::Fixed(_) | Ty::Int => name
+                    .strip_prefix("to_")
+                    .or_else(|| name.strip_prefix("try_to_"))
+                    .and_then(FixedInt::from_name)
+                    .is_some(),
+                Ty::Text(_) | Ty::Str => matches!(
+                    name,
+                    "to_ascii"
+                        | "to_utf8"
+                        | "to_utf16"
+                        | "to_utf32"
+                        | "to_bytes"
+                        | "to_bytes_le"
+                        | "to_bytes_be"
+                ),
+                Ty::Bytes => matches!(
+                    name,
+                    "to_utf8"
+                        | "to_ascii"
+                        | "to_utf16_le"
+                        | "to_utf16_be"
+                        | "to_utf32_le"
+                        | "to_utf32_be"
+                ),
                 _ => false,
             };
-            if !is_core_conversion && !self.has_std_package(home) {
+            if name != "to_string" && !is_core_conversion && !self.has_std_package(home) {
                 let shown = self.display_ty(&receiver_ty);
                 self.diag(
                     span,
@@ -8416,14 +8483,7 @@ impl<'a> Checker<'a> {
                 .map(|(decl, type_name)| (decl.clone(), type_name)),
             [package, name] => {
                 let module = self.package_ref(package)?;
-                let (owner, decl) = find_public_struct(self.program, module, name)?;
-                Some((
-                    decl.clone(),
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ))
+                self.qualified_struct(module, name)
             }
             _ => None,
         }
