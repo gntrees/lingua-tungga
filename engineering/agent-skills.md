@@ -56,9 +56,9 @@ The rules:
 |---|---|
 | Branch | `feat/…`, `fix/…`, `docs/…`, `chore/…` — short, single-purpose. |
 | PR title | Commit style: `area: sentence`, e.g. `hir: reject embed widening where the lowerer cannot project`. The title becomes the commit message on squash. |
-| Local gate | `./scripts/check.sh` for code changes; `--full` adds the C/Rust consumers and the five-target conformance (read-only, compares `playground/usage.json`/`evidence.json`); `--refresh` regenerates that evidence. A Markdown-only change (`*.md` only) may skip the local gate, and say so in the PR description. **Fast path:** docs/site-only changes (only `docs/**` and/or `site/**`) also skip the local gate; run `python3 scripts/docs-check.py` or `./scripts/docs-build.sh` only if it helps locally, and say so in the PR description. |
-| Review (mandatory) | Every PR that is **not** docs/site-only (only `docs/**` and/or `site/**`) must pass the review flow below before merge, including code changes (`crates/**`, `runtimes/**`, `scripts/**`, `playground/**`, `.github/**`, `editors/**`) and Markdown-only changes outside those two directories (e.g. `README.md`, `engineering/**`). **Docs/site-only PRs are exempt from review**; all required checks still apply. For `crates/**` and `runtimes/**`, the PR body also needs the `sol-loop:` marker checked by `pr policy`. |
-| Merge | Squash merge, branch deleted automatically. `main` stays linear. Required checks must always pass. Non-docs/site PRs: only merge after the mandatory review is complete, an `APPROVE` verdict is recorded for the reviewed head, and every `blocker`/`should` finding is resolved. Docs/site-only PRs: merge once all required checks pass; no review or `APPROVE` required. |
+| Local gate | `./scripts/check.sh` for code changes; `--full` adds the C/Rust consumers and the five-target conformance (read-only, compares `playground/usage.json`/`evidence.json`); `--refresh` regenerates that evidence. **Fast path:** a docs/site/rules-only change—every changed path is under `docs/**`, under `site/**`, is a `*.md` file anywhere, or under `.github/**`—skips both the local gate and the mandatory review; run `python3 scripts/docs-check.py` or `./scripts/docs-build.sh` only if it helps locally, and say so in the PR description. |
+| Review (mandatory) | Every PR outside the docs/site/rules fast path must pass the review flow below before merge, including code changes (`crates/**`, `runtimes/**`, `scripts/**`, `playground/**`, `editors/**`) and non-Markdown configuration. **Docs/site/rules-only PRs are exempt from review**; all required checks still apply. For `crates/**` and `runtimes/**`, the PR body also needs the `sol-loop:` marker checked by `pr policy`. |
+| Merge | Squash merge, branch deleted automatically. `main` stays linear. Required checks must always pass. PRs outside the fast path: only merge after the mandatory review is complete, an `APPROVE` verdict is recorded for the reviewed head, and every `blocker`/`should` finding is resolved. Docs/site/rules-only PRs: merge once all required checks pass; no review or `APPROVE` required. |
 | Required checks | `build lt`, `rust (ubuntu)`, `rust (windows-latest)`, `actionlint`, `conformance (ts)`, `conformance (c) + consumer`, `conformance (rs) + consumer`, `docs`, `pr policy`. Python/Go conformance and macOS still run on `main` only. |
 | Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR; after merge, `release.sh vX.Y.Z --finish` tags and pushes, and CI publishes the release. `--local-upload` is the fallback. |
 
@@ -68,24 +68,35 @@ Because every PR runs at least one job, `ci.yml` deliberately does not use
 
 ## Review before merge
 
-### Docs/site fast path (no review)
+### Docs/site/rules fast path (no review)
 
-A PR whose diff touches **only** `docs/**` and/or `site/**` is a docs/site-only
-change and skips the mandatory review below:
+A PR whose diff touches **only** paths matching one of these rules is a
+docs/site/rules-only change and skips the mandatory review below:
 
+- `docs/**`;
+- `site/**`;
+- any `*.md` file anywhere in the repository (including `README.md`,
+  `AGENTS.md`, `PLAN.md`, `CHANGELOG.md`, `engineering/**`, and
+  `.github/*.md`);
+- `.github/**` (workflows, templates, and CI policy configuration).
+
+Call this a docs/site/rules-only change:
+
+- Before starting a reviewer, run `git diff --name-only <base>...<head>`; if
+  every path matches the list above, stop—do not run `sol-loop`.
 - No `sol-loop`, no reviewer, no `APPROVE` verdict, no round budget.
-- No local `./scripts/check.sh`; run `python3 scripts/docs-check.py` or
-  `./scripts/docs-build.sh` only as a quick local sanity check.
-- Squash merge once all required checks pass (including `docs`). Do not wait on
-  review or on the long local gate.
+- No local `./scripts/check.sh`; run `python3 scripts/docs-check.py`,
+  `./scripts/docs-build.sh`, or `actionlint` only as a quick local sanity check.
+- Squash merge once all required checks pass (including `docs` and
+  `actionlint`). Do not wait on review or on the long local gate.
 - Every other path—including `crates/**`, `runtimes/**`, `scripts/**`,
-  `playground/**`, `.github/**`, `editors/**`, `engineering/**`, and root
-  Markdown files—is **not** docs/site-only and uses the full path below.
+  `playground/**`, and `editors/**`—is **not** fast-path and uses the full path
+  below.
 
-### Non-docs/site changes (mandatory)
+### Changes outside the fast path (mandatory)
 
-Every PR that is not docs/site-only must be reviewed before it is merged—there
-is no CI-only merge:
+Every PR that is not docs/site/rules-only must be reviewed before it is
+merged—there is no CI-only merge:
 
 1. Run the `sol-loop` skill (trigger: `sol loop`) on the PR diff
    (`git diff <base>...<head>`) with a cheap reviewer from the configured
@@ -115,9 +126,9 @@ that touch `crates/**` or `runtimes/**`:
   `## Unreleased`. The `no-changelog` label is the escape hatch.
 
 PRs that touch only `docs/**`, `site/**`, or `editors/**` do not trigger either
-check. Docs/site-only PRs also use the no-review fast path above; all other
-paths, including `editors/**`, still follow the mandatory review flow. The PR
-template records the marker and the gate.
+check. Docs/site/rules-only PRs use the no-review fast path above; `editors/**`
+still follows the mandatory review flow. The PR template records the marker
+and the gate.
 
 ## Branch protection
 
@@ -165,7 +176,7 @@ The names match the job names in `.github/workflows/ci.yml`, `docs.yml`, and
 | Skill | Reason |
 |---|---|
 | `council` | Needs multiple providers; conflicts with the single-reviewer, provider-agnostic policy above. |
-| `full-send`, `full-stop` | Give blanket permission to merge without the mandatory review rule for non-docs/site changes (the docs/site fast path is already exempt). |
+| `full-send`, `full-stop` | Give blanket permission to merge without the mandatory review rule for non-fast-path changes (the docs/site/rules fast path is already exempt). |
 
 ## Parallel threads
 
