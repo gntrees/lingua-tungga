@@ -1139,7 +1139,6 @@ fn check_binding_name(diagnostics: &mut Vec<Diagnostic>, source: &str, span: Spa
 struct ReservedName {
     description: String,
     derived: bool,
-    is_function: bool,
 }
 
 fn reserve_primary_name(
@@ -1163,13 +1162,11 @@ fn reserve_primary_name(
         diag(diagnostics, source, span, message);
         false
     } else {
-        let is_function = description.starts_with("function `");
         taken.insert(
             key,
             ReservedName {
                 description,
                 derived: false,
-                is_function,
             },
         );
         true
@@ -1202,7 +1199,6 @@ fn reserve_derived_name(
             ReservedName {
                 description,
                 derived: true,
-                is_function: false,
             },
         );
         true
@@ -1279,20 +1275,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         (&decl.name, decl.span, format!("model `{}`", decl.name))
                     }
                 };
-                let overloaded_function = matches!(item, ast::PackageItem::Fn(decl) if !decl.ghost)
-                    && taken
-                        .get(&collision_key(name))
-                        .is_some_and(|existing| existing.is_function);
-                if !overloaded_function
-                    && !reserve_primary_name(
-                        &mut taken,
-                        &mut local,
-                        source,
-                        span,
-                        name,
-                        description,
-                    )
-                {
+                if !reserve_primary_name(&mut taken, &mut local, source, span, name, description) {
                     continue;
                 }
                 match item {
@@ -1841,7 +1824,6 @@ fn resolve_declarations(
         program.modules[module_id].ghost_functions = ghost_functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].models = models;
-        validate_function_overloads(program, module_id, diagnostics);
         let existing: HashSet<String> = program.modules[module_id]
             .functions
             .iter()
@@ -1854,61 +1836,6 @@ fn resolve_declarations(
         program.modules[module_id].functions.extend(generated);
     }
     check_declared_collection_keys(program, diagnostics);
-}
-
-/// Receiver functions may share a name only when their receiver types differ.
-/// Other duplicate function names are rejected here, after signatures have been
-/// resolved so receiver types are concrete.
-fn validate_function_overloads(
-    program: &Program,
-    module_id: ModuleId,
-    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
-) {
-    let module = &program.modules[module_id];
-    let source = &module.source;
-    let mut groups: HashMap<&str, Vec<&FnInfo>> = HashMap::new();
-    for function in &module.functions {
-        groups
-            .entry(function.name.as_str())
-            .or_default()
-            .push(function);
-    }
-    let mut names: Vec<&str> = groups.keys().copied().collect();
-    names.sort();
-    for name in names {
-        let group = &groups[name];
-        if group.len() < 2 {
-            continue;
-        }
-        let mut receivers: HashSet<TypeName> = HashSet::new();
-        let mut valid = true;
-        for function in group {
-            let receiver = function.params.first().and_then(|(_, ty, _)| match ty {
-                Ty::Named(name, _) if name.module == module_id => Some(name.clone()),
-                _ => None,
-            });
-            match receiver {
-                Some(receiver) if receivers.insert(receiver.clone()) => {}
-                _ => {
-                    valid = false;
-                    break;
-                }
-            }
-        }
-        if !valid {
-            let span = group[1].span;
-            let loc = line_col_at(source, span.start);
-            diagnostics.push((
-                module_id,
-                Diagnostic::error(
-                    format!("`{name}` is declared more than once in this package"),
-                    span,
-                    loc.line,
-                    loc.col,
-                ),
-            ));
-        }
-    }
 }
 
 /// Synthesize the package-level runtime constructors emitted for refinements
@@ -8760,15 +8687,12 @@ impl<'a> Checker<'a> {
         // matching the name alone lets `Box<Str>` call `fn show(b: Box<Int>)`.
         let mut receiver_fn: Option<(FnInfo, Subst)> = None;
         if let Ty::Named(type_name, _) = &receiver_ty {
-            if let Some(module) = self.program.modules.get(type_name.module) {
-                for decl in module.functions.iter().filter(|decl| decl.name == name) {
-                    let visible = decl.is_export || type_name.module == self.module;
-                    if !visible {
-                        continue;
-                    }
-                    if let Some(subst) = self.receiver_subst(decl, &receiver_ty, type_name) {
-                        receiver_fn = Some((decl.clone(), subst));
-                        break;
+            if let Some(decl) = self.program.find_fn(type_name.module, name) {
+                let decl = decl.clone();
+                let visible = decl.is_export || type_name.module == self.module;
+                if visible {
+                    if let Some(subst) = self.receiver_subst(&decl, &receiver_ty, type_name) {
+                        receiver_fn = Some((decl, subst));
                     }
                 }
             }

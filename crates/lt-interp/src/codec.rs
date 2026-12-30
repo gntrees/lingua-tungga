@@ -753,7 +753,8 @@ fn canon(ir: &IrProgram, ty: &Ty, json: &Json, path: &str) -> Result<Json, Codec
         Ty::Int => {
             let lit = parse_int_lit_arg(json, path)?;
             let value = int_lit_to_i128(lit)
-                .ok_or_else(|| invalid(path, "integer does not fit in Int (i128)"))?;
+                .and_then(|n| i64::try_from(n).ok())
+                .ok_or_else(|| invalid(path, "integer does not fit in Int (i64)"))?;
             Ok(Json::Str(value.to_string()))
         }
         Ty::Fixed(kind) => {
@@ -1152,14 +1153,18 @@ fn sort_and_dedup(
     ir: &IrProgram,
     ty: &Ty,
     items: Vec<Json>,
-    _path: &str,
+    path: &str,
 ) -> Result<Vec<Json>, CodecError> {
     let mut out: Vec<Json> = Vec::new();
     for item in items {
         let mut insert_at = out.len();
         let mut duplicate = false;
         for (index, existing) in out.iter().enumerate() {
-            match typed_cmp(ir, ty, &item, existing)? {
+            let ord = typed_cmp(ir, ty, &item, existing).map_err(|error| match error {
+                CodecError::Invalid { message, .. } => invalid(path, message),
+                other => other,
+            })?;
+            match ord {
                 Ordering::Less => {
                     insert_at = index;
                     break;
@@ -1545,9 +1550,9 @@ fn canon_to_val(ir: &IrProgram, ty: &Ty, json: &Json, path: &str) -> Result<Val,
         Ty::Int => {
             let text = require_str(json, path, "canonical integer string")?;
             let n = text
-                .parse::<i128>()
+                .parse::<i64>()
                 .map_err(|_| invalid(path, format!("invalid canonical Int `{text}`")))?;
-            Ok(int128(n))
+            Ok(int128(n as i128))
         }
         Ty::Fixed(kind) => {
             let text = require_str(json, path, "canonical integer string")?;
@@ -1781,11 +1786,16 @@ fn val_to_raw_json(ir: &IrProgram, ty: &Ty, val: &Val, path: &str) -> Result<Jso
             )),
         },
         Ty::Int => match val {
-            Val::Int(n) => Ok(Json::Str(n.to_string())),
+            Val::Int(n) => {
+                let n =
+                    i64::try_from(*n).map_err(|_| invalid(path, "Int value out of i64 range"))?;
+                Ok(Json::Str(n.to_string()))
+            }
             Val::Fixed { value, .. } => {
                 let n = value
                     .as_i128()
-                    .ok_or_else(|| invalid(path, "Int value out of i128 range"))?;
+                    .and_then(|n| i64::try_from(n).ok())
+                    .ok_or_else(|| invalid(path, "Int value out of i64 range"))?;
                 Ok(Json::Str(n.to_string()))
             }
             other => Err(invalid(

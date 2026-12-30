@@ -753,7 +753,7 @@ fn select_function_index(
     module: &IrModule,
     name: &str,
     args: &[Val],
-) -> Option<usize> {
+) -> Result<usize, String> {
     let candidates: Vec<usize> = module
         .functions
         .iter()
@@ -761,8 +761,11 @@ fn select_function_index(
         .filter(|(_, function)| function.name == name)
         .map(|(index, _)| index)
         .collect();
-    if candidates.len() <= 1 {
-        return candidates.first().copied();
+    if candidates.is_empty() {
+        return Err(format!("unknown function '{}'", name));
+    }
+    if candidates.len() == 1 {
+        return Ok(candidates[0]);
     }
     let matching: Vec<usize> = candidates
         .iter()
@@ -776,12 +779,12 @@ fn select_function_index(
                     .is_some_and(|param| receiver_matches_arg(ir, &param.ty, args.first()))
         })
         .collect();
-    if matching.len() == 1 {
-        Some(matching[0])
-    } else {
-        // Fall back to the first declaration for legacy single-overload callers
-        // and for diagnostics about argument mismatch/arity.
-        candidates.first().copied()
+    match matching.as_slice() {
+        [index] => Ok(*index),
+        _ => Err(format!(
+            "ambiguous function '{}': arguments do not select a unique overload",
+            name
+        )),
     }
 }
 
@@ -799,9 +802,7 @@ pub fn call_ir_fn(
     let Some(m) = ir.modules.get(module) else {
         return Err(format!("unknown IR module {}", module));
     };
-    let Some(index) = select_function_index(ir, m, name, &args) else {
-        return Err(format!("unknown function '{}'", name));
-    };
+    let index = select_function_index(ir, m, name, &args)?;
     call_ir_fn_index(rt, ir, module, index, args, ctx)
 }
 

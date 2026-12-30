@@ -1087,7 +1087,7 @@ fn discovery_skips_output_and_vendor_dirs_and_entry_overrides_scan() {
 }
 
 #[test]
-fn receiver_overload_resolution_and_ambiguity_list_candidates() {
+fn receiver_type_selector_resolution_and_unknown_receiver_error() {
     let dir = temp_project("overload");
     write(&dir, "lt.toml", "[dependencies]\n");
     write(
@@ -1095,19 +1095,8 @@ fn receiver_overload_resolution_and_ambiguity_list_candidates() {
         "src/app.lt",
         r#"app :: package {
   export Point :: struct { x: I64 }
-  export Shape :: enum {
-    Dot
-    Circle(I64)
-  }
   export len :: (p: Point) -> I64 { p.x }
-  export len :: (s: Shape) -> I64 {
-    match s {
-      Shape.Dot => 0
-      Shape.Circle(r) => r
-    }
-  }
   export use_p :: (p: Point) -> I64 { p.len() }
-  export use_s :: (s: Shape) -> I64 { s.len() }
 }
 "#,
     );
@@ -1119,16 +1108,8 @@ fn receiver_overload_resolution_and_ambiguity_list_candidates() {
         "4\n"
     );
     assert_eq!(
-        expect_ok(
-            &dir,
-            &[
-                "call",
-                "app.Shape.len",
-                "--args",
-                "{\"s\": {\"Circle\": 7}}"
-            ]
-        ),
-        "7\n"
+        expect_ok(&dir, &["call", "app.len", "--args", "{\"p\": {\"x\": 5}}"]),
+        "5\n"
     );
     assert_eq!(
         expect_ok(
@@ -1137,20 +1118,9 @@ fn receiver_overload_resolution_and_ambiguity_list_candidates() {
         ),
         "3\n"
     );
-    assert_eq!(
-        expect_ok(
-            &dir,
-            &["call", "app.use_s", "--args", "{\"s\": {\"Circle\": 8}}"]
-        ),
-        "8\n"
-    );
-    let output = expect_code(&dir, &["call", "app.len"], 2);
+    let output = expect_code(&dir, &["call", "app.Unknown.len"], 2);
     let err = stderr(&output);
-    assert!(err.contains("ambiguous selector `app.len`"), "{err}");
-    assert!(err.contains("len(p: Point) -> I64"), "{err}");
-    assert!(err.contains("use app.Point.len"), "{err}");
-    assert!(err.contains("len(s: Shape) -> I64"), "{err}");
-    assert!(err.contains("use app.Shape.len"), "{err}");
+    assert!(err.contains("unknown receiver function"), "{err}");
     assert_eq!(stdout(&output), "");
 }
 
