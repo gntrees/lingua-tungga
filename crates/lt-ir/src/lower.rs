@@ -2180,7 +2180,11 @@ impl<'a> Lowerer<'a> {
             is_api: info.is_api,
             is_abi: info.is_abi,
             is_native,
-            boundary: info.boundary.unwrap_or(self.default_boundary),
+            boundary: if info.is_abi {
+                BoundaryMode::Strict
+            } else {
+                info.boundary.unwrap_or(self.default_boundary)
+            },
             generics: decl.generics.clone(),
             params,
             ret: info.ret.clone(),

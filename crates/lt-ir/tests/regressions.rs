@@ -221,3 +221,73 @@ p :: package {
     assert_eq!(runtime_check_name("Range"), "check_range");
     assert_eq!(runtime_check_name("HTTPServer"), "check_h_t_t_p_server");
 }
+
+#[test]
+fn api_abi_declarations_carry_the_flag_and_a_strict_boundary() {
+    let mut loader = MapLoader::new();
+    let source = r#"
+p :: package {
+  export api abi Box :: struct {
+    value: I64
+  }
+
+  export api abi Color :: enum {
+    Red
+    Green(I64)
+  }
+
+  export api abi Counter :: handle
+
+  export api abi echo :: (b: Box) -> Box { b }
+
+  export api plain :: (n: I64) -> I64 { n }
+}
+"#;
+    loader.add("p.lt", source);
+    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    assert!(checked.is_ok(), "type errors: {:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lt_ir::lower_program_with_boundary(
+        &checked.program,
+        &checked.types,
+        names,
+        lt_hir::BoundaryMode::Trap,
+    );
+    assert!(diagnostics.is_empty(), "lowering errors: {diagnostics:#?}");
+    let module = &ir.modules[0];
+    assert!(
+        module
+            .structs
+            .iter()
+            .find(|s| s.name == "Box")
+            .unwrap()
+            .is_abi
+    );
+    assert!(
+        module
+            .enums
+            .iter()
+            .find(|e| e.name == "Color")
+            .unwrap()
+            .is_abi
+    );
+    assert!(
+        module
+            .handles
+            .iter()
+            .find(|h| h.name == "Counter")
+            .unwrap()
+            .is_abi
+    );
+    let echo = module.functions.iter().find(|f| f.name == "echo").unwrap();
+    assert!(echo.is_abi);
+    assert_eq!(echo.boundary, lt_hir::BoundaryMode::Strict);
+    let plain = module.functions.iter().find(|f| f.name == "plain").unwrap();
+    assert!(!plain.is_abi);
+    assert_eq!(plain.boundary, lt_hir::BoundaryMode::Trap);
+}

@@ -39,6 +39,9 @@ pub enum BoundaryMode {
     #[default]
     Convert,
     Trap,
+    /// `api abi` procedures are always strict: validate inputs, never convert
+    /// or use a project-configured boundary mode.
+    Strict,
 }
 
 impl BoundaryMode {
@@ -54,6 +57,7 @@ impl BoundaryMode {
         match self {
             BoundaryMode::Convert => "convert",
             BoundaryMode::Trap => "trap",
+            BoundaryMode::Strict => "strict",
         }
     }
 }
