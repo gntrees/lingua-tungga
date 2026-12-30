@@ -970,8 +970,9 @@ frees the context: `lt_ctx *lt_ctx_new(void)`, `void lt_ctx_reset(lt_ctx *)`,
 
 **Strict boundary.** There is no convert/trap mode and no panic/abort across FFI. Invalid
 UTF-8/ASCII/UTF-32, invalid enum/`Option`/`Result` tags, `Bool` values other than `0`/`1`,
-invalid pointers/lengths, invalid `Decimal` values, invalid handles/function pointers,
-and allocation failures return stable status codes. `LT_ABI_OK` (`0`) means success
+invalid pointers/lengths, invalid handles/function pointers, and allocation failures
+return stable status codes. Fixed-scale `Decimal<S, W>` has no invalid coefficient
+encoding; `LT_ABI_ERR_INVALID_DECIMAL` is a frozen reserved v1 code and is not emitted. `LT_ABI_OK` (`0`) means success
 (`Some`/`Ok`), `LT_ABI_NONE`/`LT_ABI_ERR` (`1`) mean absence/domain result (interpreted
 by the procedure signature and layout), and negative `LT_ABI_ERR_*` values are stable
 boundary error codes (defined in `lt_abi.h`). No value out-parameter is valid on negative
