@@ -33,6 +33,7 @@ pub fn check_program(
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_spec_items(&program, &mut diagnostics, &mut types, &mut refs);
+    check_unused_imports(&program, &types, &mut diagnostics);
     crate::predicate::check_predicate_support(&program, &types, &mut diagnostics);
     check_ghost_rules(&program, &mut diagnostics);
     (program, diagnostics, types, refs)
@@ -3293,7 +3294,24 @@ fn check_imports(
             }
         }
 
-        let used = used_import_bindings(program, module_id, &module.source, module.ast.span, &module.imports);
+    }
+}
+
+/// Import indices with at least one binding referenced outside the import
+/// declarations. Comment and string contents are not identifier tokens, so a
+/// lexical scan is precise enough; shadowing is over-approximated (an import is
+/// considered used when its name also names a local).
+fn check_unused_imports(
+    program: &Program,
+    types: &TypeTable,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+) {
+    for module_id in 0..program.modules.len() {
+        let module = &program.modules[module_id];
+        if module.is_stdlib {
+            continue;
+        }
+        let used = used_import_bindings(program, module_id, &module.source, module.ast.span, &module.imports, types);
         for (index, import) in module.imports.iter().enumerate() {
             if import.items.iter().any(|item| item.is_export) || used.contains(&index) {
                 continue;
@@ -3315,16 +3333,13 @@ fn check_imports(
     }
 }
 
-/// Import indices with at least one binding referenced outside the import
-/// declarations. Comment and string contents are not identifier tokens, so a
-/// lexical scan is precise enough; shadowing is over-approximated (an import is
-/// considered used when its name also names a local).
 fn used_import_bindings(
     program: &Program,
     module_id: ModuleId,
     source: &str,
     span: Span,
     imports: &[ImportInfo],
+    types: &TypeTable,
 ) -> HashSet<usize> {
     let (tokens, _) = lt_syntax::tokenize(source);
     let mut used = HashSet::new();
@@ -3342,33 +3357,63 @@ fn used_import_bindings(
             kind if kind.is_keyword() => kind.spelling(),
             _ => continue,
         };
-        // `.method(...)` receiver sugar counts as using the std package that
-        // owns the receiver type.
-        let mut before = &source[span.start..token.span.start];
-        let preceded_by_dot = before
-            .trim_end()
-            .chars()
-            .next_back()
-            .is_some_and(|ch| ch == '.');
-        let _ = &mut before;
         for (index, import) in imports.iter().enumerate() {
             if import.binding == name || import.items.iter().any(|item| item.binding == name) {
                 used.insert(index);
-                continue;
-            }
-            if preceded_by_dot {
-                if let Some(pkg_owned) = program.std_package_name(import.module) {
-                    if crate::std_catalog::PACKAGES
-                        .iter()
-                        .find(|p| p.name == pkg_owned)
-                        .is_some_and(|p| crate::std_catalog::has_function(p.name, name))
-                    {
-                        used.insert(index);
-                    }
-                }
             }
         }
-        let _ = module_id;
+    }
+    // Receiver sugar: a recorded receiver expression followed by `.method`
+    // counts as using the std package that owns that receiver type.
+    for (m, type_span, ty) in types.iter() {
+        if m != module_id || type_span.start < span.start || type_span.end > span.end {
+            continue;
+        }
+        let Some(rest) = source.get(type_span.end..span.end) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(after_dot) = rest.strip_prefix('.') else {
+            continue;
+        };
+        let method: String = after_dot
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if method.is_empty() {
+            continue;
+        }
+        let mut segment = rest;
+        while segment.starts_with('.') {
+            segment = segment[1..].trim_start();
+            while segment.chars().next().is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+                segment = &segment[1..];
+            }
+            segment = segment.trim_start();
+        }
+        let home = crate::std_catalog::home_package(ty);
+        let is_conversion = method.starts_with("to_")
+            && matches!(ty, Ty::Fixed(_) | Ty::Int | Ty::Text(_) | Ty::Str | Ty::Bytes);
+        let method_home = if method == "to_string" {
+            Some("display")
+        } else if is_conversion {
+            None
+        } else {
+            home
+        };
+        let Some(pkg) = method_home else {
+            continue;
+        };
+        if method != "to_string"
+            && !crate::std_catalog::has_function(pkg, &method)
+        {
+            continue;
+        }
+        for (index, import) in imports.iter().enumerate() {
+            if program.std_package_name(import.module) == Some(pkg) {
+                used.insert(index);
+            }
+        }
     }
     used
 }
