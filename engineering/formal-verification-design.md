@@ -15,9 +15,10 @@ pragmatic opposite pole. Blood's four verification layers — `where` refinement
 types, runtime `requires`/`ensures`, the `pkg/verify` state-model checker, and
 seeded property tests with shrinking — motivate D8/D9 and the tier order in §7.
 
-Repo process constraint (§9b of PLAN.md): feature freeze / pilot-driven work.
-This is a user-facing LT feature, but it must be validated first as an internal
-tool on the pilot (`gntrees-sql-builder`) before it ships.
+Repo process note (§9b of PLAN.md): the feature freeze was lifted on
+2026-12-31. Verification was validated first as an internal tool on the pilot
+(`gntrees-sql-builder`), which remains the first real user and useful validation
+input rather than a gate for new feature work.
 
 ## 1. Problem
 

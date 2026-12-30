@@ -1,6 +1,6 @@
 # Design note: embedded fields and one-step widening
 
-Status: implemented on `main` (0.13.x) and current in 0.18.x; `embed` is normative in the [language specification §5.4a](../spec.md#5-4a-widening-through-embed). The examples below use `Utf8`, the current replacement for the pre-0.17 `Str` type.
+Status: implemented on `main` (0.13.x) and current in 0.19.x; `embed` is normative in the [language specification §5.4a](../spec.md#5-4a-widening-through-embed). The examples below use `Utf8`, the current replacement for the pre-0.17 `Str` type.
 
 ## Problem
 
