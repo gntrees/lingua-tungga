@@ -11,6 +11,8 @@ use lt_hir::types::substitute;
 use lt_hir::{fixed_int_for, DecimalWidth, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
+mod runner;
+
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/rs/core.rs");
 pub const RUNTIME_ARRAY: &str = include_str!("../../../runtimes/rs/array.rs");
 pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/rs/list.rs");
@@ -5159,20 +5161,20 @@ const JSON_MODULE: &str = r#"
 "#;
 
 /// Emit the library package with every declaration reachable by the host
-/// runner harness (private call targets included).
+/// runner harness (private call targets included). The Rust emitter already
+/// emits every package item as `pub`, so the normal package output is the
+/// callable surface; only the addition of the runner harness differs.
 pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
     emit_package(program)
 }
 
-/// Emit the host runner harness for `lt call --target` (PR to be implemented
-/// per target).
+/// Emit the host runner harness for `lt call --target rs`.
 pub fn emit_runner(
     program: &IrProgram,
     module: usize,
     target: lt_ir::RunnerTarget,
 ) -> Result<EmittedFile, String> {
-    let _ = (program, module, target);
-    Err("host runner for this target is not implemented yet".to_string())
+    runner::emit_runner(program, module, target)
 }
 
 #[cfg(test)]
