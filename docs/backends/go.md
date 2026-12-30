@@ -1,7 +1,7 @@
 # Go Backend
 
-Third target. Status: **low-level types plan target**; `go vet` is the static gate and the
-full conformance suite passes in `go test`.
+Third target. Status: **shipped**; `go vet` is the static gate and the full
+conformance suite passes in `go test`.
 
 ## Representation
 
@@ -25,7 +25,7 @@ full conformance suite passes in `go test`.
 | `Map<K,V>` | `map[K]V` with sorted-key helpers for comparable primitive keys; `lt.Map[K,V]` ordered-entry fallback for non-comparable/composite keys |
 | `Dict<V>` | `lt.Dict[V]` generated insertion-order wrapper (`Entries` plus exported `Index`) because Go maps do not preserve order; keys are `Utf8` |
 | `(A) -> R` | `func(A) R`; a lambda becomes a func literal |
-| `Value` | prelude enum `value` as `lt.Variant` with `Int(I64)`, `Number(JsonNumber)`, `Str(Utf8)`; `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
+| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`) as `lt.Variant` with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
 | `Set<T>` | `map[T]struct{}` with sorted helpers for comparable primitive elements; `lt.Set[T]` ordered-entry fallback for non-comparable/composite elements |
 | `Option<T>` / `Result<T,E>` | `lt.Variant` (or `lt.Opt[T]`/`lt.Res[T,E]` aliases) in both `api` and non-`api` positions |
 | `Handle` (`Name :: handle`) | `any` |
@@ -114,7 +114,7 @@ lt test -t go tests/conformance/*.lt --out out/conformance --run
 - Struct fields are exported to be idiomatic; immutability is enforced by the LT compiler, not Go.
 - Generic parameters are erased from enum types (because enums use `lt.Variant`).
 - `I128`/`U128` use the portable `lt.I128`/`lt.U128` multi-limb runtime; there is no `__int128` requirement.
-- Collection and text builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`).
+- Collection and text functions accept both canonical package-qualified calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`); both require importing the home package from `std`. The legacy `Str` type was removed in 0.17.0 and replaced by `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`.
 
 ## Formatting
 

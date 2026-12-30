@@ -5,7 +5,7 @@ One source for pure logic and data models that behave **identically** in TypeScr
 ```lt
 money :: package {
   export Price :: struct {
-    amount: Decimal<2>
+    amount: Decimal<2, I64>
     currency: Utf8
   }
 
@@ -34,6 +34,8 @@ Lingua Tungga owns the part of a program that must agree everywhere: business ru
 - **Explicit std packages.** Import library packages from the built-in `std` dependency (`list, map, utf8 :: import "std"`); canonical qualified calls (`utf8.len`, `list.map`, `bytes.from_utf8`) and receiver sugar (gated on importing the receiver's home package) lower to the same builtin, including `Bytes` for raw binary data.
 - **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
 - **Jai-style declarations.** Packages are `name :: package { ... }`, items are name-first with `::`, `:=` declares mutable locals, and `=` is assignment only.
+- **Native packages and plugins.** A package may be declared `name :: native { ... }` as an interface-only contract; root-configured subprocess providers supply per-target implementations while the compiler keeps types, names, and `api` boundaries.
+- **Verification.** `lt verify` checks contracts, explicit-state models, SMT obligations, and refinements on real `.lt` source; ghost specifications are erased from the generated libraries.
 
 ## Status
 
@@ -41,11 +43,12 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.17.x — low-level types, fixed-scale Decimal, and boundary modes |
+| Phase | 0.18.x — explicit stdlib imports, native packages, and verification |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |
 | Conformance | 100% in all five targets |
+| Verification | `lt verify` — contracts, models, SMT, refinements |
 | License | MIT |
 
 ## Where to go next

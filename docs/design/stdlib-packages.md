@@ -1,6 +1,6 @@
 # Importable stdlib packages and import v5 syntax
 
-> **Status: implemented and merged to `main` (PR #243, squash commit `27fe7d5`).**
+> **Status: implemented and merged to `main` (PR #243, squash commit `27fe7d5`); first released in 0.18.0.**
 > Implementation notes: the compiler keeps an internal core-prelude module for
 > `Pair`/`NumError` and imported library types (`Ordering`, `Rounding`, `Entry`,
 > `Value`), while the old user-visible `value` package is dissolved. When a user
@@ -25,8 +25,8 @@ dependency:
 
 ```lt
 app :: package {
-  list, map, utf8 :: import "std"
-  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+  display, list { List }, utf8 :: import "std"
+  json { export Value as JSONValue, parse as parse_json } :: import "std"
 
   export labels :: (xs: List<U64>) -> List<Utf8> {
     list.map(xs, (x) => utf8.len(display.to_string(x)) == 0)

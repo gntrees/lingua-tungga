@@ -88,11 +88,32 @@ code.
 | 10 `lt-wasm` | 2026-12-22 | 5 | all fixed (#200) |
 | 8 `lt-pkg` | 2026-12-22 | 11 | all fixed (#201) |
 
-All twelve units are rerun and every finding is fixed or declined with
-evidence, so the audit backlog is empty. Findings and their fixes are recorded
-per unit in `engineering/audit/2026-12.md`. Rerun the relevant unit after a
-change to its runtime, ABI, plain `api` lowering, or lock/registry format:
-those areas are where the 2026-12 passes found bugs the gate did not catch.
+All twelve units were rerun and every finding is fixed or declined with
+evidence, so the audit backlog was empty for that 2026-12-22 tree. Findings and
+their fixes are recorded per unit in `engineering/audit/2026-12.md`. Rerun the
+relevant unit after a change to its runtime, ABI, plain `api` lowering, or
+lock/registry format: those areas are where the 2026-12 passes found bugs the
+gate did not catch.
+
+## Post-0.18.0 audit gap (reruns pending)
+
+After the 2026-12-22 rerun pass, import v5, explicit stdlib packages, and native
+packages/plugins landed. Those changes touched emitters, CLI, `lt-pkg`,
+`lt-hir`, and `lt-ir`, so the relevant unit audits are stale again and the audit
+backlog is open until the reruns finish:
+
+- `lt-hir`, `lt-ir`: import v5, explicit stdlib ownership/receiver resolution,
+  native package model and metadata.
+- `lt-emit-ts`, `lt-emit-py`, `lt-emit-go`, `lt-emit-c`, `lt-emit-rs`: explicit
+  stdlib package emission, import v5 output, native-package wrappers.
+- `lt-cli`: import v5 diagnostics, native provider build/test flow, manifest.
+- `lt-pkg`: native `[native]` metadata synchronization, archive contents, and
+  lockfile coverage.
+
+`lt-syntax`, `lt-playground`, and `lt-wasm` also saw related edits; confirm that
+their 2026-12-22 audit still covers the changed code before treating those units
+as current. Do not treat the 2026-12-22 pass as a clean bill for the post-0.18.0
+tree.
 
 ## Severity
 
@@ -104,8 +125,9 @@ those areas are where the 2026-12 passes found bugs the gate did not catch.
 
 ## Out of scope
 
-- Features that `PLAN.md` §2 and §9b deliberately defer (`Ordering` in the surface,
-  qualified builtins, external schema codegen).
+- Features that `PLAN.md` §9/§9b deliberately defer or keep unmerged: manual
+  `equals` override, external schema codegen, the `feat/api-abi-contract` branch,
+  and target expansion. `Ordering` and qualified stdlib calls already ship.
 - Writing style and naming.
 - Micro performance optimization.
 - Documentation mismatches that do not concern compiler behavior — those are the job of

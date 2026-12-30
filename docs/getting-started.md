@@ -22,7 +22,7 @@ The generated `src/money.lt` is a starting package. Replace it with:
 ```lt
 money :: package {
   export Price :: struct {
-    amount: Decimal<2>
+    amount: Decimal<2, I64>
     currency: Utf8
   }
 
@@ -42,7 +42,7 @@ money :: package {
 Rules that matter here:
 
 - A file may declare one or more `name :: package { ... }` blocks. A file without one is a compile error; each block is an independent module.
-- Fields are named at construction: `Price(amount: 12.50, currency: "IDR")` (`12.50` is `Decimal<2>`, coefficient `1250`).
+- Fields are named at construction: `Price(amount: 12.50, currency: "IDR")` (`12.50` is `Decimal<2, I64>`, coefficient `1250`).
 - `format_price` is a receiver procedure because its first parameter is a struct. `p.format_price()` is the same call.
 - `export` makes a declaration visible to other LT packages; `export api` also makes it part of the host-facing contract. A declaration without `export` stays private.
 - Imports live inside the package block, before the first non-import item, and are source-first: `book { Book } :: import` (same dependency), `book as b { Book } :: import` (alias), or `post { Post } :: import "blog"` (trailing dependency key). Standard-library packages are explicit too: `list, map, utf8 :: import "std"`, with no `lt.toml` entry or lock entry. Package-level bindings use `UPPER_SNAKE_CASE`; procedures, fields, parameters, and locals use `snake_case`.
@@ -90,7 +90,7 @@ const total = formatPrice(new Price({ amount: 1250n, currency: "IDR" }));
 console.log(total); // 12.50 IDR
 ```
 
-`Decimal<2>` uses a coefficient integer (`bigint` in TypeScript); `snake_case` becomes `camelCase`.
+`Decimal<2, I64>` uses a coefficient integer (`bigint` in TypeScript); `snake_case` becomes `camelCase`.
 
 ### Python
 

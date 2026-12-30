@@ -29,8 +29,10 @@ Program        = { PackageDecl } , EOF ;
    `name :: package { ... }` or the interface-only `name :: native { ... }`,
    and takes no `export`, `api`, or `:=`. `native` is contextual after `::` in
    a package header. The package name is `lowercase_snake`: [a-z][a-z0-9_]*. *)
-PackageDecl    = Identifier , "::" , PackageKind , "{" , { ImportDecl } , { PackageItem } , "}" ;
-PackageKind    = "package" | "native" ;
+PackageDecl    = PackageBlock | NativePackageBlock ;
+PackageBlock   = Identifier , "::" , "package" , "{" , { ImportDecl } , { PackageItem } , "}" ;
+NativePackageBlock = Identifier , "::" , "native" , "{" , { ImportDecl } , { NativeItem } , "}" ;
+NativeItem     = StructDecl | EnumDecl | HandleDecl | NativeProcDecl | NativeBindingDecl ;
 
 (* Imports are declarations inside the package block and must precede the first
    non-import item. `import (...)` groups do not exist; `:=` on an import is a
@@ -74,7 +76,8 @@ ImportItem     = [ "export" ] , Identifier , [ "as" , Identifier ] ;
    and procedure only; it does not apply to bindings, tests, or imports.
    Procedures may write `api(convert)` or `api(trap)` to override the boundary
    mode (§6.7). *)
-PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | BindingDecl | TestDecl ;
+PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | GhostProcDecl
+               | BindingDecl | TestDecl | RefineDecl | ModelDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
    `[api] boundary` default in lt.toml ("convert" when absent). Struct, enum,
@@ -84,14 +87,14 @@ ApiModifier    = "api" , [ "(" , ( "convert" | "trap" ) , ")" ] ;
 (* ---------- Declarations ---------- *)
 
 StructDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
-                 "::" , "struct" , "{" , { FieldDecl } , "}" ;
+                 "::" , "struct" , "{" , { FieldDecl } , "}" , [ "invariant" , Expr ] ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
 EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
-                 "::" , "enum" , "{" , { Variant } , "}" ;
+                 "::" , "enum" , "{" , { Variant } , "}" , [ "invariant" , Expr ] ;
 
 (* Opaque handles are contract types: `[export] api Name :: handle`.
    `api` is required; `Name :: handle` without `api` is an ordinary binding.
@@ -109,7 +112,7 @@ Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
    parameters. A `native { ... }` package block cannot be nested inside
    another package. See docs/design/native-packages.md. *)
 NativeProcDecl    = [ "export" ] , [ ApiModifier ] , Identifier ,
-                    "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] ;
+                    "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses ;
 NativeBindingDecl = [ "export" ] , Identifier , ":" , Type ;
 
 (* Procedures have no `fn` keyword. Generics attach to the name:
@@ -117,9 +120,24 @@ NativeBindingDecl = [ "export" ] , Identifier , ":" , Type ;
      map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
    `-> Ret` is optional for Unit/no result.
    Receiver functions are ordinary procedures whose first parameter is of
-   struct/enum type, and they must live in the same package as that type. *)
+   struct/enum type, and they must live in the same package as that type.
+   Ghost verification clauses (`requires`/`ensures`/`assume`/`decreases`) are
+   optional and erased from codegen. *)
+Clauses        = { ( "requires" | "ensures" | "assume" | "decreases" ) , Expr } ;
 ProcDecl       = [ "export" ] , [ ApiModifier ] , Identifier , [ Generics ] ,
-                 "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
+                 "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
+
+(* Verification-only ghost declarations accepted by `lt verify` and erased
+   from generated libraries. See docs/spec.md §18 and
+   engineering/formal-verification-design.md. *)
+GhostProcDecl  = [ "export" ] , Identifier , "::" , "spec" ,
+                 "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
+RefineDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+                 "::" , "refine" , Type , "where" , Expr ;
+ModelDecl      = [ "export" ] , [ "api" ] , Identifier ,
+                 "::" , "verify" , "." , "model" , "{" , { ModelField } , "}" ;
+ModelField     = ( "state" | "action" ) , ":" , Type
+               | ( "init" | "actions" | "step" | "check" | "limits" ) , ":" , Expr ;
 
 ParamList      = Param , { "," , Param } ;
 
@@ -204,9 +222,12 @@ ReturnStmt     = "return" , [ Expr ] ;
 IfStmt         = "if" , Expr , Block , [ "else" , ( IfStmt | Block ) ] ;
 
 (* Iterable: List (elements), Map (key), Dict (key), Set (sorted). *)
-ForStmt        = "for" , Identifier , "in" , Expr , Block ;
+(* Ghost loop clauses (`invariant P`, optional `decreases M`) precede the body. *)
+LoopClauses    = { ( "invariant" | "decreases" ) , Expr } ;
 
-WhileStmt      = "while" , Expr , Block ;
+ForStmt        = "for" , Identifier , "in" , Expr , LoopClauses , Block ;
+
+WhileStmt      = "while" , Expr , LoopClauses , Block ;
 
 BreakStmt      = "break" ;
 
@@ -362,9 +383,12 @@ Comment        = "//" , { any - newline } , newline
    `convert` and `trap` are contextual only inside `api(...)`. `native` is
    contextual only in a package header after `::`. `test` is contextual after
    `::`; `handle` is contextual after `::` only with `api` (`Name :: handle`
-   without `api` is a binding). Core type names (U8..U128, Ascii/Utf8/Utf16/
-   Utf32, Decimal, Bytes, Bool, Option, Result, Pair, NumError) are type names,
-   not reserved value keywords. Imported stdlib type names are not reserved.
+   without `api` is a binding). Verification words (`requires`, `ensures`,
+   `assume`, `decreases`, `invariant`, `refine`, `where`, `spec`, `verify`,
+   `model`) are contextual only in their clause/declaration positions. Core
+   type names (U8..U128, Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, Bool, Option,
+   Result, Pair, NumError) are type names, not reserved value keywords. Imported
+   stdlib type names are not reserved.
 *)
 
 (* `in` remains soft-name capable in name positions. `from` is no longer an
