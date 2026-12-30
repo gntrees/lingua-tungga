@@ -1195,9 +1195,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
 
     for keyword in [
-        "package", "import", "as", "export", "api", "struct", "enum", "test", "if", "else", "for",
-        "in", "while", "match", "return", "break", "continue", "true", "false", "None", "Some",
-        "Ok", "Err",
+        "package", "import", "as", "export", "api", "abi", "struct", "enum", "test", "if", "else",
+        "for", "in", "while", "match", "return", "break", "continue", "true", "false", "None",
+        "Some", "Ok", "Err",
     ] {
         items.push(item(keyword, 14, None));
     }
@@ -1476,6 +1476,7 @@ fn is_hard_keyword(name: &str) -> bool {
             | "import"
             | "export"
             | "api"
+            | "abi"
             | "struct"
             | "enum"
             | "test"

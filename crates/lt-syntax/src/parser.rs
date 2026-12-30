@@ -399,6 +399,11 @@ impl<'a> Parser<'a> {
                     "package declarations take no `export` or `api` modifiers; write `name :: package { ... }`",
                 );
                 self.skip_line();
+            } else if self.at(&TokenKind::Abi) {
+                self.error_here(
+                    "package declarations take no `abi` modifiers; write `name :: package { ... }`",
+                );
+                self.skip_line();
             } else if self.starts_package_decl() {
                 if let Some(package) = self.parse_package() {
                     packages.push(package);
@@ -585,9 +590,9 @@ impl<'a> Parser<'a> {
     /// also matched so the parser can reject it with a targeted diagnostic.
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
-        if matches!(
+        while matches!(
             self.tokens.get(index).map(|t| &t.kind),
-            Some(TokenKind::Export)
+            Some(TokenKind::Export) | Some(TokenKind::Api) | Some(TokenKind::Abi)
         ) {
             index += 1;
         }
@@ -669,13 +674,27 @@ impl<'a> Parser<'a> {
             blank_before = (previous + 1..start_line).any(|line| self.line_is_blank(line));
         }
 
-        if let Some(export) = self.eat(&TokenKind::Export) {
-            self.error(
-                "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `money { export P } :: import`".to_string(),
-                export.span,
-                export.line,
-                export.col,
-            );
+        loop {
+            if let Some(export) = self.eat(&TokenKind::Export) {
+                self.error(
+                    "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `money { export P } :: import`".to_string(),
+                    export.span,
+                    export.line,
+                    export.col,
+                );
+            } else if self.at(&TokenKind::Api) {
+                self.error_here(
+                    "`api` does not apply to imports: a facade package cannot re-export contract items",
+                );
+                self.bump();
+            } else if self.at(&TokenKind::Abi) {
+                self.error_here(
+                    "`abi` does not apply to imports: an `abi` marker applies only to declarations",
+                );
+                self.bump();
+            } else {
+                break;
+            }
         }
 
         let mut specs: Vec<(String, Option<String>, Vec<ImportItem>, Span)> = Vec::new();
@@ -1136,54 +1155,126 @@ impl<'a> Parser<'a> {
 
     fn parse_package_item(&mut self, is_native: bool) -> Option<PackageItem> {
         let start = self.peek().span.start;
-        // canonical order only: `export api`
-        let mut is_export = self.eat(&TokenKind::Export).is_some();
-        let api_start = self.peek().span.start;
-        let is_api = self.eat(&TokenKind::Api).is_some();
+        // canonical order only: `[export] [api] abi`
+        let mut is_export = false;
+        let mut is_api = false;
+        let mut api_explicit = false;
+        let mut is_abi = false;
+        let mut abi_span: Option<Span> = None;
         let mut boundary = None;
         let mut boundary_span = None;
-        if is_api && self.at(&TokenKind::LParen) {
-            self.bump();
-            if let Some((mode, span)) = self.expect_ident("as boundary mode") {
-                boundary = Some(match mode.as_str() {
-                    "convert" => ApiBoundary::Convert,
-                    "trap" => ApiBoundary::Trap,
-                    other => {
-                        let (line, col) = self.position(span.start);
-                        self.error(
-                            format!(
-                                "unknown api boundary mode `{other}`; expected `convert` or `trap`"
-                            ),
-                            span,
-                            line,
-                            col,
-                        );
-                        ApiBoundary::Convert
-                    }
-                });
-            } else {
-                // Recover to the closing paren so the malformed mode reports
-                // once instead of cascading into a second `)` diagnostic.
-                while !self.at(&TokenKind::RParen) && !self.at_eof() {
-                    self.bump();
+
+        loop {
+            if self.at(&TokenKind::Export) {
+                if is_api || is_abi {
+                    self.error_here("`export` comes before `api`: write `export api Name :: …`");
+                } else if is_export {
+                    self.error_here("`export` must be written once: write `export api Name :: …`");
                 }
+                self.bump();
+                is_export = true;
+                continue;
             }
-            self.expect(TokenKind::RParen, "to close api boundary mode")?;
-            if boundary.is_some() {
-                boundary_span = Some(Span::new(api_start, self.last_end));
+            if self.at(&TokenKind::Api) {
+                let token = self.peek().clone();
+                if is_api {
+                    self.error_here(
+                        "`api` must be written once, after `export`: `export api Name :: …`",
+                    );
+                } else if is_abi {
+                    self.error_here("`abi` comes after `api`: write `api abi Name :: …`");
+                }
+                self.bump();
+                is_api = true;
+                api_explicit = true;
+                if self.at(&TokenKind::LParen) {
+                    self.bump();
+                    if let Some((mode, span)) = self.expect_ident("as boundary mode") {
+                        boundary = Some(match mode.as_str() {
+                            "convert" => ApiBoundary::Convert,
+                            "trap" => ApiBoundary::Trap,
+                            other => {
+                                let (line, col) = self.position(span.start);
+                                self.error(
+                                    format!(
+                                        "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                                    ),
+                                    span,
+                                    line,
+                                    col,
+                                );
+                                ApiBoundary::Convert
+                            }
+                        });
+                    } else {
+                        // Recover to the closing paren so the malformed mode reports
+                        // once instead of cascading into a second `)` diagnostic.
+                        while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                            self.bump();
+                        }
+                    }
+                    self.expect(TokenKind::RParen, "to close api boundary mode")?;
+                    if boundary.is_some() {
+                        boundary_span = Some(Span::new(token.span.start, self.last_end));
+                    }
+                }
+                continue;
             }
-        } else if !is_api && self.at(&TokenKind::LParen) {
-            // Diagnose `Name(convert) :: ...` only when it is not a procedure
-            // header (`Name :: (...) -> ...` already consumed the `::`).
+            if self.at(&TokenKind::Abi) {
+                let token = self.peek().clone();
+                if is_abi {
+                    self.error_here(
+                        "`abi` must be written once, after `api`: write `api abi Name :: …`",
+                    );
+                } else if abi_span.is_none() {
+                    abi_span = Some(token.span);
+                }
+                self.bump();
+                is_abi = true;
+                if self.at(&TokenKind::LParen) {
+                    let mode_start = self.peek().span.start;
+                    self.bump();
+                    while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                        self.bump();
+                    }
+                    self.expect(TokenKind::RParen, "to close `abi` mode")?;
+                    let span = Span::new(mode_start, self.last_end);
+                    let (line, col) = self.position(span.start);
+                    self.error(
+                        "`abi` procedures are always strict and take no boundary mode",
+                        span,
+                        line,
+                        col,
+                    );
+                }
+                continue;
+            }
+            break;
         }
-        if is_api && self.at(&TokenKind::Export) {
-            self.error_here("`export` comes before `api`: write `export api Name :: …`");
-            self.bump();
-            is_export = true;
+
+        if is_abi && !is_api {
+            let span = abi_span.unwrap_or_else(|| self.peek().span);
+            let (line, col) = self.position(span.start);
+            self.error(
+                "`abi` requires `api`: write `api abi Name :: …`",
+                span,
+                line,
+                col,
+            );
+            is_api = true;
         }
-        if is_api && self.at(&TokenKind::Api) {
-            self.error_here("`api` must be written once, after `export`: `export api Name :: …`");
-            self.bump();
+        if is_abi && boundary.is_some() {
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` cannot be combined with `abi`: `abi` procedures are always strict",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            boundary = None;
+            boundary_span = None;
         }
 
         let (name, name_span) = self.expect_soft_name("as package item name")?;
@@ -1192,6 +1283,17 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
+        if is_native && is_abi {
+            let span = abi_span.unwrap_or(name_span);
+            let (line, col) = self.position(span.start);
+            self.error(
+                "`api abi` is not supported in a `native` package; v1 supports ordinary packages only",
+                span,
+                line,
+                col,
+            );
+            is_abi = false;
+        }
 
         // Typed package binding: `name: Type :: expr`, or `name: Type` in a
         // native package (no initializer).
@@ -1202,7 +1304,11 @@ impl<'a> Parser<'a> {
                     "generics are only allowed on struct, enum, and procedure declarations",
                 );
             }
-            if is_api {
+            if is_abi {
+                self.error_here(
+                    "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                );
+            } else if api_explicit {
                 self.error_here(
                     "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
                 );
@@ -1246,6 +1352,11 @@ impl<'a> Parser<'a> {
         self.expect_package_def_op();
 
         if self.refine_follows() {
+            if is_abi {
+                self.error_here(
+                    "`abi` does not apply to refined types: an `abi` marker applies only to struct, enum, handle, and procedure declarations",
+                );
+            }
             if let Some(span) = boundary_span {
                 let (line, col) = self.position(span.start);
                 self.error(
@@ -1260,6 +1371,11 @@ impl<'a> Parser<'a> {
                 .map(PackageItem::Refine);
         }
         if self.model_follows() {
+            if is_abi {
+                self.error_here(
+                    "`abi` does not apply to models: an `abi` marker applies only to struct, enum, handle, and procedure declarations",
+                );
+            }
             if let Some(span) = boundary_span {
                 let (line, col) = self.position(span.start);
                 self.error(
@@ -1292,13 +1408,22 @@ impl<'a> Parser<'a> {
                     col,
                 );
             }
+            if is_abi {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "`abi` does not apply to ghost specification helpers".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
             if !generics.is_empty() {
                 self.error_here("ghost specification helpers cannot take generic parameters");
             }
             self.bump(); // `spec`
             return self
                 .parse_fn(
-                    start, is_export, is_api, boundary, name, generics, is_native, true,
+                    start, is_export, is_api, is_abi, boundary, name, generics, is_native, true,
                 )
                 .map(PackageItem::Fn);
         }
@@ -1322,7 +1447,7 @@ impl<'a> Parser<'a> {
                 );
             }
             return self
-                .parse_struct(start, is_export, is_api, name, generics)
+                .parse_struct(start, is_export, is_api, is_abi, name, generics)
                 .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
@@ -1336,7 +1461,7 @@ impl<'a> Parser<'a> {
                 );
             }
             return self
-                .parse_enum(start, is_export, is_api, name, generics)
+                .parse_enum(start, is_export, is_api, is_abi, name, generics)
                 .map(PackageItem::Enum);
         }
         if is_api && matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
@@ -1365,12 +1490,15 @@ impl<'a> Parser<'a> {
             }
             return Some(PackageItem::Handle(HandleDecl {
                 is_export,
+                is_abi,
                 name,
                 span: Span::new(start, self.last_end),
             }));
         }
         if self.at(&TokenKind::Import) {
-            self.error_here(if is_api {
+            self.error_here(if is_abi {
+                "`abi` does not apply to imports: an `abi` marker applies only to declarations"
+            } else if api_explicit {
                 "`api` does not apply to imports: a facade package cannot re-export contract items"
             } else {
                 "imports must appear before the first non-import item in a package"
@@ -1378,7 +1506,9 @@ impl<'a> Parser<'a> {
             return None;
         }
         if self.at(&TokenKind::Test) {
-            if is_api {
+            if is_abi {
+                self.error_here("`abi` does not apply to tests");
+            } else if api_explicit {
                 self.error_here("`api` does not apply to tests");
             }
             if is_export {
@@ -1404,7 +1534,7 @@ impl<'a> Parser<'a> {
             }
             return self
                 .parse_fn(
-                    start, is_export, is_api, boundary, name, generics, is_native, false,
+                    start, is_export, is_api, is_abi, boundary, name, generics, is_native, false,
                 )
                 .map(PackageItem::Fn);
         }
@@ -1414,7 +1544,11 @@ impl<'a> Parser<'a> {
                 "generics are only allowed on struct, enum, and procedure declarations",
             );
         }
-        if is_api {
+        if is_abi {
+            self.error_here(
+                "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+            );
+        } else if api_explicit {
             self.error_here(
                 "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
             );
@@ -1443,6 +1577,7 @@ impl<'a> Parser<'a> {
         start: usize,
         is_export: bool,
         is_api: bool,
+        is_abi: bool,
         name: String,
         generics: Vec<String>,
     ) -> Option<StructDecl> {
@@ -1487,6 +1622,7 @@ impl<'a> Parser<'a> {
         Some(StructDecl {
             is_export,
             is_api,
+            is_abi,
             name,
             generics,
             fields,
@@ -1734,6 +1870,7 @@ impl<'a> Parser<'a> {
         start: usize,
         is_export: bool,
         is_api: bool,
+        is_abi: bool,
         boundary: Option<ApiBoundary>,
         name: String,
         generics: Vec<String>,
@@ -1809,6 +1946,7 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             is_export,
             is_api,
+            is_abi,
             boundary,
             name,
             generics,
@@ -1858,6 +1996,7 @@ impl<'a> Parser<'a> {
         start: usize,
         is_export: bool,
         is_api: bool,
+        is_abi: bool,
         name: String,
         generics: Vec<String>,
     ) -> Option<EnumDecl> {
@@ -1914,6 +2053,7 @@ impl<'a> Parser<'a> {
         Some(EnumDecl {
             is_export,
             is_api,
+            is_abi,
             name,
             generics,
             variants,

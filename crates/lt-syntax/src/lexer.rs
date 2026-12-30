@@ -681,6 +681,7 @@ impl<'a> Lexer<'a> {
             "package" => TokenKind::Package,
             "export" => TokenKind::Export,
             "api" => TokenKind::Api,
+            "abi" => TokenKind::Abi,
             "struct" => TokenKind::Struct,
             "test" => TokenKind::Test,
             "enum" => TokenKind::Enum,
