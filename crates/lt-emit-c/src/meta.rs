@@ -288,7 +288,7 @@ impl<'a> Ctx<'a> {
             return String::new();
         }
         let mangle = self.mangle(&ty);
-        let name = format!("Lt{}_{}", kind.tag(), mangle);
+        let name = self.meta_symbol(kind.tag(), &mangle);
         if self.meta_done.contains(&name) {
             return name;
         }
@@ -314,7 +314,7 @@ impl<'a> Ctx<'a> {
             return String::new();
         }
         let mangle = self.mangle(&ty);
-        let name = format!("Lt{}_{}", kind.cb_tag(), mangle);
+        let name = self.meta_symbol(kind.cb_tag(), &mangle);
         if self.meta_done.contains(&name) {
             return name;
         }
@@ -1225,7 +1225,7 @@ impl<'a> Ctx<'a> {
             Ty::Handle(name) => {
                 if self.abi_mode {
                     let package = package_of(self.program, name.module);
-                    crate::named_base(&package, &name.name, true)
+                    self.named_base(&package, &name.name, true)
                 } else {
                     "void *".to_string()
                 }
@@ -1268,7 +1268,7 @@ impl<'a> Ctx<'a> {
                             .map(|decl| decl.is_api)
                     })
                     .unwrap_or(false);
-                let mut out = crate::named_base(&package, &name.name, is_api);
+                let mut out = self.named_base(&package, &name.name, is_api);
                 for arg in args {
                     out.push('_');
                     out.push_str(&self.mangle(arg));

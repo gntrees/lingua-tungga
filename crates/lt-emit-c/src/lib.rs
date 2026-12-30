@@ -396,6 +396,41 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Namespace a generated C identifier for the isolated ABI artifacts.
+    /// Native C output keeps its existing names unchanged.
+    pub(crate) fn abi_symbol(&self, base: String) -> String {
+        if self.abi_mode {
+            format!("lt_abi_{base}")
+        } else {
+            base
+        }
+    }
+
+    /// C name for a generated named type or handle: `lt_abi_<pkg>_<Name>` in
+    /// ABI mode, unchanged for the native C target.
+    pub(crate) fn named_base(&self, package: &str, name: &str, is_api: bool) -> String {
+        self.abi_symbol(named_base(package, name, is_api))
+    }
+
+    /// Public ABI wrapper procedure name, e.g. `lt_abi_p_id`.
+    pub(crate) fn public_function_base(&self, package: &str, name: &str) -> String {
+        self.abi_symbol(function_base(package, name, true))
+    }
+
+    /// Generated metadata helper name (`LtEq_*`, `LtCmp_*`, `LtDisp_*`) or
+    /// container callback (`LtEqCb_*`, ...). ABI helpers use `LtAbi*` so they
+    /// do not collide with the native `lt_gen.c` helpers.
+    pub(crate) fn meta_symbol(&self, tag: &str, mangle: &str) -> String {
+        let prefix = if self.abi_mode { "LtAbi" } else { "Lt" };
+        format!("{prefix}{tag}_{mangle}")
+    }
+
+    /// File-local helper (lambda, adaptor, environment) name.
+    pub(crate) fn helper_symbol(&self, tag: &str, id: usize) -> String {
+        let prefix = if self.abi_mode { "LtAbi" } else { "Lt" };
+        format!("{prefix}{tag}_{id}")
+    }
+
     /// Name a fresh local in the usage `main`. The example keeps every test in
     /// one scope, so a repeated source name gets a suffix instead of a nested
     /// block.
@@ -499,7 +534,7 @@ impl<'a> Ctx<'a> {
             Ty::Handle(name) => {
                 if self.abi_mode {
                     let package = package_of(self.program, name.module);
-                    named_base(&package, &name.name, true)
+                    self.named_base(&package, &name.name, true)
                 } else {
                     "void *".to_string()
                 }
@@ -571,7 +606,7 @@ impl<'a> Ctx<'a> {
                                     .map(|decl| decl.is_api)
                             })
                             .unwrap_or(false);
-                        named_base(&package, &name.name, is_api)
+                        self.named_base(&package, &name.name, is_api)
                     } else {
                         self.named_instance_name(name, args)
                     };
@@ -587,7 +622,7 @@ impl<'a> Ctx<'a> {
                                 .map(|decl| decl.is_api)
                         })
                         .unwrap_or(false);
-                    named_base(&package, &name.name, is_api)
+                    self.named_base(&package, &name.name, is_api)
                 })
             }
             Ty::Generic(name) => c_ident(name),
@@ -624,7 +659,7 @@ impl<'a> Ctx<'a> {
                     .map(|decl| decl.is_api)
             })
             .unwrap_or(false);
-        let mut out = named_base(&package, &name.name, is_api);
+        let mut out = self.named_base(&package, &name.name, is_api);
         for arg in args {
             out.push('_');
             out.push_str(&self.mangle(arg));

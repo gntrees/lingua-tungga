@@ -203,7 +203,7 @@ impl<'a> Ctx<'a> {
                 .insert(param.name.clone(), local(&param.name));
             out.push_str(&format!("    (void){};\n", local(&param.name)));
         }
-        if function.is_api {
+        if function.is_api && !self.abi_mode {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
@@ -621,7 +621,7 @@ impl<'a> Ctx<'a> {
                 .insert(param.name.clone(), local(&param.name));
             out.push_str(&format!("    (void){};\n", local(&param.name)));
         }
-        if function.is_api {
+        if function.is_api && !self.abi_mode {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
@@ -2002,7 +2002,7 @@ impl<'a> Ctx<'a> {
             params.push_str(&format!(", {ty} {}", local(&param.name)));
             args.push(local(&param.name));
         }
-        let adaptor = format!("LtRef_{}", self.lambdas);
+        let adaptor = self.helper_symbol("Ref", self.lambdas);
         self.lambdas += 1;
         let ret = self.type_ref(&function.ret);
         let def = format!(
@@ -2065,7 +2065,7 @@ impl<'a> Ctx<'a> {
             args.push(format!("arg{index}"));
         }
         let ret_ty = self.type_ref(ret);
-        let adaptor = format!("LtWrap_{}", self.lambdas);
+        let adaptor = self.helper_symbol("Wrap", self.lambdas);
         self.lambdas += 1;
         let call = format!("(({thin_name})env)({})", args.join(", "));
         let body = if matches!(ret.as_ref(), Ty::Unit) {
@@ -2105,8 +2105,8 @@ impl<'a> Ctx<'a> {
         let closure_name = self.type_ref(&closure_ty);
         let id = self.lambdas;
         self.lambdas += 1;
-        let fn_name = format!("LtLam_{id}");
-        let env_name = format!("LtEnv_{id}");
+        let fn_name = self.helper_symbol("Lam", id);
+        let env_name = self.helper_symbol("Env", id);
         let mut bound: HashSet<String> = params.iter().map(|(name, _)| name.clone()).collect();
         let mut free = BTreeSet::new();
         match body {
@@ -4243,7 +4243,7 @@ impl<'a> Ctx<'a> {
                     Ty::JsonNumber => format!("lt_json_number_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
-                        format!("LtEq_{mangle}({left}, {right})")
+                        format!("{}({left}, {right})", self.meta_symbol("Eq", &mangle))
                     }
                 };
                 if negate {

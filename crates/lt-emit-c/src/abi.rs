@@ -8,10 +8,7 @@ use lt_hir::types::substitute as substitute_ty;
 use lt_hir::{DecimalWidth, FixedInt, TextType, Ty, TypeName};
 use lt_ir::*;
 
-use crate::{
-    c_ident, c_text_name, field, function_base, named_base, package_of, Ctx, EmittedFile, NodeDef,
-    NodeKind,
-};
+use crate::{c_ident, c_text_name, field, package_of, Ctx, EmittedFile, NodeDef, NodeKind};
 
 pub(crate) fn has_abi(program: &IrProgram) -> bool {
     program.modules.iter().any(|module| {
@@ -359,7 +356,7 @@ fn build_header(ctx: &Ctx, reach: &Reach) -> String {
         let package = package_of(ctx.program, module.id);
         for handle in &module.handles {
             if reach.handles.contains(&(module.id, handle.name.clone())) {
-                let name = named_base(&package, &handle.name, true);
+                let name = ctx.named_base(&package, &handle.name, true);
                 if emitted_handles.insert(name.clone()) {
                     out.push_str(&format!("typedef void * {name};\n"));
                 }
@@ -443,7 +440,7 @@ impl LoweredFn {
 
 fn lower_fn(ctx: &Ctx, module: usize, function: &IrFn) -> LoweredFn {
     let package = package_of(ctx.program, module);
-    let public_name = function_base(&package, &function.name, true);
+    let public_name = ctx.public_function_base(&package, &function.name);
     let impl_symbol = ctx.function_symbol(module, function);
     let mut params = Vec::new();
     let mut public_params = Vec::new();
@@ -880,14 +877,14 @@ fn build_source(ctx: &Ctx, reach: &Reach) -> String {
         let package = package_of(ctx.program, module.id);
         for handle in &module.handles {
             if reach.handles.contains(&(module.id, handle.name.clone())) {
-                public_handles.insert(named_base(&package, &handle.name, true));
+                public_handles.insert(ctx.named_base(&package, &handle.name, true));
             }
         }
     }
     for module in &ctx.program.modules {
         let package = package_of(ctx.program, module.id);
         for handle in &module.handles {
-            let name = named_base(&package, &handle.name, true);
+            let name = ctx.named_base(&package, &handle.name, true);
             if !public_handles.contains(&name) {
                 out.push_str(&format!("typedef void * {name};\n"));
             }
@@ -1514,7 +1511,7 @@ fn build_layout(ctx: &Ctx, reach: &Reach) -> String {
         let package = package_of(ctx.program, module.id);
         for handle in &module.handles {
             if reach.handles.contains(&(module.id, handle.name.clone())) {
-                let name = named_base(&package, &handle.name, true);
+                let name = ctx.named_base(&package, &handle.name, true);
                 let body = format!(
                     "    {{\n      \"name\": {},\n      \"kind\": \"handle\",\n      \"size\": 8,\n      \"align\": 8,\n      \"fields\": [],\n      \"variants\": []\n    }}",
                     json_string(&name)
