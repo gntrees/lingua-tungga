@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{fixed_int_for, BoundaryMode, FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{fixed_int_for, BoundaryMode, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -126,7 +126,7 @@ fn indent(level: usize) -> String {
     "  ".repeat(level)
 }
 
-fn module_import_path(from: &str, to: &str) -> String {
+pub(crate) fn module_import_path(from: &str, to: &str) -> String {
     let from_parts: Vec<&str> = from.split('/').collect();
     let to_parts: Vec<&str> = to.split('/').collect();
     let from_dir = &from_parts[..from_parts.len().saturating_sub(1)];
@@ -495,6 +495,90 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
     format!("{full}{module}")
 }
 
+pub(crate) fn package_slug_of(module_name: &str) -> String {
+    module_name
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+pub(crate) fn value_symbol(module: &IrModule, name: &str, is_export: bool, is_api: bool) -> String {
+    if is_api {
+        camel(name)
+    } else if is_export {
+        format!("_lt_{}_{}", package_slug_of(&module.name), camel(name))
+    } else {
+        format!("_{}", camel(name))
+    }
+}
+
+pub(crate) fn binding_symbol(module: &IrModule, binding: &IrBinding) -> String {
+    value_symbol(module, &binding.name, binding.is_export, false)
+}
+
+pub(crate) fn function_symbol(module: &IrModule, function: &IrFn) -> String {
+    let base = value_symbol(module, &function.name, function.is_export, function.is_api);
+    let overloaded = module
+        .functions
+        .iter()
+        .filter(|candidate| candidate.name == function.name)
+        .count()
+        > 1;
+    if !overloaded {
+        return base;
+    }
+    let receiver = function
+        .params
+        .first()
+        .and_then(|param| match &param.ty {
+            Ty::Named(name, _) => Some(name.name.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "overload".to_string());
+    format!("{base}__{receiver}")
+}
+
+pub(crate) fn type_symbol(program: &IrProgram, module: ModuleId, name: &str) -> String {
+    let decl = program.modules.get(module).and_then(|module| {
+        module
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| (decl.is_export, decl.is_api))
+            .or_else(|| {
+                module
+                    .enums
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| (decl.is_export, decl.is_api))
+            })
+    });
+    match decl {
+        Some((_, true)) | None => name.to_string(),
+        Some((true, false)) => {
+            let slug = program
+                .modules
+                .get(module)
+                .map(|module| package_slug_of(&module.name))
+                .unwrap_or_default();
+            format!("_lt_{}_{}", slug, name)
+        }
+        Some((false, false)) => name.to_string(),
+    }
+}
+
+pub(crate) fn is_prelude_runtime_enum(program: &IrProgram, name: &TypeName) -> bool {
+    program
+        .modules
+        .iter()
+        .find(|module| module.id == name.module)
+        .is_some_and(|module| module.is_prelude)
+        && matches!(name.name.as_str(), "NumError" | "Rounding")
+}
+
 struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
@@ -639,33 +723,16 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn package_slug(&self, module: ModuleId) -> String {
-        self.program.modules[module]
-            .name
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-            .collect()
-    }
-
     /// `api` keeps the stable name; `export` without `api` leaves the contract
     /// namespace but stays reachable from generated test files.
     fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
-        if is_api {
-            camel(name)
-        } else if is_export {
-            format!("_lt_{}_{}", self.package_slug(module), camel(name))
-        } else {
-            format!("_{}", camel(name))
-        }
+        value_symbol(&self.program.modules[module], name, is_export, is_api)
     }
 
     fn value_target(&self, module: ModuleId, name: &str) -> String {
         let m = &self.program.modules[module];
         if let Some(decl) = m.functions.iter().find(|decl| decl.name == name) {
-            return self.value_name(module, name, decl.is_export, decl.is_api);
+            return function_symbol(m, decl);
         }
         if let Some(r) = m
             .refines
@@ -691,6 +758,43 @@ impl<'a> Emitter<'a> {
         self.value_name(module, name, false, false)
     }
 
+    fn function_call_target(&self, module: ModuleId, name: &str, args: &[IrExpr]) -> String {
+        let m = &self.program.modules[module];
+        let candidates: Vec<&IrFn> = m
+            .functions
+            .iter()
+            .filter(|function| function.name == name)
+            .collect();
+        if candidates.len() == 1 {
+            return function_symbol(m, candidates[0]);
+        }
+        if candidates.len() > 1 {
+            if let Some(Ty::Named(actual, _)) = args.first().and_then(|arg| self.expr_ty(arg)) {
+                if let Some(found) = candidates.iter().find(|function| {
+                    matches!(
+                        function.params.first().map(|param| &param.ty),
+                        Some(Ty::Named(receiver, _))
+                            if receiver.module == actual.module && receiver.name == actual.name
+                    )
+                }) {
+                    return function_symbol(m, found);
+                }
+            }
+            let by_arity: Vec<&&IrFn> = candidates
+                .iter()
+                .filter(|function| function.params.len() == args.len())
+                .collect();
+            if by_arity.len() == 1 {
+                return function_symbol(m, by_arity[0]);
+            }
+            return function_symbol(m, candidates[0]);
+        }
+        // Generated check helpers and refined declarations are not in
+        // `m.functions` in every emitter path; fall through to the legacy
+        // resolver for those names.
+        self.value_target(module, name)
+    }
+
     /// Reserve every module-level emitted value and type name so a generated
     /// temporary inside any function cannot shadow a package declaration.
     fn reserve_module_names(&mut self) {
@@ -698,7 +802,7 @@ impl<'a> Emitter<'a> {
         let id = module.id;
         let mut names = Vec::new();
         for function in &module.functions {
-            names.push(self.value_name(id, &function.name, function.is_export, function.is_api));
+            names.push(function_symbol(module, function));
         }
         for refine in &module.refines {
             names.push(self.value_name(
@@ -745,25 +849,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn type_target(&self, module: ModuleId, name: &str) -> String {
-        let decl = self.program.modules[module]
-            .structs
-            .iter()
-            .find(|decl| decl.name == name)
-            .map(|decl| (decl.is_export, decl.is_api))
-            .or_else(|| {
-                self.program.modules[module]
-                    .enums
-                    .iter()
-                    .find(|decl| decl.name == name)
-                    .map(|decl| (decl.is_export, decl.is_api))
-            });
-        match decl {
-            Some((_, true)) | None => name.to_string(),
-            Some((true, false)) => {
-                format!("_lt_{}_{}", self.package_slug(module), name)
-            }
-            Some((false, false)) => name.to_string(),
-        }
+        type_symbol(self.program, module, name)
     }
 
     fn binding_exported(&self, module: ModuleId, name: &str) -> bool {
@@ -1440,7 +1526,18 @@ impl<'a> Emitter<'a> {
                 )
         });
         let override_target = if override_display {
-            Some(self.value_target(self.module.id, "to_string"))
+            self.module
+                .functions
+                .iter()
+                .find(|function| {
+                    function.name == "to_string"
+                        && function.is_receiver
+                        && matches!(
+                            function.params.first().map(|param| &param.ty),
+                            Some(Ty::Named(owner, _)) if owner.name == decl.name
+                        )
+                })
+                .map(|function| function_symbol(self.module, function))
         } else {
             None
         };
@@ -1718,7 +1815,20 @@ impl<'a> Emitter<'a> {
 
         out.push_str("\n  __lt_to_string(): string {\n");
         if overrides_display {
-            let target = self.value_target(self.module.id, "to_string");
+            let target = self
+                .module
+                .functions
+                .iter()
+                .find(|function| {
+                    function.name == "to_string"
+                        && function.is_receiver
+                        && matches!(
+                            function.params.first().map(|p| &p.ty),
+                            Some(Ty::Named(name, _)) if name.name == class.name
+                        )
+                })
+                .map(|function| function_symbol(self.module, function))
+                .unwrap_or_else(|| self.value_target(self.module.id, "to_string"));
             out.push_str(&format!("    return {target}(this);\n"));
         } else if class.fields.is_empty() {
             out.push_str(&format!("    return {};\n", quote(&class.name)));
@@ -2318,12 +2428,7 @@ impl<'a> Emitter<'a> {
             }
         }
         let ret = self.return_type(&function.ret);
-        let name = self.value_name(
-            self.module.id,
-            &function.name,
-            function.is_export,
-            function.is_api,
-        );
+        let name = function_symbol(self.module, function);
         let generics = Self::generics(&function.generics);
         let mut out = String::new();
         out.push_str(&format!(
@@ -2353,7 +2458,7 @@ impl<'a> Emitter<'a> {
 
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
         let frag = self.expr(&binding.value, 0);
-        let name = self.value_name(self.module.id, &binding.name, binding.is_export, false);
+        let name = binding_symbol(self.module, binding);
         let mut out = String::new();
         for line in frag.prelude {
             out.push_str(&line);
@@ -3174,6 +3279,7 @@ impl<'a> Emitter<'a> {
                 impl_name,
                 ..
             } => {
+                let callee = self.function_call_target(*module, name, args);
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3186,7 +3292,6 @@ impl<'a> Emitter<'a> {
                 let code = if let Some(impl_name) = impl_name {
                     format!("{NATIVE_IMPL_ALIAS}.{impl_name}({})", rendered.join(", "))
                 } else {
-                    let callee = self.value_target(*module, name);
                     let target = if *module == self.module.id && !self.tests_mode {
                         callee
                     } else {

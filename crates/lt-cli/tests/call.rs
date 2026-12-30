@@ -394,13 +394,16 @@ fn argument_forms_and_errors() {
             vec!["unknown flag"],
         ),
         (
-            vec!["call", "app.i64_echo", "--target", "ts"],
-            vec!["unknown flag"],
+            vec!["call", "app.i64_echo", "--target", "bogus"],
+            vec!["unknown target", "available targets", "ts"],
         ),
-        (vec!["call", "app.i64_echo", "--keep"], vec!["unknown flag"]),
+        (
+            vec!["call", "app.i64_echo", "--keep"],
+            vec!["--keep", "--target"],
+        ),
         (
             vec!["call", "app.i64_echo", "-t", "py"],
-            vec!["unknown flag"],
+            vec!["unknown target", "py", "available targets", "ts"],
         ),
         (
             vec!["call", "app.i64_echo", "--fuel", "0"],

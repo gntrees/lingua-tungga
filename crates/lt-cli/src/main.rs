@@ -77,7 +77,9 @@ usage:
                             run one script (argv-only, no shell)
   lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
           [--json] [--fuel N] [--entry <file>]... [--offline]
-                            invoke a function or binding in the interpreter
+          [--target ts] [--keep]
+                            invoke a function or binding (interpreter by default;
+                            --target ts runs the host backend)
   lt call --list [package]  list callable packages, functions, and bindings
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
@@ -574,95 +576,6 @@ fn visit_by_value(
     path.pop();
     state.insert(name.clone(), 2);
     false
-}
-
-fn emitted_files(
-    target: &str,
-    ir: &IrProgram,
-    with_tests: bool,
-    with_usage: bool,
-    native_c_sources: &[String],
-) -> Option<Vec<(PathBuf, String)>> {
-    let mut files: Vec<(PathBuf, String)> = match target {
-        "ts" => if with_tests {
-            lt_emit_ts::emit_package_with_tests(ir)
-        } else {
-            lt_emit_ts::emit_package(ir)
-        }
-        .into_iter()
-        .map(|file| (file.path, file.contents))
-        .collect(),
-        "py" => if with_tests {
-            lt_emit_py::emit_package_with_tests(ir)
-        } else {
-            lt_emit_py::emit_package(ir)
-        }
-        .into_iter()
-        .map(|file| (file.path, file.contents))
-        .collect(),
-        "go" => if with_tests {
-            lt_emit_go::emit_package_with_tests(ir)
-        } else {
-            lt_emit_go::emit_package(ir)
-        }
-        .into_iter()
-        .map(|file| (file.path, file.contents))
-        .collect(),
-        "c" => lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
-            .into_iter()
-            .map(|file| (file.path, file.contents))
-            .collect(),
-        "rs" => if with_tests {
-            lt_emit_rs::emit_package_with_tests(ir)
-        } else {
-            lt_emit_rs::emit_package(ir)
-        }
-        .into_iter()
-        .map(|file| (file.path, file.contents))
-        .collect(),
-        _ => return None,
-    };
-    if with_usage {
-        let usage: Vec<(PathBuf, String)> = match target {
-            "ts" => lt_emit_ts::emit_usage(ir)
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect(),
-            "py" => lt_emit_py::emit_usage(ir)
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect(),
-            "go" => lt_emit_go::emit_usage(ir)
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect(),
-            "c" => lt_emit_c::emit_usage_with_sources(ir, with_tests, native_c_sources)
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect(),
-            "rs" => lt_emit_rs::emit_usage(ir)
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect(),
-            _ => Vec::new(),
-        };
-        if target == "c" {
-            // The usage pass rebuilds the C package files with usage-only
-            // display helpers and runtime domains; replace by path so the
-            // winning headers/gen source stay consistent, and add any new
-            // files the usage pass introduced.
-            for (path, contents) in usage {
-                if let Some((_, existing)) = files.iter_mut().find(|(other, _)| other == &path) {
-                    *existing = contents;
-                } else {
-                    files.push((path, contents));
-                }
-            }
-        } else {
-            files.extend(usage);
-        }
-    }
-    Some(files)
 }
 
 /// Default output directory: `[build] out` from the owning `lt.toml`, else
@@ -4396,7 +4309,7 @@ fn emit_with_native(
     with_tests: bool,
     with_usage: bool,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
-    let Some(initial) = emitted_files(target, ir, with_tests, with_usage, &[]) else {
+    let Some(initial) = emitted_files(target, ir, with_tests, with_usage, &[], false) else {
         return Err(format!("unknown target `{target}`"));
     };
     let tasks = native_tasks(target, checked, manager)?;
@@ -4406,11 +4319,6 @@ fn emit_with_native(
             .map(|(path, contents)| (path, contents.into_bytes()))
             .collect());
     }
-
-    let initial_map: BTreeMap<String, String> = initial
-        .into_iter()
-        .map(|(path, contents)| (path.to_string_lossy().replace('\\', "/"), contents))
-        .collect();
 
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -4423,209 +4331,349 @@ fn emit_with_native(
     ));
     std::fs::create_dir_all(&base).map_err(|error| format!("{}: {error}", base.display()))?;
 
-    let outcome = (|| -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
-        let skeleton_root = base.join("skeleton");
-        std::fs::create_dir_all(&skeleton_root)
-            .map_err(|error| format!("{}: {error}", skeleton_root.display()))?;
-        for (relative, contents) in &initial_map {
-            let path = skeleton_root.join(relative);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|error| format!("{}: {error}", parent.display()))?;
-            }
-            std::fs::write(&path, contents)
-                .map_err(|error| format!("{}: {error}", path.display()))?;
-        }
-
-        let mut entries: Vec<(usize, String)> = Vec::new();
-        let mut plugin_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        let mut plugin_paths: BTreeSet<String> = BTreeSet::new();
-
-        for task in &tasks {
-            let module = &ir.modules[task.module_id];
-            let pkg_dir = native_package_dir(target, &module.name);
-            let module_file = native_module_file(target, &module.name);
-            let staging = fresh_staging_dir(&base, &format!("{}-{}", target, task.module_id))?;
-            let staging_abs = std::fs::canonicalize(&staging).unwrap_or(staging.clone());
-
-            let mut skeleton_rels = Vec::new();
-            if initial_map.contains_key(&module_file) {
-                skeleton_rels.push(module_file.clone());
-            }
-            if target == "c" {
-                let prefix = format!("gen/{}/", module.name);
-                for relative in initial_map.keys() {
-                    if relative.ends_with(".h")
-                        && (relative == "lt_api.h"
-                            || relative.starts_with(&prefix)
-                            || relative == &module_file)
-                        && !skeleton_rels.contains(relative)
-                    {
-                        skeleton_rels.push(relative.clone());
-                    }
-                }
-                if !skeleton_rels.contains(&module_file) && initial_map.contains_key(&module_file) {
-                    skeleton_rels.push(module_file.clone());
-                }
-            }
-            let skeleton_files = skeleton_rels
-                .into_iter()
-                .map(|relative| {
-                    let path = skeleton_root.join(&relative);
-                    ContractSkeletonFile {
-                        role: if target == "c" && relative.ends_with(".h") {
-                            "header".to_string()
-                        } else {
-                            "types".to_string()
-                        },
-                        path: path.display().to_string(),
-                        relative,
-                    }
-                })
-                .collect();
-
-            let contract =
-                build_native_contract(target, task, ir, checked, &staging_abs, skeleton_files);
-            let contract_path = base.join(format!("contract-{}.json", task.module_id));
-            std::fs::write(&contract_path, contract.to_json()?)
-                .map_err(|error| format!("{}: {error}", contract_path.display()))?;
-
-            run_provider(&task.argv, &contract_path, &staging_abs, &task.cwd)
-                .map_err(|error| format!("native package `{}`: {error}", task.id))?;
-
-            let result_path = staging_abs.join("result.json");
-            let result_text = std::fs::read_to_string(&result_path).map_err(|error| {
-                format!(
-                    "native package `{}`: missing result.json in staging: {error}",
-                    task.id
-                )
-            })?;
-            let mut reserved = BTreeSet::new();
-            let prefix = format!("{pkg_dir}/");
-            for relative in initial_map.keys() {
-                if let Some(rest) = relative.strip_prefix(&prefix) {
-                    reserved.insert(rest.to_string());
-                }
-            }
-            reserved.insert("result.json".to_string());
-            let validated = validate_result_json(&result_text, &staging_abs, &reserved)
-                .map_err(|error| format!("native package `{}`: {error}", task.id))?;
-
-            let mut errors = Vec::new();
-            for diagnostic in &validated.diagnostics {
-                let location =
-                    native_diag_location(target, checked, task, diagnostic.item.as_deref());
-                match diagnostic.severity {
-                    Severity::Warning => eprintln!(
-                        "lt: warning[{}] ({}): {}",
-                        diagnostic.code, location, diagnostic.message
-                    ),
-                    Severity::Error => {
-                        let message = format!(
-                            "native error[{}] ({}): {}",
-                            diagnostic.code, location, diagnostic.message
-                        );
-                        eprintln!("{message}");
-                        errors.push(message);
-                    }
-                }
-            }
-            if validated.has_errors() {
-                return Err(format!("native provider for `{}` reported errors", task.id));
-            }
-            if validated.files.is_empty() {
-                return Err(format!(
-                    "native provider for `{}` produced no files for an impl-bearing package",
-                    task.id
-                ));
-            }
-            let entry_rel = validated.files[0].clone();
-            if matches!(target, "ts" | "py") && entry_rel.contains('/') {
-                return Err(format!(
-                    "native package `{}`: first generated file `{entry_rel}` must be a direct child of the package output directory for target `{target}`",
-                    task.id
-                ));
-            }
-            if target == "go"
-                && validated
-                    .files
-                    .iter()
-                    .any(|relative| relative.contains('/'))
-            {
-                return Err(format!(
-                    "native package `{}`: Go plugin files must be direct children of the package output directory",
-                    task.id
-                ));
-            }
-            for relative in &validated.files {
-                if target == "c"
-                    && !relative
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/'))
-                {
-                    return Err(format!(
-                        "native package `{}`: C plugin path `{relative}` may contain only ASCII letters, digits, `_`, `-`, `.`, and `/`",
-                        task.id
-                    ));
-                }
-                let final_rel = format!("{pkg_dir}/{relative}");
-                if initial_map.contains_key(&final_rel) {
-                    return Err(format!(
-                        "native package `{}`: plugin file `{final_rel}` collides with a compiler-owned file",
-                        task.id
-                    ));
-                }
-                if !plugin_paths.insert(final_rel.clone()) {
-                    return Err(format!(
-                        "native package `{}`: duplicate plugin output `{final_rel}`",
-                        task.id
-                    ));
-                }
-                let bytes = std::fs::read(staging_abs.join(relative))
-                    .map_err(|error| format!("{}: {error}", relative))?;
-                plugin_files.push((PathBuf::from(final_rel), bytes));
-            }
-            entries.push((task.module_id, format!("{pkg_dir}/{entry_rel}")));
-        }
-
-        for (module_id, entry) in entries {
-            ir.modules[module_id].native_impl_entry = Some(entry);
-        }
-        let native_c_sources: Vec<String> = if target == "c" {
-            plugin_files
-                .iter()
-                .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
-                .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let Some(final_emitted) =
-            emitted_files(target, ir, with_tests, with_usage, &native_c_sources)
-        else {
-            return Err(format!("unknown target `{target}`"));
-        };
-        let mut out: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-        let mut all_paths = BTreeSet::new();
-        for (path, contents) in final_emitted {
-            let key = path.to_string_lossy().replace('\\', "/");
-            if !all_paths.insert(key) {
-                return Err(format!("duplicate emitted file `{}`", path.display()));
-            }
-            out.push((path, contents.into_bytes()));
-        }
-        for (path, contents) in plugin_files {
-            let key = path.to_string_lossy().replace('\\', "/");
-            if !all_paths.insert(key.clone()) {
-                return Err(format!(
-                    "plugin output `{key}` collides with a compiler-emitted file"
-                ));
-            }
-            out.push((path, contents));
-        }
-        Ok(out)
-    })();
-
+    let outcome = emit_with_native_staged(
+        target, ir, checked, with_tests, with_usage, &base, initial, tasks, false,
+    );
     let _ = std::fs::remove_dir_all(&base);
     outcome
+}
+
+/// Emit a target for `lt call --target` using `base` for native-provider
+/// staging and (for TypeScript) exporting every declaration so the runner can
+/// reach private call targets.
+pub(crate) fn emit_with_native_in_base(
+    target: &str,
+    ir: &mut IrProgram,
+    checked: &lt_hir::CheckOutput,
+    manager: &mut Manager,
+    base: &Path,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    let for_call = target == "ts";
+    let Some(initial) = emitted_files(target, ir, false, false, &[], for_call) else {
+        return Err(format!("unknown target `{target}`"));
+    };
+    let tasks = native_tasks(target, checked, manager)?;
+    if tasks.is_empty() {
+        return Ok(initial
+            .into_iter()
+            .map(|(path, contents)| (path, contents.into_bytes()))
+            .collect());
+    }
+    emit_with_native_staged(
+        target, ir, checked, false, false, base, initial, tasks, for_call,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_with_native_staged(
+    target: &str,
+    ir: &mut IrProgram,
+    checked: &lt_hir::CheckOutput,
+    with_tests: bool,
+    with_usage: bool,
+    base: &Path,
+    initial: Vec<(PathBuf, String)>,
+    tasks: Vec<NativeTask>,
+    for_call: bool,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+    let initial_map: BTreeMap<String, String> = initial
+        .into_iter()
+        .map(|(path, contents)| (path.to_string_lossy().replace('\\', "/"), contents))
+        .collect();
+
+    let skeleton_root = base.join("skeleton");
+    std::fs::create_dir_all(&skeleton_root)
+        .map_err(|error| format!("{}: {error}", skeleton_root.display()))?;
+    for (relative, contents) in &initial_map {
+        let path = skeleton_root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        std::fs::write(&path, contents).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+
+    let mut entries: Vec<(usize, String)> = Vec::new();
+    let mut plugin_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut plugin_paths: BTreeSet<String> = BTreeSet::new();
+
+    for task in &tasks {
+        let module = &ir.modules[task.module_id];
+        let pkg_dir = native_package_dir(target, &module.name);
+        let module_file = native_module_file(target, &module.name);
+        let staging = fresh_staging_dir(base, &format!("{}-{}", target, task.module_id))?;
+        let staging_abs = std::fs::canonicalize(&staging).unwrap_or(staging.clone());
+
+        let mut skeleton_rels = Vec::new();
+        if initial_map.contains_key(&module_file) {
+            skeleton_rels.push(module_file.clone());
+        }
+        if target == "c" {
+            let prefix = format!("gen/{}/", module.name);
+            for relative in initial_map.keys() {
+                if relative.ends_with(".h")
+                    && (relative == "lt_api.h"
+                        || relative.starts_with(&prefix)
+                        || relative == &module_file)
+                    && !skeleton_rels.contains(relative)
+                {
+                    skeleton_rels.push(relative.clone());
+                }
+            }
+            if !skeleton_rels.contains(&module_file) && initial_map.contains_key(&module_file) {
+                skeleton_rels.push(module_file.clone());
+            }
+        }
+        let skeleton_files = skeleton_rels
+            .into_iter()
+            .map(|relative| {
+                let path = skeleton_root.join(&relative);
+                ContractSkeletonFile {
+                    role: if target == "c" && relative.ends_with(".h") {
+                        "header".to_string()
+                    } else {
+                        "types".to_string()
+                    },
+                    path: path.display().to_string(),
+                    relative,
+                }
+            })
+            .collect();
+
+        let contract =
+            build_native_contract(target, task, ir, checked, &staging_abs, skeleton_files);
+        let contract_path = base.join(format!("contract-{}.json", task.module_id));
+        std::fs::write(&contract_path, contract.to_json()?)
+            .map_err(|error| format!("{}: {error}", contract_path.display()))?;
+
+        run_provider(&task.argv, &contract_path, &staging_abs, &task.cwd)
+            .map_err(|error| format!("native package `{}`: {error}", task.id))?;
+
+        let result_path = staging_abs.join("result.json");
+        let result_text = std::fs::read_to_string(&result_path).map_err(|error| {
+            format!(
+                "native package `{}`: missing result.json in staging: {error}",
+                task.id
+            )
+        })?;
+        let mut reserved = BTreeSet::new();
+        let prefix = format!("{pkg_dir}/");
+        for relative in initial_map.keys() {
+            if let Some(rest) = relative.strip_prefix(&prefix) {
+                reserved.insert(rest.to_string());
+            }
+        }
+        reserved.insert("result.json".to_string());
+        let validated = validate_result_json(&result_text, &staging_abs, &reserved)
+            .map_err(|error| format!("native package `{}`: {error}", task.id))?;
+
+        let mut errors = Vec::new();
+        for diagnostic in &validated.diagnostics {
+            let location = native_diag_location(target, checked, task, diagnostic.item.as_deref());
+            match diagnostic.severity {
+                Severity::Warning => eprintln!(
+                    "lt: warning[{}] ({}): {}",
+                    diagnostic.code, location, diagnostic.message
+                ),
+                Severity::Error => {
+                    let message = format!(
+                        "native error[{}] ({}): {}",
+                        diagnostic.code, location, diagnostic.message
+                    );
+                    eprintln!("{message}");
+                    errors.push(message);
+                }
+            }
+        }
+        if validated.has_errors() {
+            return Err(format!("native provider for `{}` reported errors", task.id));
+        }
+        if validated.files.is_empty() {
+            return Err(format!(
+                "native provider for `{}` produced no files for an impl-bearing package",
+                task.id
+            ));
+        }
+        let entry_rel = validated.files[0].clone();
+        if matches!(target, "ts" | "py") && entry_rel.contains('/') {
+            return Err(format!(
+                "native package `{}`: first generated file `{entry_rel}` must be a direct child of the package output directory for target `{target}`",
+                task.id
+            ));
+        }
+        if target == "go"
+            && validated
+                .files
+                .iter()
+                .any(|relative| relative.contains('/'))
+        {
+            return Err(format!(
+                "native package `{}`: Go plugin files must be direct children of the package output directory",
+                task.id
+            ));
+        }
+        for relative in &validated.files {
+            if target == "c"
+                && !relative
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/'))
+            {
+                return Err(format!(
+                    "native package `{}`: C plugin path `{relative}` may contain only ASCII letters, digits, `_`, `-`, `.`, and `/`",
+                    task.id
+                ));
+            }
+            let final_rel = format!("{pkg_dir}/{relative}");
+            if initial_map.contains_key(&final_rel) {
+                return Err(format!(
+                    "native package `{}`: plugin file `{final_rel}` collides with a compiler-owned file",
+                    task.id
+                ));
+            }
+            if !plugin_paths.insert(final_rel.clone()) {
+                return Err(format!(
+                    "native package `{}`: duplicate plugin output `{final_rel}`",
+                    task.id
+                ));
+            }
+            let bytes = std::fs::read(staging_abs.join(relative))
+                .map_err(|error| format!("{}: {error}", relative))?;
+            plugin_files.push((PathBuf::from(final_rel), bytes));
+        }
+        entries.push((task.module_id, format!("{pkg_dir}/{entry_rel}")));
+    }
+
+    for (module_id, entry) in entries {
+        ir.modules[module_id].native_impl_entry = Some(entry);
+    }
+    let native_c_sources: Vec<String> = if target == "c" {
+        plugin_files
+            .iter()
+            .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+            .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let Some(final_emitted) = emitted_files(
+        target,
+        ir,
+        with_tests,
+        with_usage,
+        &native_c_sources,
+        for_call,
+    ) else {
+        return Err(format!("unknown target `{target}`"));
+    };
+    let mut out: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut all_paths = BTreeSet::new();
+    for (path, contents) in final_emitted {
+        let key = path.to_string_lossy().replace('\\', "/");
+        if !all_paths.insert(key) {
+            return Err(format!("duplicate emitted file `{}`", path.display()));
+        }
+        out.push((path, contents.into_bytes()));
+    }
+    for (path, contents) in plugin_files {
+        let key = path.to_string_lossy().replace('\\', "/");
+        if !all_paths.insert(key.clone()) {
+            return Err(format!(
+                "plugin output `{key}` collides with a compiler-emitted file"
+            ));
+        }
+        out.push((path, contents));
+    }
+    Ok(out)
+}
+
+fn emitted_files(
+    target: &str,
+    ir: &IrProgram,
+    with_tests: bool,
+    with_usage: bool,
+    native_c_sources: &[String],
+    export_private: bool,
+) -> Option<Vec<(PathBuf, String)>> {
+    let mut files: Vec<(PathBuf, String)> = match target {
+        "ts" => if with_tests {
+            lt_emit_ts::emit_package_with_tests(ir)
+        } else if export_private {
+            lt_emit_ts::emit_package_for_call(ir)
+        } else {
+            lt_emit_ts::emit_package(ir)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
+        "py" => if with_tests {
+            lt_emit_py::emit_package_with_tests(ir)
+        } else {
+            lt_emit_py::emit_package(ir)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
+        "go" => if with_tests {
+            lt_emit_go::emit_package_with_tests(ir)
+        } else {
+            lt_emit_go::emit_package(ir)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
+        "c" => lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
+            .into_iter()
+            .map(|file| (file.path, file.contents))
+            .collect(),
+        "rs" => if with_tests {
+            lt_emit_rs::emit_package_with_tests(ir)
+        } else {
+            lt_emit_rs::emit_package(ir)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
+        _ => return None,
+    };
+    if with_usage {
+        let usage: Vec<(PathBuf, String)> = match target {
+            "ts" => lt_emit_ts::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            "py" => lt_emit_py::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            "go" => lt_emit_go::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            "c" => lt_emit_c::emit_usage_with_sources(ir, with_tests, native_c_sources)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            "rs" => lt_emit_rs::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if target == "c" {
+            // The usage pass rebuilds the C package files with usage-only
+            // display helpers and runtime domains; replace by path so the
+            // winning headers/gen source stay consistent, and add any new
+            // files the usage pass introduced.
+            for (path, contents) in usage {
+                if let Some((_, existing)) = files.iter_mut().find(|(other, _)| other == &path) {
+                    *existing = contents;
+                } else {
+                    files.push((path, contents));
+                }
+            }
+        } else {
+            files.extend(usage);
+        }
+    }
+    Some(files)
 }

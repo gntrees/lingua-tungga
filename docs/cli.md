@@ -148,12 +148,18 @@ lt call dep::math.add --args '{"a": 1, "b": 2}'
 lt call app.ANSWER
 lt call --list
 lt call --list app
+lt call --target ts app.greet --args '{"name": "Ana"}'
+lt call --target ts app.ANSWER --keep
 ```
 
-Invokes a package function or evaluates a package-level binding through the
-shared pure-Rust IR interpreter (`lt-interp`). This is the interpreter backend
-only; the host backend (`--target`) is not available yet, and `--keep`/`--target`
-are rejected as unknown flags.
+Invokes a package function or evaluates a package-level binding. By default the
+shared pure-Rust IR interpreter (`lt-interp`) executes the call. With
+`--target <t>` (`-t <t>`) the host backend emits the selected target, runs the
+configured `[native]` providers for that target, generates a runner harness,
+and executes the result in the target toolchain. The host backend provides full
+target fidelity (including `Decimal`, `Bytes`, `JsonNumber`, and arrays) and
+supports native packages. In this release the only available host target is
+`ts`.
 
 Selectors:
 
@@ -168,9 +174,10 @@ Selectors:
 Private items are callable. `pkg.fn` works for a receiver function when exactly
 one function with that name exists; when receiver overloads exist, use
 `pkg.Type.fn` (unqualified ambiguous selectors exit `2` and list candidate
-signatures). Generic functions, function-typed parameters/returns, handles, and
-types the interpreter cannot represent (`Decimal`, `Bytes`, `JsonNumber`) are
-rejected with a clear error.
+signatures). Generic functions, function-typed parameters/returns, and handles
+are rejected with a clear error. The interpreter additionally rejects types it
+cannot represent (`Decimal`, `Bytes`, `JsonNumber`) with a clear error; use the
+host backend for those types.
 
 Flags:
 
@@ -179,16 +186,21 @@ Flags:
 | `--args <json\|@file\|->` | `{}` | one JSON object mapping parameter names to arguments; `@file` reads a file, `-` reads stdin |
 | `--arg name=<json>` | — | repeatable named argument; cannot be combined with `--args` |
 | `--json` | off | print the result using the type-directed JSON contract |
-| `--fuel N` | `1000000` | interpreter step budget (positive integer) |
+| `--fuel N` | `1000000` | interpreter step budget (positive integer); accepted and ignored by `--target` |
 | `--entry <file>` | scan | repeatable entry override; loads only the given files plus imports |
-| `--offline` | off | forbid network access during dependency resolution |
+| `--offline` | off | forbid network access during dependency resolution; also respected by host backend |
+| `--target <t>`, `-t <t>` | interpreter | host backend target; `ts` is available (`py`, `go`, `c`, `rs` are planned) |
+| `--keep` | off | host backend only: retain the temporary build directory and print `lt: kept build at <path>` to stderr; requires `--target` (exit `2` otherwise) |
 | `--list [package]` | — | list packages, callable functions with signatures, and bindings |
 
 Without `--entry`, sources are discovered by scanning `*.lt` under the nearest
 `lt.toml` directory, skipping `out/`, the configured `[build] out` directory,
 `vendor/`, `target/`, `.git/`, `_deps/`, and `node_modules/`. `lt call` loads
-through the normal compiler front-end (`Mode::Locked`), never writes `lt.lock`,
-and never executes `[native]` providers.
+through the normal compiler front-end (`Mode::Locked`) and never writes
+`lt.lock`. The interpreter never executes `[native]` providers. The host backend
+executes `[native]` providers configured in the root `lt.toml` for direct
+dependencies (the existing native-package rules); a missing provider is an
+error naming the package and target.
 
 Arguments are decoded strictly and type-directed from the declared parameter
 types; the result is encoded the same way. Canonical JSON uses strings for
@@ -196,21 +208,40 @@ integers/fixed-width values and decimals, `{"ok": ...}`/`{"err": ...}` for
 `Result`, `"[Variant]"` / `{"Variant": payload}` for enums, `[key, value]`
 arrays in typed order for maps, arrays for fixed-size arrays and sets, and
 `{"some": value}` for `Option` payloads whose inner type itself encodes `null`
-(nested `Option` or `Unit`). Default output is the interpreter's `pretty(val)`.
-Diagnostics go to stderr; stdout carries only the result.
+(nested `Option` or `Unit`). The host backend validates and canonicalizes
+arguments on the Rust side before creating any temporary directory, running
+providers, or invoking the toolchain, so argument errors exit `2` without side
+effects. Default output is the interpreter's `pretty(val)` when the return type
+is representable in the interpreter value model; host-only types (`Decimal`,
+`Bytes`, `JsonNumber`, etc.) print canonical JSON instead. `--json` always
+prints canonical JSON. Diagnostics go to stderr; stdout carries only the
+result.
+
+Host backend (`--target`): the temporary build directory lives under
+`std::env::temp_dir()` (normally `/tmp`; `$TMPDIR` on Unix) with a name of the
+form `lt-call-<target>-<pid>-<nanos>`, created exclusively and laid out like
+`<temp>/<target>/...` plus runner sources and native-provider staging under the
+same temp root. Nothing is written under the project's `out/` or configured
+`[build] out`. The directory is removed after the run on both success and
+failure, with best-effort cleanup on `SIGINT`/`SIGTERM`; `--keep` retains it and
+prints its path to stderr. The TypeScript target runs the generated runner with
+`node --experimental-strip-types`, so Node.js 22.12 or newer must be on `PATH`
+(missing Node or a runner/compile failure exits `1` with stderr diagnostics).
 
 Exit codes: `0` success (including a returned `Result.Err` or `None`), `1`
 runtime/evaluation failure (fuel exhausted, recursion limit, unsupported
-construct, native item, compile diagnostics), `2` usage/selector error,
-ambiguous/unknown selector, invalid `--args` JSON, or argument type mismatch.
+construct, native item under the interpreter, compile/target diagnostics,
+missing toolchain, runner failure), `2` usage/selector error, ambiguous/unknown
+selector, invalid `--args` JSON, or argument type mismatch.
 
-Native packages: type-only native packages (structs/enums with no
-implementation-bearing items) round-trip normally. Selecting an
-implementation-bearing native procedure/binding directly fails in preflight with
-a hint; an ordinary function that reaches a native call fails at call time with
-the native module/item/kind, call stack (`app.greet -> fs.echo`), and hints.
-Branches that avoid the native call succeed. The host backend hint
-(`lt call --target ts ...`) refers to a future release in this version.
+Native packages under the interpreter: type-only native packages
+(structs/enums with no implementation-bearing items) round-trip normally.
+Selecting an implementation-bearing native procedure/binding directly fails in
+preflight with a hint; an ordinary function that reaches a native call fails at
+call time with the native module/item/kind, call stack
+(`app.greet -> fs.echo`), and hints to use `lt call --target ts ...`. Branches
+that avoid the native call succeed. Under `--target ts` the configured provider
+is run and the call works normally.
 
 ## `lt fmt`
 

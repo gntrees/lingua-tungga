@@ -16,6 +16,14 @@ pub struct IrProgram {
     pub names: Vec<String>,
 }
 
+/// Which callable item a generated host runner targets. Indices refer to the
+/// owning module's declaration vectors so receiver overloads stay distinct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerTarget {
+    Function(usize),
+    Binding(usize),
+}
+
 /// One package.
 #[derive(Debug, Clone)]
 pub struct IrModule {

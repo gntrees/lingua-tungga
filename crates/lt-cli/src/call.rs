@@ -1,12 +1,15 @@
 //! `lt call`: invoke a Lingua Tungga function or package binding through the
-//! shared interpreter backend (PR3 scope: interpreter only).
+//! shared interpreter backend (default) or a host-language runner
+//! (`--target <t>`).
 
 use crate::{prepare_ex, resolve_run_manifest};
 use lt_hir::{CheckOutput, Ty};
 use lt_interp::{CallError, CallErrorKind, CallFrame, Json, NativeKind};
-use lt_ir::{IrBinding, IrFn, IrModule, IrProgram};
+use lt_ir::{IrBinding, IrFn, IrModule, IrProgram, RunnerTarget};
 use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 #[derive(Debug)]
 struct CallOptions {
@@ -18,6 +21,8 @@ struct CallOptions {
     entries: Vec<PathBuf>,
     offline: bool,
     list: bool,
+    target: Option<String>,
+    keep: bool,
     positionals: Vec<String>,
 }
 
@@ -30,6 +35,7 @@ enum ResolvedItem {
     Binding {
         module: usize,
         binding: IrBinding,
+        binding_index: usize,
     },
 }
 
@@ -74,6 +80,8 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
         entries: Vec::new(),
         offline: false,
         list: false,
+        target: None,
+        keep: false,
         positionals: Vec::new(),
     };
     let mut index = 0usize;
@@ -120,6 +128,24 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
                 let value = take_value("--entry", args, &mut index, inline)?;
                 options.entries.push(PathBuf::from(value));
             }
+            "-t" | "--target" => {
+                let value = take_value("--target", args, &mut index, inline)?;
+                if options.target.is_some() {
+                    return Err(usage_error("`--target` may only be given once"));
+                }
+                if value != "ts" {
+                    return Err(usage_error(format!(
+                        "unknown target `{value}`; available targets: ts"
+                    )));
+                }
+                options.target = Some(value);
+            }
+            "--keep" => {
+                if inline.is_some() {
+                    return Err(usage_error("`--keep` does not take a value"));
+                }
+                options.keep = true;
+            }
             "--offline" => {
                 if inline.is_some() {
                     return Err(usage_error("`--offline` does not take a value"));
@@ -142,7 +168,13 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
     if options.args_json.is_some() && !options.arg_entries.is_empty() {
         return Err(usage_error("`--args` cannot be combined with `--arg`"));
     }
+    if options.keep && options.target.is_none() {
+        return Err(usage_error("`--keep` is only valid with `--target`"));
+    }
     if options.list {
+        if options.keep {
+            return Err(usage_error("`--keep` cannot be used with `--list`"));
+        }
         if options.args_json.is_some()
             || !options.arg_entries.is_empty()
             || options.json
@@ -180,6 +212,9 @@ pub fn run(args: &[String]) -> i32 {
     };
     if options.list {
         return run_list(&options);
+    }
+    if options.target.is_some() {
+        return run_host_call(&options);
     }
     run_call(&options)
 }
@@ -459,18 +494,19 @@ fn resolve_selector(
         .enumerate()
         .filter(|(_, function)| function.name == item)
         .collect();
-    let bindings: Vec<&IrBinding> = ir_module
+    let bindings: Vec<(usize, &IrBinding)> = ir_module
         .bindings
         .iter()
-        .filter(|binding| binding.name == item)
+        .enumerate()
+        .filter(|(_, binding)| binding.name == item)
         .collect();
 
     if !functions.is_empty() && !bindings.is_empty() {
         return Err(format!(
             "selector `{selector}` matches both function `{}` and binding `{}: {}`",
             fn_signature(functions[0].1),
-            bindings[0].name,
-            bindings[0].ty
+            bindings[0].1.name,
+            bindings[0].1.ty
         ));
     }
     if functions.len() > 1 {
@@ -494,7 +530,8 @@ fn resolve_selector(
     if bindings.len() == 1 {
         return Ok(ResolvedItem::Binding {
             module: module_id,
-            binding: bindings[0].clone(),
+            binding: bindings[0].1.clone(),
+            binding_index: bindings[0].0,
         });
     }
     if bindings.len() > 1 {
@@ -885,7 +922,9 @@ fn run_call(options: &CallOptions) -> i32 {
                 Err(error) => report_call_error(&checked, selector, error),
             }
         }
-        ResolvedItem::Binding { module, binding } => {
+        ResolvedItem::Binding {
+            module, binding, ..
+        } => {
             if let Err(code) = decode_binding_args(&args_json, selector) {
                 return code;
             }
@@ -908,6 +947,375 @@ fn run_call(options: &CallOptions) -> i32 {
             }
         }
     }
+}
+
+fn canonicalize_function_args(
+    function: &IrFn,
+    args: &Json,
+    ir: &IrProgram,
+    selector: &str,
+) -> Result<Json, i32> {
+    let fields = match args {
+        Json::Obj(fields) => fields,
+        _ => {
+            eprintln!("lt: arguments must be a JSON object");
+            return Err(2);
+        }
+    };
+    let mut provided: HashMap<&str, &Json> = HashMap::new();
+    for (key, value) in fields {
+        if !function.params.iter().any(|param| param.name == *key) {
+            eprintln!("lt: unknown argument `{key}` for `{selector}`");
+            return Err(2);
+        }
+        if provided.insert(key.as_str(), value).is_some() {
+            eprintln!("lt: duplicate argument `{key}`");
+            return Err(2);
+        }
+    }
+    let mut out = Vec::with_capacity(function.params.len());
+    for param in &function.params {
+        let Some(value) = provided.get(param.name.as_str()) else {
+            eprintln!(
+                "lt: missing required argument `{}` for `{selector}`",
+                param.name
+            );
+            return Err(2);
+        };
+        match lt_interp::canonicalize_json_at(&param.ty, value, ir, &format!("$.{}", param.name)) {
+            Ok(canonical) => out.push((param.name.clone(), canonical)),
+            Err(error) if error.is_invalid() => {
+                eprintln!("lt: invalid argument: {error}");
+                return Err(2);
+            }
+            Err(error) => {
+                eprintln!("lt: cannot canonicalize argument `{}`: {error}", param.name);
+                return Err(1);
+            }
+        }
+    }
+    Ok(Json::Obj(out))
+}
+
+fn patch_ts_node_imports(content: &str) -> String {
+    let mut out = String::new();
+    for line in content.lines() {
+        let mut changed = line.to_string();
+        for marker in ["from \"", "import \""] {
+            if let Some(pos) = changed.find(marker) {
+                let start = pos + marker.len();
+                if let Some(end_rel) = changed[start..].find('"') {
+                    let end = start + end_rel;
+                    let spec = &changed[start..end];
+                    if spec.starts_with('.')
+                        && !spec.ends_with(".ts")
+                        && !spec.ends_with(".json")
+                        && !spec.ends_with(".js")
+                        && !spec.ends_with(".mjs")
+                    {
+                        changed.insert_str(end, ".ts");
+                    }
+                }
+            }
+        }
+        out.push_str(&changed);
+        out.push('\n');
+    }
+    out
+}
+
+struct TempBuildDir {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl TempBuildDir {
+    fn create(target: &str, keep: bool) -> Result<Self, String> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        if let Err(error) = std::fs::create_dir_all(&base) {
+            return Err(format!(
+                "cannot create temporary directory `{}`: {error}",
+                base.display()
+            ));
+        }
+        let start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        for attempt in 0..100u128 {
+            let nanos = start + attempt;
+            let path = base.join(format!("lt-call-{target}-{pid}-{nanos}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => {
+                    if !keep {
+                        signals::register(&path);
+                    } else {
+                        eprintln!("lt: kept build at {}", path.display());
+                    }
+                    return Ok(Self { path, keep });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!(
+                        "cannot create temporary build directory `{}`: {error}",
+                        path.display()
+                    ))
+                }
+            }
+        }
+        Err("cannot create temporary build directory: too many collisions".to_string())
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempBuildDir {
+    fn drop(&mut self) {
+        if !self.keep {
+            signals::unregister();
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+#[cfg(unix)]
+mod signals {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    struct CleanupPath {
+        path: std::path::PathBuf,
+    }
+
+    static CLEANUP: AtomicPtr<CleanupPath> = AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C" {
+        fn signal(signum: i32, handler: usize) -> usize;
+        fn raise(sig: i32) -> i32;
+        fn _exit(code: i32) -> !;
+    }
+
+    extern "C" fn handler(sig: i32) {
+        let ptr = CLEANUP.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !ptr.is_null() {
+            unsafe {
+                let path = &(*ptr).path;
+                let _ = std::fs::remove_dir_all(path);
+                signal(sig, 0);
+                let _ = raise(sig);
+                _exit(128 + sig);
+            }
+        } else {
+            unsafe {
+                signal(sig, 0);
+                let _ = raise(sig);
+                _exit(128 + sig);
+            }
+        }
+    }
+
+    pub fn register(path: &Path) {
+        let raw = Box::into_raw(Box::new(CleanupPath {
+            path: path.to_path_buf(),
+        }));
+        let old = CLEANUP.swap(raw, Ordering::SeqCst);
+        if !old.is_null() {
+            unsafe {
+                drop(Box::from_raw(old));
+            }
+        }
+        unsafe {
+            signal(2, handler as *const () as usize);
+            signal(15, handler as *const () as usize);
+        }
+    }
+
+    pub fn unregister() {
+        let old = CLEANUP.swap(std::ptr::null_mut(), Ordering::SeqCst);
+        if !old.is_null() {
+            unsafe {
+                drop(Box::from_raw(old));
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+mod signals {
+    pub fn register(_path: &std::path::Path) {}
+    pub fn unregister() {}
+}
+
+fn run_ts_runner(out_dir: &Path, runner_path: &Path, args_json: &str) -> Result<String, i32> {
+    let mut child = match Command::new("node")
+        .arg("--experimental-strip-types")
+        .arg(runner_path)
+        .current_dir(out_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            eprintln!(
+                "lt: cannot run Node.js (`node`) for `--target ts`: {error}; install Node.js 22.12 or newer"
+            );
+            return Err(1);
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(args_json.as_bytes());
+    }
+    let output = match child.wait_with_output() {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("lt: cannot wait for the TypeScript runner: {error}");
+            return Err(1);
+        }
+    };
+    if !output.stderr.is_empty() {
+        let _ = std::io::stderr().write_all(&output.stderr);
+        if !output.stderr.ends_with(b"\n") {
+            eprintln!();
+        }
+    }
+    if !output.status.success() {
+        let status = output
+            .status
+            .code()
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "terminated by signal".to_string());
+        eprintln!("lt: TypeScript runner failed (exit {status})");
+        return Err(1);
+    }
+    String::from_utf8(output.stdout).map_err(|error| {
+        eprintln!("lt: TypeScript runner returned non-UTF-8 output: {error}");
+        1
+    })
+}
+
+fn run_host_call(options: &CallOptions) -> i32 {
+    let selector = options.selector.as_deref().unwrap_or_default();
+    let entries = match resolve_entries(options) {
+        Ok(entries) => entries,
+        Err(code) => return code,
+    };
+    let (checked, mut ir, mut manager) =
+        match prepare_ex(&entries, lt_pkg::Mode::Locked, options.offline, true, false) {
+            Ok(prepared) => prepared,
+            Err(code) => return code,
+        };
+    let resolved = match resolve_selector(&checked, &ir, selector) {
+        Ok(resolved) => resolved,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let module_id = resolved.module();
+    let ir_module_index = ir
+        .modules
+        .iter()
+        .position(|module| module.id == module_id)
+        .unwrap_or(module_id);
+    let runner_target = match &resolved {
+        ResolvedItem::Function { function_index, .. } => RunnerTarget::Function(*function_index),
+        ResolvedItem::Binding { binding_index, .. } => RunnerTarget::Binding(*binding_index),
+    };
+    let runner = match lt_emit_ts::emit_runner(&ir, ir_module_index, runner_target) {
+        Ok(runner) => runner,
+        Err(error) => {
+            eprintln!("lt: cannot call `{selector}`: {error}");
+            return 1;
+        }
+    };
+    let args_json = match parse_args_object(options) {
+        Ok(args) => args,
+        Err(code) => return code,
+    };
+    let canonical_args = match &resolved {
+        ResolvedItem::Function { function, .. } => {
+            match canonicalize_function_args(function, &args_json, &ir, selector) {
+                Ok(args) => args,
+                Err(code) => return code,
+            }
+        }
+        ResolvedItem::Binding { .. } => {
+            if let Err(code) = decode_binding_args(&args_json, selector) {
+                return code;
+            }
+            Json::Obj(Vec::new())
+        }
+    };
+    let canonical_args_text = canonical_args.to_string();
+
+    let temp = match TempBuildDir::create("ts", options.keep) {
+        Ok(temp) => temp,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    };
+    let out_dir = temp.path().join("ts");
+    let mut files =
+        match crate::emit_with_native_in_base("ts", &mut ir, &checked, &mut manager, temp.path()) {
+            Ok(files) => files,
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        };
+    files.push((runner.path.clone(), runner.contents.into_bytes()));
+    for (path, contents) in &mut files {
+        if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+            let text = String::from_utf8_lossy(contents);
+            *contents = patch_ts_node_imports(&text).into_bytes();
+        }
+    }
+    if let Err(error) = crate::write_output_files(&out_dir, &files) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    let runner_file = out_dir.join("_lt_runner").join("runner.ts");
+    let stdout = match run_ts_runner(&out_dir, &runner_file, &canonical_args_text) {
+        Ok(stdout) => stdout,
+        Err(code) => return code,
+    };
+    let parsed = match lt_interp::parse_json(&stdout) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("lt: TypeScript runner produced invalid JSON: {error}");
+            return 1;
+        }
+    };
+    let ret_ty = match &resolved {
+        ResolvedItem::Function { function, .. } => &function.ret,
+        ResolvedItem::Binding { binding, .. } => &binding.ty,
+    };
+    let canonical = match lt_interp::canonicalize_json_at(ret_ty, &parsed, &ir, "$") {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("lt: TypeScript runner result does not match return type: {error}");
+            return 1;
+        }
+    };
+    if options.json {
+        println!("{}", canonical.to_string());
+    } else {
+        match lt_interp::decode_json_at(ret_ty, &canonical, &ir, "$") {
+            Ok(value) => println!("{}", lt_interp::pretty(&value)),
+            Err(error) if error.is_unsupported() => println!("{}", canonical.to_string()),
+            Err(error) => {
+                eprintln!("lt: cannot decode result: {error}");
+                return 1;
+            }
+        }
+    }
+    0
 }
 
 fn run_list(options: &CallOptions) -> i32 {
