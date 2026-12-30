@@ -1,6 +1,6 @@
 # Spec v4: Decimal and checked numeric Result — locked design & plan
 
-Status: **implementing** (breaking, target release 0.17.0).
+Status: **implemented and shipped** (breaking, shipped in 0.17.0); historical design and plan.
 
 This note records the decisions agreed in the design grilling. It supersedes
 the numeric, operator, error/trap, `Value`, and Decimal-related sections of

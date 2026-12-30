@@ -442,15 +442,24 @@ Milestones M1–M9 below are the **v1 plan** and now have only historical value:
 built, then replaced by the v2 design (`package` + `struct` + receiver functions) which
 changed the declaration layer in all crates. What applies now is the following status table.
 
-**Current snapshot (2026-12-22).** `0.17.3` is the latest release. All five
-targets pass conformance, and every audit unit has been rerun after the
-low-level-types work with no open findings (see
-[`engineering/audit/README.md`](engineering/audit/README.md)). Dependency
-management v2 (lock v2, backtracking resolver, sparse registry with trust
-hooks, workspaces) shipped in `#195`; multi-version per source remains deferred
-to Phase 5. The `gntrees/sql-builder` pilot is pinned to `0.17.3` (`#55`) and is
-the active work item; feature work is frozen until real pilot evidence shows a
-gap.
+**Current snapshot (2026-12-30).** `0.18.0` is the current release baseline:
+import v5 with explicit stdlib packages (`#243`), native packages/plugins, and
+the v5 low-level types. All five targets pass conformance, and the D12
+verification pilot gate is complete (`2b0092d`; `gntrees-sql-builder` PR #60;
+see [`engineering/formal-verification-design.md`](engineering/formal-verification-design.md)).
+The feature freeze / pilot-driven policy is still in effect (§9b); completing
+D12 does not lift it. The `gntrees/sql-builder` pilot is pinned to `0.17.3`
+(`#55`) and remains the active work item. No target expansion is planned now:
+releasing `0.18.0`, settling the `api abi` branch status, syncing docs, and
+updating the portability matrix are the catch-up scope. Future target expansion
+is governed by [`engineering/target-readiness.md`](engineering/target-readiness.md).
+
+After the 2026-12-22 audit pass, import v5, explicit stdlib packages, and native
+packages changed emitters, CLI, `lt-pkg`, `lt-hir`, and `lt-ir`; relevant audit
+reruns are pending (see [`engineering/audit/README.md`](engineering/audit/README.md)).
+Dependency management v2 (lock v2, backtracking resolver, sparse registry with
+trust hooks, workspaces) shipped in `#195`; multi-version per source remains
+deferred to Phase 5.
 
 | Layer | Condition |
 |---|---|
@@ -461,7 +470,8 @@ gap.
 | `lt-cli` — output naming per package, `api` manifest | done |
 | `lt-pkg` — manifest, resolution, lock v2, registry/trust, workspace, vendor | done |
 | `lt-playground` / `lt-wasm` — gallery, browser compiler | done |
-| Corpus — conformance, examples, playground, golden | migrated to v4 |
+| `lt-verify` — Tier 1–4, native five-target harnesses, D12 pilot-validated | done |
+| Corpus — conformance, examples, playground, golden | migrated to v5 |
 | Local gate (`scripts/check.sh --full`) | green: fmt, clippy, workspace tests, five-target conformance, C/Rust consumers, playground + diagnostics |
 
 ### Remaining work order
@@ -470,24 +480,35 @@ gap.
    `class` gone, `pub` → `export`, lowercase stdlib, `Ordering` rejected as a type).
 2. **Pilot (in progress).** The SQL builder port in the pilot repo is the proof
    that the `package`/`struct` model is enough for a real library. It is pinned
-   to `0.17.3` (`#55`). Real pilot evidence, including DB-backed validation,
-   determines whether a feature gap exists; until then the policy is feature
-   freeze / pilot-driven work order.
-3. ~~**Audit (in progress).**~~ **Complete (2026-12-22).** All 12 units were
-   rerun post-low-level-types; every finding is fixed or declined with evidence
-   ([`engineering/audit/README.md`](engineering/audit/README.md)). Rerun the
-   relevant unit after a change to its runtime, ABI, plain `api` lowering, or
-   lock/registry format.
+   to `0.17.3` (`#55`). The D12 verification pilot gate is complete
+   (`2b0092d`; pilot PR #60), but the feature freeze remains in effect until an
+   explicit policy decision lifts it. Real pilot evidence determines whether a
+   feature gap exists; until then the policy is feature freeze / pilot-driven
+   work order.
+3. ~~**Audit (in progress).**~~ **Complete (2026-12-22) for that tree; reruns
+   pending after 0.18.0.** All 12 units were rerun post-low-level-types; every
+   finding was fixed or declined with evidence
+   ([`engineering/audit/README.md`](engineering/audit/README.md)). Import v5,
+   explicit stdlib packages, and native packages changed emitters, CLI,
+   `lt-pkg`, `lt-hir`, and `lt-ir` afterward, so the relevant unit reruns are
+   pending.
 4. ~~**Dependency management v2.**~~ **Shipped in `#195`** (Phases 1–4:
    resolver + lock v2, registry, trust hooks, workspace). Phase 5 multi-version
    per source remains an outline pending real demand.
 5. **Feature candidates (undecided, pending pilot evidence).** Only verified
    unshipped candidates remain: manual `equals` override (`Eq`/`Ord` are locked
-   as non-overridable) and external schema codegen (listed as deferred in
-   [`docs/spec.md`](docs/spec.md)). Stale candidates removed after the 0.17.2
-   audit because they already ship: `Ordering` in the surface, qualified
-   builtin calls (`list.map(xs, …)`), `enum Value` + `json`, nested `match`
-   patterns, and `Map`/`Set` in the API surface.
+   as non-overridable), external schema codegen (listed as deferred in
+   [`docs/spec.md`](docs/spec.md)), and the unmerged `feat/api-abi-contract`
+   branch as a deferred opt-in `api abi` candidate (not merged during
+   catch-up; status recorded in
+   [`engineering/target-readiness.md`](engineering/target-readiness.md)). Stale
+   candidates removed after the 0.17.2 audit because they already ship:
+   `Ordering` in the surface, qualified builtin calls (`list.map(xs, …)`),
+   `enum Value` + `json`, nested `match` patterns, and `Map`/`Set` in the API
+   surface.
+6. **Target expansion (deferred, not scheduled).** No new target is planned
+   now. Entry prerequisites, the future definition of done, and deferred work
+   are in [`engineering/target-readiness.md`](engineering/target-readiness.md).
 
 ### v1 history (archive)
 
@@ -496,10 +517,15 @@ M6 Go → M7 package manager → M8 polish/playground → M9 distribution. All w
 for v1; v2 work reuses their results (runtime, package manager, playground, distribution)
 and only replaces the declaration layer and the emitters.
 
-## 9b. Direction After M9 (decided 2026-11-27; policy refreshed 2026-12-22)
+## 9b. Direction After M9 (decided 2026-11-27; policy refreshed 2026-12-30)
 
 The policy is **feature freeze / pilot-driven work order** until real pilot
-evidence (including DB-backed validation) shows a gap. Three things are locked:
+evidence (including DB-backed validation) shows a gap. The D12 verification
+pilot gate was completed on 2026-12-30 (`2b0092d`; sql-builder PR #60), but it
+is verification evidence only and does not lift the freeze. No target expansion
+is planned while this policy is in effect; see
+[`engineering/target-readiness.md`](engineering/target-readiness.md). Three
+things are locked:
 
 1. **The first user is the author himself.** Pilot project: SQL builder in the `gntrees-sql-builder` repo, rewritten in `.lt` on a new branch, for the TS/Python/Go targets only. `main` in that repo keeps the 15 languages generated the old way; the two are not synchronized. The pilot is pinned to `0.17.3` (`#55`).
 2. **The work order is determined by pilot findings**, not by spec completeness. The backlog is written below, and every entry needs a rationale that can be pointed to.
