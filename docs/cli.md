@@ -10,7 +10,9 @@ lt run [--list]                                          list scripts from the n
 lt run <script> [-- <arg>...]                            run one script (argv-only, no shell)
 lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
         [--json] [--fuel N] [--entry <file>]... [--offline]
-                                                          invoke a function or binding in the interpreter
+        [--target ts|py|go|c|rs] [--keep]
+                                                          invoke a function or binding (interpreter default;
+                                                          --target runs the host backend)
 lt call --list [package]                                  list packages, functions, and bindings
 lt fmt [--check] <path>...                               format in place, or check formatting
 lt ast <path>...                                         dump the AST (debugging)
@@ -149,7 +151,8 @@ lt call app.ANSWER
 lt call --list
 lt call --list app
 lt call --target ts app.greet --args '{"name": "Ana"}'
-lt call --target ts app.ANSWER --keep
+lt call --target py app.dec_echo --args '{"d": "12.50"}' --json
+lt call --target go app.ANSWER --keep
 ```
 
 Invokes a package function or evaluates a package-level binding. By default the
@@ -158,8 +161,8 @@ shared pure-Rust IR interpreter (`lt-interp`) executes the call. With
 configured `[native]` providers for that target, generates a runner harness,
 and executes the result in the target toolchain. The host backend provides full
 target fidelity (including `Decimal`, `Bytes`, `JsonNumber`, and arrays) and
-supports native packages. In this release the only available host target is
-`ts`.
+supports native packages. All five targets are available: `ts`, `py`, `go`,
+`c`, and `rs`.
 
 Selectors:
 
@@ -172,9 +175,9 @@ Selectors:
 | `dep::pkg.Type.fn` | receiver function in a dependency |
 
 Private items are callable. `pkg.fn` works for a receiver function when exactly
-one function with that name exists; when receiver overloads exist, use
-`pkg.Type.fn` (unqualified ambiguous selectors exit `2` and list candidate
-signatures). Generic functions, function-typed parameters/returns, and handles
+one function with that name exists; `pkg.Type.fn` selects the receiver function
+by its first parameter type. Ambiguous selectors exit `2` and list candidate
+signatures. Generic functions, function-typed parameters/returns, and handles
 are rejected with a clear error. The interpreter additionally rejects types it
 cannot represent (`Decimal`, `Bytes`, `JsonNumber`) with a clear error; use the
 host backend for those types.
@@ -189,18 +192,19 @@ Flags:
 | `--fuel N` | `1000000` | interpreter step budget (positive integer); accepted and ignored by `--target` |
 | `--entry <file>` | scan | repeatable entry override; loads only the given files plus imports |
 | `--offline` | off | forbid network access during dependency resolution; also respected by host backend |
-| `--target <t>`, `-t <t>` | interpreter | host backend target; `ts` is available (`py`, `go`, `c`, `rs` are planned) |
+| `--target <t>`, `-t <t>` | interpreter | host backend target: `ts`, `py`, `go`, `c`, or `rs` |
 | `--keep` | off | host backend only: retain the temporary build directory and print `lt: kept build at <path>` to stderr; requires `--target` (exit `2` otherwise) |
 | `--list [package]` | — | list packages, callable functions with signatures, and bindings |
 
 Without `--entry`, sources are discovered by scanning `*.lt` under the nearest
 `lt.toml` directory, skipping `out/`, the configured `[build] out` directory,
-`vendor/`, `target/`, `.git/`, `_deps/`, and `node_modules/`. `lt call` loads
-through the normal compiler front-end (`Mode::Locked`) and never writes
-`lt.lock`. The interpreter never executes `[native]` providers. The host backend
-executes `[native]` providers configured in the root `lt.toml` for direct
-dependencies (the existing native-package rules); a missing provider is an
-error naming the package and target.
+`vendor/`, `target/`, `.git/`, `_deps/`, and `node_modules/`; nested directories
+with their own `lt.toml` are skipped unless listed in the root manifest's
+`[workspace] members`. `lt call` loads through the normal compiler front-end
+(`Mode::Locked`) and never writes `lt.lock`. The interpreter never executes
+`[native]` providers. The host backend executes `[native]` providers configured
+in the root `lt.toml` for direct dependencies (the existing native-package
+rules); a missing provider is an error naming the package and target.
 
 Arguments are decoded strictly and type-directed from the declared parameter
 types; the result is encoded the same way. Canonical JSON uses strings for
@@ -224,9 +228,18 @@ form `lt-call-<target>-<pid>-<nanos>`, created exclusively and laid out like
 same temp root. Nothing is written under the project's `out/` or configured
 `[build] out`. The directory is removed after the run on both success and
 failure, with best-effort cleanup on `SIGINT`/`SIGTERM`; `--keep` retains it and
-prints its path to stderr. The TypeScript target runs the generated runner with
-`node --experimental-strip-types`, so Node.js 22.12 or newer must be on `PATH`
-(missing Node or a runner/compile failure exits `1` with stderr diagnostics).
+prints its path to stderr. Each target invokes its toolchain from `PATH`:
+
+| Target | Runner invocation |
+|---|---|
+| `ts` | `node --experimental-strip-types` (Node.js 22.12 or newer) |
+| `py` | `python3 runner.py` |
+| `go` | `go run ./_lt_runner` |
+| `c` | `cc -std=c11 -O2 -I . <sources> -lm` then the compiled binary |
+| `rs` | `cargo run --quiet --example lt_runner` (`CARGO_TARGET_DIR` inside the temp root) |
+
+A missing toolchain or a runner/compile failure exits `1` with stderr
+diagnostics and cleans the temporary directory.
 
 Exit codes: `0` success (including a returned `Result.Err` or `None`), `1`
 runtime/evaluation failure (fuel exhausted, recursion limit, unsupported

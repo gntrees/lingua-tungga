@@ -990,3 +990,58 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
         "6\n"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn sigint_cleans_up_temp_directory() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    let tmp = temp_project("sigint-tmp");
+    let slow_plugin = GOOD_PLUGIN.replace(
+        "import argparse, json, pathlib",
+        "import argparse, json, pathlib, time\ntime.sleep(1)",
+    );
+    let dir = native_project(
+        "sigint",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+        &slow_plugin,
+    );
+    let mut child = Command::new(bin())
+        .args([
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ])
+        .current_dir(&*dir)
+        .env("TMPDIR", tmp.to_str().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn lt");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while entries(&tmp).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        entries(&tmp).len(),
+        1,
+        "temp dir should exist while running"
+    );
+    let rc = unsafe { kill(child.id() as i32, 2) };
+    assert_eq!(rc, 0, "send SIGINT");
+    let status = child.wait().expect("wait lt");
+    assert_eq!(status.code(), Some(130), "SIGINT exit code");
+    assert!(
+        entries(&tmp).is_empty(),
+        "temp dir must be cleaned on SIGINT"
+    );
+}
