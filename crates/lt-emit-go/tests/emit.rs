@@ -157,6 +157,7 @@ fn imports_between_modules_use_go_import_paths() {
 const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
+  list { List } :: import "std"
 
 export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
@@ -183,6 +184,7 @@ export all :: (users: List<User>) -> List<Result<User, Utf8>> {
 fn option_and_result_use_variants() {
     let src = r#"
 main :: package {
+  utf8 { parse_int } :: import "std"
 
 go :: (value: Option<I64>) -> Option<I64> {
   inner :: value?
@@ -258,6 +260,7 @@ clamp :: (value: Option<I64>) -> I64 {
 fn lambdas_carry_parameter_and_result_types() {
     let src = r#"
 main :: package {
+  list { List } :: import "std"
 
 total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
@@ -281,6 +284,7 @@ doubled :: (xs: List<I64>) -> List<I64> {
 fn tests_become_go_test_functions() {
     let src = r#"
 suite :: package {
+  expect :: import "std"
 
 export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
@@ -327,6 +331,7 @@ fn emission_is_deterministic() {
 fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
+  display { to_string } :: import "std"
 
 f :: (x: I64) -> Utf8 {
   x.to_string()
@@ -524,6 +529,7 @@ export main :: () -> I64 {
 fn a_local_ordering_is_not_the_prelude_ordering() {
     let body = r#"
 a :: package {
+  ord :: import "std"
 
 export Ordering :: enum {
   Low
@@ -539,9 +545,9 @@ export rank :: (o: Ordering) -> I64 {
 
 export compare :: (a: I64, b: I64) -> I64 {
   match ord.cmp(a, b) {
-    Ordering.Less => -1
-    Ordering.Equal => 0
-    Ordering.Greater => 1
+    ord.Ordering.Less => -1
+    ord.Ordering.Equal => 0
+    ord.Ordering.Greater => 1
   }
 }
 
@@ -558,7 +564,7 @@ export compare :: (a: I64, b: I64) -> I64 {
         "{module}"
     );
     assert!(module.contains("matchValue.Tag == \"Low\""), "{module}");
-    assert!(module.contains("m1.Lt_ValueOrderingLess"), "{module}");
+    assert!(module.contains("m2.Lt_ValueOrderingLess"), "{module}");
 }
 
 #[test]
@@ -691,6 +697,7 @@ export f :: () -> Option<I64> {
 
     let type_name = r#"
 a :: package {
+  array { len } :: import "std"
 
 Price :: struct {
   value: I64
@@ -803,6 +810,7 @@ export f :: () -> I64 {
 fn usage_names_private_helpers_through_a_bridge() {
     let src = r#"
 a :: package {
+  expect :: import "std"
 
 helper :: (x: I64) -> I64 {
   x
@@ -844,6 +852,7 @@ call_helper :: test {
 fn usage_does_not_import_a_module_it_never_mentions() {
     let src = r#"
 a :: package {
+  expect :: import "std"
 
 constant :: test {
   expect.eq(1, 1)
@@ -867,6 +876,7 @@ constant :: test {
 fn usage_calls_api_declarations_by_their_public_name() {
     let src = r#"
 a :: package {
+  expect :: import "std"
 
 api Price :: struct {
   amount: I64
@@ -923,6 +933,7 @@ bumps_and_ranks :: test {
 fn usage_writes_api_option_values_in_the_plain_shape() {
     let src = r#"
 a :: package {
+  expect :: import "std"
 
 export api present :: (value: Option<I64>) -> Bool {
   match value {
@@ -1050,6 +1061,7 @@ keywords :: package {
 fn locals_and_parameters_escape_package_binding_targets() {
     let src = r#"
 money :: package {
+  list { List } :: import "std"
   MAX_AMOUNT: I64 :: 1_000_000
 
   export compute :: (max_amount: I64) -> I64 {
@@ -1109,6 +1121,7 @@ money :: package {
 fn self_and_reserved_word_binding_targets_are_escaped() {
     let src = r#"
 self_pkg :: package {
+  list { List } :: import "std"
   SELF: I64 :: 5
   TYPE: I64 :: 6
 
@@ -1173,6 +1186,7 @@ self_pkg :: package {
 fn package_binding_targets_are_reserved_in_emitted_tests() {
     let src = r#"
 suite :: package {
+  expect :: import "std"
   MAX_AMOUNT: I64 :: 1_000_000
   SELF: I64 :: 1
 
@@ -1225,6 +1239,7 @@ suite :: package {
 fn emitted_binding_collision_package_compiles_and_tests_with_go() {
     let src = r#"
 suite :: package {
+  expect :: import "std"
   MAX_AMOUNT: I64 :: 1_000_000
   SELF: I64 :: 1
 
@@ -1354,6 +1369,7 @@ export f :: (fmt: I64, m1: I64) -> Utf8 {
 fn json_number_only_programs_select_the_option_runtime() {
     let src = r#"
 a :: package {
+  json { JsonNumber } :: import "std"
 
 export api echo_num :: (n: JsonNumber) -> JsonNumber { n }
 
@@ -1372,6 +1388,7 @@ export api echo_num :: (n: JsonNumber) -> JsonNumber { n }
 fn callback_signatures_contribute_runtime_domains() {
     let src = r#"
 a :: package {
+  dict { Dict } :: import "std"
 
 export api apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
   1
@@ -1399,6 +1416,7 @@ export api apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
 fn list_u8_display_is_distinct_from_bytes() {
     let src = r#"
 a :: package {
+  list { List }, display :: import "std"
 
 export S :: struct {
   raw: Bytes
@@ -1452,6 +1470,7 @@ export show_enum :: (e: E) -> Utf8 {
 fn recursive_enum_display_descriptor_uses_backreference() {
     let src = r#"
 a :: package {
+  list { List }, display :: import "std"
 
 export E :: enum {
   Raw(List<U8>)
@@ -1476,6 +1495,7 @@ export show :: (e: E) -> Utf8 {
 fn recursive_generic_enum_display_descriptor_tracks_args() {
     let src = r#"
 a :: package {
+  list { List }, display :: import "std"
 
 export K<T> :: enum {
   Marker(List<U8>)
@@ -1520,6 +1540,7 @@ export api consume :: (u: Utf16, p: Utf32) -> I64 {
 fn generic_struct_display_descriptor_preserves_instantiated_fields() {
     let src = r#"
 a :: package {
+  list { List }, display :: import "std"
 
 export Box<T> :: struct { value: T }
 
@@ -1545,6 +1566,7 @@ fn cross_package_struct_display_override_uses_the_declaring_module() {
                 "lib.lt",
                 r#"
 lib :: package {
+  list { List } :: import "std"
 
 export Price :: struct { items: List<U8> }
 
@@ -1558,6 +1580,7 @@ to_string :: (p: Price) -> Utf8 { "price" }
                 r#"
 main :: package {
   lib { Price } :: import
+  display :: import "std"
 
   export show :: (p: Price) -> Utf8 { display.to_string(p) }
 }
@@ -1719,6 +1742,8 @@ fn a_compact_arm_renders_payloads_like_the_fallback_path() {
     // into `List(...)` for a `List<U8>` payload.
     let src = r#"
 payload_display :: package {
+  list { List } :: import "std"
+
   export Data :: enum {
     Raw(List<U8>)
     Empty
@@ -1784,6 +1809,8 @@ payload_display :: package {
 fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
     let src = r#"
 main :: package {
+  list { List }, map { Map } :: import "std"
+
   SEED: List<I64> :: [1, 2]
 
   export push_one :: (xs: List<I64>, value: I64) -> List<I64> {

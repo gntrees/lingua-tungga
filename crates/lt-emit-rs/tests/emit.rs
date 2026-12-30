@@ -188,6 +188,8 @@ p :: package {
 fn recursive_generic_enum_with_changing_args_terminates_emission() {
     let src = r#"
 p :: package {
+  list { List } :: import "std"
+
   K<T> :: enum {
     Marker(List<U8>)
     Raw(T)
@@ -206,6 +208,8 @@ p :: package {
 fn generated_helpers_do_not_shadow_module_functions() {
     let src = r#"
 list_collision :: package {
+  list { List } :: import "std"
+
   list_value :: () -> U64 { 7 }
   export append_seven :: (xs: List<I64>) -> List<I64> {
     xs.push(7)
@@ -253,6 +257,8 @@ captured_local :: package {
 fn usage_matches_are_compact() {
     let src = r#"
 compact :: package {
+  expect :: import "std"
+
   export api pick :: (o: Option<I64>) -> Result<I64, NumError> {
     Ok(match o {
       Some(value) => value

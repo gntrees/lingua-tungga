@@ -58,6 +58,9 @@ fn local_stdlib_names_lower_as_receiver_calls() {
     let ir = lower(
         r#"
 p :: package {
+  list :: import "std"
+  result :: import "std"
+
   export list_local :: () -> U64 {
     list :: [1, 2]
     list.len()
