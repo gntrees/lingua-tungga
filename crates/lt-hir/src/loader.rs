@@ -346,8 +346,12 @@ struct Loader<'a> {
 impl<'a> Loader<'a> {
     fn load_prelude(&mut self) {
         let parsed = parse(PRELUDE_SOURCE);
-        self.diagnostics
-            .extend(parsed.diagnostics.into_iter().map(|d| (PathBuf::from(PRELUDE_PATH), d)));
+        self.diagnostics.extend(
+            parsed
+                .diagnostics
+                .into_iter()
+                .map(|d| (PathBuf::from(PRELUDE_PATH), d)),
+        );
         let Some(package) = parsed.file.packages.first() else {
             return;
         };
@@ -392,7 +396,11 @@ impl<'a> Loader<'a> {
 
     fn ensure_std_module(&mut self, package: &str) -> ModuleId {
         let dependency = self.ensure_std_dependency();
-        if let Some(id) = self.by_name.get(&(dependency, package.to_string())).copied() {
+        if let Some(id) = self
+            .by_name
+            .get(&(dependency, package.to_string()))
+            .copied()
+        {
             return id;
         }
         let source = format!("{package} :: package {{\n}}\n");
@@ -614,15 +622,14 @@ impl<'a> Loader<'a> {
     ) -> Result<ModuleId, String> {
         if decl.from.as_deref() == Some("std") {
             if !crate::std_catalog::is_std_package(&decl.package) {
-                return Err(format!(
-                    "`std` has no package `{}`",
-                    decl.package
-                ));
+                return Err(format!("`std` has no package `{}`", decl.package));
             }
             return Ok(self.ensure_std_module(&decl.package));
         }
         if decl.from.as_deref() == Some("std") {
-            return Err("dependency key `std` is reserved for the built-in standard library".to_string());
+            return Err(
+                "dependency key `std` is reserved for the built-in standard library".to_string(),
+            );
         }
         let target_dependency = match &decl.from {
             Some(key) => {

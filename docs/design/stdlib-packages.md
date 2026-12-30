@@ -1,6 +1,11 @@
 # Importable stdlib packages and import v5 syntax
 
-> **Status: accepted design; implementation plan awaiting user approval.**
+> **Status: implemented on branch `feat/stdlib-imports`; pending review/PR/CI.**
+> Implementation notes: the compiler keeps an internal core-prelude module for
+> `Pair`/`NumError` and imported library types (`Ordering`, `Rounding`, `Entry`,
+> `Value`), while the old user-visible `value` package is dissolved. When a user
+> package is named `value`, the internal prelude is emitted under a non-colliding
+> `lt_core` module name so generated targets never collide.
 > This document supersedes the earlier brainstorming mapping. Import *semantics*
 > (package identity, dependency loading, re-exports) remain the v4 model from
 > [`import-v4.md`](../import-v4.md); this document changes the import *spelling* and
@@ -364,17 +369,17 @@ are fixed but must be finished before S8.
 
 ### 9.5 Implementation checklist
 
-- [ ] S1 import v5 AST/parser/formatter + destructuring `as`
-- [ ] S1 negative parser/formatter tests
-- [ ] S2 HIR import model + per-spec unused + re-export/per-item export
-- [ ] S2 `std` key resolution and old-form diagnostics
-- [ ] S3 built-in `std` catalog + intrinsic lowering + coverage tests
-- [ ] S4 core boundary, prelude dissolution, type ownership, receiver gating
-- [ ] S4 `display`/`expect`/conversion/operator semantics tests
-- [ ] S5 five-target emitters and runtime/conformance tests
-- [ ] S6 CLI/LSP/tooling updates and migrate v3 renderer
-- [ ] S7 spec/grammar/stdlib/guides/examples/playground/bench/docs/changelog
-- [ ] S8 full workspace/clippy/fmt/conformance gate
+- [x] S1 import v5 AST/parser/formatter + destructuring `as`
+- [x] S1 negative parser/formatter tests
+- [x] S2 HIR import model + per-spec unused + re-export/per-item export
+- [x] S2 `std` key resolution and old-form diagnostics
+- [x] S3 built-in `std` catalog + intrinsic lowering + coverage tests
+- [x] S4 core boundary, prelude dissolution, type ownership, receiver gating
+- [x] S4 `display`/`expect`/conversion/operator semantics tests
+- [x] S5 five-target emitters and runtime/conformance tests
+- [x] S6 CLI/LSP/tooling updates and migrate v3 renderer
+- [x] S7 spec/grammar/stdlib/guides/examples/playground/bench/docs/changelog
+- [x] S8 full workspace/clippy/fmt/conformance gate
 - [ ] Review + PR + CI + merge after formal-verification thread settles
 
 ## 10. Acceptance gate

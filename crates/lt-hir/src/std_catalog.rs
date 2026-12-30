@@ -225,11 +225,10 @@ pub fn has_function(pkg: &str, name: &str) -> bool {
         return true;
     }
     match pkg {
-        "decimal" => {
-            name.strip_prefix("from_")
-                .and_then(crate::types::FixedInt::from_name)
-                .is_some()
-        }
+        "decimal" => name
+            .strip_prefix("from_")
+            .and_then(crate::types::FixedInt::from_name)
+            .is_some(),
         "bytes" => bytes_helper(name) || name.starts_with("from_") || name.starts_with("to_"),
         _ => false,
     }

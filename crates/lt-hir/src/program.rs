@@ -356,9 +356,7 @@ impl Program {
 
     /// True for a compiler-shipped package in the built-in `std` dependency.
     pub fn is_std_module(&self, module: ModuleId) -> bool {
-        self.modules
-            .get(module)
-            .is_some_and(|m| m.is_stdlib)
+        self.modules.get(module).is_some_and(|m| m.is_stdlib)
     }
 
     /// Name of the `std` package a module represents, if it is one.

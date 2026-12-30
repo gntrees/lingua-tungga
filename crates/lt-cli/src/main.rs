@@ -577,9 +577,11 @@ fn prepare(
     // One module per package. Root modules mirror their source path; external
     // packages live under `_deps/<key>/`. Package names inside one dependency
     // are unique, so paths never collide.
-    let user_has_value_package = checked.program.modules.iter().any(|module| {
-        module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == "value"
-    });
+    let user_has_value_package = checked
+        .program
+        .modules
+        .iter()
+        .any(|module| module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == "value");
     let prelude_output_name = if user_has_value_package {
         let mut candidate = "lt_core".to_string();
         let mut suffix = 1;

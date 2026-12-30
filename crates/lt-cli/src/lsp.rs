@@ -2087,9 +2087,7 @@ fn remove_import_edit(module: &lt_hir::Module, label: &str) -> Option<Value> {
                     .rfind(',')
                     .map(|index| line_start + index)
             });
-        let Some(comma) = comma else {
-            return None;
-        };
+        let comma = comma?;
         let mut end = comma + 1;
         while end < line_end && matches!(bytes[end], b' ' | b'\t') {
             end += 1;
@@ -2113,9 +2111,7 @@ fn remove_import_edit(module: &lt_hir::Module, label: &str) -> Option<Value> {
                     .rfind(',')
                     .map(|index| line_start + index)
             });
-        let Some(comma) = comma else {
-            return None;
-        };
+        let comma = comma?;
         return Some(json!({
             "range": span_range(source, Span::new(comma, import.span.end)),
             "newText": ""

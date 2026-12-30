@@ -3293,7 +3293,6 @@ fn check_imports(
                 ));
             }
         }
-
     }
 }
 
@@ -3311,7 +3310,14 @@ fn check_unused_imports(
         if module.is_stdlib {
             continue;
         }
-        let used = used_import_bindings(program, module_id, &module.source, module.ast.span, &module.imports, types);
+        let used = used_import_bindings(
+            program,
+            module_id,
+            &module.source,
+            module.ast.span,
+            &module.imports,
+            types,
+        );
         for (index, import) in module.imports.iter().enumerate() {
             if import.items.iter().any(|item| item.is_export) || used.contains(&index) {
                 continue;
@@ -3386,14 +3392,21 @@ fn used_import_bindings(
         let mut segment = rest;
         while segment.starts_with('.') {
             segment = segment[1..].trim_start();
-            while segment.chars().next().is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+            while segment
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+            {
                 segment = &segment[1..];
             }
             segment = segment.trim_start();
         }
         let home = crate::std_catalog::home_package(ty);
         let is_conversion = method.starts_with("to_")
-            && matches!(ty, Ty::Fixed(_) | Ty::Int | Ty::Text(_) | Ty::Str | Ty::Bytes);
+            && matches!(
+                ty,
+                Ty::Fixed(_) | Ty::Int | Ty::Text(_) | Ty::Str | Ty::Bytes
+            );
         let method_home = if method == "to_string" {
             Some("display")
         } else if is_conversion {
@@ -3404,9 +3417,7 @@ fn used_import_bindings(
         let Some(pkg) = method_home else {
             continue;
         };
-        if method != "to_string"
-            && !crate::std_catalog::has_function(pkg, &method)
-        {
+        if method != "to_string" && !crate::std_catalog::has_function(pkg, &method) {
             continue;
         }
         for (index, import) in imports.iter().enumerate() {
@@ -6942,7 +6953,10 @@ impl<'a> Checker<'a> {
                     if let Some(decl) = self.program.find_enum(prelude, &item) {
                         return Some((
                             decl.clone(),
-                            TypeName { module: prelude, name: item },
+                            TypeName {
+                                module: prelude,
+                                name: item,
+                            },
                         ));
                     }
                 }
