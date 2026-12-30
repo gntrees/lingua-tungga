@@ -3356,7 +3356,9 @@ fn run_harness_with_lock(
     match target {
         "ts" => {
             let mut cmd = std::process::Command::new("node");
-            cmd.arg("--test").arg(harness_path);
+            cmd.arg("--experimental-strip-types")
+                .arg("--test")
+                .arg(harness_path);
             cmd.env_remove("NODE_TEST_CONTEXT");
             match spawn_outcome(&mut cmd, workspace) {
                 Ok(out) => RunnerOutcome {
