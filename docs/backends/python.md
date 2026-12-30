@@ -1,7 +1,7 @@
 # Python Backend
 
-Second target. Status: **low-level types plan target**; `mypy --strict` is the static
-gate and the full conformance suite passes in `pytest`.
+Second target. Status: **shipped**; `mypy --strict` is the static gate and the full
+conformance suite passes in `pytest`.
 
 ## Representation
 
@@ -25,7 +25,7 @@ gate and the full conformance suite passes in `pytest`.
 | `Map<K,V>` | native `dict[K,V]` with sorted-key helpers for hashable primitive keys; `_lt.LMap[K,V]` ordered-entry fallback for composite/unhashable keys |
 | `Dict<V>` | native `dict[str,V]` (`Utf8` keys, insertion order) |
 | `(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
-| `Value` | prelude enum `value` with `Int(I64)`, `Number(JsonNumber)`, `Str(Utf8)`; `_lt.json_parse/json_stringify` |
+| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`) with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `_lt.json_parse/json_stringify` |
 | `Set<T>` | native `set[T]` with sorted helpers for hashable primitive elements; `_lt.LSet[T]` ordered-entry fallback for composite/unhashable elements |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
@@ -111,4 +111,4 @@ installed only if they are not already available.
 - Generic type parameters are erased in Python (duck typing); generic structs/enums become regular classes.
 - Fixed-width integers are represented by `int`; masking/sign application happens on emitted operations and at `api` boundaries.
 - `Utf8`/`Ascii`/`Utf32` use `str` native in `api`; `Utf16` uses a wrapper because Python `str` cannot preserve unpaired UTF-16 code units.
-- Collection and text builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`).
+- Collection and text functions accept both canonical package-qualified calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`); both require importing the home package from `std`. The legacy `Str` type was removed in 0.17.0 and replaced by `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`.

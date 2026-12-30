@@ -5,7 +5,9 @@
 > specification; see [`docs/spec.md`](../docs/spec.md). The v2 import decision is superseded by
 > [`import-v3.md`](../docs/import-v3.md).
 
-Status: **current**, already merged into `main` as v2.
+Status: **historical**, merged into `main` as v2 and later superseded by the Jai-style
+syntax cut, import v5, explicit stdlib packages, and the v5 type redesign; see
+[`docs/spec.md`](../docs/spec.md).
 This document was the source of truth during the exploration; `PLAN.md`, `docs/spec.md`, and
 `docs/grammar.ebnf` have not yet been adjusted (see §12).
 

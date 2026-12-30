@@ -1,6 +1,6 @@
 # Design note: embedded fields and one-step widening
 
-Status: implemented on `main` (0.13.x); `embed` is normative in the [language specification §5.4a](../spec.md#5-4a-widening-through-embed).
+Status: implemented on `main` (0.13.x) and current in 0.18.x; `embed` is normative in the [language specification §5.4a](../spec.md#5-4a-widening-through-embed). The examples below use `Utf8`, the current replacement for the pre-0.17 `Str` type.
 
 ## Problem
 
@@ -8,9 +8,9 @@ Generated table declarations need both views of the same value:
 
 ```lt
 TableInfo :: struct {
-  name: Str
-  schema: Option<Str>
-  alt: Option<Str>
+  name: Utf8
+  schema: Option<Utf8>
+  alt: Option<Utf8>
   columns: List<ColumnInfo>
 }
 
@@ -35,7 +35,7 @@ every value has exactly one host record type.
 
 | Option | Why not / why chosen |
 |---|---|
-| Structural assignability for any struct with all base fields | Rejected. It silently makes `Wrapper { name: Str }` a `TableInfo`, weakens nominal typing everywhere, and is impossible to map to Go structs without an interface or conversion. |
+| Structural assignability for any struct with all base fields | Rejected. It silently makes `Wrapper { name: Utf8 }` a `TableInfo`, weakens nominal typing everywhere, and is impossible to map to Go structs without an interface or conversion. |
 | Full struct inheritance (`D` extends `B`) | Rejected for this change. Go has no inheritance; emitting `D` as a distinct struct would need either an interface (dynamic dispatch) or a generated converter. It also creates field-promotion/shadowing questions for arbitrary column names. |
 | User-declared `interface` / `trait` implemented explicitly | Rejected. Go methods would be dynamic dispatch, and field access through a protocol still needs either methods or generated monomorphisation. Both are larger changes than the downstream need. |
 | Emitter-only projection based on field shape | Rejected. Without a source marker, the checker cannot distinguish an intentional wrapper from an accidental one, so the same source would be accepted by one emitter heuristic and rejected by another. |
@@ -87,7 +87,7 @@ other field. Duplicate names in one struct are already a compile error, so:
   column on the host side. `metadata` or `table_meta` are safe. It has the
   complete column set, and there are infinitely many valid snake_case names, so
   a fresh name always exists;
-- a field literally named `embed` is still legal: `embed: Str` is a field,
+- a field literally named `embed` is still legal: `embed: Utf8` is a field,
   while `embed x: T` is the marker. The parser distinguishes them by lookahead.
 
 This is why arbitrary database column names are supported: the `embed` marker,

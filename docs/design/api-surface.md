@@ -1,14 +1,24 @@
 # Design note: `api` — the target-facing contract surface
 
 Status: shipped, then partially superseded by
-[native-types.md](native-types.md): the default `api` surface is now
-target-native for TypeScript, Python, Go, Rust, and C (including M3 native host
-collections with documented composite-key fallbacks); the C-ABI-driven shape
-restrictions described below remain as the
-historical design and as the basis for a future FFI profile. The initial design
-landed through P3 (syntax, checker, manifest, TS/Python/Go snapshots, Go plain
-types, target-name mangling); C and Rust followed in 0.10.0/0.11.0, runtime-free
-function pointers in 0.12.0, and opaque handles in 0.13.0. Target: spec v3.0.
+[native-types.md](native-types.md) and [low-level-types.md](low-level-types.md):
+the default `api` surface is target-native for TypeScript, Python, Go, Rust,
+and C (including native host collections with documented composite-key
+fallbacks), and the type vocabulary uses fixed-width integers, text types,
+`Decimal<S, W>`, and `JsonNumber` rather than the historical `Int`/`Str`. The
+initial design landed through P3 (syntax, checker, manifest, TS/Python/Go
+snapshots, Go plain types, target-name mangling); C and Rust followed in
+0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and opaque handles in
+0.13.0.
+
+> **Historical scope note (current state: 0.18.x).** The `ApiTy` subset,
+> `Int`/`Str` spellings, C-ABI shape rules, Go monomorphisation plan, and
+> `LtStr`/`lt_api.h` details below are the historical v2.2/v3 design record;
+> current `api` rules and target-native mappings are in spec §6.7 and the
+> [backend pages](../backends/index.md). The unmerged
+> `feat/api-abi-contract` branch proposes an opt-in `api abi` C ABI v1; it is
+> **not** part of current main or the 0.18.0 release. A C-compatible FFI/ABI
+> profile remains deferred.
 
 ## Problem
 
@@ -231,9 +241,11 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 ## Deferred
 
 - **`export api import`**: facade packages for the contract.
-- **FFI profile**: a stricter subset (`Int`/`Bool` and structs of them)
-  for consumers that need trivially copyable layout. Separate profile, not the
-  default contract.
+- **FFI profile**: a stricter subset for consumers that need trivially copyable
+  layout (this early design names `Int`/`Bool`; current scalar names are
+  fixed-width integers and `Bool`). Separate profile, not the default contract.
+  An `api abi` C ABI v1 proposal exists on the unmerged
+  `feat/api-abi-contract` branch; it is not part of current main or 0.18.0.
 
 ## Breaking changes recorded for v2.2
 

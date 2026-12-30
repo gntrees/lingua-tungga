@@ -1,6 +1,14 @@
 # Design note: low-level types, fixed-scale Decimal, and boundary conversion
 
-Status: **implemented for 0.17.0; audit and hardening follow-ups remain** ([audit backlog](../../engineering/audit/README.md)). Target: post-v4, breaking before 1.0.
+Status: **implemented and shipped in 0.17.0; audit follow-ups for the 2026-12-22 tree are complete, and post-0.18 audit reruns remain pending** ([audit backlog](../../engineering/audit/README.md)); maintained through 0.18.x. Target: post-v4, breaking before 1.0.
+
+> **Current-state note (0.18.x).** The type system, Decimal, text types,
+> boundary modes, and JSON/JsonNumber rules below remain current. On top of
+> them, 0.18.0 adds explicit `std` package imports
+> ([stdlib-packages.md](stdlib-packages.md)), native packages and compiler
+> plugins ([native-packages.md](native-packages.md)), and `lt verify`. A C ABI
+> v1 (`api abi`) proposal exists on the unmerged `feat/api-abi-contract`
+> branch; it is not part of current main or 0.18.0 and is not described here.
 
 This plan builds on spec v4 (`Decimal` + checked numeric `Result<T, NumError>`,
 `unwrap` removal, nested match exhaustiveness) and keeps `api` as the host

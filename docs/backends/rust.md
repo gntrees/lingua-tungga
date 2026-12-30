@@ -1,6 +1,6 @@
 # Rust
 
-Rust is the second native target. Both `api` and non-`api` code are idiomatic Rust
+Rust is the second native target (shipped in 0.11.0). Status: **shipped**. Both `api` and non-`api` code are idiomatic Rust
 (`Option`, `Result`, `Vec`, `BTreeMap`, `BTreeSet`) with nominal low-level types. A
 C-compatible FFI profile is a future, separate adapter.
 
@@ -45,7 +45,7 @@ the runtime `LtDisp`/`Display` when their fields do. A handle is an opaque host-
 not a pointer or an integer ID; the host creates, owns, and frees it. The nullable-pointer
 optimization applies to `Option<Handle>` as shown above, and types containing a handle lose
 `Eq`/`Ord`/`Display`. `api` procedures are ordinary `pub fn`
-items inside their package module; there is no C header and no `LtStr` conversion layer.
+items inside their package module; there is no C header and no legacy `LtStr` conversion layer (the pre-0.17 `Str` type was replaced by `Utf8` and the other low-level text types).
 Fixed-width types are native Rust integers and checked arithmetic uses `checked_*` helpers;
 `Decimal<S,W>` is a newtype so only the coefficient is stored. Package-level bindings keep
 `UPPER_SNAKE_CASE` (`MAX_AMOUNT`), and source identifiers that collide with Rust keywords
@@ -70,8 +70,10 @@ including `LtDisp`, `Dict`, Unicode-aware `utf8` helpers, byte helpers, fixed-wi
 helpers where needed, and numeric display. Fixed-width arithmetic is checked and returns
 `Result<T, NumError>`; `Decimal<S,W>` arithmetic returns `Result<Decimal<S,W>, NumError>`.
 Generics are native Rust generics, closures are `Box<dyn Fn>` captured by `move`, and JSON
-is a hand-written parser and serializer over the generated `Value` enum (`Int(I64)`,
-`Number(JsonNumber)`, `Str(Utf8)`). The runtime uses `Option::is_some_and`, so the minimum
+is a hand-written parser and serializer over the generated `Value` enum exported by the
+`json` package (`Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)`; the variant name `Str`
+is historical while its payload is the current `Utf8` type). The runtime uses
+`Option::is_some_and`, so the minimum
 toolchain is **rustc 1.70**.
 
 Text types are nominal newtypes so their invariants are explicit: `Utf8` is a valid UTF-8

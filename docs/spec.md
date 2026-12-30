@@ -1,13 +1,6 @@
 # Lingua Tungga — Language Specification v5.0 (Low-level types)
 
-Status: **v5.0 specification target — breaking post-v4 low-level types.** This is the
-current specification per the approved [low-level types plan](design/low-level-types.md);
-implementation lands in phases. v5 removes legacy `Int` and `Str` and dynamic `Decimal`,
-adds fixed-width integers `U8`–`U128`, explicit text types
-`Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`,
-bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary
-modes. It builds on v4.0's checked arithmetic returning `Result<T, NumError>`, removal of
-`option.unwrap`/`result.unwrap`, and nested-pattern `match` exhaustiveness.
+Status: **v5.0 current specification — low-level types shipped in 0.17.0; import v5 and explicit `std` packages added in 0.18.0.** This is the current specification per the approved [low-level types plan](design/low-level-types.md), which was implemented in phases through 0.17.0. v5 removes legacy `Int` and `Str` and dynamic `Decimal`, adds fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes. It builds on v4.0's checked arithmetic returning `Result<T, NumError>`, removal of `option.unwrap`/`result.unwrap`, and nested-pattern `match` exhaustiveness. The 0.18.0 release adds explicit `std` package imports (import v5), native packages and compiler plugins ([design/native-packages.md](design/native-packages.md)), and `lt verify` ([cli.md](cli.md), [formal verification design](../engineering/formal-verification-design.md)).
 
 History: v4.0 is a breaking numeric redesign: arithmetic is checked and returns
 `Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match`
@@ -26,15 +19,15 @@ packages per file. Import v5 ([`import-v5.md`](./import-v5.md)) changes the impo
 spelling to source-first specs, contextual `as`, comma multi-import, per-item `export`,
 a trailing dependency key string, and explicit `std` package imports; package identity
 and addressing remain import v4. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api types
-and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic Rust for
-non-`api` declarations, `#[repr(C)]` tag-plus-union shapes for `api`, native generics, and
-target-native `api` surfaces (Rust/Go emit native types; TS/Python/C use their host types
-with runtime fallbacks). A future C-compatible FFI profile is separate. v2.6 adds function
+and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native
+Rust for both `api` and non-`api` declarations, native generics, and target-native `api`
+surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime
+fallbacks). A future C-compatible FFI profile is separate. v2.6 adds function
 pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of
 truth for package addressing is [`import-v4.md`](./import-v4.md); current import spelling
 and explicit stdlib packages are in [`import-v5.md`](./import-v5.md) and §13/§17. The
 dependency, manifest,
-and lock design is in [`import-v3.md`](./import-v3.md). The rationale for `api` is in
+and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in
 [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
@@ -77,9 +70,9 @@ bounded data without a runtime collection.
 Lingua Tungga is a pure logic language compiled into TypeScript, Python, Go,
 C, and Rust libraries.
 
-**What exists in v3**
+**What exists in v5 (current)**
 
-- `package` (nominal namespace; one or more per file, with package-scoped imports)
+- `package` (nominal namespace; one or more per file, with package-scoped imports) and `native` interface-only packages supplied by root-configured providers ([design/native-packages.md](design/native-packages.md))
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
 - Core types: fixed-width integers `U8`/`U16`/`U32`/`U64`/`U128` and `I8`/`I16`/`I32`/`I64`/`I128`; fixed-scale `Decimal<S, W>`; `Bool`; text types `Ascii`/`Utf8`/`Utf16`/`Utf32`; `Bytes`; fixed-size arrays `T[N]`; `Option`, `Result`, `NumError`, `Pair`; checked numeric arithmetic and bitwise/shift operators returning `Result`
@@ -89,6 +82,7 @@ C, and Rust libraries.
 - Template literals, tagged templates, JSX (struct literal)
 - Package-addressed imports scoped to the package block, source-first specs with contextual `as`, comma multi-import, per-item `export`, a trailing dependency key string, and explicit `std` imports; external dependencies through `lt.toml`
 - `test` declarations inside a package
+- Verification ghost syntax (`requires`/`ensures`/`assume`/`decreases`, loop and struct/enum `invariant`, `refine`, `verify.model`, and `spec` helpers) consumed by `lt verify` and erased from generated libraries (§18)
 
 **What does not exist and never will**
 
@@ -98,7 +92,7 @@ concurrency, macros, per-target conditional code.
 
 **What is deferred**
 
-External schema codegen, executable/`main`, LSP, a fourth target.
+External schema codegen and executable/`main`.
 
 ---
 
@@ -312,7 +306,7 @@ Only `Decimal<S, W>` exists; `Decimal<S>` is sugar for `Decimal<S, I128>`.
   error.
 - The runtime value is the coefficient only; the scale is in the type, not stored at
   runtime. `Decimal<S, W>` values with the same `(S, W)` compare exactly, and `Display`
-  renders the fixed scale with zero padding (`Decimal<2>` displays `1.50`, `Decimal<0>`
+  renders the fixed scale with zero padding (`Decimal<2, I128>` displays `1.50`, `Decimal<0, I128>`
   displays `5`). Built-in `Display`, `Eq`, and `Ord` cannot be overridden.
 - `Decimal` is a built-in special syntax (a constant scale plus default width), not general
   const generics or default type parameters.
@@ -607,7 +601,7 @@ override the boundary mode (§6.7). Struct, enum, and handle declarations use ba
 // src/money.lt
 money :: package {
   export Price :: struct {
-    amount: Decimal<2>
+    amount: Decimal<2, I128>
     currency: Utf8
   }
 
@@ -1045,7 +1039,7 @@ Three traits are known to the compiler. All are **derived automatically** for ev
 | `Eq` | Structural comparison of all fields/variants. |
 | `Ord` | Lexicographic over fields in declaration order; enum variants sorted in declaration order. |
 
-Fixed-width integers, `Decimal<S, W>`, the text types (`Ascii`/`Utf8`/`Utf16`/`Utf32`), `Bytes`, and `JsonNumber` have built-in `Display`, `Eq`, and `Ord`; `to_string` cannot be overridden for them. `Decimal` compares exactly within the same `(S, W)` and displays its fixed scale with zero padding (`1.50` for `Decimal<2>`, `5` for `Decimal<0>`); `Bytes` displays as `Bytes(1, 2)` (empty `Bytes()`) and orders by unsigned byte value. `JsonNumber` displays its exact lexeme.
+Fixed-width integers, `Decimal<S, W>`, the text types (`Ascii`/`Utf8`/`Utf16`/`Utf32`), `Bytes`, and `JsonNumber` have built-in `Display`, `Eq`, and `Ord`; `to_string` cannot be overridden for them. `Decimal` compares exactly within the same `(S, W)` and displays its fixed scale with zero padding (`1.50` for `Decimal<2, I128>`, `5` for `Decimal<0, I128>`); `Bytes` displays as `Bytes(1, 2)` (empty `Bytes()`) and orders by unsigned byte value. `JsonNumber` displays its exact lexeme.
 
 - **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all
   targets implement them through different paths (`sort.Slice`, `__lt__`, a C comparator); allowing
@@ -1278,7 +1272,8 @@ The legacy v3 reader is kept only for that migration path, not for normal compil
 
 ### Manifest
 
-External dependencies are declared in `lt.toml` at the project root:
+External dependencies are declared in `lt.toml` at the project root, together
+with optional build/boundary, package, workspace, and native provider config:
 
 ```toml
 [build]
@@ -1287,50 +1282,45 @@ out = "dist"
 [dependencies]
 acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
 utils = { path = "../utils" }
+money = { registry = "main", version = "^1.2" }
+
+[package]
+name = "money"
+version = "1.2.0"
+license = "MIT"
+
+[workspace]
+members = ["packages/app", "packages/lib"]
+
+[native."fs"]
+ts = ["node", "native/fs-plugin.mjs"]
 ```
 
 - Dependency keys follow `[a-z][a-z0-9_]*` and are used as the trailing string in `:: import "<key>"`; keys cannot contain `/`. The key `std` is reserved for the built-in standard library and cannot be declared as a user dependency; it has no manifest, lock, network, or vendor entry.
-- `version` accepts a semver range (`^`, `~`, `=`, `*` in v1), an exact tag, or a 40-hex
-  commit. Branches are rejected.
-- `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the
-  dependency's package root and must contain that dependency's `lt.toml`.
-- `[build] out` is optional and relative to the project root; it sets the default output root
-  for `lt build`/`lt test`, and `--out` overrides it. Absolute paths and `..` are rejected.
-- Otherwise the v1 manifest only contains `[dependencies]`; `[package]`, workspaces, and publishing
-  metadata are deferred.
-- The project root = the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only
-  local imports are allowed.
+- `version` accepts an extended semver range (`^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, `!=`, combined with comma-separated AND), an exact tag, or a 40-hex commit. Branches are rejected. Pre-release versions match only when the requirement names a pre-release.
+- `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the dependency's package root and must contain that dependency's `lt.toml`.
+- `[package]` is all-or-nothing: when present, `name`, `version` (semver), and `license` are required for publishing.
+- `[workspace] members` lists relative member directories inside the workspace root; member `[dependencies]` tables merge with the root table (conflicting specs for one key are an error), and one `lt.lock` lives at the workspace root.
+- `[native]` is root-only executable provider configuration for `name :: native { ... }` packages: `<package>` or `<dependency>/<package>` keys map `ts`/`py`/`go`/`c`/`rs` to argv arrays or tables with `argv` and optional `cwd`/`managed` (§13, [cli.md](cli.md), [design/native-packages.md](design/native-packages.md)).
+- `[build] out` is optional and relative to the project root; it sets the default output root for `lt build`/`lt test`, and `--out` overrides it. Absolute paths and `..` are rejected. `[api] boundary` sets the default boundary mode (§6.7).
+- The project root is the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only local imports are allowed.
 
 ### Dependency resolution
 
 - `std` is built in and never resolved, locked, fetched, or vendored; only imported `std` packages are loaded from the compiler-shipped catalog.
 - Resolution is **transitive**: each dependency's manifest is also read.
-- One version per source per build: the resolver picks the highest version satisfying all
-  ranges. Ranges that cannot be reconciled = compile error, with the list of parents and their ranges.
-- v1 sources: git (`https`/`ssh`) and local paths. No registry.
-- Path dependencies are not pinned to a commit; always live. Their transitive dependencies still enter the lock.
-- Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. No raw-file
-  transport; URL imports were removed. Authentication uses git credentials. No custom signatures in v1.
+- The resolver backtracks with extended semver ranges, prefers locked versions when they still satisfy all requirements and are not movable, otherwise tries the highest version, and reports conflict traces naming every involved parent, source, and range. Pre-release matching is opt-in through the requirement. One version per source per build is enforced; multi-version per source is deferred to Phase 5.
+- Sources are `git` (`https`/`ssh`), local `path`, and optional `registry` (a named registry from user config). `git` candidates are semver tags, exact tags, or 40-hex commits; branches are rejected. Path dependencies are not pinned to a commit; always live, while their transitive dependencies enter the lock.
+- Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. Registry indexes allow `file://` for local/test use and plain `http://` only on loopback or with `LT_ALLOW_INSECURE_REGISTRY=1`. URL imports do not exist. Registry archives are immutable per version, SHA-256 verified, and safely extracted.
 
 ### Lockfile
 
-- `lt.lock` is a versioned-format resolution graph: canonical source, commit, root, sha256 per
-  file, and edge requirements. An entry's identity is `(source, commit)`, not content. The
-  built-in `std` dependency has no lock entry.
-- `lt.lock` must be committed.
-- **The build and check never write the lock.** A missing, incomplete, or unsatisfying lock (against the manifest
-  ranges) = error telling you to run `lt update <key>` or `lt update --all`.
-- `lt update <key>` re-resolves that key and its closure; `lt update --all` re-resolves
-  the entire graph. `lt add` writes the manifest and lock; `lt remove` prunes the lock entries
-  that are no longer reachable.
-- Source order during build: `vendor/` → cache → fetch the locked commit. `--offline` forbids
-  network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`;
-  `LT_CACHE_DIR` overrides it.
-- `lt vendor` copies the locked source tree into `vendor/`; path dependencies are not vendored.
-- `lt migrate [--write]` migrates local path specifiers, v3 dependency paths
-  whose first segment is a manifest key, GitHub raw URLs with a tag or commit,
-  and multi-package files, rendering v5 import syntax. Dry-run is the default. Old v4
-  import spellings are diagnosed, not migrated.
+- `lt.lock` is `version = 2`: a resolution graph with stable node IDs (`git+<canonical-source>#<commit>`, `registry+<canonical-index>#<package>@<version>`, `path+<relative-path>`), canonical source/version/checksum metadata, per-file SHA-256 hashes (including `native/**` assets for git/registry nodes), stable edges, and optional attestation/yanked fields. The built-in `std` dependency has no lock entry.
+- `lt.lock` must be committed. Lock v1 or an incomplete lock is rejected with `lt update --all` as the repair command.
+- **Build, check, test, and vendor never write the lock.** Only `lt add`, `lt remove`, and `lt update` write `lt.lock`; `lt update <key>` re-resolves that key and its closure, and `lt update --all` re-resolves the entire graph. `lt add` writes the manifest and lock; `lt remove` prunes unreachable lock entries.
+- Source order during build: `vendor/` → cache → fetch the locked commit. `--offline` forbids network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; `LT_CACHE_DIR` overrides it. `lt vendor` copies locked git and registry sources into `vendor/`; path dependencies are not vendored.
+- `lt migrate [--write]` migrates local path specifiers, v3 dependency paths whose first segment is a manifest key, GitHub raw URLs with a tag or commit, and multi-package files, rendering v5 import syntax. Dry-run is the default. Old v4 import spellings are diagnosed, not migrated.
+- Native provider metadata and `native/**` archive/locking rules are specified in [design/dependency-v2.md](design/dependency-v2.md) and [design/native-packages.md](design/native-packages.md); operational details are in [package-manager.md](package-manager.md).
 
 ---
 
@@ -1669,3 +1659,24 @@ Reserved names:
 Within a spec version, stdlib additions are not breaking changes as long as old signatures
 are preserved; v5.0 is a breaking low-level-types redesign that removes `Int`, `Str`,
 dynamic `Decimal`, and `NumError.InvalidScale`.
+
+
+## 18. Verification (ghost syntax)
+
+`lt verify` consumes real `.lt` files through the compiler front-end and
+supports Tier 1 contracts, Tier 2 explicit-state models, Tier 3 linear/SMT
+obligations, and Tier 4 refinements; usage and flags are in [cli.md](cli.md).
+The source forms are ghost-only and erased from generated libraries:
+
+- Procedure clauses: newline-separated `requires`, `ensures`, `assume`, and
+  `decreases` clauses after the return type (`out` names the return value).
+- `spec` helpers: `name :: spec (params) -> Ret { ... }` ghost procedures.
+- Loop clauses: `invariant P` and optional `decreases M` before a loop body.
+- Struct/enum invariants: trailing `invariant P` after the closing `}`.
+- Refinements: `[export] [api] Name :: refine BaseType where predicate`
+  (with runtime `check_<name>` constructors and `Option` narrowing).
+- Models: `name :: verify.model { state: T, action: A, init: ..., actions: ...,
+  step: ..., check: ... }`.
+
+Obligation semantics, statuses, receipts, and the verifier subset are defined
+in [`../engineering/formal-verification-design.md`](../engineering/formal-verification-design.md).

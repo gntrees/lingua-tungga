@@ -1,10 +1,14 @@
 # LT dependency management v2 — decision ledger and plan
 
-> **Status: in effect.** This document supersedes the dependency, manifest, and
-> lock design in [`docs/import-v3.md`](../import-v3.md). Import v4 addressing
-> (`docs/import-v4.md`) is unchanged: package identity stays
-> `(dependency, package name)`, imports stay inside package blocks, and file
-> paths/URLs are still rejected.
+> **Status: in effect; Phases 1–4 shipped in 0.17.2, Phase 5 is not implemented.**
+> This document supersedes the dependency, manifest, and lock design in
+> [`docs/import-v3.md`](../import-v3.md). Import v5
+> ([`import-v5.md`](../import-v5.md)) is the current import spelling; package
+> identity and addressing remain the v4 model
+> ([`import-v4.md`](../import-v4.md)): `(dependency, package name)`, imports
+> inside package blocks, and file paths/URLs rejected. Native package provider
+> metadata and `native/**` archive/lock handling are also implemented; see
+> [`native-packages.md`](native-packages.md).
 
 The change in one sentence: **keep the v1 discipline (one version per source,
 read-only lock, offline-first) and add a backtracking resolver, lock v2 with
@@ -41,7 +45,7 @@ Out of scope / explicitly deferred:
 | # | Decision | Rationale |
 |---|---|---|
 | D1 | Full phased roadmap; one minor release per phase; every phase is standalone shippable with changelog + docs + tests. | Lets each phase land through the normal PR gate. |
-| D2 | Breaking changes to `lt.lock`/`lt.toml` are allowed pre-1.0 with explicit schema bump and repair path. Import v4 syntax is unchanged. | Lock v2 changes node identity once; no long-lived dual format. |
+| D2 | Breaking changes to `lt.lock`/`lt.toml` are allowed pre-1.0 with explicit schema bump and repair path. Import v4 syntax was unchanged at this stage (later spellings moved to import v5; identity/addressing stayed v4). | Lock v2 changes node identity once; no long-lived dual format. |
 | D3 | One version per source per build stays. Multi-version is deferred to Phase 5 and then only for semver-incompatible majors. | Keeps type identity/output simple; avoids duplicate-version hazards. |
 | D4 | Registry is optional; `git` and `path` remain first-class sources. | Offline and private-code workflows do not need a registry. |
 | D5 | Non-goals are locked: no build scripts/hooks, no feature flags/optional deps, no workspace in Phase 1. | Keeps the dependency graph small and hermetic. |

@@ -1,6 +1,6 @@
 # C
 
-C is the plain-ABI target. `api` types are ordinary C aggregates. The runtime is not only
+C is the plain-ABI target. Status: **shipped**; `api` types are ordinary C aggregates. The runtime is not only
 for text, containers, and JSON: generated scalar code calls fixed-width checked helpers
 (`lt_u8_*`/`lt_i64_*`/… and `lt_i128_*`/`lt_u128_*`), `Decimal<S,W>` helpers, `lt_panic` for
 traps, and the `lt_disp_*` display helpers. A scalar `api` that does arithmetic still links
@@ -12,7 +12,7 @@ traps, and the `lt_disp_*` display helpers. A scalar `api` that does arithmetic 
 |---|---|
 | `out/c/lt_api.h` | every type definition, metadata prototype, and function declaration |
 | `out/c/lt_gen.c` | metadata functions (equality, ordering, display), user code, tests |
-| `out/c/lt_json.c` | JSON parse/stringify over the `value` prelude, when used |
+| `out/c/lt_json.c` | JSON parse/stringify over the `json` package's `Value` enum, when used |
 | `out/c/lt_runtime.h` / `.c` | umbrella header + arena/core, with per-domain headers `lt_{core,int,list,utf8,display,map,dict,set,expect}.h`; `lt_runtime.c` holds the shared implementation |
 | `out/c/lt_bytes.h` / `.c` | `lt_bytes` struct and arena-backed byte helpers, emitted only when `Bytes` is used (and included by `lt_runtime.h` then) |
 | `out/c/lt_decimal.h` / `.c` | fixed-scale `Decimal<S,W>` helper routines and named `int64`/128 coefficient structs, emitted when `Decimal` is used |
@@ -142,5 +142,5 @@ for CI.
 - Containers are immutable and copy-on-write; a value copy never observes a later mutation of the source.
 - `Map` keys and `Set` elements are kept in `Ord` order; `Dict` keeps insertion order.
 - The C backend has no per-package `.c`; the flat `lt_gen.c` is intentional so topological type ordering and cross-package instances stay in one place.
-- Text values preserve U+0000 and are length-prefixed. Dynamic values are arena-allocated and valid until `lt_arena_reset()`. `api` entry points convert or trap according to their `convert`/`trap` mode; `Option<handle>` still uses a nullable pointer while `Option<(..) -> ..>` remains a nullable function pointer.
+- Text values preserve U+0000 and are length-prefixed. The legacy `Str` type (and `lt_str`) was removed in 0.17.0; C text values now use `lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`. Dynamic values are arena-allocated and valid until `lt_arena_reset()`. `api` entry points convert or trap according to their `convert`/`trap` mode; `Option<handle>` still uses a nullable pointer while `Option<(..) -> ..>` remains a nullable function pointer.
 - `Bytes` is an immutable `lt_bytes { data, len }` value backed by the arena, emitted with `lt_bytes.h`/`lt_bytes.c` only when the domain is used. `Eq`/`Ord` compare unsigned bytes lexicographically and `Display` is `Bytes(1, 2)`. `api` entry points do not validate `Bytes`; embedded NUL and arbitrary binary data are preserved. `bytes.to_utf8` returns `None` for invalid UTF-8 (and preserves NUL in valid text), while `bytes.from_utf8` copies UTF-8 bytes including NUL.
