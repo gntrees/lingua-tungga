@@ -361,7 +361,7 @@ fn hovers_imported_and_qualified_handles() {
     let lib = dir.join("lib.lt");
     let app = dir.join("app.lt");
     let lib_text = "lib :: package {\n  export api Store :: handle\n}\n";
-    let app_text = "app :: package {\n  lib { Store } :: import\n  l :: import lib\n\n  export a :: (s: Store) -> Bool { true }\n  export b :: (s: l.Store) -> Bool { true }\n}\n";
+    let app_text = "app :: package {\n  lib { Store } :: import\n  lib as l :: import\n\n  export a :: (s: Store) -> Bool { true }\n  export b :: (s: l.Store) -> Bool { true }\n}\n";
     std::fs::write(&lib, lib_text).unwrap();
     std::fs::write(&app, app_text).unwrap();
     let app_lines: Vec<&str> = app_text.lines().collect();
@@ -498,6 +498,14 @@ fn completes_signs_and_references_within_a_file() {
         .collect();
     assert!(labels.contains(&"total".to_string()), "locals: {labels:?}");
     assert!(labels.contains(&"add".to_string()), "functions: {labels:?}");
+    assert!(
+        labels.contains(&"as".to_string()),
+        "contextual alias: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"from".to_string()),
+        "from is ordinary: {labels:?}"
+    );
 
     let signature = response(&responses, 3);
     assert!(signature["signatures"][0]["label"]
@@ -767,6 +775,10 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
         inserted.contains("c { Thing } :: import"),
         "the fix points at the file that exports it: {inserted}"
     );
+    assert!(
+        !inserted.contains(" from "),
+        "old syntax leaked: {inserted}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -895,7 +907,7 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
         "lib :: package {\n  export double :: (n: I64) -> Result<I64, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "main :: package {\n  l { double } :: import lib\n\n  export run :: (n: I64) -> Result<I64, NumError> { l.double(n) }\n}\n";
+    let text = "main :: package {\n  lib as l { double } :: import\n\n  export run :: (n: I64) -> Result<I64, NumError> { l.double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
 
@@ -1289,7 +1301,7 @@ fn renaming_an_alias_stays_inside_its_package() {
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "a :: package {\n  l { double } :: import lib\n\n  export fa :: (n: I64) -> Result<I64, NumError> { l.double(n) }\n}\n\nb :: package {\n  l { triple } :: import lib\n\n  export fb :: (n: I64) -> Result<I64, NumError> { l.triple(n) }\n}\n";
+    let text = "a :: package {\n  lib as l { double } :: import\n\n  export fa :: (n: I64) -> Result<I64, NumError> { l.double(n) }\n}\n\nb :: package {\n  lib as l { triple } :: import\n\n  export fb :: (n: I64) -> Result<I64, NumError> { l.triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let line = text
@@ -1468,7 +1480,7 @@ fn imported_type_collisions_resolve_in_the_importing_scope() {
     let app = dir.join("app.lt");
     let beta_text = "beta :: package {\n  export api Point :: struct {\n    y: I64\n  }\n}\n";
     let alpha_text = "alpha :: package {\n  export api Point :: struct {\n    x: I64\n  }\n}\n";
-    let app_text = "app :: package {\n  b :: import beta\n  alpha { Point } :: import\n\n  export wrap :: (p: Point) -> Point {\n    Point(x: p.x)\n  }\n\n  export keep :: (p: b.Point) -> b.Point { p }\n}\n";
+    let app_text = "app :: package {\n  beta as b :: import\n  alpha { Point } :: import\n\n  export wrap :: (p: Point) -> Point {\n    Point(x: p.x)\n  }\n\n  export keep :: (p: b.Point) -> b.Point { p }\n}\n";
     std::fs::write(&beta, beta_text).unwrap();
     std::fs::write(&alpha, alpha_text).unwrap();
     std::fs::write(&app, app_text).unwrap();
@@ -1578,14 +1590,14 @@ fn renaming_an_imported_type_keeps_its_local_alias() {
     let app = dir.join("app.lt");
     let alpha_text =
         "alpha :: package {\n  export api Price :: struct {\n    amount: I64\n  }\n}\n";
-    let app_text = "app :: package {\n  alpha { P :: Price } :: import\n\n  export total :: (p: P) -> I64 { p.amount }\n}\n";
+    let app_text = "app :: package {\n  alpha { Price as P } :: import\n\n  export total :: (p: P) -> I64 { p.amount }\n}\n";
     std::fs::write(&alpha, alpha_text).unwrap();
     std::fs::write(&app, app_text).unwrap();
     let app_uri = file_uri(&app);
     let alpha_uri = file_uri(&alpha);
     let alias_line = app_text
         .lines()
-        .position(|line| line.contains("P :: Price"))
+        .position(|line| line.contains("Price as P"))
         .unwrap();
     let price_col = app_text
         .lines()
@@ -1705,4 +1717,105 @@ fn enum_and_handle_type_uses_are_renamable() {
         definition["range"]["start"]["character"],
         json!(token_decl_col)
     );
+}
+
+#[test]
+fn unused_import_fix_removes_one_spec_from_a_multi_import() {
+    let dir = temp_dir("unused-multi");
+    std::fs::write(
+        dir.join("lib.lt"),
+        "lib :: package {\n  export double :: (n: I64) -> I64 { n * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("extra.lt"),
+        "extra :: package {\n  export triple :: (n: I64) -> I64 { n * 3 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "main :: package {\n  lib { double }, extra { triple } :: import\n\n  export f :: (n: I64) -> I64 { double(n) }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let line = text.lines().nth(1).unwrap();
+    let lib_col = line.find("lib").unwrap();
+    let extra_col = line.find("extra").unwrap();
+    let lib_diag = json!({
+        "range": {
+            "start": {"line": 1, "character": lib_col},
+            "end": {"line": 1, "character": lib_col + "lib { double }".len()}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let extra_diag = json!({
+        "range": {
+            "start": {"line": 1, "character": extra_col},
+            "end": {"line": 1, "character": extra_col + "extra { triple }".len()}
+        },
+        "message": "import `extra` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": &uri},
+                "range": lib_diag["range"].clone(),
+                "context": {"diagnostics": [lib_diag]}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": &uri},
+                "range": extra_diag["range"].clone(),
+                "context": {"diagnostics": [extra_diag]}
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let lib_edit = &response(&responses, 2)[0]["edit"]["changes"][&uri][0];
+    assert_eq!(lib_edit["newText"], json!(""));
+    assert_eq!(lib_edit["range"]["start"]["character"], json!(lib_col));
+    assert_eq!(
+        lib_edit["range"]["end"]["character"],
+        json!(extra_col),
+        "first spec and its comma/space are removed: {lib_edit}"
+    );
+
+    let extra_edit = &response(&responses, 3)[0]["edit"]["changes"][&uri][0];
+    assert_eq!(extra_edit["newText"], json!(""));
+    assert_eq!(
+        extra_edit["range"]["start"]["character"],
+        json!(extra_col - 2),
+        "preceding comma is removed with the last spec: {extra_edit}"
+    );
+    assert_eq!(
+        extra_edit["range"]["end"]["character"],
+        json!(extra_col + "extra { triple }".len())
+    );
+}
+
+#[test]
+fn document_links_ignore_dependency_key_strings() {
+    let dir = temp_dir("links-dependency-key");
+    let lib = dir.join("lib.lt");
+    let main = dir.join("main.lt");
+    std::fs::write(
+        &lib,
+        "lib :: package {\n  export double :: (n: I64) -> I64 { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let text = "main :: package {\n  lib :: import \"lib\"\n\n  export f :: () -> I64 { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentLink", "params": {
+                "textDocument": {"uri": file_uri(&main)}
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(response(&responses, 2), &json!([]));
 }

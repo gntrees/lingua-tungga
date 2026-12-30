@@ -784,11 +784,8 @@ fn visible_handle_name(
         return Some(name.to_string());
     }
     for import in &module_info.imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == name {
+            if item.is_export && item.binding == name {
                 if let Some(found) = visible_handle_name(program, import.module, &item.name, seen) {
                     return Some(found);
                 }
@@ -1045,11 +1042,8 @@ fn public_declaration(
         return Some((module_id, span));
     }
     for import in &module.imports {
-        if !import.is_export {
-            continue;
-        }
         for item in &import.items {
-            if item.binding == word {
+            if item.is_export && item.binding == word {
                 if let Some(found) = public_declaration(program, import.module, &item.name, seen) {
                     return Some(found);
                 }
@@ -1201,9 +1195,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
 
     for keyword in [
-        "package", "import", "from", "export", "api", "struct", "enum", "test", "if", "else",
-        "for", "in", "while", "match", "return", "break", "continue", "true", "false", "None",
-        "Some", "Ok", "Err",
+        "package", "import", "as", "export", "api", "struct", "enum", "test", "if", "else", "for",
+        "in", "while", "match", "return", "break", "continue", "true", "false", "None", "Some",
+        "Ok", "Err",
     ] {
         items.push(item(keyword, 14, None));
     }
@@ -1470,10 +1464,11 @@ fn is_identifier(text: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-/// `from` and `in` are soft keywords: the compiler accepts them as names, so
-/// rename must too. `test` and `handle` are contextual after `::`; the freed
-/// keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`) are
-/// ordinary identifiers.
+/// `from` is an ordinary identifier and `in` is a soft keyword: the compiler
+/// accepts them as names, so rename must too. `as` is contextual in alias
+/// positions only. `test` and `handle` are contextual after `::`; the freed
+/// keywords (`let`, `fn`, `mut`, `class`, `pub`, `static`, `self`) are ordinary
+/// identifiers.
 fn is_hard_keyword(name: &str) -> bool {
     matches!(
         name,
@@ -1741,7 +1736,7 @@ fn is_qualifier_use(source: &str, cursor: Span) -> bool {
     source[next..].starts_with('.')
 }
 
-/// `l :: import lib` / `l { double } :: import lib`: renaming `l` is file-local,
+/// `lib as l` / `lib as l { double } :: import`: renaming `l` is file-local,
 /// and the checker does not record qualifier uses, so collect them from the
 /// source instead.
 fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Option<RenameTarget> {
@@ -1755,18 +1750,21 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
         }
         let decl = module.source.get(import.span.start..import.span.end)?;
         let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
-        let mut binding_at = None;
-        let mut from = 0;
-        while let Some(index) = decl[from..].find(&import.binding) {
-            let start = from + index;
+        let binding_at = decl.match_indices(&import.binding).find_map(|(start, _)| {
             let end = start + import.binding.len();
-            if boundary(decl[..start].chars().next_back()) && boundary(decl[end..].chars().next()) {
-                binding_at = Some(start);
-                break;
+            if !boundary(decl[..start].chars().next_back()) || !boundary(decl[end..].chars().next())
+            {
+                return None;
             }
-            from = end;
-        }
-        let binding_at = binding_at?;
+            let before = decl[..start].trim_end();
+            let is_after_as = before
+                .strip_suffix("as")
+                .is_some_and(|rest| boundary(rest.chars().next_back()));
+            is_after_as.then_some(start)
+        });
+        let Some(binding_at) = binding_at else {
+            continue;
+        };
         let alias_span = Span::new(
             import.span.start + binding_at,
             import.span.start + binding_at + import.binding.len(),
@@ -1818,39 +1816,10 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
     None
 }
 
-/// `textDocument/documentLink`: URL imports become clickable.
-fn document_links(output: &CheckOutput, path: &str) -> Vec<Value> {
-    let mut links = Vec::new();
-    for module_id in modules_at_path(&output.program, path) {
-        let module = &output.program.modules[module_id];
-        for import in &module.imports {
-            let Some(decl) = module.source.get(import.span.start..import.span.end) else {
-                continue;
-            };
-            let Some(url) = decl.rfind('"').and_then(|close| {
-                let open = decl[..close].rfind('"')?;
-                let value = &decl[open + 1..close];
-                value
-                    .starts_with("http://")
-                    .then_some((open + 1, close, value))
-                    .or_else(|| {
-                        value
-                            .starts_with("https://")
-                            .then_some((open + 1, close, value))
-                    })
-            }) else {
-                continue;
-            };
-            links.push(json!({
-                "range": span_range(
-                    &module.source,
-                    Span::new(import.span.start + url.0, import.span.start + url.1)
-                ),
-                "target": url.2
-            }));
-        }
-    }
-    links
+/// Import v5 has no path/URL imports; the trailing strings are manifest
+/// dependency keys, not clickable URLs, so no document links are produced.
+fn document_links(_output: &CheckOutput, _path: &str) -> Vec<Value> {
+    Vec::new()
 }
 
 fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String> {
@@ -1927,13 +1896,17 @@ fn rename_edits(
 
 // -------------------------------------------------------------- quick fixes
 
-/// `("Price", true)` for `unknown type \`Price\``.
+/// Extract the import label from
+/// `import \`label\` is never used; remove it or reference one of its names`.
 fn unused_import_name(message: &str) -> Option<String> {
-    let rest = message.strip_prefix("import `")?;
-    Some(
-        rest.strip_suffix("` is never used; remove it or reference one of its names")?
-            .to_string(),
-    )
+    let rest = message
+        .strip_prefix("import `")
+        .or_else(|| message.strip_prefix("unused import `"))?;
+    let end = rest.find('`')?;
+    if !rest[end + 1..].contains("never used") {
+        return None;
+    }
+    Some(rest[..end].to_string())
 }
 
 /// Byte range of the lines touched by `span`, including the trailing newline.
@@ -1949,56 +1922,113 @@ fn line_bounds(source: &str, span: Span) -> (usize, usize) {
     (start, end)
 }
 
-fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
-    let import = module
+fn import_for_unused<'a>(
+    module: &'a lt_hir::Module,
+    label: &str,
+) -> Option<&'a lt_hir::ImportInfo> {
+    module
         .imports
         .iter()
-        .find(|import| import.binding == name)?;
+        .find(|import| import.binding == label)
+        .or_else(|| module.imports.iter().find(|import| import.package == label))
+        .or_else(|| {
+            module.imports.iter().find(|import| {
+                import.binding != import.package
+                    && format!("{} as {}", import.package, import.binding) == label
+            })
+        })
+        .or_else(|| {
+            module.imports.iter().find(|import| {
+                label.starts_with(&format!("{} ", import.package))
+                    || label.starts_with(&format!("{}{{", import.package))
+            })
+        })
+        .or_else(|| {
+            module.imports.iter().find(|import| {
+                import
+                    .items
+                    .iter()
+                    .any(|item| item.binding == label || item.name == label)
+            })
+        })
+}
+
+fn remove_import_edit(module: &lt_hir::Module, label: &str) -> Option<Value> {
+    let import = import_for_unused(module, label)?;
     let source = &module.source;
-
-    if import.group_size == 1 {
-        if let Some(span) = import.group_span {
-            // `group_span` starts at `(`; deleting only that would leave a
-            // bare `import`. Remove the whole statement instead.
-            let keyword_end = source[..span.start].trim_end().len();
-            let keyword_start = source[..keyword_end].rfind("import").unwrap_or(span.start);
-            let (start, end) = line_bounds(source, Span::new(keyword_start, span.end));
-            return Some(json!({
-                "range": span_range(source, Span::new(start, end)),
-                "newText": ""
-            }));
-        }
-    }
-
-    let line_start = source[..import.span.start]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let line_end = source[import.span.end..]
-        .find('\n')
-        .map(|index| import.span.end + index + 1)
-        .unwrap_or(source.len());
+    let bytes = source.as_bytes();
+    let (line_start, line_end) = line_bounds(source, import.span);
     let same_span = |other: &lt_hir::ImportInfo| {
         other.span.start == import.span.start && other.span.end == import.span.end
     };
-    let sibling_on_line = module.imports.iter().any(|other| {
-        !same_span(other) && other.span.start >= line_start && other.span.start < line_end
-    });
-    if sibling_on_line {
-        let mut start = import.span.start;
-        let mut end = import.span.end;
-        let bytes = source.as_bytes();
-        if end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
-            while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
-                end += 1;
-            }
-        } else {
-            while start > line_start && (bytes[start - 1] == b' ' || bytes[start - 1] == b'\t') {
-                start -= 1;
-            }
+    let next_sibling = module
+        .imports
+        .iter()
+        .filter(|other| {
+            !same_span(other)
+                && other.span.start >= line_start
+                && other.span.start < line_end
+                && other.span.start >= import.span.end
+        })
+        .map(|other| other.span.start)
+        .min();
+    let prev_sibling_end = module
+        .imports
+        .iter()
+        .filter(|other| {
+            !same_span(other)
+                && other.span.start >= line_start
+                && other.span.start < line_end
+                && other.span.end <= import.span.start
+        })
+        .map(|other| other.span.end)
+        .max();
+
+    if let Some(next_start) = next_sibling {
+        let comma = source[import.span.end..next_start]
+            .find(',')
+            .map(|index| import.span.end + index)
+            .or_else(|| {
+                source[import.span.start..import.span.end]
+                    .rfind(',')
+                    .map(|index| import.span.start + index)
+            })
+            .or_else(|| {
+                source[line_start..import.span.start]
+                    .rfind(',')
+                    .map(|index| line_start + index)
+            });
+        let Some(comma) = comma else {
+            return None;
+        };
+        let mut end = comma + 1;
+        while end < line_end && matches!(bytes[end], b' ' | b'\t') {
+            end += 1;
         }
         return Some(json!({
-            "range": span_range(source, Span::new(start, end)),
+            "range": span_range(source, Span::new(import.span.start, end)),
+            "newText": ""
+        }));
+    }
+    if let Some(prev_end) = prev_sibling_end {
+        let comma = source[prev_end..import.span.start]
+            .rfind(',')
+            .map(|index| prev_end + index)
+            .or_else(|| {
+                source[import.span.start..import.span.end]
+                    .find(',')
+                    .map(|index| import.span.start + index)
+            })
+            .or_else(|| {
+                source[line_start..import.span.start]
+                    .rfind(',')
+                    .map(|index| line_start + index)
+            });
+        let Some(comma) = comma else {
+            return None;
+        };
+        return Some(json!({
+            "range": span_range(source, Span::new(comma, import.span.end)),
             "newText": ""
         }));
     }
@@ -2031,7 +2061,7 @@ fn find_export(
     want_type: bool,
 ) -> Option<(usize, bool)> {
     for (index, module) in program.modules.iter().enumerate() {
-        if index == current || (module.dependency == 0 && module.name == "value") {
+        if index == current || program.prelude() == Some(index) {
             continue;
         }
         if module
@@ -2102,9 +2132,8 @@ fn import_edit(
                 &insertion,
             ));
         }
-        // Qualifier import without destructuring: `lib :: import`,
-        // `l :: import lib` or `lib :: import from "key"`. Insert the item
-        // list before `::`.
+        // Qualifier import without destructuring: `lib :: import` or
+        // `lib as l :: import "key"`. Insert the item list before `::`.
         let at = existing.span.start
             + decl
                 .find("::")
@@ -2117,7 +2146,7 @@ fn import_edit(
         ));
     }
 
-    let from = if target.dependency == module.dependency {
+    let dependency = if target.dependency == module.dependency {
         String::new()
     } else {
         let dependency = &program.dependencies[target.dependency];
@@ -2126,9 +2155,9 @@ fn import_edit(
         if dependency.key.contains('/') {
             return None;
         }
-        format!(" from \"{}\"", dependency.key)
+        format!(" \"{}\"", dependency.key)
     };
-    let line = format!("{} {{ {name} }} :: import{from}", target.name);
+    let line = format!("{} {{ {name} }} :: import{dependency}", target.name);
     let block = module
         .source
         .get(module.ast.span.start..module.ast.span.end)?;

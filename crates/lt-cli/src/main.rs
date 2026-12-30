@@ -17,8 +17,8 @@ use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
 use native::{
     fresh_staging_dir, run_provider, validate_result_json, Contract, ContractBinding,
-    ContractFunction, ContractImport, ContractPackage, ContractParam, ContractSkeletonFile,
-    ContractType, ContractTypeRef, Severity, SpanInfo,
+    ContractFunction, ContractImport, ContractImportItem, ContractPackage, ContractParam,
+    ContractSkeletonFile, ContractType, ContractTypeRef, Severity, SpanInfo,
 };
 
 fn main() {
@@ -90,7 +90,7 @@ usage:
                             yank a published version from its registry
   lt update <key>|--all     re-resolve dependencies and rewrite lt.lock
   lt vendor [--offline]     copy locked sources into vendor/
-  lt migrate [--write] [--split]  migrate v3 imports to v4
+  lt migrate [--write] [--split]  migrate v3 imports to current import syntax
   lt lsp                    LSP server over stdio (diagnostics, hover, definition)
   lt playground             write the playground corpus JSON (out/corpus.json)
 
@@ -2735,7 +2735,7 @@ fn migrate_file(
             remove_original: false,
         });
     }
-    let migrated = migrate_to_v4(path, &source, &file, manifest)?;
+    let migrated = migrate_to_v5(path, &source, &file, manifest)?;
     let reparsed = parse(&migrated);
     if !reparsed.diagnostics.is_empty() {
         return Err(format!(
@@ -2755,9 +2755,10 @@ fn migrate_file(
     })
 }
 
-/// Rewrite v3 file-level, path-based imports into v4 package-scoped,
-/// package-addressed imports. `--split` still splits packages into files.
-fn migrate_to_v4(
+/// Rewrite v3 file-level, path-based imports into package-scoped imports
+/// rendered in v5 source-first syntax. `--split` still splits packages into
+/// separate files.
+fn migrate_to_v5(
     path: &Path,
     source: &str,
     file: &lt_syntax::File,
@@ -2787,12 +2788,11 @@ fn migrate_to_v4(
             // Resolve/validate every legacy import first: a URL import also
             // records its dependency in the manifest.
             let (from, _) = legacy_target(import, manifest)?;
-            let keep = import.is_export
-                || used.contains(import.binding())
+            let keep = used.contains(import.binding())
                 || import
                     .items
                     .iter()
-                    .any(|item| used.contains(item.binding()));
+                    .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
             }
@@ -2914,12 +2914,11 @@ fn migrate_multi_package(
         let used = import_names_in(slice);
         let mut lines = Vec::new();
         for import in &file.imports {
-            let keep = import.is_export
-                || used.contains(import.binding())
+            let keep = used.contains(import.binding())
                 || import
                     .items
                     .iter()
-                    .any(|item| used.contains(item.binding()));
+                    .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
             }
@@ -2983,7 +2982,7 @@ fn migrate_multi_package(
                 target.display()
             ));
         }
-        let migrated = migrate_to_v4(&target, &out, &parsed.file, manifest)?;
+        let migrated = migrate_to_v5(&target, &out, &parsed.file, manifest)?;
         writes.push((target, migrated));
     }
 
@@ -3112,22 +3111,30 @@ fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     out
 }
 
-/// Render a migrated import in the current name-first syntax:
-/// `binding { local :: source } :: import [source] [from "key"]`.
-fn render_import_decl(import: &lt_syntax::ImportDecl, from: Option<&str>) -> String {
+/// Render a migrated import in v5 source-first syntax:
+/// `package [as binding] [{ export item [as alias], ... }] :: import ["key"]`.
+fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) -> String {
     let mut out = String::new();
-    if import.is_export {
-        out.push_str("export ");
+    out.push_str(&import.package);
+    if let Some(alias) = &import.alias {
+        out.push_str(" as ");
+        out.push_str(alias);
     }
-    let binding = import.alias.as_deref().unwrap_or(&import.package);
-    out.push_str(binding);
     if !import.items.is_empty() {
         let items: Vec<String> = import
             .items
             .iter()
-            .map(|item| match &item.alias {
-                Some(alias) => format!("{} :: {}", alias, item.name),
-                None => item.name.clone(),
+            .map(|item| {
+                let mut text = String::new();
+                if item.is_export {
+                    text.push_str("export ");
+                }
+                text.push_str(&item.name);
+                if let Some(alias) = &item.alias {
+                    text.push_str(" as ");
+                    text.push_str(alias);
+                }
+                text
             })
             .collect();
         out.push_str(" { ");
@@ -3135,16 +3142,24 @@ fn render_import_decl(import: &lt_syntax::ImportDecl, from: Option<&str>) -> Str
         out.push_str(" }");
     }
     out.push_str(" :: import");
-    if import.alias.is_some() {
-        out.push(' ');
-        out.push_str(&import.package);
-    }
-    if let Some(from) = from {
-        out.push_str(" from \"");
-        out.push_str(from);
+    if let Some(dependency) = dependency {
+        out.push_str(" \"");
+        out.push_str(dependency);
         out.push('"');
     }
     out
+}
+
+/// Legacy v3 prefix `export import` applies to every listed item; v5 spells
+/// `export` per item.
+fn export_items(items: Vec<lt_syntax::ImportItem>, is_export: bool) -> Vec<lt_syntax::ImportItem> {
+    items
+        .into_iter()
+        .map(|mut item| {
+            item.is_export = is_export;
+            item
+        })
+        .collect()
 }
 
 /// Read the legacy v3 top-level imports and package headers that `lt migrate`
@@ -3242,6 +3257,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                 items.push(ImportItem {
                     name,
                     alias: item_alias,
+                    is_export: false,
                     span: Span::new(name_start, item_end),
                 });
             }
@@ -3249,7 +3265,8 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
         }
         let mut from = None;
         let mut path = String::new();
-        if pos < limit && matches!(tokens[pos].kind, TokenKind::From) {
+        let is_from = pos < limit && name_of(&tokens[pos]).as_deref() == Some("from");
+        if is_from {
             pos += 1;
             if pos >= limit {
                 return None;
@@ -3349,8 +3366,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                     imports.push(ImportDecl {
                         package: entry.package,
                         alias: entry.alias,
-                        items: entry.items,
-                        is_export,
+                        items: export_items(entry.items, is_export),
                         from: entry.from,
                         path: entry.path,
                         group: Some(0),
@@ -3367,8 +3383,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
             imports.push(ImportDecl {
                 package: entry.package,
                 alias: entry.alias,
-                items: entry.items,
-                is_export,
+                items: export_items(entry.items, is_export),
                 from: entry.from,
                 path: entry.path,
                 group: None,
@@ -3779,6 +3794,16 @@ fn build_native_contract(
                 import.module,
             ),
             alias,
+            items: import
+                .items
+                .iter()
+                .map(|item| ContractImportItem {
+                    name: item.name.clone(),
+                    binding: item.binding.clone(),
+                    alias: item.alias.clone(),
+                    is_export: item.is_export,
+                })
+                .collect(),
         });
     }
 

@@ -61,7 +61,7 @@ const FS_NATIVE: &str = r#"fs :: native {
 "#;
 
 const APP_IMPORTING_FS: &str = r#"app :: package {
-  fs { echo } :: import from "dep"
+  fs { echo } :: import "dep"
 
   export greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
@@ -257,7 +257,7 @@ fn run_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
 }
 
 const APP_IMPORTING_FS_AS_DEP: &str = r#"app :: package {
-  fs { echo } :: import from "{%KEY%}"
+  fs { echo } :: import "{%KEY%}"
 
   export greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
@@ -270,7 +270,7 @@ fn app_importing_fs_from(key: &str) -> String {
 }
 
 const TRANSITIVE_MID: &str = r#"mid :: package {
-  deep { ping } :: import from "dep"
+  deep { ping } :: import "dep"
 
   export via :: (x: Utf8) -> Utf8 {
     deep.ping(x)
@@ -284,7 +284,7 @@ const TRANSITIVE_DEEP: &str = r#"deep :: native {
 "#;
 
 const TRANSITIVE_APP: &str = r#"app :: package {
-  mid { via } :: import from "mid"
+  mid { via } :: import "mid"
 
   export run :: (x: Utf8) -> Utf8 {
     mid.via(x)

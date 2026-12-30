@@ -636,10 +636,7 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
     assert!(!app.trim_start().starts_with("import"), "{app}");
     assert!(app.contains("util { twice } :: import"), "{app}");
-    assert!(
-        app.contains("post { Post } :: import from \"blog\""),
-        "{app}"
-    );
+    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
 
     let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     assert!(
@@ -696,10 +693,7 @@ fn migrate_rewrites_v3_dependency_path_imports() {
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
 
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
-    assert!(
-        app.contains("post { Post } :: import from \"acme\""),
-        "{app}"
-    );
+    assert!(app.contains("post { Post } :: import \"acme\""), "{app}");
     assert!(!app.contains("acme/blog/post"), "{app}");
 }
 
@@ -723,7 +717,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     .unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "app :: package {\n  util { twice } :: import from \"util\"\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "app :: package {\n  util { twice } :: import \"util\"\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
     )
     .unwrap();
 
@@ -770,7 +764,7 @@ fn missing_git_lock_entry_is_an_error_until_update() {
     .unwrap();
     std::fs::write(
         dir.join("app.lt"),
-        "app :: package {\n  post :: import from \"blog\"\n  export f :: (p: post.Post) -> I64 { 1 }\n}\n",
+        "app :: package {\n  post :: import \"blog\"\n  export f :: (p: post.Post) -> I64 { 1 }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -1184,7 +1178,7 @@ fn native_targets_reject_duplicate_package_names_across_dependencies() {
     .unwrap();
     std::fs::write(
         dir.join("src/app.lt"),
-        "app :: package {\n  ua :: import util from \"a\"\n  ub :: import util from \"b\"\n\n  export f :: () -> Result<I64, NumError> { ua.make() + ub.make() }\n}\n",
+        "app :: package {\n  util as ua :: import \"a\"\n  util as ub :: import \"b\"\n\n  export f :: () -> Result<I64, NumError> { ua.make() + ub.make() }\n}\n",
     )
     .unwrap();
     for target in ["c", "rs"] {
@@ -1437,7 +1431,7 @@ fn build_from_a_subdirectory_uses_the_parent_manifest() {
     let entry = dir.join("src/app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  util { twice } :: import from \"util\"\n\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "app :: package {\n  util { twice } :: import \"util\"\n\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
     )
     .unwrap();
 
@@ -1697,7 +1691,7 @@ fn workspace_member_resolves_root_dependency_and_writes_root_lock() {
     std::fs::write(app.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "app :: package {\n  dep :: import from \"dep\"\n  export f :: () -> I64 { dep.one() }\n}\n",
+        "app :: package {\n  dep :: import \"dep\"\n  export f :: () -> I64 { dep.one() }\n}\n",
     )
     .unwrap();
     std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
@@ -1828,4 +1822,112 @@ fn publish_and_yank_cli_validate_inputs() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
+fn migrate_renders_v5_source_first_imports_with_exports_aliases_and_dependency_keys() {
+    let dir = temp_dir("migrate-v5-syntax");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nblog = { git = \"https://github.com/acme/blog\", version = \"v1.2.0\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("util.lt"),
+        "util :: package {\n  export twice :: (x: I64) -> I64 { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("app.lt"),
+        "import util as u { twice as doubled }\nexport import money { Price as P }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post, price: P) -> I64 {\n    doubled(1)\n  }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
+    assert!(
+        app.contains("util as u { twice as doubled } :: import"),
+        "{app}"
+    );
+    assert!(
+        app.contains("money { export Price as P } :: import"),
+        "{app}"
+    );
+    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
+    assert!(!app.contains(":: import from"), "{app}");
+    assert!(!app.contains("P :: Price"), "{app}");
+}
+
+#[test]
+fn migrate_does_not_convert_old_v4_imports() {
+    let dir = temp_dir("migrate-v4-rejected");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let file = src.join("app.lt");
+    let original = "app :: package {\n  lib { twice } :: import from \"lib\"\n\n  export f :: () -> I64 { twice() }\n}\n";
+    std::fs::write(&file, original).unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot migrate"), "{stderr}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+}
+
+#[test]
+fn manifest_rejects_the_reserved_std_dependency_key() {
+    let dir = temp_dir("std-reserved");
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nstd = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "app :: package {\n  export f :: () -> I64 { 1 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["check", "app.lt"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("reserved"), "{stderr}");
+    assert!(stderr.contains("std"), "{stderr}");
+}
+
+#[test]
+fn check_rejects_old_v4_import_from_syntax() {
+    let dir = temp_dir("v4-import-rejected");
+    let file = dir.join("app.lt");
+    std::fs::write(
+        &file,
+        "app :: package {\n  lib :: import from \"lib\"\n\n  export f :: () -> I64 { lib.value() }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("from"), "{stderr}");
+    assert!(stderr.contains("import"), "{stderr}");
 }

@@ -809,6 +809,11 @@ fn is_registry_name(name: &str) -> bool {
 /// (parsed manifest or `add` call). Nothing may be written for a spec that
 /// fails here.
 fn validate_spec(key: &str, spec: &DepSpec) -> Result<(), String> {
+    if key == "std" {
+        return Err(
+            "dependency key `std` is reserved for the built-in standard library".to_string(),
+        );
+    }
     if !is_dependency_key(key) {
         return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
     }

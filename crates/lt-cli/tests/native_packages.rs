@@ -547,6 +547,11 @@ if package == "fs":
     assert imported == {"base", "util"}, contract["imports"]
     assert all(entry["target_module"] for entry in contract["imports"]), contract["imports"]
     assert any(entry["package"] == "util" and entry["target_module"] == "./util" for entry in contract["imports"]), contract["imports"]
+    assert any(
+        entry["package"] == "util"
+        and entry["items"] == [{"name": "Extra", "binding": "Extra", "is_export": False}]
+        for entry in contract["imports"]
+    ), contract["imports"]
 functions = {entry["name"]: entry for entry in contract["functions"]}
 echo = functions.get("echo") or next(iter(functions.values()))
 impl = echo["impl_name"]
@@ -740,7 +745,7 @@ fn dependency_native_table_is_ignored() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  dep { value } :: import from "dep"
+  dep { value } :: import "dep"
 
   export run :: () -> I64 {
     value()

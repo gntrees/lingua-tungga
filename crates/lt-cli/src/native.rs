@@ -445,6 +445,17 @@ pub struct ContractImport {
     /// declarations, when the target has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
+    /// Imported items with their local bindings and per-item re-export flags.
+    pub items: Vec<ContractImportItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ContractImportItem {
+    pub name: String,
+    pub binding: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    pub is_export: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

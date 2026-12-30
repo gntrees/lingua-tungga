@@ -1091,7 +1091,7 @@ fn api_manifest_qualifies_cross_package_named_types() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  alpha { Point } :: import from \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
+        "app :: package {\n  alpha { Point } :: import \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
     )
     .unwrap();
 
