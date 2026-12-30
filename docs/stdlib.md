@@ -1,45 +1,178 @@
 # Standard library
 
-The standard library is built into the compiler. There is no import and no package to
-install. Every utility has a **canonical type-scoped path**: `utf8.len(s)`,
-`list.map(xs, f)`, `map.get(m, k)`, `option.unwrap_or(o, d)`, `display.to_string(v)`,
-`decimal.round(d, Rounding.HalfEven)`.
+The standard library ships with the compiler as the built-in dependency key `std`.
+It is **not** ambient: every stdlib package must be imported explicitly from `std`:
 
-Receiver sugar (`xs.map(…)`, `s.len()`, `m.get(k)`, `o.is_some()`) is a pure desugaring to
-the same canonical call. The qualified form accepts the receiver as its first positional
-argument (`list.map(xs, …)`, `utf8.len(s)`).
+```lt
+list, map, utf8 :: import "std"
+```
 
-Pseudo-package names are reserved: `int`, `decimal`, `eq`, `ord`, `utf8`, `list`, `map`,
-`dict`, `set`, `array`, `option`, `result`, `display`, `json`, `expect`, `bytes` (and
-`value` for the prelude). The old `str` namespace is gone.
+Item lists and per-item re-exports use source-first specs too:
 
-## Universal
+```lt
+json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+```
+
+`std` needs no `lt.toml` entry, no lock entry, no network access, and no vendoring;
+it is the only reserved dependency key. A user package may still be named `list`,
+`map`, `json`, `std`, or `value` — `(root, list)` and `(std, list)` are distinct
+packages. There are no ambient pseudo-packages and no hidden `value` prelude.
+
+## Core vs imported types
+
+Core types and protocols are always available and are never imported:
+
+- Types: `Bool`, `U8`, `U16`, `U32`, `U64`, `U128`, `I8`, `I16`, `I32`, `I64`,
+  `I128`, `Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`,
+  `Option<T>`, `Result<T, E>`, `NumError`, `Pair<A, B>`.
+- Constructors `Some`, `None`, `Ok`, `Err` are core expression/pattern syntax.
+- Core syntax and protocols: literals (`[...]` produces `List`, `[:]` / `["k": v]`
+  produces `Dict`), checked arithmetic and bitwise/shift operators, comparisons,
+  `?`, `match`, patterns, indexing `xs[i]`, numeric conversion receivers
+  `x.to_<T>()` / `x.try_to_<T>()`, text/bytes conversion receivers
+  (`x.to_utf8()`, `x.to_ascii()`, `x.to_utf16[_le|_be]()`,
+  `x.to_utf32[_le|_be]()`, `x.to_bytes[_le|_be]()`), and template interpolation
+  `${...}` using the core `Display` protocol.
+
+Library types are owned by `std` packages and must be imported (or qualified)
+when named in a type annotation:
+
+| Type | `std` package |
+|---|---|
+| `List<T>` | `list` |
+| `Array<T, N>` | `array` |
+| `Map<K, V>`, `Entry<K, V>` | `map` |
+| `Dict<V>` | `dict` |
+| `Set<T>` | `set` |
+| `Ordering` | `ord` |
+| `Rounding` | `decimal` |
+| `Value`, `JsonNumber` | `json` |
+
+For example, an annotation `List<Utf8>` needs `list { List } :: import "std"`
+(or `list.List<Utf8>`), and `Map<K, V>` needs `map { Map } :: import "std"`
+(or `map.Map<K, V>`). Literals `[...]` and `[:]` still produce the library
+`List`/`Dict` types even before their type names are imported.
+
+## Package map
+
+`Home for` is the built-in receiver type whose receiver functions live in that
+package. Renaming a package with `as` or destructuring does not change which
+receiver functions it enables.
+
+| `std` package | Home for | Exported types | Exported functions |
+|---|---|---|---|
+| `display` | — | — | `to_string(value)` |
+| `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg` on fixed-width integers |
+| `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>` |
+| `utf8` | `Utf8` | — | `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
+| `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
+| `utf32` | `Utf32` | — | `len`, `get`, `slice`, `chars` |
+| `bytes` | `Bytes` | — | `empty`, `from_utf8`, `from_ascii`, `from_utf16_le`, `from_utf16_be`, `from_utf32_le`, `from_utf32_be`, `to_utf8`, `to_ascii`, `to_utf16_le`, `to_utf16_be`, `to_utf32_le`, `to_utf32_be`, `len`, `get`, `slice`, `concat`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
+| `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join` |
+| `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
+| `dict` | `Dict<V>` | `Dict<V>` | `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
+| `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
+| `array` | `Array<T, N>` | `Array<T, N>` | `len`, `get` |
+| `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
+| `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
+| `eq` | — | — | `eq`, `ne` |
+| `ord` | — | `Ordering` | `cmp`, `lt`, `le`, `gt`, `ge` |
+| `json` | — | `Value`, `JsonNumber` | `parse`, `stringify`, `pretty`, `number` |
+| `expect` | — | — | `eq`, `not_equal`, `true`, `false` (valid only in tests) |
+
+## Receiver sugar
+
+A receiver call `xs.map(f)` is sugar for the canonical `list.map(xs, f)` call,
+but only when the receiver type's home package is imported in the current
+package:
+
+```lt
+report :: package {
+  list, utf8 :: import "std"
+
+  export lengths :: (rows: list.List<Utf8>) -> list.List<U64> { rows.map((r) => utf8.len(r)) }
+}
+```
+
+- `xs.map(f)` requires `list`; `m.get(k)` requires `map`; `s.len()` requires
+  `utf8`; `b.get(i)` requires `bytes`; `o.is_some()` requires `option`;
+  `x.to_string()` requires `display` unless the receiver's own package declares
+  a user `to_string`.
+- Importing with an alias still enables receiver sugar:
+  `list as rows :: import "std"` enables `xs.map(f)`. Destructuring does not
+  restrict which receiver functions are enabled once the package is imported.
+- Missing the home package is a compile error with a suggested fix, e.g.
+  `add list :: import "std" to this package`.
+- User receiver procedures on user types keep the same-package rule.
+- Core conversion receivers (`x.to_U8()`, `x.to_utf8()`, `x.to_bytes_le()`)
+  stay available without imports.
+
+## Display, interpolation, and `expect`
+
+- `${expr}` template interpolation uses the core `Display` protocol and needs
+  no import. A user-defined receiver `to_string` in the receiver type's package
+  overrides the derived `Display`, including inside interpolation.
+- `display.to_string(v)` requires importing `display` from `std`.
+- `x.to_string()` requires `display`, unless the receiver's own package declares
+  a user `to_string` override.
+- `expect.*` assertions are valid only inside a `test` block and require
+  importing `expect` from `std`.
+
+## Imports, unused checks, and formatting
+
+- There is no wildcard import: `*` is not a valid source package and
+  `* :: import ...` is a compile error.
+- Unused checking is strict and **per package spec**: in
+  `list as arr, map as obj :: import "std"`, using only `arr` reports
+  `map as obj` as unused. A spec is used when its qualifier binding is
+  referenced, any destructured item binding is referenced, or any item marked
+  `export` is present.
+- The item list is checked at declaration level: `json { Value, parse } :: import "std"`
+  is considered used when at least one of its bindings is referenced; there is
+  no per-item unused error for non-exported items. Items marked `export` are
+  always considered used.
+- Canonical formatter: one import declaration per line (comma multi-import
+  stays on one line), specs separated by `, ` and sorted alphabetically by
+  source package name, item order preserved, and items rendered
+  `export name as alias` with `export` first and alias only when different.
+  Import declarations remain sorted by dependency/source package, preserving
+  blank-line subgroups. Comments attach at the start of a declaration line
+  only; comments between comma specs or between items are rejected by the
+  parser/formatter. Formatting twice is byte-identical.
+
+## Universal (`display`)
 
 | Call | Result |
 |---|---|
-| `display.to_string(value)` | `Utf8` for every value with `Display`; receiver sugar `value.to_string()` |
+| `display.to_string(value)` | `Utf8` for every value with `Display`; receiver sugar `value.to_string()` requires `display` (or a user override) |
 | user `to_string(receiver)` | overrides derived `Display`, including inside `${…}` |
 
-## Fixed-width integers
+## Fixed-width integers (`int`)
 
-`U8`, `U16`, `U32`, `U64`, `U128`, `I8`, `I16`, `I32`, `I64`, and `I128` are checked
-two's-complement primitives. Integer literals are contextually typed and default to `I64`;
-a literal outside the target type's range is a compile error. There is no implicit
-conversion between fixed-width types. Canonical stdlib sizes are `U64` for lengths and
-indices, `U8` for byte values, and `U32` for code points.
+`U8`, `U16`, `U32`, `U64`, `U128`, `I8`, `I16`, `I32`, `I64`, and `I128` are
+core checked two's-complement primitives. Integer literals are contextually
+typed and default to `I64`; a literal outside the target type's range is a
+compile error. There is no implicit conversion between fixed-width types.
+Canonical stdlib sizes are `U64` for lengths and indices, `U8` for byte values,
+and `U32` for code points.
+
+Arithmetic operators and conversions are core and need no import. The explicit
+function forms below require `int :: import "std"`:
 
 | Call (`int.*`) | Result |
 |---|---|
 | `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `div(a, b)`, `rem(a, b)` | `Result<T, NumError>` for fixed-width operand type `T` |
 | `neg(a)` | `Result<T, NumError>`; minimum value is `Err(Overflow)` |
 
-`+ - * / %` and unary `-` are sugar for these functions. Overflow (including `MIN / -1`)
-is `Err(Overflow)`; `/0` and `%0` are `Err(DivisionByZero)`; `MIN % -1` is `Ok(0)`.
-Division truncates toward zero and `%` follows the dividend's sign. Bitwise `& | ^ ~`
-operates on the same fixed-width type; `<< >>` take a `U64` count and use `n % width`,
-with arithmetic right shift for signed and logical right shift for unsigned.
+`+ - * / %` and unary `-` are sugar for these functions. Overflow (including
+`MIN / -1`) is `Err(Overflow)`; `/0` and `%0` are `Err(DivisionByZero)`;
+`MIN % -1` is `Ok(0)`. Division truncates toward zero and `%` follows the
+dividend's sign. Bitwise `& | ^ ~` operates on the same fixed-width type;
+`<< >>` take a `U64` count and use `n % width`, with arithmetic right shift for
+signed and logical right shift for unsigned.
 
-| Conversion | Result |
+| Core conversion | Result |
 |---|---|
 | `x.to_<T>()` | fixed-width `T`; wraps/truncates to the low bits |
 | `x.try_to_<T>()` | `Option<T>`; `Some` only when representable |
@@ -47,18 +180,20 @@ with arithmetic right shift for signed and logical right shift for unsigned.
 
 There are no `to_int` or `from_int` helpers.
 
-## `Decimal<S, W>`
+## `Decimal<S, W>` (`decimal`)
 
-`Decimal<S, W>` is an exact fixed-scale base-10 value: the runtime value is the
-coefficient of width `W` (`I64` or `I128`), and scale `S` (`0..=28`) is in the type.
-`Decimal<S>` is sugar for `Decimal<S, I128>`. Scale and width out of range are compile
-errors. `Eq`/`Ord` compare values of the same `(S, W)` and `Display` renders the fixed
-scale with zero padding. Built-in `Display`/`Eq`/`Ord` cannot be overridden.
+`Decimal<S, W>` is a core exact fixed-scale base-10 type: the runtime value is
+the coefficient of width `W` (`I64` or `I128`), and scale `S` (`0..=28`) is in
+the type. `Decimal<S>` is sugar for `Decimal<S, I128>`. Scale and width out of
+range are compile errors. `Eq`/`Ord` compare values of the same `(S, W)` and
+`Display` renders the fixed scale with zero padding. Built-in
+`Display`/`Eq`/`Ord` cannot be overridden.
 
 Decimal literals are contextually typed; unconstrained, the scale is the written
-fractional digit count and `W = I128`. Non-zero digits beyond `S` are a compile error;
-excess trailing zeros may be trimmed. Fixed-width integers do not implicitly convert to
-Decimal.
+fractional digit count and `W = I128`. Non-zero digits beyond `S` are a compile
+error; excess trailing zeros may be trimmed. Fixed-width integers do not
+implicitly convert to Decimal. The `Rounding` type and all explicit decimal
+functions require `decimal :: import "std"` (or destructuring/qualification).
 
 | Call (`decimal.*`) | Result |
 |---|---|
@@ -69,50 +204,58 @@ Decimal.
 | `add_round(a, b, mode)`, `sub_round(a, b, mode)`, `mul_round(a, b, mode)`, `div_round(a, b, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context; distinct names avoid same-name overloading |
 | `from_<fixedint>(x)` | `Result<Decimal<S, W>, NumError>` for every fixed-width integer type; `S/W` from context |
 
-`Decimal` arithmetic is exact-only and never rounds silently: `add`/`sub` use checked
-coefficients; `div` is exact at scale `S` (`DivisionByZero`, `NonTerminating`,
-`ScaleOverflow`, `Overflow`); `rem` stays at scale `S` with the dividend's sign and zero
-divisor error; `neg`/`abs` report `Overflow` at the coefficient minimum. Operations only
-combine the same `(W, S)`. Cross-scale or cross-width conversion is explicit: widening is
-checked for overflow, narrowing is exact-only, and rounding goes through the explicit
-rounding functions. A rounding call needs a contextual target `(S, W)`; without context
-it is a compile error.
+`Decimal` arithmetic is exact-only and never rounds silently: `add`/`sub` use
+checked coefficients; `div` is exact at scale `S` (`DivisionByZero`,
+`NonTerminating`, `ScaleOverflow`, `Overflow`); `rem` stays at scale `S` with
+the dividend's sign and zero divisor error; `neg`/`abs` report `Overflow` at the
+coefficient minimum. Operations only combine the same `(W, S)`. Cross-scale or
+cross-width conversion is explicit: widening is checked for overflow, narrowing
+is exact-only, and rounding goes through the explicit rounding functions. A
+rounding call needs a contextual target `(S, W)`; without context it is a
+compile error.
 
-Explicit rounding functions return a value exactly at the contextual target scale and
-auto-propagate numeric `Result` arguments. `Rounding` is `HalfEven`, `HalfUp` (ties away
-from zero), `Trunc` (toward zero), `Floor` (`-infinity`), and `Ceil` (`+infinity`).
+Explicit rounding functions return a value exactly at the contextual target
+scale and auto-propagate numeric `Result` arguments. `Rounding` is exported by
+`decimal`: `HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward zero),
+`Floor` (`-infinity`), and `Ceil` (`+infinity`).
 
-Arithmetic operators `+ - * / %` and unary `-` are sugar for these functions and return
-`Result<T, NumError>`, auto-propagating `Result<T, NumError>` operands at expression level
-(evaluate left to right, return the first `Err` directly, otherwise unwrap and compute).
-No auto-propagation applies to user functions or other error types.
+Arithmetic operators `+ - * / %` and unary `-` are core sugar for these functions
+and return `Result<T, NumError>`, auto-propagating `Result<T, NumError>`
+operands at expression level (evaluate left to right, return the first `Err`
+directly, otherwise unwrap and compute). No auto-propagation applies to user
+functions or other error types.
 
-`NumError` is a built-in enum: `DivisionByZero`, `Overflow`, `ScaleOverflow`,
+`NumError` is a core enum: `DivisionByZero`, `Overflow`, `ScaleOverflow`,
 `NonTerminating`. `InvalidScale` is removed because scale is a compile-time type
-parameter. `NumError` has no payload or message function; `Display` is deterministic
-structural data. `Rounding` is also a built-in enum.
+parameter. `NumError` has no payload or message function; `Display` is
+deterministic structural data.
 
-Comparisons `== != < <= > >=` always return `Bool` and are sugar for `eq.eq`/`eq.ne` and
-`ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains). They accept plain values only;
-handle a `Result` operand first with `?` or `match`. Ordering accepts fixed-width integers
-of the same type, `Decimal` of the same `(S, W)`, text types, and `Bytes`; a type without
-`Eq`/`Ord` is a compile error.
+Comparisons `== != < <= > >=` always return `Bool` and are core sugar for
+`eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains).
+They accept plain values only; handle a `Result` operand first with `?` or
+`match`. Ordering accepts fixed-width integers of the same type, `Decimal` of the
+same `(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile
+error. The explicit `eq`/`ord` functions require importing those packages.
 
-## Text types and `utf8.*`
+## Text types and `utf8`, `ascii`, `utf16`, `utf32`
 
-`Ascii`, `Utf8`, `Utf16`, and `Utf32` are immutable text types. `Utf8` is valid UTF-8 and
-supports all full text operations through `utf8.*`. `Ascii` (bytes `0x00..=0x7F`),
-`Utf16` (16-bit code units, unpaired surrogates allowed), and `Utf32` (Unicode scalar
-values) support unit-level operations and explicit conversions. `Utf8` and `Utf32` reject
-lone surrogates; `Utf16` and `Bytes` preserve them. All text types allow U+0000, string
-literals produce `Utf8`, `\u{0}` is allowed, templates/interpolation produce `Utf8`, and
-`Dict` keys are `Utf8`. Conversions between text types and `Bytes` are explicit
-`Option`/`Result` operations and never substitute or round invalid data; `bytes.to_utf8`
-and `bytes.from_utf8` replace the old string byte conversions.
+`Ascii`, `Utf8`, `Utf16`, and `Utf32` are core immutable text types. `Utf8` is
+valid UTF-8 and supports all full text operations through the `utf8` package.
+`Ascii` (bytes `0x00..=0x7F`), `Utf16` (16-bit code units, unpaired surrogates
+allowed), and `Utf32` (Unicode scalar values) support unit-level operations
+through their packages and explicit conversions. `Utf8` and `Utf32` reject lone
+surrogates; `Utf16` and `Bytes` preserve them. All text types allow U+0000,
+string literals produce `Utf8`, `\u{0}` is allowed, templates/interpolation
+produce `Utf8`, and `Dict` keys are `Utf8`. Conversions between text types and
+`Bytes` are explicit core conversion receivers; `bytes` package functions
+`bytes.to_utf8` and `bytes.from_utf8` replace the old string byte conversions.
+
+The table below requires importing `utf8` from `std` (as a qualifier, `utf8 :: import "std"`, or with an item list):
 
 | Method (`utf8.*`) | Result |
 |---|---|
 | `len(s)` | `U64`, number of Unicode scalar values |
+| `get(s, i)` | `Option<Utf8>`, one Unicode scalar value at index `U64` |
 | `trim(s)`, `trim_indent(s)` | `Utf8` |
 | `lower(s)`, `upper(s)` | `Utf8` |
 | `split(s, sep)` | `List<Utf8>` |
@@ -123,28 +266,46 @@ and `bytes.from_utf8` replace the old string byte conversions.
 | `parse_int(s)` | `Option<I64>` |
 | `parse_decimal(s)` | `Option<Decimal<S, W>>`: optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above; target `S/W` from context |
 
-## `Bytes`
+The other text packages expose unit-level operations after importing them from
+`std`:
 
-`Bytes` is an immutable byte sequence with no encoding or NUL invariant and no literal
-syntax. Equality and ordering compare unsigned bytes lexicographically; `Display` is
-`Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is not JSON data. `bytes.get` returns `U8`.
+| Package | Functions |
+|---|---|
+| `ascii` | `len`, `get`, `slice`, `chars` on `Ascii` |
+| `utf16` | `len`, `get`, `slice`, `chars` on `Utf16` |
+| `utf32` | `len`, `get`, `slice`, `chars` on `Utf32` |
+
+## `Bytes` (`bytes`)
+
+`Bytes` is a core immutable byte sequence with no encoding or NUL invariant and
+no literal syntax. Equality and ordering compare unsigned bytes
+lexicographically; `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is
+not JSON data. The functions below require `bytes :: import "std"` (or a
+qualifier/item import).
 
 | Method (`bytes.*`) | Result |
 |---|---|
 | `empty()` | `Bytes`, empty sequence |
 | `from_utf8(s)` | `Bytes`, UTF-8 bytes of `Utf8` |
+| `from_ascii(s)`, `from_utf16_le(s)`, `from_utf16_be(s)`, `from_utf32_le(s)`, `from_utf32_be(s)` | `Bytes` |
 | `to_utf8(b)` | `Option<Utf8>`: `Some` only for valid UTF-8; NUL is preserved |
+| `to_ascii(b)`, `to_utf16_le(b)`, `to_utf16_be(b)`, `to_utf32_le(b)`, `to_utf32_be(b)` | `Option<...>` / `Result` validation of the target encoding |
 | `len(b)` | `U64`, byte count; receiver sugar `b.len()` |
 | `get(b, i)` | `Option<U8>`, unsigned byte 0..255; out of range is `None` |
 | `slice(b, start, end)` | `Bytes`, byte indices; receiver sugar `b.slice(...)` |
 | `concat(a, b)` | `Bytes`, concatenation; receiver sugar `a.concat(b)` |
 | endian helpers | little-/big-endian read and build for every fixed width, including 128-bit |
 
-`b.to_utf8()` and `b.get(i)` are receiver sugar for the same canonical calls. `Bytes` is
-comparable and works as a `Map` key or `Set` element; it cannot contain function values
-and has no user `to_string` override.
+`b.to_utf8()` (core conversion) and `b.get(i)` (receiver sugar from the `bytes`
+package) are valid under the same rules. `Bytes` is comparable and works as a
+`Map` key or `Set` element; it cannot contain function values and has no user
+`to_string` override.
 
-## `List<T>`
+## `List<T>` (`list`)
+
+`List<T>` is exported by `list`; annotations naming `List` need the `list`
+package import (or `list.List`). All functions below require
+`list :: import "std"`.
 
 | Method (`list.*`) | Result |
 |---|---|
@@ -165,7 +326,10 @@ and has no user `to_string` override.
 | `index_of(xs, value)` | `Option<U64>` |
 | `join(xs, sep)` | `Utf8`, only for `List<Utf8>` |
 
-## Fixed-size arrays
+## Fixed-size arrays (`array`)
+
+`T[N]` is core array syntax; the name `Array<T, N>` and its receiver functions
+belong to the `array` package (`array :: import "std"`). Indexing `xs[i]` is core.
 
 | Method (`array.*`) | Result |
 |---|---|
@@ -185,13 +349,16 @@ ordered-entry fallback wrappers (`lt.LMap`/`lt.LSet`, `_lt.LMap`/`_lt.LSet`,
 `Map`/`Set` versus insertion-ordered `Dict`, and structural key semantics on every target.
 See [native-types.md](design/native-types.md).
 
-## `Map<K, V>` and `Set<T>`
+## `Map<K, V>` (`map`) and `Set<T>` (`set`)
 
-`Map` is ordered by key and `Set` by element. Build one from `map.empty()` / `set.empty()`;
-there is no literal.
+`Map` is ordered by key and `Set` by element. Build one from `map.empty()` /
+`set.empty()`; there is no literal. `Map`, `Entry`, and their functions require
+`map :: import "std"`; `Set` and its functions require `set :: import "std"`.
 
 | `Map<K, V>` (`map.*`) | Result |
 |---|---|
+| `empty()` | `Map<K, V>` |
+| `from(entries)` | `Map<K, V>` from `List<Entry<K, V>>` |
 | `len(m)` | `U64` |
 | `get(m, key)` | `V?` |
 | `insert(m, key, value)` | `Map<K, V>` |
@@ -201,7 +368,8 @@ there is no literal.
 | `entries(m)` | `List<Pair<K, V>>` |
 | `contains_key(m, key)` | `Bool` |
 
-`map.from(entries)` builds a map from `List<Entry<K, V>>`. `Entry` comes from the prelude.
+`Entry<K, V> { key: K, value: V }` is exported by `map` (import `map { Entry }`
+or qualify `map.Entry` after importing `map`). It is not a prelude type.
 
 | `Set<T>` (`set.*`) | Result |
 |---|---|
@@ -211,10 +379,11 @@ there is no literal.
 | `contains(s, value)` | `Bool` |
 | `union(a, b)`, `intersect(a, b)`, `difference(a, b)` | `Set<T>` |
 
-## `Dict<V>`
+## `Dict<V>` (`dict`)
 
-`Dict` has `Utf8` keys and preserves insertion order. It is built from a literal:
-`["a": 1, "b": 2]`, or `[:]` for empty.
+`Dict` is exported by `dict` and requires `dict :: import "std"` for the type
+name and operations. It has `Utf8` keys and preserves insertion order. It is
+built from a core literal: `["a": 1, "b": 2]`, or `[:]` for empty.
 
 | Method (`dict.*`) | Result |
 |---|---|
@@ -227,10 +396,14 @@ there is no literal.
 | `entries(d)` | `List<Pair<Utf8, V>>` |
 | `contains_key(d, key)` | `Bool` |
 
-Equality ignores order; display and iteration follow insertion order. Inserting an existing
-key keeps its position and replaces the value.
+Equality ignores order; display and iteration follow insertion order. Inserting an
+existing key keeps its position and replaces the value.
 
-## `Option<T>` and `Result<T, E>`
+## `Option<T>` (`option`) and `Result<T, E>` (`result`)
+
+`Option`/`Result` types, `T?`, `Some`, `None`, `Ok`, and `Err` are core. The
+helper functions below require `option :: import "std"` or
+`result :: import "std"` (receiver sugar is gated the same way).
 
 | `Option<T>` (`option.*`) | Result |
 |---|---|
@@ -253,29 +426,35 @@ There is no `result.unwrap`; use `match`, `?`, or `unwrap_or`.
 
 ## `json`
 
+All JSON types and functions require importing `json` from `std` (either as a
+qualifier, `json :: import "std"`, or with an item list such as
+`json { Value, JsonNumber } :: import "std"`).
+
 | Call (`json.*`) | Result |
 |---|---|
-| `json.parse(text)` | `Result<Value, Utf8>` (`text: Utf8`) |
-| `json.stringify(value)` | `Utf8` |
-| `json.pretty(value, indent)` | `Utf8` (`indent: U64`) |
-| `json.number(text)` | `Option<JsonNumber>`; validates a JSON number lexeme |
+| `parse(text)` | `Result<Value, Utf8>` (`text: Utf8`) |
+| `stringify(value)` | `Utf8` |
+| `pretty(value, indent)` | `Utf8` (`indent: U64`) |
+| `number(text)` | `Option<JsonNumber>`; validates a JSON number lexeme |
 
-`JsonNumber` stores the exact JSON number lexeme (including `1.50`, `-0`, and `1e2`) and
-accepts the full JSON number grammar including exponents. `json.parse` classifies number
-tokens by lexeme: an integer token fitting `I64` becomes `Value.Int(I64)`; every other
-valid number token becomes `Value.Number(JsonNumber)`, and numeric range is never a parse
-error. `\u0000` is accepted and preserved in `Utf8` strings. Objects become
-`Value.Object(Dict<Value>)`, preserving key order. Malformed JSON, invalid strings,
-trailing garbage, and nesting deeper than 128 fail.
+`JsonNumber` is exported by `json` and stores the exact JSON number lexeme
+(including `1.50`, `-0`, and `1e2`) and accepts the full JSON number grammar
+including exponents. `json.parse` classifies number tokens by lexeme: an integer
+token fitting `I64` becomes `Value.Int(I64)`; every other valid number token
+becomes `Value.Number(JsonNumber)`, and numeric range is never a parse error.
+`\u0000` is accepted and preserved in `Utf8` strings. Objects become
+`Value.Object(Dict<Value>)`, preserving key order. Malformed JSON, invalid
+strings, trailing garbage, and nesting deeper than 128 fail.
 
-`json.stringify` writes compact JSON and `JsonNumber` lexemes verbatim, escapes `\u0000`,
-preserves object key order, and writes non-ASCII text as-is. `json.stringify` accepts only
-`Value`; `json.parse` never returns `Bytes`; `Bytes` is not JSON data.
+`json.stringify` writes compact JSON and `JsonNumber` lexemes verbatim, escapes
+`\u0000`, preserves object key order, and writes non-ASCII text as-is.
+`json.stringify` accepts only `Value`; `json.parse` never returns `Bytes`;
+`Bytes` is not JSON data.
 
-`Value` is the prelude enum (declared in package `value`):
+`Value` is the enum exported by the `json` package:
 
 ```lt
-Value :: enum {
+export Value :: enum {
   Null
   Bool(Bool)
   Int(I64)
@@ -286,31 +465,41 @@ Value :: enum {
 }
 ```
 
-Conversion from `JsonNumber` to `Decimal<S, W>` is exact-only with the same rules as
-`utf8.parse_decimal`: optional fraction/exponent normalized exactly, excess trailing zeros
-trimmed minimally, no rounding, and `None` when the value cannot be represented at the
-contextual `(S, W)`.
+Conversion from `JsonNumber` to `Decimal<S, W>` is exact-only with the same rules
+as `utf8.parse_decimal`: optional fraction/exponent normalized exactly, excess
+trailing zeros trimmed minimally, no rounding, and `None` when the value cannot
+be represented at the contextual `(S, W)`.
 
 ## `eq` and `ord`
 
-`eq.eq(a, b)` and `eq.ne(a, b)` are the generic equality operations and always return
-`Bool`; the operators `==` and `!=` are sugar for them. `ord.cmp(a, b)` returns `Ordering`,
-a prelude enum; `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values.
-`ord.lt`/`le`/`gt`/`ge(a, b)` return `Bool` and back the comparison operators. These
-operations accept plain values only, require the corresponding built-in trait (`Eq` or
-`Ord`), and go through `match`/`?` first when a value is a `Result`. `sort`, `Map`, and
-`Set` use the same `Ordering` type internally.
+`eq.eq(a, b)` and `eq.ne(a, b)` are the generic equality operations and always
+return `Bool`; the operators `==` and `!=` are core sugar and work without an
+import. Explicit calls require `eq :: import "std"`. `ord.cmp(a, b)` requires
+`ord :: import "std"` and returns `Ordering`, an enum exported by `ord`;
+`Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values.
+`ord.lt`/`le`/`gt`/`ge(a, b)` return `Bool` and back the comparison operators;
+explicit calls require `ord`. These operations accept plain values only, require
+the corresponding built-in trait (`Eq` or `Ord`), and go through `match`/`?`
+first when a value is a `Result`. `sort`, `Map`, and `Set` use the same
+`Ordering` type internally.
 
-## Built-in enums
+## Enums: core vs imported
 
-`Ordering` (`Less`, `Equal`, `Greater`), `Value` (see above), `NumError`
-(`DivisionByZero`, `Overflow`, `ScaleOverflow`, `NonTerminating`), and `Rounding`
-(`HalfEven`, `HalfUp`, `Trunc`, `Floor`, `Ceil`) come from the prelude. `NumError` has no
-payload or message function; its `Display` is deterministic structural data.
+- Core: `NumError` (`DivisionByZero`, `Overflow`, `ScaleOverflow`,
+  `NonTerminating`) is always available; `Option`/`Result` constructors are core.
+- Imported:
+  - `Ordering` (`Less`, `Equal`, `Greater`) from `ord`;
+  - `Rounding` (`HalfEven`, `HalfUp`, `Trunc`, `Floor`, `Ceil`) from `decimal`;
+  - `Value` (`Null`, `Bool`, `Int`, `Number`, `Str`, `Array`, `Object`) from
+    `json`;
+  - `JsonNumber` (nominal type) from `json`.
+
+`NumError` has no payload or message function; its `Display` is deterministic
+structural data. There is no hidden `value` prelude.
 
 ## `expect`
 
-Only valid inside a `test` block:
+Only valid inside a `test` block, and the package must import `expect` from `std`:
 
 | Call | Meaning |
 |---|---|
@@ -321,19 +510,29 @@ Only valid inside a `test` block:
 
 ## Reserved names
 
-Pseudo-package names are reserved keywords, so declaring your own `utf8 :: package { … }`
-is a compile error. They are `int`, `decimal`, `eq`, `ord`, `utf8`, `list`, `map`, `dict`,
-`set`, `array`, `option`, `result`, `display`, `json`, `expect`, `bytes` (and `value` for
-the prelude). Reserved built-in type names are `U8`, `U16`, `U32`, `U64`, `U128`, `I8`,
-`I16`, `I32`, `I64`, `I128`, `Decimal`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`,
-`JsonNumber`, `NumError`, and `Rounding`.
+- No package name is reserved: user packages named `list`, `map`, `json`,
+  `value`, `std`, etc. are allowed; `(root, list)` and `(std, list)` are
+  distinct. The dependency key `std` is reserved and cannot be declared in
+  `lt.toml`.
+- Core type names are reserved built-ins: `Bool`, `U8`, `U16`, `U32`, `U64`,
+  `U128`, `I8`, `I16`, `I32`, `I64`, `I128`, `Decimal`, `Ascii`, `Utf8`,
+  `Utf16`, `Utf32`, `Bytes`, `Option`, `Result`, `NumError`, `Pair`.
+- Imported stdlib type names (`List`, `Array`, `Map`, `Dict`, `Set`, `Entry`,
+  `Ordering`, `Rounding`, `Value`, `JsonNumber`) are **not** reserved; they are
+  ordinary exported names of their packages.
+- Active syntax keywords are `package`, `import`, `export`, `api`, `struct`,
+  `enum`, `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`,
+  `while`, `match`, plus `true`, `false`, `None`, `_`. `as` is contextual only in
+  alias positions; `from` is freed and is an ordinary identifier.
 
 ## Complete example
 
 ```lt
 ledger :: package {
+  list { List }, utf8 :: import "std"
+
   export api total :: (amounts: List<Decimal<2, I64>>) -> Result<Decimal<2, I64>, NumError> {
-    amounts.fold(0.00, (sum, amount) => sum + amount)
+    list.fold(amounts, 0.00, (sum, amount) => sum + amount)
   }
 
   export api parse_total :: (text: Utf8) -> Option<Decimal<2, I64>> {

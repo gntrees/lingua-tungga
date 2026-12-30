@@ -3,13 +3,15 @@
 Every package item is name-first with `::`:
 
 ```lt
-[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test|import>
+[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test>
 ```
 
-`export` and `api` are prefix modifiers in that canonical order. Types (`struct`,
-`enum`, `handle`, enum variants), type parameters, and import type aliases use
-`PascalCase`; functions, fields, parameters, locals, and import value aliases
-use `snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
+`export` and `api` are prefix modifiers on package items in that canonical order;
+imports have their own declaration syntax and per-item `export` inside the item
+list ([Packages and files](packages.md#imports)). Types (`struct`, `enum`,
+`handle`, enum variants), type parameters, and import type aliases use
+`PascalCase`; functions, fields, parameters, locals, and import value aliases use
+`snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
 
 ## Contract surface (`api`)
 
@@ -27,10 +29,11 @@ scratch :: () {}                               // private to the package
   `api` tests, and `api` imports do not exist. Tests reject `export` and `api`.
   Procedures may write `api(convert)` or `api(trap)` to set the parameter boundary
   mode; bare `api` uses the `[api] boundary` default from `lt.toml`.
-- `api` is the public target-native surface. Its signatures may use built-ins,
-  collections, fixed arrays, generics, function values, `api handle`, and
-  other `api`-marked types; every named user type in a signature, field, or
-  payload must itself be declared `api` (explicit closure).
+- `api` is the public target-native surface. Its signatures may use core types,
+  imported `std` types (with the corresponding package import in the package),
+  fixed arrays, generics, function values, `api handle`, and other `api`-marked
+  types; every named user type in a signature, field, or payload must itself be
+  declared `api` (explicit closure).
 - Recursive `api` type graphs remain rejected by the checker, except through a
   function pointer signature where the pointer breaks the by-value cycle. A
   target that cannot represent a construct (for example a generic `api`
@@ -171,7 +174,7 @@ identifiers now, not reserved words.)
 
 Rules:
 
-- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch.
+- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch. For stdlib receiver functions, the receiver type's home package must be imported from `std` (for example `list` for `xs.map(f)`); importing with an alias still enables the sugar, and missing the home package is a compile error naming the missing import.
 - A receiver procedure must live in the same package as its receiver type.
 - Overloading is allowed only when the receiver type differs. Overloading by name or arity is forbidden.
 - Parameters have nominal or primitive types. No varargs and no default values.
@@ -181,6 +184,8 @@ Rules:
 
 ```lt
 money :: package {
+  map { Map } :: import "std"
+
   export DEFAULT_CURRENCY :: "IDR"
   LOOKUP: Map<Utf8, I64> :: map.empty()
 }
@@ -196,9 +201,13 @@ exposes them as `money.DEFAULT_CURRENCY` or through destructuring. Use
 ## Tests
 
 ```lt
-formats_with_currency :: test {
-  p :: Price(amount: 1250, currency: "IDR")
-  expect.eq(format_price(p), "12.50 IDR")
+money :: package {
+  expect :: import "std"
+
+  formats_with_currency :: test {
+    p :: Price(amount: 12.50, currency: "IDR")
+    expect.eq(format_price(p), "12.50 IDR")
+  }
 }
 ```
 
@@ -207,6 +216,8 @@ string title, and it rejects `export`/`api`. Test names share the package
 namespace and its collision rule. Tests are not emitted by `lt build`; only
 `lt test` produces native test files. A test body is a normal statement block
 with no parameters and no return type, and it may use private declarations.
+`expect.*` assertions are valid only in tests and require importing `expect`
+from `std`.
 
 ## Complete example
 

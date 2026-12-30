@@ -10,10 +10,12 @@
    `to_U8`/`try_to_I32`), and `api(convert)`/`api(trap)` procedure
    modifiers. `Int`, `Str`, and dynamic `Decimal` are removed.
    See docs/spec.md §5.1a-§5.1c, §6.7, and docs/design/low-level-types.md.
-   Import v4 amendment (0.9.0): several packages per file, imports scoped to
-   a package block, package-addressed imports, and `from "key"` for
-   dependencies. The import declaration spellings below are name-first.
-   See docs/spec.md and docs/import-v4.md.
+   Import v5 amendment: several packages per file, imports scoped to a
+   package block, package-addressed imports, source-first import specs,
+   comma multi-import, contextual `as`, per-item `export`, and a trailing
+   dependency key string (`"std"` is the built-in stdlib dependency key).
+   `from` is no longer a keyword. Destructuring aliases use `source as local`.
+   See docs/spec.md §13, docs/import-v5.md, and docs/stdlib.md.
    Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
            `|` = alternative.
    ===================================================================== *)
@@ -31,31 +33,47 @@ PackageDecl    = Identifier , "::" , PackageKind , "{" , { ImportDecl } , { Pack
 PackageKind    = "package" | "native" ;
 
 (* Imports are declarations inside the package block and must precede the first
-   non-import item. One import is one declaration; `import (...)` groups do not
-   exist. `:=` on an import is a compile error (it is not in this production).
+   non-import item. `import (...)` groups do not exist; `:=` on an import is a
+   compile error (it is not in this production). A declaration holds one or
+   more comma-separated specs sharing one trailing dependency key string.
 
-   - The LHS binding is the local qualifier/binding name (`lowercase_snake` or
-     `snake_case`).
-   - `source` is the source package name; if omitted it defaults to the LHS
-     binding. If LHS differs from source, write source on the right:
-       cash { P :: Price } :: import money from "wallet"
-   - `from "key"` selects the dependency key.
-   - `export` re-exports and requires an item list:
-       export money { P :: Price } :: import from "wallet"
-   - Import item aliases are written `local :: source`, e.g. `P :: Price`. *)
-ImportDecl     = [ "export" ] , Identifier , [ "{" , ImportList , "}" ] ,
-                 "::" , "import" , [ Identifier ] , [ "from" , StringLit ] ;
+   - Source package comes first: `source [as local] [{ items }]`.
+   - `as` is contextual in alias positions only: package binding
+     (`source as local`) and import item alias (`source as local`), plus
+     destructuring field alias. It is not an active keyword.
+   - The trailing string is the dependency key (`:: import "key"`); no string
+     resolves in the same dependency. `"std"` selects the built-in stdlib
+     dependency (no lt.toml or lock entry). One dependency per declaration.
+   - `export` is per item inside `{ ... }`; it cannot prefix the declaration:
+       json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+   - Examples:
+       util :: import
+       post { Post } :: import "blog"
+       money as cash { Price as P } :: import "wallet"
+       list as arr, dict as obj :: import "std"
+   - No wildcard: `*` is not a valid source package. An empty item list is a
+     compile error. Old v4 spellings are rejected.
+   - Item alias casing follows the bound declaration kind (types PascalCase,
+     values/functions/packages snake_case). The package qualifier is never
+     re-exported. *)
+ImportDecl     = ImportSpec , { "," , ImportSpec } ,
+                 "::" , "import" , [ StringLit ] ;
+
+ImportSpec     = Identifier , [ "as" , Identifier ] ,
+                 [ "{" , ImportList , "}" ] ;
 
 ImportList     = ImportItem , { "," , ImportItem } ;
 
-ImportItem     = Identifier , [ "::" , Identifier ] ;
+ImportItem     = [ "export" ] , Identifier , [ "as" , Identifier ] ;
 
 (* Every value-bearing package item is name-first with `::`. `export` and `api`
-   are prefix modifiers in canonical order `export api`. `struct`, `enum`,
-   `handle`, `binding`, `procedure`, `test`, and `import` are the allowed RHS
-   declaration forms. `api` applies to struct, enum, handle, and procedure only;
-   it does not apply to bindings, tests, or imports. Procedures may write
-   `api(convert)` or `api(trap)` to override the boundary mode (§6.7). *)
+   are prefix modifiers in canonical order `export api` on package items;
+   import declarations use per-item `export` inside `{ ... }` instead.
+   `struct`, `enum`, `handle`, `binding`, `procedure`, and `test` are the allowed
+   package-item RHS declaration forms. `api` applies to struct, enum, handle,
+   and procedure only; it does not apply to bindings, tests, or imports.
+   Procedures may write `api(convert)` or `api(trap)` to override the boundary
+   mode (§6.7). *)
 PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | BindingDecl | TestDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
@@ -143,8 +161,11 @@ FixedIntType   = "U8" | "U16" | "U32" | "U64" | "U128"
 
 TextType       = "Ascii" | "Utf8" | "Utf16" | "Utf32" ;
 
-(* Built-in scalar/nominal names; other prelude names such as JsonNumber,
-   NumError, Rounding, and Ordering parse as ordinary TypePath identifiers. *)
+(* Core scalar/nominal names. Core generic/error types (Option, Result, Pair,
+   NumError) parse as ordinary TypePath identifiers and are built in. Imported
+   stdlib types (List, Array, Map, Dict, Set, Entry, Ordering, Rounding, Value,
+   JsonNumber) also parse as TypePath identifiers and require their `std`
+   package import or qualifier. *)
 PrimitiveType  = FixedIntType | TextType | "Bool" | "Bytes" ;
 
 (* At most 3 segments: package.Type , package.Type.Variant , package.fn.
@@ -165,14 +186,16 @@ Stmt           = LocalDecl | DestructureDecl | AssignStmt | ReturnStmt
    `:=` is legal only for local declarations (including destructuring). *)
 LocalDecl      = Identifier , [ ":" , Type ] , ( "::" | ":=" ) , Expr ;
 
-(* Destructuring uses the same operators and alias direction `local :: source`:
-     Point { h :: x, y } :: p
-     Point { h :: x, y } := p
-   The second form makes the local bindings mutable. *)
+(* Destructuring uses the same operators and alias direction `source as local`
+   as imports:
+     Point { x as horizontal, y } :: p
+     Point { x as horizontal, y } := p
+   The second form makes the local bindings mutable. `match` struct patterns
+   are unchanged and keep `field: pattern` (see StructFieldPattern). *)
 DestructureDecl = TypePath , "{" , [ FieldBind , { "," , FieldBind } ] , "}" ,
                   ( "::" | ":=" ) , Expr ;
 
-FieldBind      = Identifier , [ "::" , Identifier ] ;
+FieldBind      = Identifier , [ "as" , Identifier ] ;
 
 AssignStmt     = Identifier , "=" , Expr ;
 
@@ -332,31 +355,34 @@ Comment        = "//" , { any - newline } , newline
 
 (* ---------- Keywords (reserved) ---------- *)
 (* Active keyword set:
-   package import from export api struct enum test break continue return
+   package import export api struct enum test break continue return
    if else for in while match true false None _
+   `as` is contextual only in alias positions (import package binding, import
+   item alias, and destructuring field alias); it is not an active keyword.
    `convert` and `trap` are contextual only inside `api(...)`. `native` is
-   contextual only in a package header after `::`. Built-in type
-   names (U8..U128, Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, JsonNumber, ...)
-   are type names, not reserved value keywords.
+   contextual only in a package header after `::`. `test` is contextual after
+   `::`; `handle` is contextual after `::` only with `api` (`Name :: handle`
+   without `api` is a binding). Core type names (U8..U128, Ascii/Utf8/Utf16/
+   Utf32, Decimal, Bytes, Bool, Option, Result, Pair, NumError) are type names,
+   not reserved value keywords. Imported stdlib type names are not reserved.
 *)
 
-(* `from` and `in` remain soft-name capable in name positions. `test` is
-   contextual after `::`; `handle` is contextual after `::` only with `api`
-   (`Name :: handle` without `api` is a binding) and is not in the active keyword
-   set. Freed identifiers (no longer keywords): let fn mut as class pub static
-   self. They are ordinary identifiers and can be used as source names. *)
+(* `in` remains soft-name capable in name positions. `from` is no longer an
+   active or contextual keyword: it is freed and is an ordinary Identifier.
+   Freed identifiers (no longer keywords): let fn mut class pub static self and
+   from. They are ordinary identifiers and can be used as source names. *)
 
 (* `embed` is not a full keyword: it is only a marker when followed by a name
    and `:` inside a struct body; `embed` can still be a field name. *)
 
 (* Soft keywords (see spec §3). Positions that are definitely names accept
    keywords: after ".", and before ":" (field, label, parameter, JSX attribute).
-   Function/procedure/binding/package names and import items accept `from` and
-   `in` in addition to ordinary identifiers; the freed dead keywords are now
-   ordinary identifiers. *)
+   Function/procedure/binding/package names and import items accept `in` in
+   addition to ordinary identifiers; `from` and the other freed dead keywords
+   are ordinary identifiers. *)
 NameAfterDot   = Identifier | Keyword ;   (* b.from, b.match *)
 
-SoftName       = Identifier | "from" | "in" ;
+SoftName       = Identifier | "in" ;
 
 FieldName      = NameAfterDot ;           (* always followed by ":" *)
 AttrName       = NameAfterDot ;           (* always followed by "=" *)

@@ -31,7 +31,7 @@ Lingua Tungga owns the part of a program that must agree everywhere: business ru
 
 - **One behavior.** Checked fixed-width integer and `Decimal<S, W>` arithmetic, comparison, display, and JSON follow one specification in every target.
 - **Ordinary output.** TypeScript, Python, Go, C, and Rust get ordinary modules, packages, headers, or crates with native host containers where the target has them. You import them like code you wrote.
-- **One stdlib spelling.** Canonical type-scoped calls (`utf8.len`, `list.map`, `bytes.from_utf8`) and receiver sugar lower to the same builtin, including `Bytes` for raw binary data.
+- **Explicit std packages.** Import library packages from the built-in `std` dependency (`list, map, utf8 :: import "std"`); canonical qualified calls (`utf8.len`, `list.map`, `bytes.from_utf8`) and receiver sugar (gated on importing the receiver's home package) lower to the same builtin, including `Bytes` for raw binary data.
 - **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
 - **Jai-style declarations.** Packages are `name :: package { ... }`, items are name-first with `::`, `:=` declares mutable locals, and `=` is assignment only.
 
