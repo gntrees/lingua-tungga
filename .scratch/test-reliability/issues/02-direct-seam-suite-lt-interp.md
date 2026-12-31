@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Behaviour tests exercise `lt-interp` through its public crate API and/or the `lt` CLI seam, covering core interpreter semantics and JSON codec behaviour with independent expected values.
-- [ ] Parity coverage for `lt call --target` is included where the interpreter and host runners overlap.
-- [ ] Tests assert observable results, do not mock internal collaborators, and fail for the right reason when behaviour changes.
-- [ ] `cargo test -p lt-interp` and the relevant CLI tests pass.
+- [x] Behaviour tests exercise `lt-interp` through its public crate API and/or the `lt` CLI seam, covering core interpreter semantics and JSON codec behaviour with independent expected values.
+- [x] Parity coverage for `lt call --target` is included where the interpreter and host runners overlap.
+- [x] Tests assert observable results, do not mock internal collaborators, and fail for the right reason when behaviour changes.
+- [x] `cargo test -p lt-interp` and the relevant CLI tests pass.
