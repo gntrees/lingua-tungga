@@ -1,6 +1,6 @@
 //! Standalone TypeScript runner generation for `lt call --target ts`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use lt_hir::types::substitute;
 use lt_hir::{TextType, Ty, TypeName};
@@ -125,7 +125,7 @@ pub fn emit_runner(
     };
     codegen.used_modules.insert(module_ref.id);
 
-    let mut visiting = HashSet::new();
+    let mut visiting = HashMap::new();
     for (_, ty) in &params {
         codegen.ensure_supported(ty, &mut visiting)?;
     }
@@ -263,7 +263,7 @@ impl<'a> RunnerCodegen<'a> {
     fn ensure_supported(
         &self,
         ty: &Ty,
-        visiting: &mut HashSet<(usize, String)>,
+        visiting: &mut HashMap<(usize, String), Vec<Ty>>,
     ) -> Result<(), String> {
         match ty {
             Ty::Fn(..) | Ty::FnPtr(..) => Err(format!(
@@ -300,11 +300,15 @@ impl<'a> RunnerCodegen<'a> {
                     return Ok(());
                 }
                 let key = (name.module, name.name.clone());
-                if !visiting.insert(key.clone()) {
+                if let Some(previous) = visiting.get(&key) {
+                    if previous == args {
+                        return Ok(());
+                    }
                     return Err(format!(
-                        "recursive type `{name}` is not compatible with `lt call`"
+                        "recursive type `{name}` with changing type arguments is not compatible with `lt call`"
                     ));
                 }
+                visiting.insert(key.clone(), args.to_vec());
                 let result = if let Ok((decl, subst)) = self.lookup_struct(name, args) {
                     let mut outcome = Ok(());
                     for field in &decl.fields {
