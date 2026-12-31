@@ -196,3 +196,14 @@ export g :: () -> I64 {
     );
     assert_ok(&[("specarith.lt", source.as_str())], "specarith.lt");
 }
+
+#[test]
+fn decimal_multiplication_inherits_expected_width() {
+    let source = pkg(
+        "decmul",
+        r#"export f :: () -> Result<Decimal<2, I64>, NumError> {
+  1.0 * 1.0
+}"#,
+    );
+    assert_ok(&[("decmul.lt", source.as_str())], "decmul.lt");
+}

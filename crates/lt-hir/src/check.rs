@@ -5179,17 +5179,25 @@ impl<'a> Checker<'a> {
         lhs: &ast::Expr,
         rhs: &ast::Expr,
         expected: Option<&Ty>,
+        expected_width: Option<DecimalWidth>,
     ) -> (Ty, Ty) {
         let l_dec = decimal_literal_parts(lhs).is_some();
         let r_dec = decimal_literal_parts(rhs).is_some();
-        if l_dec && !r_dec {
+        if l_dec && r_dec {
+            let width = expected
+                .and_then(|ty| decimal_width_hint(&self.resolve_deep(ty)))
+                .or(expected_width);
+            let left = self.check_decimal_literal_width(lhs, width);
+            let right = self.check_decimal_literal_width(rhs, width);
+            (left, right)
+        } else if l_dec && !r_dec {
             let right = self.check_expr(rhs, expected);
-            let width = decimal_width_hint(&self.resolve_deep(&right));
+            let width = decimal_width_hint(&self.resolve_deep(&right)).or(expected_width);
             let left = self.check_decimal_literal_width(lhs, width);
             (left, right)
         } else if r_dec && !l_dec {
             let left = self.check_expr(lhs, expected);
-            let width = decimal_width_hint(&self.resolve_deep(&left));
+            let width = decimal_width_hint(&self.resolve_deep(&left)).or(expected_width);
             let right = self.check_decimal_literal_width(rhs, width);
             (left, right)
         } else {
@@ -6264,8 +6272,16 @@ impl<'a> Checker<'a> {
         });
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                let mul_width_hint = if matches!(op, BinOp::Mul) {
+                    match self.decimal_expected_target(expected) {
+                        Some(Ty::DecimalFixed { width, .. }) => Some(width),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 let (left_raw, right_raw) = if matches!(op, BinOp::Mul) {
-                    self.check_pair_expr_mul(lhs, rhs, operand_hint.as_ref())
+                    self.check_pair_expr_mul(lhs, rhs, operand_hint.as_ref(), mul_width_hint)
                 } else {
                     self.check_pair_expr(lhs, rhs, operand_hint.as_ref())
                 };
