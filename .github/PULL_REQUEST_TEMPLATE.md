@@ -6,6 +6,11 @@
 
 <!-- What changed and why this shape. -->
 
+## Behaviour change evidence (if applicable)
+
+- Approved seam: <!-- CLI/.lt, Rust public crate API, or target contract surface -->
+- Test path/name: <!-- test that fails without the production change -->
+
 ## Gate
 
 - [ ] `./scripts/check.sh` passes (`--full` when emitters, runtimes, or conformance changed)

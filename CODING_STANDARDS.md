@@ -26,6 +26,14 @@ Refactoring belongs to the review stage, not inside the red → green loop.
 - **Existing tests are grandfathered.** Do not rewrite the suite wholesale.
   When touching a test that only pins internal shape or emitted substrings, move
   it to a public-seam behaviour test if that is feasible.
+- **PR evidence for behaviour changes.** State the **Approved seam** and the test
+  path/name in the PR body. Review verifies the test would fail without the
+  production change. A separate red commit is not required because PRs squash
+  merge, and there is no automated TDD gate.
+- **Audit fixes carry regression tests.** Every accepted `blocker` and `should`
+  finding from a **Code audit** must leave a regression test at an **Approved
+  seam** that fails before its fix; record the test in the audit row. `nit`
+  findings do not require one.
 
 ### Approved seams for this repository
 

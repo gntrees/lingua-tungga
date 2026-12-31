@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The audit guide lists all 14 units in the agreed risk order and the regression-test rule for accepted `blocker`/`should` findings.
-- [ ] The TDD/review docs or PR template record that behaviour changes name the **Approved seam** and test path/name, and that review verifies the test would fail without the production change.
-- [ ] No new CI gate or coverage threshold is introduced.
-- [ ] Documentation checks pass, and the updated docs reference the existing ADR/glossary vocabulary.
+- [x] The audit guide lists all 14 units in the agreed risk order and the regression-test rule for accepted `blocker`/`should` findings.
+- [x] The TDD/review docs or PR template record that behaviour changes name the **Approved seam** and test path/name, and that review verifies the test would fail without the production change.
+- [x] No new CI gate or coverage threshold is introduced.
+- [x] Documentation checks pass, and the updated docs reference the existing ADR/glossary vocabulary.

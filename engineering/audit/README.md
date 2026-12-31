@@ -16,8 +16,13 @@ not runs tests. A clean audit is not proof that the code is correct.
   (see the Model policy in [`../docs/agents/workflow.md`](../docs/agents/workflow.md)), capped at 3 rounds per unit
   (5 only for security, data loss, or concurrency).
 - `blocker` findings are proven first (a small test or an `.lt` file), then recorded.
-- A fix is an ordinary change: its own branch, its own PR, and `code-review`
-  if desired. The audit does not fix code during its session.
+- Every accepted `blocker` and `should` finding must leave a regression test at an
+  **Approved seam** (see [`../../CODING_STANDARDS.md`](../../CODING_STANDARDS.md)) that
+  fails before the fix and passes after it. Record the test's name/path with the
+  finding. `nit` findings do not require a regression test.
+- The audit session is read-only. Fixes are ordinary changes grouped per unit (one
+  commit and regression test per finding); an urgent `blocker` may ship in its own
+  PR first. The audit does not fix code during its session.
 - Results are written to `engineering/audit/<YYYY-MM>.md` via a documentation PR.
 
 ## Unit order
@@ -29,16 +34,18 @@ at once, whereas lower layers have the densest tests.
 |---|---|---|---|---|---|
 | 1 | `lt-hir` | `crates/lt-hir/src/{check,loader,program,types}.rs` | 5.4k | HIR decides what may be compiled: `embed` subtyping, privacy, package resolution, naming. A bug here accepts a wrong program or rejects a right one, and no layer above it can catch it. | `cargo test -p lt-hir` |
 | 2 | `lt-ir` | `crates/lt-ir/src/{lower,ir}.rs` | 2.4k | The HIR → IR bridge: field projection, `embed` widening, `?` propagation. A projection mistake shows up as wrong output, not an error. | `cargo test -p lt-ir` |
-| 3 | `lt-emit-go` | `crates/lt-emit-go/src/go.rs` | 2.1k | The Go runtime has no null value equivalent to the other targets; a mapping mistake produces a panic or a behavioral difference between targets. | `cargo test -p lt-emit-go` |
-| 4 | `lt-emit-py` | `crates/lt-emit-py/src/py.rs` | 1.7k | The largest emitter that produces typed code; golden tests cover the common shape, not edge cases. | `cargo test -p lt-emit-py` |
-| 5 | `lt-emit-ts` | `crates/lt-emit-ts/src/ts.rs` | 1.6k | The reference target: a bug here is often taken as "correct behavior" by the other two targets. | `cargo test -p lt-emit-ts` |
-| 6 | `lt-cli` | `crates/lt-cli/src/{lsp,main}.rs` | 2.4k | The LSP uses the same reference table as the checker; rename and goto can point to the wrong symbol without an error. `main.rs` decides file names and exit codes. | `cargo test -p lt-cli` |
-| 7 | `lt-syntax` | `crates/lt-syntax/src/{parser,lexer,format,ast}.rs` | 5.7k | The most tests, but also the most code; the formatter must be round-trip stable and the parser must not accept ambiguous programs. | `cargo test -p lt-syntax` |
+| 3 | `lt-interp` | `crates/lt-interp/src/*.rs` | 2.4k | Shared IR interpreter and JSON codec behind `lt run` and `lt call`; an interpreter/runtime drift silently disagrees with the emitted targets. | `cargo test -p lt-interp` |
+| 4 | `lt-emit-go` | `crates/lt-emit-go/src/go.rs` | 2.1k | The Go runtime has no null value equivalent to the other targets; a mapping mistake produces a panic or a behavioral difference between targets. | `cargo test -p lt-emit-go` |
+| 5 | `lt-emit-py` | `crates/lt-emit-py/src/py.rs` | 1.7k | The largest emitter that produces typed code; golden tests cover the common shape, not edge cases. | `cargo test -p lt-emit-py` |
+| 6 | `lt-emit-ts` | `crates/lt-emit-ts/src/ts.rs` | 1.6k | The reference target: a bug here is often taken as "correct behavior" by the other targets. | `cargo test -p lt-emit-ts` |
+| 7 | `lt-cli` | `crates/lt-cli/src/{lsp,main}.rs` | 2.4k | The LSP uses the same reference table as the checker; rename and goto can point to the wrong symbol without an error. `main.rs` decides file names and exit codes. | `cargo test -p lt-cli` |
 | 8 | `lt-pkg` | `crates/lt-pkg/src/lib.rs` | 0.4k | Lockfile and cache: a mistake here means a non-reproducible build, not a compilation error. | `cargo test -p lt-pkg` |
-| 9 | `lt-playground` | `crates/lt-playground/src/{lib,html}.rs` | 1.0k | Generates the static example gallery; HTML escaping and stale-evidence handling are surfaces rarely tested from Rust. | `cargo test -p lt-playground` |
-| 10 | `lt-wasm` | `crates/lt-wasm/src/lib.rs` | 0.3k | The browser entry point: a panic or a wrong diagnostic range breaks the public playground without touching the CLI. | `cargo test -p lt-wasm` |
-| 11 | `lt-emit-c` | `crates/lt-emit-c/src/{emit,lib,meta}.rs` | 3.1k | The newest emitter; closures, `Option`/`Result`, arrays, and the api ABI are hand-rolled C with no unit tests, so a mistake compiles on one input and breaks on another. | `cargo test -p lt-emit-c`, `scripts/conformance-c.sh` |
-| 12 | `lt-emit-rs` | `crates/lt-emit-rs/src/lib.rs`, `runtimes/rs/lt.rs` | 2.7k | Mirrors every LT construct twice: the idiomatic module path and the plain `extern "C"` path. Plain api-body lowering is untested by conformance. | `cargo test -p lt-emit-rs`, `scripts/conformance-rs.sh` |
+| 9 | `lt-syntax` | `crates/lt-syntax/src/{parser,lexer,format,ast}.rs` | 5.7k | The most tests, but also the most code; the formatter must be round-trip stable and the parser must not accept ambiguous programs. | `cargo test -p lt-syntax` |
+| 10 | `lt-playground` | `crates/lt-playground/src/{lib,html}.rs` | 1.0k | Generates the static example gallery; HTML escaping and stale-evidence handling are surfaces rarely tested from Rust. | `cargo test -p lt-playground` |
+| 11 | `lt-wasm` | `crates/lt-wasm/src/lib.rs` | 0.3k | The browser entry point: a panic or a wrong diagnostic range breaks the public playground without touching the CLI. | `cargo test -p lt-wasm` |
+| 12 | `lt-emit-c` | `crates/lt-emit-c/src/{emit,lib,meta}.rs` | 3.1k | The newest emitter; closures, `Option`/`Result`, arrays, and the api ABI are hand-rolled C with no unit tests, so a mistake compiles on one input and breaks on another. | `cargo test -p lt-emit-c`, `scripts/conformance-c.sh` |
+| 13 | `lt-emit-rs` | `crates/lt-emit-rs/src/lib.rs`, `runtimes/rs/lt.rs` | 2.7k | Mirrors every LT construct twice: the idiomatic module path and the plain `extern "C"` path. Plain api-body lowering is untested by conformance. | `cargo test -p lt-emit-rs`, `scripts/conformance-rs.sh` |
+| 14 | `lt-verify` | `crates/lt-verify/src/*.rs` | 23k | Verification tiers decide whether contracts and models hold; a wrong obligation, solver result, or harness verdict gives false confidence without failing ordinary tests. | `cargo test -p lt-verify` |
 
 `± LOC` is approximate and measured when the unit was queued, not a current count.
 
