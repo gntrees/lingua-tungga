@@ -444,7 +444,12 @@ fn load_dir(
     entries.sort();
 
     for path in entries {
-        if path.is_dir() {
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -489,6 +494,13 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let meta_path = path.with_extension("toml");
+    if std::fs::symlink_metadata(&meta_path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(format!(
+            "{}: case metadata must not be a symlink",
+            meta_path.display()
+        ));
+    }
     let meta_text = std::fs::read_to_string(&meta_path).map_err(|error| {
         format!(
             "{}: {error} (every case needs a sidecar .toml)",
@@ -523,6 +535,12 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         {
             let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
             let path = entry.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                continue;
+            }
             if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
                 helpers.push(path);
             }

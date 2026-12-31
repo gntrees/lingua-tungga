@@ -586,6 +586,13 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         .iter()
         .filter(|c| c.kind == ClauseKind::Requires)
         .count();
+    let ensures_count = fn_decl
+        .clauses
+        .iter()
+        .filter(|c| c.kind == ClauseKind::Ensures)
+        .count();
+    let mut last_requires_true = vec![false; requires_count];
+    let mut last_requires_ok = false;
     let inner = (|| -> Result<RunResult, String> {
         // Refined/invariant parameter values must satisfy their predicates.
         for (pname, pty) in &fn_decl.params {
@@ -622,6 +629,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 ClauseKind::Requires => {
                     let satisfied = eval_contract(&c.e, &bindings, rt, &mut ctx)?;
                     requires_true[req_index] = satisfied;
+                    last_requires_true[req_index] = satisfied;
                     req_index += 1;
                     requires_ok &= satisfied;
                 }
@@ -633,6 +641,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 ClauseKind::Ensures => {}
             }
         }
+        last_requires_ok = requires_ok;
         if !requires_ok {
             return Ok(RunResult {
                 requires_ok: false,
@@ -653,7 +662,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 return Ok(RunResult {
                     requires_ok: true,
                     requires_true,
-                    failed_ensures: Vec::new(),
+                    failed_ensures: (0..ensures_count).collect(),
                     unsupported,
                     error: Some(e),
                 });
@@ -688,12 +697,24 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
             } else {
                 None
             };
-            RunResult {
-                requires_ok: true,
-                requires_true: vec![false; requires_count],
-                failed_ensures: Vec::new(),
-                unsupported,
-                error: Some(e),
+            if unsupported.is_some() {
+                RunResult {
+                    requires_ok: true,
+                    requires_true: vec![false; requires_count],
+                    failed_ensures: Vec::new(),
+                    unsupported,
+                    error: Some(e),
+                }
+            } else {
+                // A trap while evaluating parameters/requires/ensures must not
+                // count as passing every ensures clause.
+                RunResult {
+                    requires_ok: last_requires_ok,
+                    requires_true: last_requires_true,
+                    failed_ensures: (0..ensures_count).collect(),
+                    unsupported: None,
+                    error: Some(e),
+                }
             }
         }
     }

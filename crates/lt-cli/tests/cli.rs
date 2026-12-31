@@ -2024,6 +2024,33 @@ fn rs_rejects_recursive_by_value_types() {
     assert!(stderr.contains("recursive non-`api`"), "{stderr}");
 }
 
+#[test]
+fn changing_argument_generic_recursion_reports_target_error_without_overflow() {
+    let dir = temp_dir("rec-changing-args");
+    std::fs::write(
+        dir.join("rec_generic.lt"),
+        "rec_generic :: package {\n  list { List } :: import \"std\"\n  export Loop<T> :: struct {\n    next: Loop<List<T>>\n  }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "rec_generic.lt",
+                "--out",
+                &format!("out-{target}"),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("recursive non-`api`"), "{target}: {stderr}");
+        assert!(!stderr.contains("stack overflow"), "{target}: {stderr}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn check_and_fmt_skip_symlink_loops() {

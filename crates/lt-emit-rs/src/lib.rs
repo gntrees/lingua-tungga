@@ -2,7 +2,7 @@
 //!
 //! Both `api` and non-`api` declarations use idiomatic Rust: structs/enums
 //! with derives, `String`, `Vec`, `BTreeMap`, `BTreeSet`, `Option`, `Result`,
-//! and `Box<dyn Fn>`.
+//! and `Rc<dyn Fn>`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -2900,6 +2900,38 @@ impl<'a> Emitter<'a> {
             // A lambda is emitted in the shape of the body that created it, so
             // its parameter and result types already match the call site.
             IrExpr::CallValue { callee, args, .. } => {
+                // The lowerer wraps match guards with capture preludes in an
+                // immediately-invoked zero-argument lambda. Rust closures are
+                // emitted as `move`, which would move non-Copy guard inputs
+                // into the closure; inline a simple prelude+return guard as a
+                // block expression instead.
+                if let IrExpr::Lambda {
+                    params,
+                    body: IrLambdaBody::Block(block),
+                    ..
+                } = callee.as_ref()
+                {
+                    if params.is_empty()
+                        && args.is_empty()
+                        && block.stmts.len() >= 2
+                        && block.stmts[..block.stmts.len() - 1]
+                            .iter()
+                            .all(|stmt| matches!(stmt, IrStmt::Let { .. }))
+                    {
+                        if let Some(IrStmt::Return(Some(value))) = block.stmts.last() {
+                            let saved = self.vars.clone();
+                            let mut out = std::string::String::from("{\n");
+                            for stmt in &block.stmts[..block.stmts.len() - 1] {
+                                out.push_str(&self.stmt(stmt, false));
+                            }
+                            let value = self.expr(value);
+                            out.push_str(&format!("        {value}\n"));
+                            self.vars = saved;
+                            out.push('}');
+                            return out;
+                        }
+                    }
+                }
                 let callee = self.expr(callee);
                 let rendered = args
                     .iter()

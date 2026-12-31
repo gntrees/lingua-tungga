@@ -96,6 +96,38 @@ fn tier1_tracks_each_ensures_and_requires_clause_independently() {
 }
 
 #[test]
+fn tier1_runtime_error_does_not_pass_ensures() {
+    let pkg = lt_verify::frontend::parse_program(
+        r#"trap_probe :: package {
+  f :: (x: I64) -> I64 ensures out == 1 / 0 { x }
+}
+"#,
+    )
+    .expect("parse trap_probe");
+    let mut rt = lt_verify::runtime::Runtime::new(&pkg);
+    let outcome = lt_verify::property::verify_contracts(
+        &pkg,
+        &mut rt,
+        "trap_probe.lt",
+        &lt_verify::property::Tier1Options {
+            attempts: 3,
+            min_accepted: 1,
+            target: "ts".to_string(),
+        },
+    );
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "trap_probe.f#ensures[0]")
+        .expect("f ensures obligation");
+    assert_ne!(
+        ob.status,
+        Status::Tested,
+        "runtime trap was reported as a passing sample: {ob:?}"
+    );
+}
+
+#[test]
 fn displaced_lock_holder_does_not_remove_the_new_owner_lock() {
     let n = SEQ.fetch_add(1, Ordering::SeqCst);
     let path =

@@ -320,6 +320,26 @@ fn lambda_expression_has_function_type_even_when_body_is_unit() {
 }
 
 #[test]
+fn match_guard_prelude_does_not_move_non_copy_variables() {
+    let source = r#"guard_move_rs :: package {
+  list { List } :: import "std"
+
+  export api f :: (xs: List<I64>) -> U64 {
+    n := 0
+    match Some(xs.len()) {
+      Some(len) if (() => n >= 0)() && len == 2 => xs.len()
+      _ => xs.len()
+    }
+  }
+}"#;
+    let ir = lower(&[("guard_move_rs.lt", source)], "guard_move_rs.lt");
+    let files = emit_package(&ir);
+    let generated = find(&files, "src/lib.rs");
+    assert!(generated.contains("Some(len) if {"), "{generated}");
+    compile_rust("guard-move", &files);
+}
+
+#[test]
 fn special_names_and_type_named_self_are_escaped_injectively() {
     let source = r#"names_rs :: package {
   Self :: struct {

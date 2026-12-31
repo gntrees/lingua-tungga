@@ -61,48 +61,51 @@ pub fn c_ident(name: &str) -> String {
     if out.is_empty() || out.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
         out.insert(0, '_');
     }
-    if matches!(
-        out.as_str(),
-        "auto"
-            | "break"
-            | "case"
-            | "char"
-            | "const"
-            | "continue"
-            | "default"
-            | "do"
-            | "double"
-            | "else"
-            | "enum"
-            | "extern"
-            | "float"
-            | "for"
-            | "goto"
-            | "if"
-            | "inline"
-            | "int"
-            | "long"
-            | "register"
-            | "restrict"
-            | "return"
-            | "short"
-            | "signed"
-            | "sizeof"
-            | "static"
-            | "struct"
-            | "switch"
-            | "typedef"
-            | "union"
-            | "unsigned"
-            | "void"
-            | "volatile"
-            | "while"
-            | "bool"
-            | "true"
-            | "false"
-            | "NULL"
-    ) {
-        out = format!("_lt_kw_{out}");
+    const KW_PREFIX: &str = "_lt_kw_";
+    let needs_keyword_escape = out.starts_with(KW_PREFIX)
+        || matches!(
+            out.as_str(),
+            "auto"
+                | "break"
+                | "case"
+                | "char"
+                | "const"
+                | "continue"
+                | "default"
+                | "do"
+                | "double"
+                | "else"
+                | "enum"
+                | "extern"
+                | "float"
+                | "for"
+                | "goto"
+                | "if"
+                | "inline"
+                | "int"
+                | "long"
+                | "register"
+                | "restrict"
+                | "return"
+                | "short"
+                | "signed"
+                | "sizeof"
+                | "static"
+                | "struct"
+                | "switch"
+                | "typedef"
+                | "union"
+                | "unsigned"
+                | "void"
+                | "volatile"
+                | "while"
+                | "bool"
+                | "true"
+                | "false"
+                | "NULL"
+        );
+    if needs_keyword_escape {
+        out = format!("{KW_PREFIX}{out}");
     }
     out
 }

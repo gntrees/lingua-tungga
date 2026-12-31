@@ -754,6 +754,48 @@ fn skips_symlinked_directory_cycles() {
 
 #[cfg(unix)]
 #[test]
+fn skips_symlinked_case_inputs_outside_cases_root() {
+    let root = temp_root("symlink-outside");
+    fixture(&root);
+    let outside = temp_root("symlink-outside-target");
+    write(
+        &outside,
+        "leak.lt",
+        "leak :: package {\n  export secret :: () -> Utf8 { \"TOP_SECRET\" }\n}\n",
+    );
+    write(&outside, "leak.toml", "title = \"leak\"\nwhy = \"leak\"\ntry = \"leak\"\ndocs = \"/docs/leak\"\nfeature = \"demo/run\"\n");
+    std::os::unix::fs::symlink(outside.join("leak.lt"), root.join("cases/demo/leak.lt")).unwrap();
+    std::os::unix::fs::symlink(outside.join("leak.toml"), root.join("cases/demo/leak.toml"))
+        .unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("cases/outside-dir")).unwrap();
+    write(
+        &outside,
+        "_secret.lt",
+        "secret_helper :: package {\n  export value :: () -> Utf8 { \"TOP_SECRET\" }\n}\n",
+    );
+    std::os::unix::fs::symlink(
+        outside.join("_secret.lt"),
+        root.join("cases/demo/_secret.lt"),
+    )
+    .unwrap();
+
+    let summary = generate(&options(&root, true)).unwrap();
+    assert_eq!(summary.cases, 1);
+    let data = corpus(&root);
+    let ids: Vec<&str> = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["demo/ok", "diag/bad"]);
+    let text = std::fs::read_to_string(root.join("out/corpus.json")).unwrap();
+    assert!(!text.contains("TOP_SECRET"), "{text}");
+    assert!(!text.contains("outside-dir"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
 fn rejects_non_utf8_case_directory_names() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;

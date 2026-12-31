@@ -209,10 +209,21 @@ pub(crate) fn value_symbol(
     };
     if is_import_alias(&candidate) {
         let base = candidate.clone();
+        let module_ref = module_by_id(program, module);
+        let slug = module_ref
+            .map(|module| package_slug_of(&module.name))
+            .unwrap_or_default();
         let mut suffix = 2usize;
         loop {
             candidate = format!("{base}_{suffix}");
-            if !is_import_alias(&candidate) {
+            let taken = module_ref.is_some_and(|module| {
+                module.functions.iter().any(|f| {
+                    f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+                }) || module.bindings.iter().any(|b| {
+                    b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate
+                })
+            });
+            if !is_import_alias(&candidate) && !taken {
                 break;
             }
             suffix += 1;

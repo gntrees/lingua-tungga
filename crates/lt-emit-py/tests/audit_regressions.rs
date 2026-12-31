@@ -250,3 +250,22 @@ fn utf8_trim_indent_matches_mixed_indentation_runtime() {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "'a\\n   b'");
 }
+
+#[test]
+fn api_symbols_colliding_with_import_aliases_do_not_overwrite_each_other() {
+    let src = r#"aliases_collide_py :: package {
+  export api m1 :: () -> I64 { 1 }
+  export api m1_2 :: () -> I64 { 2 }
+  export api _lt :: () -> I64 { 3 }
+  export api _lt_2 :: () -> I64 { 4 }
+}"#;
+    let files = emit(&[("aliases_collide_py.lt", src)], "aliases_collide_py.lt");
+    let module = find(&files, "gen/aliases_collide_py.py");
+    for name in ["m1_3", "m1_2", "_lt_3", "_lt_2"] {
+        assert_eq!(
+            module.matches(&format!("def {name}(")).count(),
+            1,
+            "missing distinct {name}: {module}"
+        );
+    }
+}

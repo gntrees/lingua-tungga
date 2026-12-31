@@ -198,6 +198,29 @@ fn unit_function_references_use_void_adaptors() {
 }
 
 #[test]
+fn keyword_escape_prefix_does_not_collide_with_user_identifiers() {
+    let source = r#"keyword_prefix_c :: package {
+  expect :: import "std"
+  export S :: struct {
+    static: I64
+    _lt_kw_static: I64
+  }
+  export api check :: () -> Bool {
+    s :: S(static: 1, _lt_kw_static: 2)
+    s.static == 1 && s._lt_kw_static == 2
+  }
+  run :: test {
+    expect.true(check())
+  }
+}"#;
+    let ir = lower(&[("keyword_prefix_c.lt", source)], "keyword_prefix_c.lt");
+    let files = emit_package_with_tests(&ir);
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("_lt_kw__lt_kw_static"), "{generated}");
+    compile_and_run("keyword-prefix", &files, None);
+}
+
+#[test]
 fn unit_storage_positions_use_byte_placeholder() {
     let source = r#"unit_storage :: package {
   list { List }, expect :: import "std"

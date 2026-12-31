@@ -605,6 +605,12 @@ fn by_value_named_hits(
     if stack.contains(&key) {
         return true;
     }
+    // Non-regular recursive generics grow their substituted type arguments
+    // forever (`K<T> { Next(K<List<T>>) }`); bound expansion so target
+    // validation reports a normal error instead of overflowing the stack.
+    if stack.len() >= 64 {
+        return true;
+    }
     if visited.contains(&key) {
         return false;
     }
