@@ -18,16 +18,40 @@ A nominal sum type with variants and optional payloads, matched exhaustively.
 _Avoid_: union, tagged union, algebraic type
 
 **Handle**:
-An opaque host-owned value declared with `api ... :: handle`; it cannot be inspected, compared, ordered, or displayed.
+An opaque host-owned value in an **Api** surface; it cannot be inspected, compared, ordered, or displayed.
 _Avoid_: opaque type, pointer, resource id
 
 **Receiver function**:
 A package-level procedure whose first parameter is a `struct` or `enum` type, callable directly or with receiver syntax `value.proc(...)`; there is no implicit `self`.
 _Avoid_: method, member function
 
-**Export**:
-The per-declaration visibility marker; declarations are private to their **Package** without it.
-_Avoid_: public, pub
+**Exposure**:
+The package-level visibility declaration at the end of a **Package** that exposes selected items to other **Package**s; unlisted declarations stay private.
+_Avoid_: export, inline export, public, pub
+
+**Public exposure**:
+An **Exposure** visible to any **Package** that imports the exposing **Package**.
+_Avoid_: unqualified exposure, default exposure
+
+**Qualified exposure**:
+An **Exposure** restricted to explicitly listed audience **Package**s, identified by `(dependency, package)`.
+_Avoid_: friend export, export to module, package-private
+
+**Audience**:
+The **Package**s listed by a **Qualified exposure**; only those Packages may import the exposed items.
+_Avoid_: allowed modules, friends, targets
+
+**Effective audience**:
+The **Audience** of a declaration's original **Exposure**; a public exposure has every **Package** as its effective audience. A **Re-exposure** may not widen it.
+_Avoid_: propagated visibility, re-export audience
+
+**Originating package**:
+The **Package** that declares an item; a **Re-export** does not change it or transfer ownership.
+_Avoid_: owner package, source module
+
+**Re-exposure**:
+Listing an imported local binding in a **Package**'s **Exposure** so other **Package**s can import the same item; nominal identity stays with the **Originating package**.
+_Avoid_: re-export, proxy, alias export
 
 **Api**:
 The target-facing contract marker that exposes a declaration to the host; the `api` surface is target-native and `api abi` is an optional self-contained C ABI v1 refinement.
@@ -42,7 +66,7 @@ One `embed` field in a **Struct** that permits one-step widening from the outer 
 _Avoid_: inheritance, subclass, mixin
 
 **Std package**:
-An explicit standard-library **Package** imported from the built-in `std` dependency, such as `list`, `map`, `json`, or `utf8`; library types must be imported.
+An explicit standard-library **Package** made available through a **Use declaration** from the built-in `std` dependency, such as `list`, `map`, `json`, or `utf8`; library types must be used explicitly.
 _Avoid_: prelude, global stdlib
 
 **Native package**:
@@ -53,9 +77,9 @@ _Avoid_: foreign package, binding crate
 A root-configured executable plugin per **Target** that supplies implementation artifacts for a **Native package**.
 _Avoid_: plugin, backend binary
 
-**Import v5**:
-The source-first import syntax where imports name packages rather than file paths, share one dependency key per declaration, and reject unused imports.
-_Avoid_: file import, path import
+**Use declaration**:
+The source-first package-binding declaration introduced by keyword `use`; it names packages rather than file paths, shares one dependency key per declaration, and rejects unused bindings.
+_Avoid_: import, Import v5, file import, path import
 
 **Lockfile**:
 `lt.lock` version 2, written only by `lt add`, `lt remove`, and `lt update`, pinning sources, commits, and checksums for deterministic builds.
