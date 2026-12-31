@@ -344,7 +344,7 @@ fn strict_validation_rejects_unknown_fields_and_bad_profile_names() {
     assert!(error.contains("profile name"), "{error}");
 
     write(&dir.join("lt.profiles/Bad.toml"), "");
-    let _ = std::fs::remove_dir_all(&dir.join("lt.profiles"));
+    let _ = std::fs::remove_dir_all(dir.join("lt.profiles"));
     write(&dir.join("lt.profiles/ci.toml"), "[build]\nbogus = \"x\"\n");
     let error = Manifest::load(&dir.join("lt.toml")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");

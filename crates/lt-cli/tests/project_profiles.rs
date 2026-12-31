@@ -104,7 +104,6 @@ target = "py"
     let output = run_in(&dir, &["build", "app.lt"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(dir.join("base-out/ts/src/app.ts").is_file());
-    assert!(!dir.join("ci-out/py/gen/app.py").is_file() || true);
 }
 
 #[test]
@@ -1745,7 +1744,7 @@ const PROFILE_NATIVE_APP: &str = "app :: package {\n  fs { echo } :: import\n  e
 const PROFILE_NATIVE_SUITE: &str = "suite :: package {\n  expect :: import \"std\"\n  fs { echo } :: import\n  sample :: test {\n    expect.eq(echo(\"hi\"), \"hi\")\n  }\n}\n";
 
 fn profile_native_plugin() -> String {
-    format!(
+    String::from(
         r#"import json, pathlib, sys
 args = sys.argv[1:]
 tag = args[0] if args and not args[0].startswith("--") else "base"
@@ -1758,17 +1757,17 @@ impl = fn["impl_name"]
 if target == "py":
     arg = fn["params"][0]["target_type"]
     ret = fn["ret"]["target_type"]
-    (out / "fs_impl.py").write_text(f"def {{impl}}(text: {{arg}}) -> {{ret}}:\n    return text\n")
+    (out / "fs_impl.py").write_text(f"def {impl}(text: {arg}) -> {ret}:\n    return text\n")
     files = ["fs_impl.py"]
 elif target == "ts":
     (out / "fs_impl.ts").write_text(
-        f"export function {{impl}}(text: string): string {{{{ return text; }}}}\n"
+        f"export function {impl}(text: string): string {{ return text; }}\n"
     )
     files = ["fs_impl.ts"]
 else:
-    raise SystemExit(f"unsupported target {{target}}")
-(out / "result.json").write_text(json.dumps({{"protocol_version": 1, "files": files}}))
-"#
+    raise SystemExit(f"unsupported target {target}")
+(out / "result.json").write_text(json.dumps({"protocol_version": 1, "files": files}))
+"#,
     )
 }
 
@@ -3820,9 +3819,11 @@ fn add_and_remove_reject_lt_profile_edits_and_keep_base_editing() {
     assert!(!manifest.contains("base = { path"), "{manifest}");
 }
 
+type RegistryRequests = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
 struct PublishRegistry {
     base: String,
-    requests: std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>,
+    requests: RegistryRequests,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }

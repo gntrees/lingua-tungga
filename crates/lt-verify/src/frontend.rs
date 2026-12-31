@@ -1301,7 +1301,7 @@ fn add_ir_model_functions(program: &mut Program) {
 fn parse_files_impl(
     files: &[String],
     tolerate_predicate_support: bool,
-    mut resolver: Option<&mut dyn DependencyResolver>,
+    resolver: Option<&mut dyn DependencyResolver>,
     boundary: BoundaryMode,
 ) -> Result<Vec<FrontendFile>, String> {
     if files.is_empty() {
@@ -1315,7 +1315,7 @@ fn parse_files_impl(
         sources.insert(lt_hir::normalize(PathBuf::from(file)), text);
     }
     let mut loader = FsLoader;
-    let out = match resolver.as_deref_mut() {
+    let out = match resolver {
         Some(deps) => check_entries_with_dependencies(&entries, &mut loader, deps),
         None => check_entries(&entries, &mut loader),
     };

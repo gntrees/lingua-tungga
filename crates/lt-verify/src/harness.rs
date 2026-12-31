@@ -2500,12 +2500,12 @@ pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
 
 pub fn compile_ir_with_context(
     files: &[String],
-    mut resolver: Option<&mut dyn DependencyResolver>,
+    resolver: Option<&mut dyn DependencyResolver>,
     boundary: BoundaryMode,
 ) -> Result<IrProgram, String> {
     let entries: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let mut loader = FsLoader;
-    let checked = match resolver.as_deref_mut() {
+    let checked = match resolver {
         Some(deps) => check_entries_with_dependencies(&entries, &mut loader, deps),
         None => check_entries(&entries, &mut loader),
     };

@@ -199,10 +199,12 @@ fn parse_config_var(raw: &str) -> Result<(String, String), String> {
     Ok((key.to_string(), value.to_string()))
 }
 
+type ProfileFlags = (Vec<String>, BTreeMap<String, String>, Vec<String>);
+
 fn extract_profile_flags(
     args: &[String],
     stop_at_double_dash: bool,
-) -> Result<(Vec<String>, BTreeMap<String, String>, Vec<String>), String> {
+) -> Result<ProfileFlags, String> {
     let mut profiles = Vec::new();
     let mut config_vars = BTreeMap::new();
     let mut rest = Vec::new();
@@ -1130,6 +1132,7 @@ fn prepare_with_profiles(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_ex_with_profiles(
     entries: &[PathBuf],
     mode: Mode,
@@ -1783,6 +1786,7 @@ fn is_path_build_argument(arg: &str) -> bool {
     cwd.join(path).is_file()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_target_group(
     project_root: &Path,
     target: &str,
@@ -1959,9 +1963,10 @@ fn cmd_build(args: &[String]) -> i32 {
         }
         Some(arg) => {
             let (root, manager, item, configured_target) = if is_path_build_argument(&arg) {
-                let resolved = resolve_entries(&[PathBuf::from(&arg)]);
+                let entry_path = PathBuf::from(&arg);
+                let resolved = resolve_entries(std::slice::from_ref(&entry_path));
                 let path = resolved[0].clone();
-                let root = project_root(&[path.clone()]);
+                let root = project_root(std::slice::from_ref(&path));
                 let mut manager =
                     new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
                 manager.offline = offline;

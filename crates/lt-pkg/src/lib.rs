@@ -3286,6 +3286,13 @@ fn insert_overlay_dependency(
     Ok(())
 }
 
+type WorkspaceComposition = (
+    Manifest,
+    Vec<(PathBuf, Manifest)>,
+    HashMap<String, PathBuf>,
+    HashMap<PathBuf, Manifest>,
+);
+
 fn compose_workspace(
     root_manifest: &Manifest,
     root_dir: &Path,
@@ -3293,15 +3300,7 @@ fn compose_workspace(
     member_bases: &[(PathBuf, Manifest)],
     selected: &[String],
     context: &ConfigContext,
-) -> Result<
-    (
-        Manifest,
-        Vec<(PathBuf, Manifest)>,
-        HashMap<String, PathBuf>,
-        HashMap<PathBuf, Manifest>,
-    ),
-    String,
-> {
+) -> Result<WorkspaceComposition, String> {
     let mut known_profiles: BTreeSet<String> = root_manifest.profiles.keys().cloned().collect();
     for (_, member_base) in member_bases {
         known_profiles.extend(member_base.profiles.keys().cloned());
@@ -3539,6 +3538,7 @@ enum DependencyEditTarget {
     },
 }
 
+#[allow(clippy::large_enum_variant)]
 enum DependencyWrite {
     Manifest(PathBuf, Manifest),
     Profile(PathBuf, ProfileLayer),
@@ -3839,15 +3839,7 @@ impl Manager {
         &self,
         selected: &[String],
         context: &ConfigContext,
-    ) -> Result<
-        (
-            Manifest,
-            Vec<(PathBuf, Manifest)>,
-            HashMap<String, PathBuf>,
-            HashMap<PathBuf, Manifest>,
-        ),
-        String,
-    > {
+    ) -> Result<WorkspaceComposition, String> {
         let root_manifest_path = if self.root == Path::new(".") {
             PathBuf::from("lt.toml")
         } else {
@@ -3868,18 +3860,7 @@ impl Manager {
         )
     }
 
-    fn effective_workspace_for(
-        &self,
-        selected: &[String],
-    ) -> Result<
-        (
-            Manifest,
-            Vec<(PathBuf, Manifest)>,
-            HashMap<String, PathBuf>,
-            HashMap<PathBuf, Manifest>,
-        ),
-        String,
-    > {
+    fn effective_workspace_for(&self, selected: &[String]) -> Result<WorkspaceComposition, String> {
         let context = ConfigContext::new(
             &self.config_command,
             selected,
@@ -4600,10 +4581,7 @@ impl Manager {
         let previous_selected = self.selected_profiles.clone();
         let previous_warnings = self.warnings.clone();
 
-        let target = match self.dependency_edit_target("add") {
-            Ok(target) => target,
-            Err(error) => return Err(error),
-        };
+        let target = self.dependency_edit_target("add")?;
         let target_dir = match &target {
             DependencyEditTarget::Base { target_dir, .. } => target_dir.clone(),
             DependencyEditTarget::Profile { owner_dir, .. } => owner_dir.clone(),
@@ -4787,10 +4765,7 @@ impl Manager {
         let previous_selected = self.selected_profiles.clone();
         let previous_warnings = self.warnings.clone();
 
-        let target = match self.dependency_edit_target("remove") {
-            Ok(target) => target,
-            Err(error) => return Err(error),
-        };
+        let target = self.dependency_edit_target("remove")?;
         if matches!(target, DependencyEditTarget::Base { .. })
             && !self.manifest.dependencies.contains_key(key)
         {

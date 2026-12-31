@@ -142,7 +142,7 @@ fn evaluate_overlay(
     let key = normalized_path.to_string_lossy().into_owned();
     let mut loader = MapLoader::new();
     loader.add(&key, &augmented);
-    let checked = check_entries(&[normalized_path.clone()], &mut loader);
+    let checked = check_entries(std::slice::from_ref(&normalized_path), &mut loader);
     if !checked.is_ok() {
         return Err(render_file_diagnostics(
             path,
