@@ -222,3 +222,20 @@ export g :: (xs: List<I64>) -> U64 {
     );
     assert_ok(&[("foldctx.lt", source.as_str())], "foldctx.lt");
 }
+
+#[test]
+fn collection_and_nominal_arguments_reject_bare_fn_ptrs() {
+    let source = pkg(
+        "fnptr_collection",
+        r#"list { List } :: import "std"
+api Callbacks :: struct {
+  runs: List<(I64) -> I64>
+}
+api one :: (x: I64) -> I64 { x }"#,
+    );
+    assert_has(
+        &[("fnptr_collection.lt", source.as_str())],
+        "fnptr_collection.lt",
+        "a function cannot be stored inside a collection",
+    );
+}

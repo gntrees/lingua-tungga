@@ -11,7 +11,7 @@ use crate::program::{
     ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
+    contains_function, contains_fnptr, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
     parse_endian_helper, parse_signed_decimal_literal, substitute, DecimalWidth, FixedInt, Refs,
     Subst, TextType, Ty, TypeName, TypeTable,
 };
@@ -2760,7 +2760,11 @@ fn resolve_type(
             }
             _ => Ty::Error,
         };
-        if args.iter().any(contains_function) && !matches!(built, Ty::Error) {
+        if args
+            .iter()
+            .any(|arg| contains_function(arg) || contains_fnptr(arg))
+            && !matches!(built, Ty::Error)
+        {
             diag(
                 diagnostics,
                 source,
@@ -2897,7 +2901,10 @@ fn resolve_type(
                 } else if args.len() != arity {
                     arity_error(arity, diagnostics);
                     Ty::Error
-                } else if args.iter().any(contains_function) {
+                } else if args
+                    .iter()
+                    .any(|arg| contains_function(arg) || contains_fnptr(arg))
+                {
                     diag(
                         diagnostics,
                         source,
