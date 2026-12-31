@@ -1,0 +1,14 @@
+[package]
+name = "lt-interp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust interpreter core over the Lingua Tungga compiler IR (std-only)"
+
+[lib]
+name = "lt_interp"
+path = "src/lib.rs"
+
+[dependencies]
+lt-hir = { path = "../lt-hir" }
+lt-ir = { path = "../lt-ir" }

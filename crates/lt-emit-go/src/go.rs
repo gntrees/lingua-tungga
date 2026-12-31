@@ -245,7 +245,7 @@ pub fn test_name(title: &str) -> String {
     out
 }
 
-fn package_name(module_name: &str) -> String {
+pub(crate) fn package_name(module_name: &str) -> String {
     let base = module_name.rsplit('/').next().unwrap_or(module_name);
     let mut out = String::new();
     for ch in base.chars() {
@@ -5105,7 +5105,7 @@ fn program_prelude(program: &IrProgram) -> ModuleId {
         .unwrap_or(0)
 }
 
-fn go_fixed_type(kind: FixedInt) -> String {
+pub(crate) fn go_fixed_type(kind: FixedInt) -> String {
     match kind {
         FixedInt::U8 => "uint8",
         FixedInt::U16 => "uint16",
@@ -5275,5 +5275,257 @@ fn go_scalar_order(operand: &Option<Ty>) -> bool {
         Some(Ty::Text(TextType::Ascii | TextType::Utf8)) => true,
         Some(Ty::Fixed(kind)) => kind.bits() <= 64,
         _ => false,
+    }
+}
+
+// ---------------------------------------------------------------- call bridges
+
+/// Exported bridge names used by `emit_package_for_call` so the separate
+/// runner package can reach private call targets without changing the normal
+/// emitted package surface.
+pub(crate) struct CallBridgeNames {
+    pub(crate) fn_names: HashMap<usize, String>,
+    pub(crate) binding_names: HashMap<usize, String>,
+    pub(crate) struct_names: HashMap<usize, String>,
+}
+
+fn module_base_name(module_name: &str) -> &str {
+    module_name.rsplit('/').next().unwrap_or(module_name)
+}
+
+pub(crate) fn call_bridge_names(program: &IrProgram, module: &IrModule) -> CallBridgeNames {
+    let emitter = Emitter {
+        program,
+        module,
+        generated: BTreeSet::new(),
+        scopes: Vec::new(),
+        ty_scopes: Vec::new(),
+        taken: Vec::new(),
+        reserved: BTreeSet::new(),
+        used: BTreeSet::new(),
+        usage_mode: false,
+        bridge_names: HashMap::new(),
+    };
+    let mut declared = HashSet::new();
+    for handle in &module.handles {
+        declared.insert(export_name(&handle.name));
+    }
+    for enumeration in &module.enums {
+        for variant in &enumeration.variants {
+            declared.insert(emitter.variant_target(module.id, &enumeration.name, &variant.name));
+        }
+        if enumeration.invariant.is_some() {
+            declared.insert(emitter.check_target(
+                module.id,
+                &enumeration.name,
+                enumeration.is_export,
+                enumeration.is_api,
+            ));
+        }
+    }
+    for strukt in &module.structs {
+        declared.insert(emitter.struct_target(module.id, &strukt.name));
+        if strukt.invariant.is_some() {
+            declared.insert(emitter.check_target(
+                module.id,
+                &strukt.name,
+                strukt.is_export,
+                strukt.is_api,
+            ));
+        }
+    }
+    for binding in &module.bindings {
+        declared.insert(emitter.binding_target(module.id, &binding.name));
+        if binding.is_native {
+            declared.insert(module.native_binding_impl_name(&binding.name));
+        }
+    }
+    for function in &module.functions {
+        declared.insert(emitter.fn_target(module.id, &function.name));
+        if function.is_native {
+            declared.insert(module.native_fn_impl_name(&function.name));
+        }
+    }
+    for refine in &module.refines {
+        declared.insert(emitter.check_target(
+            module.id,
+            &refine.name,
+            refine.is_export,
+            refine.is_api,
+        ));
+    }
+
+    fn fresh(candidate: String, declared: &mut HashSet<String>) -> String {
+        let mut out = candidate;
+        while declared.contains(&out) {
+            out.push('_');
+        }
+        declared.insert(out.clone());
+        out
+    }
+
+    let mut fn_names = HashMap::new();
+    for (index, function) in module.functions.iter().enumerate() {
+        if !function.is_export && !function.is_api && function.generics.is_empty() {
+            let name = fresh(format!("LtCallFn{index}"), &mut declared);
+            fn_names.insert(index, name);
+        }
+    }
+    let mut binding_names = HashMap::new();
+    for (index, binding) in module.bindings.iter().enumerate() {
+        if !binding.is_export {
+            let name = fresh(format!("LtCallBind{index}"), &mut declared);
+            binding_names.insert(index, name);
+        }
+    }
+    let mut struct_names = HashMap::new();
+    for (index, strukt) in module.structs.iter().enumerate() {
+        if !strukt.is_export && strukt.generics.is_empty() {
+            let name = fresh(format!("LtCallStruct{index}"), &mut declared);
+            struct_names.insert(index, name);
+        }
+    }
+    CallBridgeNames {
+        fn_names,
+        binding_names,
+        struct_names,
+    }
+}
+
+/// Emit the package-local bridge file that exports private call targets.
+pub(crate) fn call_bridge_file(program: &IrProgram, module: &IrModule) -> Option<(String, String)> {
+    let names = call_bridge_names(program, module);
+    let mut body = String::new();
+    for (index, function) in module.functions.iter().enumerate() {
+        if let Some(alias) = names.fn_names.get(&index) {
+            body.push_str(&format!("var {alias} = {}\n", local_name(&function.name)));
+        }
+    }
+    for (index, binding) in module.bindings.iter().enumerate() {
+        if let Some(alias) = names.binding_names.get(&index) {
+            body.push_str(&format!(
+                "var {alias} = {}\n",
+                private_binding_name(&binding.name)
+            ));
+        }
+    }
+    for (index, strukt) in module.structs.iter().enumerate() {
+        if let Some(alias) = names.struct_names.get(&index) {
+            body.push_str(&format!("type {alias} = {}\n", strukt.name));
+        }
+    }
+    if body.is_empty() {
+        return None;
+    }
+    let path = format!(
+        "gen/{}/{}_call_bridge.go",
+        module.name,
+        module_base_name(&module.name)
+    );
+    let contents = format!(
+        "// Generated by Lingua Tungga. Do not edit by hand.\npackage {}\n\n{}",
+        package_name(&module.name),
+        body
+    );
+    Some((path, contents))
+}
+
+pub(crate) fn call_fn_symbol(
+    program: &IrProgram,
+    module: &IrModule,
+    index: usize,
+) -> Result<String, String> {
+    let function = module.functions.get(index).ok_or_else(|| {
+        format!(
+            "function index {index} is out of range in module `{}`",
+            module.name
+        )
+    })?;
+    if !function.generics.is_empty() {
+        return Err(format!(
+            "cannot call generic function `{}`: generic functions are not supported by `lt call`",
+            function.name
+        ));
+    }
+    if function.is_api {
+        Ok(export_name(&function.name))
+    } else if function.is_export {
+        Ok(format!(
+            "Lt_{}{}",
+            module_label(program, module.id),
+            export_name(&function.name)
+        ))
+    } else {
+        let names = call_bridge_names(program, module);
+        names.fn_names.get(&index).cloned().ok_or_else(|| {
+            format!(
+                "private function `{}` in module `{}` is not reachable from the host runner",
+                function.name, module.name
+            )
+        })
+    }
+}
+
+pub(crate) fn call_binding_symbol(
+    program: &IrProgram,
+    module: &IrModule,
+    index: usize,
+) -> Result<String, String> {
+    let binding = module.bindings.get(index).ok_or_else(|| {
+        format!(
+            "binding index {index} is out of range in module `{}`",
+            module.name
+        )
+    })?;
+    if binding.is_export {
+        Ok(binding_export_name(&binding.name))
+    } else {
+        let names = call_bridge_names(program, module);
+        names.binding_names.get(&index).cloned().ok_or_else(|| {
+            format!(
+                "private binding `{}` in module `{}` is not reachable from the host runner",
+                binding.name, module.name
+            )
+        })
+    }
+}
+
+pub(crate) fn call_struct_symbol(
+    program: &IrProgram,
+    module: &IrModule,
+    name: &str,
+) -> Result<String, String> {
+    let (index, decl) = module
+        .structs
+        .iter()
+        .enumerate()
+        .find(|(_, decl)| decl.name == name)
+        .ok_or_else(|| {
+            format!(
+                "cannot resolve struct type `{name}` in module `{}`",
+                module.name
+            )
+        })?;
+    if decl.is_api {
+        Ok(export_name(name))
+    } else if decl.is_export {
+        Ok(format!(
+            "Lt_{}{}",
+            module_label(program, module.id),
+            export_name(name)
+        ))
+    } else if !decl.generics.is_empty() {
+        Err(format!(
+            "private generic struct `{name}` in module `{}` is not reachable from the host runner",
+            module.name
+        ))
+    } else {
+        let names = call_bridge_names(program, module);
+        names.struct_names.get(&index).cloned().ok_or_else(|| {
+            format!(
+                "private struct `{name}` in module `{}` is not reachable from the host runner",
+                module.name
+            )
+        })
     }
 }

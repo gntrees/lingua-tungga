@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{BoundaryMode, FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{BoundaryMode, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -131,6 +131,118 @@ fn top_name(package_slug: &str, name: &str, is_export: bool, is_api: bool) -> St
     } else {
         format!("_{}", snake(name))
     }
+}
+
+/// Last path segment of a module name, sanitized for use in generated names.
+pub(crate) fn package_slug_of(name: &str) -> String {
+    name.rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+fn module_by_id(program: &IrProgram, module: ModuleId) -> Option<&IrModule> {
+    program
+        .modules
+        .iter()
+        .find(|candidate| candidate.id == module)
+        .or_else(|| program.modules.get(module))
+}
+
+/// A private top-level name must not overwrite `import lt_runtime as _lt`.
+fn private_name_of(program: &IrProgram, module: ModuleId, name: &str) -> String {
+    let mut candidate = format!("_{}", snake(name));
+    if candidate != RUNTIME_ALIAS {
+        return candidate;
+    }
+    let Some(module_ref) = module_by_id(program, module) else {
+        return candidate;
+    };
+    let slug = package_slug_of(&module_ref.name);
+    let mut suffix = 2;
+    loop {
+        candidate = format!("{RUNTIME_ALIAS}_{suffix}");
+        let taken = module_ref.functions.iter().any(|f| {
+            f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+        }) || module_ref
+            .bindings
+            .iter()
+            .any(|b| b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate);
+        if !taken {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+/// The exact top-level Python symbol a source-level function or binding emits
+/// under. Shared by the emitter and the `lt call --target py` runner.
+pub(crate) fn value_symbol(
+    program: &IrProgram,
+    module: ModuleId,
+    name: &str,
+    is_export: bool,
+    is_api: bool,
+) -> String {
+    if is_api || is_export {
+        let slug = module_by_id(program, module)
+            .map(|module| package_slug_of(&module.name))
+            .unwrap_or_default();
+        top_name(&slug, name, is_export, is_api)
+    } else {
+        private_name_of(program, module, name)
+    }
+}
+
+pub(crate) fn function_symbol(program: &IrProgram, module: &IrModule, function: &IrFn) -> String {
+    value_symbol(
+        program,
+        module.id,
+        &function.name,
+        function.is_export,
+        function.is_api,
+    )
+}
+
+pub(crate) fn binding_symbol(module: &IrModule, binding: &IrBinding) -> String {
+    binding_name(
+        &package_slug_of(&module.name),
+        &binding.name,
+        binding.is_export,
+    )
+}
+
+/// The exact Python class name a struct or enum declaration emits under.
+pub(crate) fn type_symbol(program: &IrProgram, module: ModuleId, name: &str) -> String {
+    let Some(module_ref) = module_by_id(program, module) else {
+        return name.to_string();
+    };
+    let decl = module_ref
+        .structs
+        .iter()
+        .find(|decl| decl.name == name)
+        .map(|decl| (decl.is_export, decl.is_api))
+        .or_else(|| {
+            module_ref
+                .enums
+                .iter()
+                .find(|decl| decl.name == name)
+                .map(|decl| (decl.is_export, decl.is_api))
+        });
+    match decl {
+        Some((_, true)) | None => name.to_string(),
+        Some((true, false)) => format!("_lt_{}_{}", package_slug_of(&module_ref.name), name),
+        Some((false, false)) => name.to_string(),
+    }
+}
+
+/// `NumError` and `Rounding` are emitted in the runtime module rather than the
+/// prelude package so all generated modules share one class identity.
+pub(crate) fn is_prelude_runtime_enum(program: &IrProgram, name: &TypeName) -> bool {
+    module_by_id(program, name.module).is_some_and(|module| module.is_prelude)
+        && matches!(name.name.as_str(), "NumError" | "Rounding")
 }
 
 /// Names already taken on the generated enum class (`tag`/`values`/`order` are
@@ -1352,45 +1464,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn package_slug(&self, module: ModuleId) -> String {
-        self.program.modules[module]
-            .name
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-            .collect()
+        module_by_id(self.program, module)
+            .map(|module| package_slug_of(&module.name))
+            .unwrap_or_default()
     }
 
     fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
-        if is_api || is_export {
-            top_name(&self.package_slug(module), name, is_export, is_api)
-        } else {
-            self.private_name(module, name)
-        }
-    }
-
-    /// A private top-level name must not overwrite `import lt_runtime as _lt`.
-    fn private_name(&self, module: ModuleId, name: &str) -> String {
-        let mut candidate = format!("_{}", snake(name));
-        if candidate != RUNTIME_ALIAS {
-            return candidate;
-        }
-        let slug = self.package_slug(module);
-        let mut suffix = 2;
-        loop {
-            candidate = format!("{RUNTIME_ALIAS}_{suffix}");
-            let taken = self.program.modules[module].functions.iter().any(|f| {
-                f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
-            }) || self.program.modules[module]
-                .bindings
-                .iter()
-                .any(|b| b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate);
-            if !taken {
-                return candidate;
-            }
-            suffix += 1;
-        }
+        value_symbol(self.program, module, name, is_export, is_api)
     }
 
     fn value_target(&self, module: ModuleId, name: &str) -> String {
@@ -1431,23 +1511,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn type_target(&self, module: ModuleId, name: &str) -> String {
-        let decl = self.program.modules[module]
-            .structs
-            .iter()
-            .find(|decl| decl.name == name)
-            .map(|decl| (decl.is_export, decl.is_api))
-            .or_else(|| {
-                self.program.modules[module]
-                    .enums
-                    .iter()
-                    .find(|decl| decl.name == name)
-                    .map(|decl| (decl.is_export, decl.is_api))
-            });
-        match decl {
-            Some((_, true)) | None => name.to_string(),
-            Some((true, false)) => format!("_lt_{}_{}", self.package_slug(module), name),
-            Some((false, false)) => name.to_string(),
-        }
+        type_symbol(self.program, module, name)
     }
 
     /// Reserve every module-level emitted value and type name so generated

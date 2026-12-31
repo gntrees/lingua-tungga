@@ -1,7 +1,9 @@
 //! TypeScript backend for Lingua Tungga.
 
+mod runner;
 pub mod ts;
 
+pub use runner::emit_runner;
 pub use ts::native_contract_type;
 
 use std::path::PathBuf;
@@ -45,13 +47,19 @@ pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
     files
 }
 
+/// Emit the library with every declaration exported, without test files.
+/// `lt call --target` uses this so a runner can reach private call targets.
+pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_with(program, ts::Visibility::Test)
+}
+
 fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<EmittedFile> {
     let d = lt_ir::used_domains(program);
     let prelude_referenced = lt_ir::prelude_is_referenced(program);
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
-    if d.text || d.str_ {
+    if d.text || d.str_ || prelude_referenced {
         selected.insert("utf8");
         selected.insert("list");
     }
@@ -69,7 +77,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.json_number || d.json || prelude_referenced {
         selected.insert("json_number");
     }
-    if d.list || d.json || d.map || d.dict || d.set || d.text {
+    if d.list || d.json || d.map || d.dict || d.set || d.text || prelude_referenced {
         selected.insert("list");
     }
     if d.set {
@@ -78,7 +86,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.map {
         selected.insert("map");
     }
-    if d.dict || d.json {
+    if d.dict || d.json || prelude_referenced {
         selected.insert("dict");
     }
     if d.result || d.json {

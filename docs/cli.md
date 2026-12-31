@@ -6,6 +6,14 @@ The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a
 lt help | -h | --help                                    show usage
 lt init [dir] [--name <pkg>] [--force]                   create a package (cwd by default)
 lt check [--offline] <path>...                           resolve imports and type check
+lt run [--list]                                          list scripts from the nearest lt.toml
+lt run <script> [-- <arg>...]                            run one script (argv-only, no shell)
+lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
+        [--json] [--fuel N] [--entry <file>]... [--offline]
+        [--target ts|py|go|c|rs] [--keep]
+                                                          invoke a function or binding (interpreter default;
+                                                          --target runs the host backend)
+lt call --list [package]                                  list packages, functions, and bindings
 lt fmt [--check] <path>...                               format in place, or check formatting
 lt ast <path>...                                         dump the AST (debugging)
 lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
@@ -87,6 +95,166 @@ lt check --offline src/
 ```
 
 Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
+
+## `lt run`
+
+```sh
+lt run                 # list scripts
+lt run --list          # same as bare `lt run`
+lt run check
+lt run ci -- --watch
+```
+
+Runs project scripts declared in `[scripts]` of the **nearest** `lt.toml`, walking up
+from the current directory (a workspace member's manifest wins inside that member;
+there is no merge with or fallback to the workspace root). Scripts are executable
+only from local project manifests: dependency `[scripts]` tables are ignored, and
+no other command runs a script implicitly (no lifecycle hooks).
+
+```toml
+[scripts]
+check = ["lt", "check", "src"]
+ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = ".", description = "fmt + check" }
+```
+
+- Array form is shorthand for `{ argv = [...] }`; table form requires non-empty
+  `argv` of non-empty strings, with optional relative `cwd` and `description`.
+  Script names match `[a-z][a-z0-9:_-]*`.
+- `lt run` and `lt run --list` print script names (and descriptions) to stdout and
+  exit `0`. No banner or extra output is printed.
+- `argv` is passed directly to the OS, never through a shell: spaces are preserved
+  and `$VAR`, globs, `&&`, and redirection are not interpreted. Use an explicit
+  `["sh", "-c", "...", "sh"]` when shell syntax is needed. Arguments after `--` are
+  appended verbatim to the script's argv; with `sh -c`, appended arguments become
+  `$0`, `$1`, ..., so include the extra `"sh"` (`$0`) when the first extra argument
+  should be `$1`.
+- The child's working directory is the script's `cwd` resolved against the manifest
+  directory, or the manifest directory itself when omitted. Standard streams are
+  inherited; the environment is inherited plus `LT_ROOT` set to the manifest
+  directory.
+- The child exit code is propagated unchanged (signal termination maps to
+  `128 + signal` on Unix). A spawn failure exits `1` with a stderr message. Unknown
+  script names and usage errors (unknown flags, unexpected positional arguments,
+  missing manifest) exit `2`, listing available scripts for unknown names.
+- `lt run` is a pure dispatcher: it performs no resolution, type-checking, or
+  compilation, never reads or writes `lt.lock`, and works when project sources fail
+  to type-check.
+
+## `lt call`
+
+```sh
+lt call app.greet --args '{"name": "Ana"}'
+lt call app.greet --arg name='"Ana"' --json
+lt call app.Point.len --args @args.json
+lt call dep::math.add --args '{"a": 1, "b": 2}'
+lt call app.ANSWER
+lt call --list
+lt call --list app
+lt call --target ts app.greet --args '{"name": "Ana"}'
+lt call --target py app.dec_echo --args '{"d": "12.50"}' --json
+lt call --target go app.ANSWER --keep
+```
+
+Invokes a package function or evaluates a package-level binding. By default the
+shared pure-Rust IR interpreter (`lt-interp`) executes the call. With
+`--target <t>` (`-t <t>`) the host backend emits the selected target, runs the
+configured `[native]` providers for that target, generates a runner harness,
+and executes the result in the target toolchain. The host backend provides full
+target fidelity (including `Decimal`, `Bytes`, `JsonNumber`, and arrays) and
+supports native packages. All five targets are available: `ts`, `py`, `go`,
+`c`, and `rs`.
+
+Selectors:
+
+| Selector | Meaning |
+|---|---|
+| `pkg.fn` | function in a root-project package |
+| `pkg.BINDING` | package-level binding |
+| `pkg.Type.fn` | receiver function whose first parameter type is `Type` |
+| `dep::pkg.item` | function or binding in a dependency key from `lt.toml` |
+| `dep::pkg.Type.fn` | receiver function in a dependency |
+
+Private items are callable. `pkg.fn` works for a receiver function when exactly
+one function with that name exists; `pkg.Type.fn` selects the receiver function
+by its first parameter type. Ambiguous selectors exit `2` and list candidate
+signatures. Generic functions, function-typed parameters/returns, and handles
+are rejected with a clear error. The interpreter additionally rejects types it
+cannot represent (`Decimal`, `Bytes`, `JsonNumber`) with a clear error; use the
+host backend for those types.
+
+Flags:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--args <json\|@file\|->` | `{}` | one JSON object mapping parameter names to arguments; `@file` reads a file, `-` reads stdin |
+| `--arg name=<json>` | — | repeatable named argument; cannot be combined with `--args` |
+| `--json` | off | print the result using the type-directed JSON contract |
+| `--fuel N` | `1000000` | interpreter step budget (positive integer); accepted and ignored by `--target` |
+| `--entry <file>` | scan | repeatable entry override; loads only the given files plus imports |
+| `--offline` | off | forbid network access during dependency resolution; also respected by host backend |
+| `--target <t>`, `-t <t>` | interpreter | host backend target: `ts`, `py`, `go`, `c`, or `rs` |
+| `--keep` | off | host backend only: retain the temporary build directory and print `lt: kept build at <path>` to stderr; requires `--target` (exit `2` otherwise) |
+| `--list [package]` | — | list packages, callable functions with signatures, and bindings |
+
+Without `--entry`, sources are discovered by scanning `*.lt` under the nearest
+`lt.toml` directory, skipping `out/`, the configured `[build] out` directory,
+`vendor/`, `target/`, `.git/`, `_deps/`, and `node_modules/`; nested directories
+with their own `lt.toml` are skipped unless listed in the root manifest's
+`[workspace] members`. `lt call` loads through the normal compiler front-end
+(`Mode::Locked`) and never writes `lt.lock`. The interpreter never executes
+`[native]` providers. The host backend executes `[native]` providers configured
+in the root `lt.toml` for direct dependencies (the existing native-package
+rules); a missing provider is an error naming the package and target.
+
+Arguments are decoded strictly and type-directed from the declared parameter
+types; the result is encoded the same way. Canonical JSON uses strings for
+integers/fixed-width values and decimals, `{"ok": ...}`/`{"err": ...}` for
+`Result`, `"[Variant]"` / `{"Variant": payload}` for enums, `[key, value]`
+arrays in typed order for maps, arrays for fixed-size arrays and sets, and
+`{"some": value}` for `Option` payloads whose inner type itself encodes `null`
+(nested `Option` or `Unit`). The host backend validates and canonicalizes
+arguments on the Rust side before creating any temporary directory, running
+providers, or invoking the toolchain, so argument errors exit `2` without side
+effects. Default output is the interpreter's `pretty(val)` when the return type
+is representable in the interpreter value model; host-only types (`Decimal`,
+`Bytes`, `JsonNumber`, etc.) print canonical JSON instead. `--json` always
+prints canonical JSON. Diagnostics go to stderr; stdout carries only the
+result.
+
+Host backend (`--target`): the temporary build directory lives under
+`std::env::temp_dir()` (normally `/tmp`; `$TMPDIR` on Unix) with a name of the
+form `lt-call-<target>-<pid>-<nanos>`, created exclusively and laid out like
+`<temp>/<target>/...` plus runner sources and native-provider staging under the
+same temp root. Nothing is written under the project's `out/` or configured
+`[build] out`. The directory is removed after the run on both success and
+failure, with best-effort cleanup on `SIGINT`/`SIGTERM`; `--keep` retains it and
+prints its path to stderr. Each target invokes its toolchain from `PATH`:
+
+| Target | Runner invocation |
+|---|---|
+| `ts` | `node --experimental-strip-types` (Node.js 22.12 or newer) |
+| `py` | `python3 runner.py` |
+| `go` | `go run ./_lt_runner` |
+| `c` | `cc -std=c11 -O2 -I . <sources> -lm` then the compiled binary |
+| `rs` | `cargo run --quiet --example lt_runner` (`CARGO_TARGET_DIR` inside the temp root) |
+
+A missing toolchain or a runner/compile failure exits `1` with stderr
+diagnostics and cleans the temporary directory.
+
+Exit codes: `0` success (including a returned `Result.Err` or `None`), `1`
+runtime/evaluation failure (fuel exhausted, recursion limit, unsupported
+construct, native item under the interpreter, compile/target diagnostics,
+missing toolchain, runner failure), `2` usage/selector error, ambiguous/unknown
+selector, invalid `--args` JSON, or argument type mismatch.
+
+Native packages under the interpreter: type-only native packages
+(structs/enums with no implementation-bearing items) round-trip normally.
+Selecting an implementation-bearing native procedure/binding directly fails in
+preflight with a hint; an ordinary function that reaches a native call fails at
+call time with the native module/item/kind, call stack
+(`app.greet -> fs.echo`), and hints to use `lt call --target ts ...`. Branches
+that avoid the native call succeed. Under `--target ts` the configured provider
+is run and the call works normally.
 
 ## `lt fmt`
 
@@ -329,5 +497,5 @@ set. Git dependencies stay offline-only.
 | Code | Meaning |
 |---|---|
 | `0` | success |
-| `1` | compilation, formatting, dependency, registry, or test failure |
-| `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan |
+| `1` | compilation, formatting, dependency, registry, or test failure; `lt run` spawn failures |
+| `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan; `lt run` also uses `2` for an unknown script or missing manifest |

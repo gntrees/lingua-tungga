@@ -39,6 +39,10 @@ license = "MIT"
 [workspace]
 members = ["packages/app", "packages/lib"]
 
+[scripts]
+check = ["lt", "check", "src"]
+ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], description = "fmt + check" }
+
 [dependencies]
 acme = { git = "https://github.com/acme/lt-lib", version = "^1.2" }
 utils = { path = "../utils" }
@@ -59,6 +63,17 @@ Rules:
 - `[workspace] members` lists relative paths inside the workspace root. Each
   member must contain `lt.toml`; absolute paths and `..` escapes are rejected.
 - `[build] out` and `[api] boundary` keep their current semantics.
+- `[scripts]` declares local project workflow commands run by `lt run`. Script
+  names match `[a-z][a-z0-9:_-]*`; an entry is either an argv array (shorthand for
+  `{ argv = [...] }`) or a table with required non-empty `argv` of non-empty
+  strings, optional relative `cwd`, and optional `description`. Unknown fields or
+  invalid values are manifest errors naming the script and field. Argv is passed
+  directly to the OS with no shell interpretation. Scripts are executable only from
+  local project manifests (workspace root or member; nearest manifest only, no
+  merge); dependency `[scripts]` are ignored, there are no lifecycle hooks, and
+  other commands never run scripts implicitly. `lt add`/`remove`/`update` preserve
+  `[scripts]` when rewriting `lt.toml`, and `lt publish` archives the manifest
+  as-is. Older `lt` binaries ignore the unknown `[scripts]` table.
 - `[native]` is root-only executable provider configuration. Keys are
   `"<package>"` for a root native package or `"<dependency>/<package>"` for a
   direct dependency; target keys are `ts`, `py`, `go`, `c`, and `rs`; values

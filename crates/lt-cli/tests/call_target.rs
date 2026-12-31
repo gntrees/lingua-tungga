@@ -1,0 +1,1053 @@
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_lt")
+}
+
+struct TempProject(PathBuf);
+
+impl std::ops::Deref for TempProject {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_project(tag: &str) -> TempProject {
+    let dir = std::env::temp_dir().join(format!(
+        "lt-call-target-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    TempProject(dir)
+}
+
+fn write(dir: &Path, relative: &str, contents: &str) {
+    let path = dir.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+}
+
+fn run_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run lt")
+}
+
+fn run_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(bin());
+    command.args(args).current_dir(dir);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.output().expect("run lt")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn expect_ok(dir: &Path, args: &[&str]) -> String {
+    let output = run_in(dir, args);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{args:?} failed: {}",
+        stderr(&output)
+    );
+    assert_eq!(stderr(&output), "", "{args:?} wrote stderr");
+    stdout(&output)
+}
+
+fn expect_code(dir: &Path, args: &[&str], code: i32) -> Output {
+    let output = run_in(dir, args);
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{args:?}: stdout={} stderr={}",
+        stdout(&output),
+        stderr(&output)
+    );
+    output
+}
+
+fn entries(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+const TYPES_SOURCE: &str = r#"app :: package {
+  dict { Dict }, list { List }, map { Map }, set { Set }, json { JsonNumber } :: import "std"
+
+  export Record :: struct {
+    name: Utf8
+    age: I64
+  }
+
+  export Box<T> :: struct {
+    value: T
+  }
+
+  export Choice :: enum {
+    Empty
+    One(I64)
+    Two(I64, Bool)
+  }
+
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export MaybeBox<T> :: enum {
+    EmptyBox
+    SomeBox(T)
+  }
+
+  export unit_fn :: () {
+  }
+
+  export bool_echo :: (b: Bool) -> Bool { b }
+
+  export i64_echo :: (x: I64) -> I64 { x }
+
+  export u8_echo :: (x: U8) -> U8 { x }
+
+  export u128_echo :: (x: U128) -> U128 { x }
+
+  export utf8_echo :: (s: Utf8) -> Utf8 { s }
+
+  export ascii_echo :: (s: Ascii) -> Ascii { s }
+
+  export utf16_echo :: (s: Utf16) -> Utf16 { s }
+
+  export list_echo :: (xs: List<I64>) -> List<I64> { xs }
+
+  export array_echo :: (xs: U8[3]) -> U8[3] { xs }
+
+  export set_echo :: (xs: Set<I64>) -> Set<I64> { xs }
+
+  export map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+
+  export dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
+
+  export pair_echo :: (p: Pair<I64, Utf8>) -> Pair<I64, Utf8> { p }
+
+  export record_echo :: (r: Record) -> Record { r }
+
+  export box_echo :: (b: Box<I64>) -> Box<I64> { b }
+
+  export choice_echo :: (c: Choice) -> Choice { c }
+
+  export color_echo :: (c: Color) -> Color { c }
+
+  export maybe_echo :: (m: MaybeBox<I64>) -> MaybeBox<I64> { m }
+
+  export opt_echo :: (o: Option<I64>) -> Option<I64> { o }
+
+  export opt_nested :: (o: Option<Option<I64>>) -> Option<Option<I64>> { o }
+
+  export res_echo :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> { r }
+
+  export res_err :: () -> Result<I64, Utf8> { Err("nope") }
+
+  export none_fn :: () -> Option<I64> { None }
+
+  hidden :: (x: I64) -> I64 { x }
+
+  export ANSWER :: 42
+
+  PRIVATE_BINDING :: 7
+
+  export dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
+
+  export dec_wide_echo :: (d: Decimal<3, I128>) -> Decimal<3, I128> { d }
+
+  export bytes_echo :: (b: Bytes) -> Bytes { b }
+
+  export json_num_echo :: (n: JsonNumber) -> JsonNumber { n }
+}
+"#;
+
+fn types_project(tag: &str) -> TempProject {
+    let dir = temp_project(tag);
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(&dir, "src/app.lt", TYPES_SOURCE);
+    dir
+}
+
+#[test]
+fn host_call_parity_and_host_only_types() {
+    let dir = types_project("parity");
+
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("app.unit_fn", "{}", "()\n", "null\n"),
+        ("app.bool_echo", r#"{"b": true}"#, "true\n", "true\n"),
+        ("app.i64_echo", r#"{"x": 7}"#, "7\n", "\"7\"\n"),
+        ("app.u8_echo", r#"{"x": 255}"#, "255\n", "\"255\"\n"),
+        (
+            "app.u128_echo",
+            r#"{"x": "340282366920938463463374607431768211455"}"#,
+            "340282366920938463463374607431768211455\n",
+            "\"340282366920938463463374607431768211455\"\n",
+        ),
+        (
+            "app.utf8_echo",
+            r#"{"s": "héllo"}"#,
+            "\"héllo\"\n",
+            "\"héllo\"\n",
+        ),
+        (
+            "app.list_echo",
+            r#"{"xs": [1, "2"]}"#,
+            "[1, 2]\n",
+            "[\"1\",\"2\"]\n",
+        ),
+        (
+            "app.array_echo",
+            r#"{"xs": [1, 2, 3]}"#,
+            "[1, 2, 3]\n",
+            "[\"1\",\"2\",\"3\"]\n",
+        ),
+        (
+            "app.set_echo",
+            r#"{"xs": [10, 2, 2]}"#,
+            "{2, 10}\n",
+            "[\"2\",\"10\"]\n",
+        ),
+        (
+            "app.map_echo",
+            r#"{"m": [["b", 2], ["a", 1]]}"#,
+            "[\"a\": 1, \"b\": 2]\n",
+            "[[\"a\",\"1\"],[\"b\",\"2\"]]\n",
+        ),
+        (
+            "app.dict_echo",
+            r#"{"d": {"b": 2, "a": 1}}"#,
+            "[\"b\": 2, \"a\": 1]\n",
+            "{\"b\":\"2\",\"a\":\"1\"}\n",
+        ),
+        (
+            "app.pair_echo",
+            r#"{"p": [1, "x"]}"#,
+            "Pair(first: 1, second: \"x\")\n",
+            "[\"1\",\"x\"]\n",
+        ),
+        (
+            "app.record_echo",
+            r#"{"r": {"name": "Ana", "age": 30}}"#,
+            "Record(age: 30, name: \"Ana\")\n",
+            "{\"name\":\"Ana\",\"age\":\"30\"}\n",
+        ),
+        (
+            "app.box_echo",
+            r#"{"b": {"value": 7}}"#,
+            "Box(value: 7)\n",
+            "{\"value\":\"7\"}\n",
+        ),
+        (
+            "app.choice_echo",
+            r#"{"c": {"Two": [5, true]}}"#,
+            "Choice.Two(5, true)\n",
+            "{\"Two\":[\"5\",true]}\n",
+        ),
+        (
+            "app.maybe_echo",
+            r#"{"m": {"SomeBox": 9}}"#,
+            "MaybeBox.SomeBox(9)\n",
+            "{\"SomeBox\":\"9\"}\n",
+        ),
+        (
+            "app.opt_nested",
+            r#"{"o": {"some": 3}}"#,
+            "Option.Some(Option.Some(3))\n",
+            "{\"some\":\"3\"}\n",
+        ),
+        (
+            "app.res_echo",
+            r#"{"r": {"ok": 4}}"#,
+            "Result.Ok(4)\n",
+            "{\"ok\":\"4\"}\n",
+        ),
+        (
+            "app.res_err",
+            "{}",
+            "Result.Err(\"nope\")\n",
+            "{\"err\":\"nope\"}\n",
+        ),
+        ("app.none_fn", "{}", "Option.None\n", "null\n"),
+        ("app.hidden", r#"{"x": 9}"#, "9\n", "\"9\"\n"),
+        ("app.ANSWER", "{}", "42\n", "\"42\"\n"),
+        ("app.PRIVATE_BINDING", "{}", "7\n", "\"7\"\n"),
+    ];
+
+    for (selector, args, pretty, json) in cases {
+        assert_eq!(
+            &expect_ok(&dir, &["call", selector, "--args", args]),
+            pretty,
+            "interpreter default {selector}"
+        );
+        assert_eq!(
+            &expect_ok(&dir, &["call", selector, "--args", args, "--json"]),
+            json,
+            "interpreter json {selector}"
+        );
+        assert_eq!(
+            &expect_ok(&dir, &["call", "--target", "ts", selector, "--args", args]),
+            pretty,
+            "host default {selector}"
+        );
+        assert_eq!(
+            &expect_ok(
+                &dir,
+                &["call", "--target", "ts", selector, "--args", args, "--json",]
+            ),
+            json,
+            "host json {selector}"
+        );
+    }
+
+    // Host-only types: canonical JSON output; default falls back to raw
+    // canonical JSON when the interpreter cannot represent the result.
+    for (selector, args, expected) in [
+        ("app.dec_echo", r#"{"d": "1.50"}"#, "\"1.50\"\n"),
+        ("app.dec_wide_echo", r#"{"d": "123.450"}"#, "\"123.450\"\n"),
+        ("app.bytes_echo", r#"{"b": [0, 1, 255]}"#, "[0,1,255]\n"),
+        (
+            "app.json_num_echo",
+            r#"{"n": 123456789012345678901234567890.12345}"#,
+            "123456789012345678901234567890.12345\n",
+        ),
+    ] {
+        assert_eq!(
+            expect_ok(
+                &dir,
+                &["call", "--target", "ts", selector, "--args", args, "--json",]
+            ),
+            expected,
+            "host-only json {selector}"
+        );
+        assert_eq!(
+            expect_ok(&dir, &["call", "--target", "ts", selector, "--args", args]),
+            expected,
+            "host-only default fallback {selector}"
+        );
+    }
+
+    // Interpreter rejects host-only types clearly; host backend accepts them.
+    let interp_err = expect_code(
+        &dir,
+        &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#],
+        1,
+    );
+    assert!(
+        stderr(&interp_err).contains("not supported") || stderr(&interp_err).contains("cannot"),
+        "{}",
+        stderr(&interp_err)
+    );
+
+    // Invalid host args are caught on the Rust side with exit 2 and no stdout.
+    for (selector, args) in [
+        ("app.i64_echo", r#"{"x": true}"#),
+        ("app.u8_echo", r#"{"x": 256}"#),
+        ("app.record_echo", r#"{"r": {"name": "Ana"}}"#),
+        (
+            "app.record_echo",
+            r#"{"r": {"name": "Ana", "age": 30, "x": 1}}"#,
+        ),
+        ("app.choice_echo", r#"{"c": {"One": [1]}}"#),
+        ("app.ascii_echo", r#"{"s": "é"}"#),
+    ] {
+        let output = expect_code(
+            &dir,
+            &["call", "--target", "ts", selector, "--args", args],
+            2,
+        );
+        assert!(!stderr(&output).is_empty(), "{selector}");
+        assert_eq!(stdout(&output), "", "{selector}");
+    }
+}
+
+#[test]
+fn host_runner_handles_receiver_selector_and_json_values() {
+    let dir = temp_project("overload");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  json { Value } :: import "std"
+  export Point :: struct { x: I64 }
+  export len :: (p: Point) -> I64 { p.x }
+  export use_p :: (p: Point) -> I64 { p.len() }
+  export encode :: (text: Utf8) -> Result<Utf8, Utf8> {
+    match json.parse(text) {
+      Ok(value) => Ok(json.stringify(value))
+      Err(error) => Err(error)
+    }
+  }
+  export echo_value :: (value: Value) -> Value { value }
+}
+"#,
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.Point.len",
+                "--args",
+                r#"{"p": {"x": 4}}"#,
+            ]
+        ),
+        "4\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.use_p",
+                "--args",
+                r#"{"p": {"x": 3}}"#,
+            ]
+        ),
+        "3\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.encode",
+                "--args",
+                r#"{"text": "{\"a\":[1,2.5,true,null]}"}"#,
+                "--json",
+            ]
+        ),
+        "{\"ok\":\"{\\\"a\\\":[1,2.5,true,null]}\"}\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.echo_value",
+                "--args",
+                r#"{"value":{"Object":{"a":{"Array":[{"Int":1},{"Number":2.50},{"Str":"x"},{"Bool":true},"Null"]}}}}"#,
+                "--json",
+            ]
+        ),
+        "{\"Object\":{\"a\":{\"Array\":[{\"Int\":\"1\"},{\"Number\":2.50},{\"Str\":\"x\"},{\"Bool\":true},\"Null\"]}}}\n"
+    );
+}
+
+const NATIVE_FS: &str = r#"fs :: native {
+  export echo :: (text: Utf8) -> Utf8
+  export ANSWER: I64
+}
+"#;
+
+const NATIVE_APP: &str = r#"app :: package {
+  fs { echo } :: import
+  export greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+  export answer :: () -> I64 { fs.ANSWER }
+}
+"#;
+
+const GOOD_PLUGIN: &str = r#"import argparse, json, pathlib
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+assert contract["protocol_version"] == 1, contract
+assert contract["target"] == "ts", contract
+assert contract["package"]["name"] == "fs", contract
+assert contract["package"]["output_dir"] == "src", contract
+skeleton = [entry for entry in contract["skeleton_files"] if entry["relative"] == "src/fs.ts"]
+assert skeleton, contract["skeleton_files"]
+assert pathlib.Path(skeleton[0]["path"]).is_file()
+functions = {entry["name"]: entry for entry in contract["functions"]}
+assert functions["echo"]["impl_name"] == "__lt_native_fs_echo", functions
+bindings = {entry["name"]: entry for entry in contract["bindings"]}
+assert bindings["ANSWER"]["impl_name"] == "__lt_native_get_fs_ANSWER", bindings
+pathlib.Path("plugin-ran").write_text("yes")
+out = pathlib.Path(args.out)
+(out / "fs.impl.ts").write_text(
+    "export function __lt_native_fs_echo(text: string): string { return 'native:' + text; }\n"
+    "export function __lt_native_get_fs_ANSWER(): bigint { return 42n; }\n"
+)
+(out / "result.json").write_text(json.dumps({"protocol_version": 1, "files": ["fs.impl.ts"]}))
+"#;
+
+fn native_project(tag: &str, manifest: &str, plugin: &str) -> TempProject {
+    let dir = temp_project(tag);
+    write(&dir, "lt.toml", manifest);
+    write(&dir, "src/fs.lt", NATIVE_FS);
+    write(&dir, "src/app.lt", NATIVE_APP);
+    write(&dir, "plugin.py", plugin);
+    dir
+}
+
+#[test]
+fn native_provider_host_calls_and_interpreter_never_runs_it() {
+    let dir = native_project(
+        "native",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+        GOOD_PLUGIN,
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.greet",
+                "--args",
+                r#"{"name": "hi"}"#,
+                "--json",
+            ]
+        ),
+        "\"native:hi\"\n"
+    );
+    assert!(dir.join("plugin-ran").is_file());
+    let _ = std::fs::remove_file(dir.join("plugin-ran"));
+
+    assert_eq!(
+        expect_ok(&dir, &["call", "--target", "ts", "app.answer", "--json",]),
+        "\"42\"\n"
+    );
+    assert!(
+        dir.join("plugin-ran").is_file(),
+        "binding getter uses provider"
+    );
+    let _ = std::fs::remove_file(dir.join("plugin-ran"));
+
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "fs.echo",
+                "--args",
+                r#"{"text": "x"}"#,
+                "--json",
+            ]
+        ),
+        "\"native:x\"\n"
+    );
+    assert!(dir.join("plugin-ran").is_file());
+    let _ = std::fs::remove_file(dir.join("plugin-ran"));
+
+    // Interpreter mode never runs providers.
+    let direct = expect_code(&dir, &["call", "fs.echo", "--args", r#"{"text": "x"}"#], 1);
+    assert!(stderr(&direct).contains("native"), "{}", stderr(&direct));
+    let call_time = expect_code(
+        &dir,
+        &["call", "app.greet", "--args", r#"{"name": "hi"}"#],
+        1,
+    );
+    assert!(
+        stderr(&call_time).contains("--target"),
+        "{}",
+        stderr(&call_time)
+    );
+    assert!(
+        !dir.join("plugin-ran").exists(),
+        "interpreter mode must not run providers"
+    );
+
+    // Invalid argument exits 2 before temp-dir creation or provider execution.
+    let tmp = temp_project("native-invalid-tmp");
+    let output = run_env(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": 123}"#,
+        ],
+        &[("TMPDIR", tmp.to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(entries(&tmp).is_empty(), "exit 2 must not create temp dirs");
+    assert!(
+        !dir.join("plugin-ran").exists(),
+        "exit 2 must not run the provider"
+    );
+}
+
+#[test]
+fn missing_and_dependency_only_providers_error_naming_package_and_target() {
+    let dir = native_project("missing-provider", "[dependencies]\n", GOOD_PLUGIN);
+    let output = expect_code(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ],
+        1,
+    );
+    let err = stderr(&output);
+    assert!(err.contains("native package `fs`"), "{err}");
+    assert!(err.contains("target `ts`"), "{err}");
+    assert_eq!(stdout(&output), "");
+    assert!(!dir.join("plugin-ran").exists());
+
+    // A provider declared only in a dependency manifest is not executable; the
+    // root manifest must configure it. With the root provider, direct
+    // dependency calls work and --offline is accepted.
+    let dep_dir = temp_project("dep-provider");
+    write(
+        &dep_dir,
+        "lt.toml",
+        "[dependencies]\ndep = { path = \"dep\" }\n",
+    );
+    write(
+        &dep_dir,
+        "src/app.lt",
+        r#"app :: package {
+  fs :: import "dep"
+  export greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+}
+"#,
+    );
+    write(
+        &dep_dir,
+        "dep/lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(&dep_dir, "dep/src/fs.lt", NATIVE_FS);
+    write(
+        &dep_dir,
+        "dep/plugin.py",
+        r#"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+assert contract["package"]["dependency_key"] == "dep", contract
+out = pathlib.Path(args.out)
+function = {entry["name"]: entry for entry in contract["functions"]}["echo"]
+binding = {entry["name"]: entry for entry in contract["bindings"]}["ANSWER"]
+(out / "fs.impl.ts").write_text(
+    f"export function {function['impl_name']}(text: string): string {{ return 'dep:' + text; }}\n"
+    f"export function {binding['impl_name']}(): bigint {{ return 7n; }}\n"
+)
+(out / "result.json").write_text(json.dumps({"protocol_version": 1, "files": ["fs.impl.ts"]}))
+"#,
+    );
+
+    let output = expect_code(
+        &dep_dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ],
+        1,
+    );
+    let err = stderr(&output);
+    assert!(err.contains("native package `dep/fs`"), "{err}");
+    assert!(err.contains("target `ts`"), "{err}");
+    assert!(
+        !dep_dir.join("plugin-ran").exists(),
+        "dependency manifest provider must not run"
+    );
+
+    write(
+        &dep_dir,
+        "lt.toml",
+        "[dependencies]\ndep = { path = \"dep\" }\n\n[native.\"dep/fs\"]\nts = [\"python3\", \"dep/plugin.py\"]\n",
+    );
+    assert_eq!(
+        expect_ok(
+            &dep_dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.greet",
+                "--offline",
+                "--args",
+                r#"{"name": "hi"}"#,
+                "--json",
+            ]
+        ),
+        "\"dep:hi\"\n"
+    );
+}
+
+#[test]
+fn provider_compile_and_runner_failures_exit_1_and_clean_temp() {
+    let tmp = temp_project("failure-tmp");
+    let invalid_plugin = GOOD_PLUGIN.replace(
+        "export function __lt_native_fs_echo(text: string): string { return 'native:' + text; }\\n",
+        "export function __lt_native_fs_echo(text: string): string { return (\\n",
+    );
+    let dir = native_project(
+        "compile-fail",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+        &invalid_plugin,
+    );
+    let output = run_env(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ],
+        &[("TMPDIR", tmp.to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(!stderr(&output).is_empty());
+    assert!(entries(&tmp).is_empty(), "compile failure must clean temp");
+
+    let throwing_plugin = GOOD_PLUGIN.replace(
+        "export function __lt_native_fs_echo(text: string): string { return 'native:' + text; }\\n",
+        "export function __lt_native_fs_echo(text: string): string { throw new Error('runner boom'); }\\n",
+    );
+    let dir = native_project(
+        "runtime-fail",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+        &throwing_plugin,
+    );
+    let output = run_env(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ],
+        &[("TMPDIR", tmp.to_str().unwrap())],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("runner boom"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(entries(&tmp).is_empty(), "runner failure must clean temp");
+}
+
+#[test]
+fn process_hygiene_temp_cleanup_keep_and_no_out_writes() {
+    let dir = temp_project("hygiene");
+    write(
+        &dir,
+        "lt.toml",
+        "[build]\nout = \"dist\"\n\n[dependencies]\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+    );
+    write(&dir, "out/sentinel", "keep");
+    write(&dir, "dist/sentinel", "keep");
+    let tmp = temp_project("hygiene-tmp");
+    let tmp_env = [("TMPDIR", tmp.to_str().unwrap())];
+
+    let output = run_env(
+        &dir,
+        &["call", "--target", "ts", "app.id", "--args", r#"{"x": 5}"#],
+        &tmp_env,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "5\n");
+    assert_eq!(stderr(&output), "");
+    assert!(entries(&tmp).is_empty(), "success must remove temp dir");
+    assert_eq!(entries(&dir.join("out")), vec!["sentinel"]);
+    assert_eq!(entries(&dir.join("dist")), vec!["sentinel"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out/sentinel")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("dist/sentinel")).unwrap(),
+        "keep"
+    );
+
+    // --keep retains the directory and prints its path to stderr.
+    let output = run_env(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "ts",
+            "app.id",
+            "--args",
+            r#"{"x": 6}"#,
+            "--keep",
+        ],
+        &tmp_env,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "6\n");
+    let err = stderr(&output);
+    let kept = err
+        .lines()
+        .find_map(|line| line.strip_prefix("lt: kept build at "))
+        .unwrap_or_else(|| panic!("missing kept path line: {err}"));
+    let kept = PathBuf::from(kept);
+    assert!(
+        kept.starts_with(&*tmp),
+        "{} not under {}",
+        kept.display(),
+        tmp.display()
+    );
+    assert!(kept.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "kept temp dir must be private");
+    }
+    assert!(kept.join("ts/_lt_runner/runner.ts").is_file());
+    assert_eq!(entries(&tmp).len(), 1);
+    let _ = std::fs::remove_dir_all(&kept);
+    assert!(entries(&tmp).is_empty());
+
+    // --keep without --target exits 2.
+    let output = expect_code(
+        &dir,
+        &["call", "app.id", "--args", r#"{"x": 1}"#, "--keep"],
+        2,
+    );
+    assert!(stderr(&output).contains("--keep"), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+
+    // Missing toolchain exits 1 with clean stderr and no temp leftovers.
+    let empty_bin = temp_project("empty-bin");
+    let missing_node_env = [
+        ("TMPDIR", tmp.to_str().unwrap()),
+        ("PATH", empty_bin.to_str().unwrap()),
+    ];
+    let output = run_env(
+        &dir,
+        &["call", "--target", "ts", "app.id", "--args", r#"{"x": 5}"#],
+        &missing_node_env,
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    let err = stderr(&output);
+    assert!(err.contains("node") || err.contains("Node"), "{err}");
+    assert!(
+        entries(&tmp).is_empty(),
+        "toolchain failure must clean temp"
+    );
+}
+
+#[test]
+fn interpreter_only_flags_and_entry_overrides_with_target() {
+    let dir = temp_project("flags");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  export id :: (x: I64) -> I64 { x }
+}
+"#,
+    );
+    // --fuel is accepted and ignored by the host backend.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.id",
+                "--args",
+                r#"{"x": 5}"#,
+                "--fuel",
+                "1",
+                "--json",
+            ]
+        ),
+        "\"5\"\n"
+    );
+    let fuel_err = expect_code(
+        &dir,
+        &["call", "app.id", "--args", r#"{"x": 5}"#, "--fuel", "1"],
+        1,
+    );
+    assert!(stderr(&fuel_err).contains("fuel"), "{}", stderr(&fuel_err));
+
+    // --list still works, and --target does not make listing invoke the host.
+    let listed = expect_ok(&dir, &["call", "--list", "app"]);
+    assert!(listed.contains("package app"), "{listed}");
+    let listed_target = expect_ok(&dir, &["call", "--target", "ts", "--list", "app"]);
+    assert_eq!(listed_target, listed);
+    let keep_list = expect_code(
+        &dir,
+        &["call", "--target", "ts", "--keep", "--list", "app"],
+        2,
+    );
+    assert!(
+        stderr(&keep_list).contains("--keep"),
+        "{}",
+        stderr(&keep_list)
+    );
+
+    write(&dir, "src/broken.lt", "broken :: package { nope +++ }\n");
+
+    // --entry overrides source scanning for the host backend too.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.id",
+                "--entry",
+                "src/app.lt",
+                "--args",
+                r#"{"x": 4}"#,
+            ]
+        ),
+        "4\n"
+    );
+    let broken = expect_code(
+        &dir,
+        &["call", "--target", "ts", "app.id", "--args", r#"{"x": 4}"#],
+        1,
+    );
+    assert!(!stderr(&broken).is_empty());
+    assert_eq!(stdout(&broken), "");
+
+    // --offline is accepted by the host backend.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "ts",
+                "app.id",
+                "--offline",
+                "--entry",
+                "src/app.lt",
+                "--args",
+                r#"{"x": 6}"#,
+            ]
+        ),
+        "6\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn sigint_cleans_up_temp_directory() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    let tmp = temp_project("sigint-tmp");
+    let slow_plugin = GOOD_PLUGIN.replace(
+        "import argparse, json, pathlib",
+        "import argparse, json, pathlib, time\ntime.sleep(1)",
+    );
+    let dir = native_project(
+        "sigint",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+        &slow_plugin,
+    );
+    let mut child = Command::new(bin())
+        .args([
+            "call",
+            "--target",
+            "ts",
+            "app.greet",
+            "--args",
+            r#"{"name": "hi"}"#,
+        ])
+        .current_dir(&*dir)
+        .env("TMPDIR", tmp.to_str().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn lt");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while entries(&tmp).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        entries(&tmp).len(),
+        1,
+        "temp dir should exist while running"
+    );
+    let rc = unsafe { kill(child.id() as i32, 2) };
+    assert_eq!(rc, 0, "send SIGINT");
+    let status = child.wait().expect("wait lt");
+    assert_eq!(status.code(), Some(130), "SIGINT exit code");
+    assert!(
+        entries(&tmp).is_empty(),
+        "temp dir must be cleaned on SIGINT"
+    );
+}

@@ -468,6 +468,7 @@ dependencies = [
  "lt-emit-rs",
  "lt-emit-ts",
  "lt-hir",
+ "lt-interp",
  "lt-ir",
  "lt-pkg",
  "lt-playground",
@@ -525,6 +526,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lt-interp"
+version = "0.19.0"
+dependencies = [
+ "lt-hir",
+ "lt-ir",
+]
+
+[[package]]
 name = "lt-ir"
 version = "0.19.0"
 dependencies = [
@@ -579,6 +588,7 @@ dependencies = [
  "lt-emit-rs",
  "lt-emit-ts",
  "lt-hir",
+ "lt-interp",
  "lt-ir",
  "lt-syntax",
 ]

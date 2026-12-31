@@ -22,11 +22,13 @@ export type ValueFactory<T> = {
 
 class JsonReader<T> {
   private position = 0;
+  private readonly text: string;
+  private readonly make: ValueFactory<T>;
 
-  constructor(
-    private readonly text: string,
-    private readonly make: ValueFactory<T>,
-  ) {}
+  constructor(text: string, make: ValueFactory<T>) {
+    this.text = text;
+    this.make = make;
+  }
 
   parse(): T {
     const value = this.value();

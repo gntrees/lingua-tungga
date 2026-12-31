@@ -1,8 +1,10 @@
 //! Python backend for Lingua Tungga.
 
 pub mod py;
+mod runner;
 
 pub use py::native_contract_type;
+pub use runner::emit_runner;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -234,4 +236,12 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
 
 fn pyproject() -> String {
     "[project]\nname = \"lingua-tungga-generated\"\nversion = \"0.0.0\"\nrequires-python = \">=3.11\"\n\n[tool.pytest.ini_options]\npythonpath = [\".\"]\ntestpaths = [\"tests\"]\n".to_string()
+}
+
+/// Emit the library package with every declaration reachable by the host
+/// runner harness (private call targets included). Generated Python modules
+/// expose every top-level declaration as a module attribute, so the package
+/// output is already callable; no private-name mangling is needed.
+pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package(program)
 }

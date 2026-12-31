@@ -11,10 +11,12 @@ mod abi;
 mod emit;
 mod json;
 mod meta;
+mod runner;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
+use lt_hir::types::substitute;
 use lt_hir::{FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
@@ -320,6 +322,8 @@ pub(crate) struct Ctx<'a> {
     /// (including Option<handle> and Option<fnptr>) are explicit tagged
     /// structs, and internal function symbols use an implementation prefix.
     pub abi_mode: bool,
+    /// Emit metadata callbacks needed by the standalone host runner harness.
+    pub for_call: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -355,13 +359,121 @@ impl<'a> Ctx<'a> {
             usage_locals: None,
             force_text: false,
             abi_mode: false,
+            for_call: false,
         }
+    }
+
+    pub(crate) fn new_for_call(program: &'a IrProgram) -> Self {
+        let mut ctx = Self::new(program, false);
+        ctx.for_call = true;
+        ctx
     }
 
     pub(crate) fn new_abi(program: &'a IrProgram, with_tests: bool) -> Self {
         let mut ctx = Self::new(program, with_tests);
         ctx.abi_mode = true;
         ctx
+    }
+
+    /// Generate the Eq/Cmp callbacks the host runner needs to build `Map`
+    /// and `Set` values from JSON. Normal package emission leaves these to
+    /// the places that construct the container; a runner builds them directly.
+    pub(crate) fn ensure_call_meta(&mut self) {
+        let modules: Vec<usize> = self.program.modules.iter().map(|m| m.id).collect();
+        let mut roots: Vec<Ty> = Vec::new();
+        for module_id in modules {
+            let Some(module) = self.find_module(module_id) else {
+                continue;
+            };
+            for function in &module.functions {
+                if function.generics.is_empty() {
+                    for param in &function.params {
+                        roots.push(param.ty.clone());
+                    }
+                    roots.push(function.ret.clone());
+                }
+            }
+            for binding in &module.bindings {
+                roots.push(binding.ty.clone());
+            }
+            for refine in &module.refines {
+                roots.push(refine.base.clone());
+            }
+        }
+        let mut seen = HashSet::new();
+        for ty in roots {
+            self.walk_call_meta(&ty, &HashMap::new(), &mut seen);
+        }
+    }
+
+    fn walk_call_meta(&mut self, ty: &Ty, subst: &HashMap<String, Ty>, seen: &mut HashSet<String>) {
+        use crate::meta::MetaKind;
+
+        let ty = substitute(ty, subst);
+        if matches!(
+            ty,
+            Ty::Generic(_) | Ty::Var(_) | Ty::Error | Ty::Fn(..) | Ty::FnPtr(..) | Ty::Handle(_)
+        ) {
+            return;
+        }
+        let key = self.mangle(&ty);
+        if !seen.insert(key) {
+            return;
+        }
+        match &ty {
+            Ty::Set(inner) => {
+                self.callback_name(inner, MetaKind::Cmp);
+                self.walk_call_meta(inner, &HashMap::new(), seen);
+            }
+            Ty::Map(key_ty, value_ty) => {
+                self.callback_name(key_ty, MetaKind::Eq);
+                self.callback_name(key_ty, MetaKind::Cmp);
+                self.walk_call_meta(key_ty, &HashMap::new(), seen);
+                self.walk_call_meta(value_ty, &HashMap::new(), seen);
+            }
+            Ty::List(inner) | Ty::Dict(inner) | Ty::Option(inner) | Ty::Array(inner, _) => {
+                self.walk_call_meta(inner, &HashMap::new(), seen);
+            }
+            Ty::Result(ok, err) => {
+                self.walk_call_meta(ok, &HashMap::new(), seen);
+                self.walk_call_meta(err, &HashMap::new(), seen);
+            }
+            Ty::Named(name, args) => {
+                for arg in args {
+                    self.walk_call_meta(arg, &HashMap::new(), seen);
+                }
+                let struct_decl = self.find_struct(name.module, &name.name).cloned();
+                let enum_decl = self.find_enum(name.module, &name.name).cloned();
+                if let Some(decl) = struct_decl {
+                    if decl.generics.len() == args.len() {
+                        let map: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        for field in &decl.fields {
+                            self.walk_call_meta(&field.ty, &map, seen);
+                        }
+                    }
+                } else if let Some(decl) = enum_decl {
+                    if decl.generics.len() == args.len() {
+                        let map: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        for variant in &decl.variants {
+                            for payload in &variant.payload {
+                                self.walk_call_meta(payload, &map, seen);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A prelude built-in enum exposed through a stable runtime enum name.
@@ -1529,3 +1641,25 @@ pub fn emit_usage_with_sources(
     files.extend(usage_files);
     files
 }
+
+/// Emit the library package with every declaration reachable by the host
+/// runner harness (private call targets included). All C declarations are
+/// emitted with external linkage and declared in `lt_api.h`, so private items
+/// are already callable; extra metadata callbacks are generated for container
+/// element types used by runner decoding.
+pub fn emit_package_for_call(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_for_call_with_sources(program, &[])
+}
+
+/// Like [`emit_package_for_call`], threading native provider `.c` sources into
+/// the emitted Makefile so a kept `--target c` build stays rebuildable.
+pub fn emit_package_for_call_with_sources(
+    program: &IrProgram,
+    native_c_sources: &[String],
+) -> Vec<EmittedFile> {
+    let mut ctx = Ctx::new_for_call(program);
+    ctx.build();
+    ctx.package_files_with_sources(native_c_sources)
+}
+
+pub use runner::emit_runner;
