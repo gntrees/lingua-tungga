@@ -127,3 +127,28 @@ fn callback_lambda_return_matches_its_ir_return_type() {
         "callback return was coerced against the enclosing return type: {debug}"
     );
 }
+
+#[test]
+fn match_arm_bindings_shadow_packages_and_outer_locals_in_scope() {
+    let ir = lower(
+        r#"match_scope :: package {
+  list { List } :: import "std"
+  export f :: (o: Option<List<I64>>) -> Option<U64> {
+    match o {
+      Some(list) => Some(list.len())
+      None => None
+    }
+  }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "match_scope")
+        .expect("match_scope module");
+    let debug = format!("{module:?}");
+    assert!(
+        !debug.contains("Unsupported") && !debug.contains("\"undefined\""),
+        "match arm binding was not treated as a local: {debug}"
+    );
+}

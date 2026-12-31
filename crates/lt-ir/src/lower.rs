@@ -49,7 +49,6 @@ pub fn lower_with_boundary(
             capture_stmts: Vec::new(),
             pending: Vec::new(),
             names: source_identifiers(&module.source),
-            bound_names: Vec::new(),
         };
 
         let mut structs = Vec::new();
@@ -624,9 +623,6 @@ struct Lowerer<'a> {
     /// Identifiers the source already uses, so generated temporaries never
     /// collide with a user name.
     names: HashSet<String>,
-    /// Match-arm binding names currently in scope. A binding shadows a package
-    /// function with the same name; it is not a function value.
-    bound_names: Vec<HashSet<String>>,
 }
 
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
@@ -2830,8 +2826,6 @@ impl<'a> Lowerer<'a> {
                 if self.scopes.iter().any(|scope| scope.contains_key(name)) {
                     let resolved = self.capture_reference(name);
                     IrExpr::Var(resolved)
-                } else if self.bound_names.iter().any(|names| names.contains(name)) {
-                    IrExpr::Var(name.clone())
                 } else if let Some((module, binding)) = self.binding_ref(name) {
                     IrExpr::BindingRef {
                         module,
@@ -4236,11 +4230,25 @@ impl<'a> Lowerer<'a> {
         let mut lowered = Vec::new();
         let mut hoisted = Vec::new();
         for arm in arms {
-            // The arm's names shadow package functions while the body and guard
-            // are lowered: `match t { Tagged { label, .. } => `${label}` }`
-            // interpolates the binding, not a function `label`.
-            let names: HashSet<String> = ast_pattern_names(&arm.pattern).into_iter().collect();
-            self.bound_names.push(names);
+            // An or-pattern is expanded into one arm per alternative, sharing the
+            // body: the checker already proved every alternative binds the same
+            // names with the same types.
+            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
+                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
+                other => vec![other],
+            };
+            let patterns: Vec<IrPattern> = alternatives
+                .iter()
+                .map(|alternative| self.pattern(alternative, &scrutinee_ty, &variants))
+                .collect();
+            let bindings = patterns
+                .first()
+                .map(Self::ir_pattern_bindings)
+                .unwrap_or_default();
+            self.scopes.push(HashMap::new());
+            for (name, ty) in bindings {
+                self.declare(&name, ty);
+            }
             // Lower the guard before the body. A lambda in the guard snapshots
             // its captures through `pending`; those statements must run before
             // the guard, not inside whichever arm is lowered next. They are
@@ -4263,16 +4271,8 @@ impl<'a> Lowerer<'a> {
             };
             let body_actual = body.ty.clone();
             let body = self.coerce_tail(body, &body_actual, &result_ty);
-            self.bound_names.pop();
-            // An or-pattern is expanded into one arm per alternative, sharing the
-            // body: the checker already proved every alternative binds the same
-            // names with the same types.
-            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
-                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
-                other => vec![other],
-            };
-            for alternative in alternatives {
-                let pattern = self.pattern(alternative, &scrutinee_ty, &variants);
+            self.scopes.pop();
+            for pattern in patterns {
                 lowered.push(IrArm {
                     pattern,
                     guard: guard.clone(),
@@ -4289,6 +4289,28 @@ impl<'a> Lowerer<'a> {
             ty: self.ty_of(whole),
         }
     }
+
+fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
+    let mut out = Vec::new();
+    fn collect(pattern: &IrPattern, out: &mut Vec<(String, Ty)>) {
+        match pattern {
+            IrPattern::Binding { name, ty } => out.push((name.clone(), ty.clone())),
+            IrPattern::Struct { fields, .. } => {
+                for (_, _, field) in fields {
+                    collect(field, out);
+                }
+            }
+            IrPattern::Variant { args, .. } => {
+                for arg in args {
+                    collect(arg, out);
+                }
+            }
+            IrPattern::Wildcard => {}
+        }
+    }
+    collect(pattern, &mut out);
+    out
+}
 
     fn pattern(
         &mut self,
@@ -4615,21 +4637,3 @@ impl<'a> Lowerer<'a> {
     }
 }
 
-/// Every name an arm pattern binds, as written in the source.
-fn ast_pattern_names(pattern: &Pattern) -> Vec<String> {
-    match pattern {
-        Pattern::Wildcard { .. } | Pattern::NoneLit { .. } => Vec::new(),
-        Pattern::Or { patterns, .. } => patterns.iter().flat_map(ast_pattern_names).collect(),
-        Pattern::Struct { fields, .. } => fields
-            .iter()
-            .flat_map(|(_, pattern)| ast_pattern_names(pattern))
-            .collect(),
-        Pattern::Variant { path, args, .. } => {
-            if path.len() == 1 && args.is_empty() {
-                vec![path[0].clone()]
-            } else {
-                args.iter().flat_map(ast_pattern_names).collect()
-            }
-        }
-    }
-}
