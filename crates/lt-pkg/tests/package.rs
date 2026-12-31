@@ -2775,3 +2775,60 @@ fn symlinks_under_skipped_directories_do_not_fail_verification() {
     let mut locked = open_manager(&root, Mode::Locked, &cache);
     locked.resolve(&root, "util").unwrap();
 }
+
+#[test]
+fn update_does_not_trust_tampered_vendor_copies() {
+    let repo = git_project("vendor-tamper");
+    let url = file_url(&repo);
+    let original = std::fs::read(repo.join("util.lt")).unwrap();
+    let root = temp_project("vendor-tamper-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+    assert_eq!(update.vendor().unwrap(), 1);
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let package = lock
+        .packages
+        .values()
+        .find(|package| package.source.starts_with("git+"))
+        .expect("git package");
+    let commit = package.commit.clone().expect("commit");
+    let source_hash = {
+        let mut found = None;
+        for entry in std::fs::read_dir(root.join("vendor")).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() && entry.file_name() != "registry" {
+                let commit_dir = entry.path().join(&commit);
+                if commit_dir.is_dir() {
+                    found = Some(commit_dir);
+                    break;
+                }
+            }
+        }
+        found.expect("vendored git checkout")
+    };
+    std::fs::write(source_hash.join("util.lt"), b"tampered\n").unwrap();
+
+    let mut again = open_manager(&root, Mode::Update, &cache);
+    again.update_all().unwrap();
+    again.save().unwrap();
+    let after = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let updated = after
+        .packages
+        .values()
+        .find(|package| package.source.starts_with("git+"))
+        .expect("git package");
+    let file = updated
+        .files
+        .iter()
+        .find(|file| file.path == "util.lt")
+        .expect("util.lt lock hash");
+    assert_eq!(file.sha256, sha256_hex(&original));
+    assert_ne!(file.sha256, sha256_hex(b"tampered\n"));
+}
