@@ -158,3 +158,22 @@ export f :: (xs: List<I64>) -> List<Result<I64, NumError>> {
     );
     assert_ok(&[("lambda_return.lt", source.as_str())], "lambda_return.lt");
 }
+
+#[test]
+fn package_binding_fields_and_methods_are_resolved() {
+    let models = pkg(
+        "models",
+        "export Base :: struct { x: I64 }\nexport ORIGIN :: Base(x: 1)",
+    );
+    let app = pkg(
+        "app",
+        r#"models :: import
+display :: import "std"
+export f :: () -> I64 { models.ORIGIN.x }
+export h :: () -> Utf8 { models.ORIGIN.to_string() }"#,
+    );
+    assert_ok(
+        &[("models.lt", models.as_str()), ("app.lt", app.as_str())],
+        "app.lt",
+    );
+}

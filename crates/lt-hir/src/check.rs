@@ -7433,15 +7433,10 @@ impl<'a> Checker<'a> {
             if let ast::Expr::Ident { name: owner, .. } = &**inner {
                 if self.lookup_var(owner).is_none() {
                     if let Some(module) = self.package_ref(owner) {
-                        let Some((decl, type_name)) = self.qualified_enum(module, enum_name) else {
-                            self.diag(
-                                *enum_span,
-                                format!("package `{owner}` has no exported enum `{enum_name}`"),
-                            );
-                            return Ty::Error;
-                        };
-                        self.record_type_token(*enum_span, enum_name, &type_name, decl.span);
-                        return self.enum_value(&decl, type_name, name, span);
+                        if let Some((decl, type_name)) = self.qualified_enum(module, enum_name) {
+                            self.record_type_token(*enum_span, enum_name, &type_name, decl.span);
+                            return self.enum_value(&decl, type_name, name, span);
+                        }
                     }
                 }
             }
@@ -7730,23 +7725,16 @@ impl<'a> Checker<'a> {
                     if let ast::Expr::Ident { name: owner, .. } = &**inner {
                         if self.lookup_var(owner).is_none() {
                             if let Some(module) = self.package_ref(owner) {
-                                let Some((decl, type_name)) =
+                                if let Some((decl, type_name)) =
                                     self.qualified_enum(module, enum_name)
-                                else {
-                                    self.diag(
-                                        *enum_span,
-                                        format!(
-                                            "package `{owner}` has no exported enum `{enum_name}`"
-                                        ),
+                                {
+                                    self.record_type_token(
+                                        *enum_span, enum_name, &type_name, decl.span,
                                     );
-                                    return Ty::Error;
-                                };
-                                self.record_type_token(
-                                    *enum_span, enum_name, &type_name, decl.span,
-                                );
-                                return self.construct_variant(
-                                    &decl, type_name, name, args, span, expected,
-                                );
+                                    return self.construct_variant(
+                                        &decl, type_name, name, args, span, expected,
+                                    );
+                                }
                             }
                         }
                     }
