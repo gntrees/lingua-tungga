@@ -1029,3 +1029,58 @@ extra = { path = "../deps/member-ci" }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn manager_add_and_remove_edit_selected_profile_layer_and_lock_graph() {
+    let dir = temp_project("manager-edit-profile");
+    write(
+        &dir.join("lt.toml"),
+        "[build]\ntarget = \"ts\"\n\n[profiles.ci.build]\ntarget = \"py\"\n",
+    );
+    write(&dir.join("dep/lt.toml"), "[dependencies]\n");
+    write(
+        &dir.join("dep/dep.lt"),
+        "dep :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+    );
+    let cache = dir.join("cache");
+    let mut manager = Manager::new_with_profiles(&dir, Mode::Update, &["ci".to_string()]);
+    manager.cache_dir = cache.clone();
+    manager
+        .add(
+            "dep",
+            lt_pkg::DepSpec {
+                path: Some("dep".to_string()),
+                ..lt_pkg::DepSpec::default()
+            },
+        )
+        .unwrap();
+    manager.save().unwrap();
+
+    let base = Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert!(base.dependencies.is_empty());
+    let effective =
+        Manifest::load_with_profiles(&dir.join("lt.toml"), &["ci".to_string()]).unwrap();
+    assert!(effective.dependencies.contains_key("dep"));
+    assert_eq!(effective.build.target.as_deref(), Some("py"));
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(lock.roots_for(&[]).unwrap().is_empty());
+    assert!(lock
+        .roots_for(&["ci".to_string()])
+        .unwrap()
+        .contains_key("dep"));
+
+    let mut manager = Manager::new_with_profiles(&dir, Mode::Update, &["ci".to_string()]);
+    manager.cache_dir = cache;
+    manager.remove("dep").unwrap();
+    manager.save().unwrap();
+    let effective =
+        Manifest::load_with_profiles(&dir.join("lt.toml"), &["ci".to_string()]).unwrap();
+    assert!(!effective.dependencies.contains_key("dep"));
+    assert_eq!(effective.build.target.as_deref(), Some("py"));
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(lock.roots_for(&["ci".to_string()]).unwrap().is_empty());
+    assert!(!lock.packages.keys().any(|id| id.contains("dep")));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

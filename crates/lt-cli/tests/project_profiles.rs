@@ -2700,3 +2700,560 @@ util = { path = "../deps/member-ci" }
     );
     assert!(err.contains("app/lt.toml"), "{err}");
 }
+
+
+#[test]
+fn dependency_edits_target_base_profile_layers_and_preserve_manifest_content() {
+    let dir = temp_project("dep-edit-layers");
+    for name in ["dep_base", "dep_a", "dep_b", "dep_c"] {
+        write_dependency(&dir, name, "  export value :: () -> I64 { 1 }\n");
+    }
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+# keep this comment through rewrites
+[scripts]
+keep = ["sh", "-c", "true"]
+drop = ["sh", "-c", "true"]
+
+[build]
+out = "base-out"
+
+[dependencies]
+stale = { path = "dep_base" }
+
+[profiles.inline.build]
+target = "py"
+"#,
+    );
+    let profile_file = "extends = []\n\nremove = [\"scripts.drop\"]\n\n[build]\ntarget = \"go\"\n\n[scripts]\nkeepfile = [\"sh\", \"-c\", \"true\"]\n";
+    write(&dir, "lt.profiles/file.toml", profile_file);
+
+    let add_inline = run_in(
+        &dir,
+        &["add", "dep_a", "--path", "dep_a", "--profile", "inline"],
+    );
+    assert_eq!(add_inline.status.code(), Some(0), "{}", stderr(&add_inline));
+    let root_after_inline = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(root_after_inline.contains("dep_a"), "{root_after_inline}");
+    assert!(
+        root_after_inline.contains("# keep this comment through rewrites"),
+        "{root_after_inline}"
+    );
+    assert!(
+        root_after_inline.contains("[profiles.inline.build]"),
+        "{root_after_inline}"
+    );
+    assert!(
+        root_after_inline.contains("out = \"base-out\""),
+        "{root_after_inline}"
+    );
+    assert!(
+        root_after_inline.contains("keep = [\"sh\", \"-c\", \"true\"]"),
+        "{root_after_inline}"
+    );
+    assert!(
+        !root_after_inline.contains("[profiles.file]"),
+        "{root_after_inline}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.profiles/file.toml")).unwrap(),
+        profile_file,
+        "editing an inline profile must leave profile files untouched"
+    );
+    let base = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert!(base.dependencies.contains_key("stale"));
+    assert!(!base.dependencies.contains_key("dep_a"));
+    let inline =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["inline".to_string()])
+            .unwrap();
+    assert!(inline.dependencies.contains_key("dep_a"));
+    assert_eq!(inline.build.target.as_deref(), Some("py"));
+
+    let add_file = run_in(
+        &dir,
+        &["add", "dep_b", "--path", "dep_b", "--profile", "file"],
+    );
+    assert_eq!(add_file.status.code(), Some(0), "{}", stderr(&add_file));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        root_after_inline,
+        "editing a profile file must not rewrite lt.toml"
+    );
+    let saved_file = std::fs::read_to_string(dir.join("lt.profiles/file.toml")).unwrap();
+    assert!(
+        saved_file.contains("dep_b = { path = \"dep_b\" }"),
+        "{saved_file}"
+    );
+    assert!(
+        saved_file.contains("remove = [\"scripts.drop\"]"),
+        "{saved_file}"
+    );
+    assert!(
+        saved_file.contains("[build]") && saved_file.contains("target = \"go\""),
+        "{saved_file}"
+    );
+    assert!(saved_file.contains("keepfile"), "{saved_file}");
+    let file_effective =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["file".to_string()]).unwrap();
+    assert!(file_effective.dependencies.contains_key("dep_b"));
+    assert!(!file_effective.scripts.contains_key("drop"));
+    assert!(file_effective.scripts.contains_key("keepfile"));
+    let list = run_in(&dir, &["run", "--profile", "file", "--list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
+    assert!(stdout(&list).contains("keepfile"), "{}", stdout(&list));
+    assert!(!stdout(&list).contains("drop"), "{}", stdout(&list));
+
+    let add_base = run_in(
+        &dir,
+        &[
+            "add",
+            "other",
+            "--path",
+            "dep_c",
+            "--profile",
+            "inline",
+            "--base",
+        ],
+    );
+    assert_eq!(add_base.status.code(), Some(0), "{}", stderr(&add_base));
+    let base = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert!(base.dependencies.contains_key("other"));
+    assert!(!base.dependencies.contains_key("dep_c"));
+    assert!(!base.dependencies.contains_key("dep_a"));
+    let inline =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["inline".to_string()])
+            .unwrap();
+    assert!(inline.dependencies.contains_key("dep_a"));
+    assert!(inline.dependencies.contains_key("other"));
+    assert!(!inline.dependencies.contains_key("dep_b"));
+
+    let ambiguous = run_in(
+        &dir,
+        &[
+            "add",
+            "ambiguous",
+            "--path",
+            "dep_a",
+            "--profile",
+            "inline",
+            "--profile",
+            "file",
+        ],
+    );
+    assert_eq!(ambiguous.status.code(), Some(1), "{:?}", ambiguous);
+    let ambiguous_err = stderr(&ambiguous);
+    assert!(
+        ambiguous_err.contains("multiple project profiles"),
+        "{ambiguous_err}"
+    );
+    assert!(ambiguous_err.contains("--base"), "{ambiguous_err}");
+    assert!(!lt_pkg::Manifest::load(&dir.join("lt.toml"))
+        .unwrap()
+        .dependencies
+        .contains_key("ambiguous"));
+
+    let override_multi = run_in(
+        &dir,
+        &[
+            "add",
+            "multibase",
+            "--path",
+            "dep_a",
+            "--profile",
+            "inline",
+            "--profile",
+            "file",
+            "--base",
+        ],
+    );
+    assert_eq!(
+        override_multi.status.code(),
+        Some(0),
+        "{}",
+        stderr(&override_multi)
+    );
+    assert!(lt_pkg::Manifest::load(&dir.join("lt.toml"))
+        .unwrap()
+        .dependencies
+        .contains_key("multibase"));
+
+    write(&dir, "lt.profiles/generated.lt", "// generated profile\n");
+    let generated_add = run_in(
+        &dir,
+        &["add", "gen", "--path", "dep_a", "--profile", "generated"],
+    );
+    assert_eq!(generated_add.status.code(), Some(1), "{:?}", generated_add);
+    let generated_err = stderr(&generated_add);
+    assert!(
+        generated_err.contains("cannot edit project profile `generated`"),
+        "{generated_err}"
+    );
+    assert!(
+        generated_err.contains("lt.profiles/generated.lt"),
+        "{generated_err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.profiles/generated.lt")).unwrap(),
+        "// generated profile\n"
+    );
+    let generated_remove = run_in(&dir, &["remove", "dep_a", "--profile", "generated"]);
+    assert_eq!(
+        generated_remove.status.code(),
+        Some(1),
+        "{:?}",
+        generated_remove
+    );
+    assert!(stderr(&generated_remove).contains("lt.profiles/generated.lt"));
+
+    let remove_base = run_in(&dir, &["remove", "multibase"]);
+    assert_eq!(
+        remove_base.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_base)
+    );
+    assert!(!lt_pkg::Manifest::load(&dir.join("lt.toml"))
+        .unwrap()
+        .dependencies
+        .contains_key("multibase"));
+
+    let remove_inline = run_in(&dir, &["remove", "dep_a", "--profile", "inline"]);
+    assert_eq!(
+        remove_inline.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_inline)
+    );
+    let inline =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["inline".to_string()])
+            .unwrap();
+    assert!(!inline.dependencies.contains_key("dep_a"));
+    assert_eq!(inline.build.target.as_deref(), Some("py"));
+    let base = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert_eq!(base.profile_names(), vec!["file", "inline"]);
+
+    let remove_file = run_in(&dir, &["remove", "dep_b", "--profile", "file"]);
+    assert_eq!(
+        remove_file.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_file)
+    );
+    let saved_file = std::fs::read_to_string(dir.join("lt.profiles/file.toml")).unwrap();
+    assert!(!saved_file.contains("dep_b"), "{saved_file}");
+    assert!(
+        saved_file.contains("remove = [\"scripts.drop\"]"),
+        "{saved_file}"
+    );
+    assert!(saved_file.contains("target = \"go\""), "{saved_file}");
+    let file_effective =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["file".to_string()]).unwrap();
+    assert!(!file_effective.dependencies.contains_key("dep_b"));
+    assert!(!file_effective.scripts.contains_key("drop"));
+}
+
+#[test]
+fn dependency_edits_maintain_all_lock_graphs_and_prune_unreachable_packages() {
+    let dir = temp_project("dep-edit-lock");
+    for name in ["dep_base", "dep_a", "dep_extra", "dep_new"] {
+        write_dependency(&dir, name, "  export value :: () -> I64 { 1 }\n");
+    }
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+shared = { path = "dep_base" }
+
+[profiles.a.dependencies]
+shared = { path = "dep_a" }
+
+[profiles.b.dependencies]
+extra = { path = "dep_extra" }
+"#,
+    );
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+
+    let add = run_in(
+        &dir,
+        &["add", "newdep", "--path", "dep_new", "--profile", "a"],
+    );
+    assert_eq!(add.status.code(), Some(0), "{}", stderr(&add));
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    let base_roots = lock.roots_for(&[]).unwrap();
+    assert!(base_roots["shared"].ends_with("dep_base"), "{base_roots:?}");
+    assert!(!base_roots.contains_key("newdep"));
+    let a_roots = lock.roots_for(&["a".to_string()]).unwrap();
+    assert!(a_roots["shared"].ends_with("dep_a"), "{a_roots:?}");
+    assert!(a_roots["newdep"].ends_with("dep_new"), "{a_roots:?}");
+    let b_roots = lock.roots_for(&["b".to_string()]).unwrap();
+    assert!(b_roots["extra"].ends_with("dep_extra"), "{b_roots:?}");
+    assert!(b_roots["shared"].ends_with("dep_base"), "{b_roots:?}");
+    assert!(!b_roots.contains_key("newdep"));
+
+    let remove_override = run_in(&dir, &["remove", "shared", "--profile", "a"]);
+    assert_eq!(
+        remove_override.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_override)
+    );
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    let a_roots = lock.roots_for(&["a".to_string()]).unwrap();
+    assert!(
+        a_roots["shared"].ends_with("dep_base"),
+        "profile a must fall back to the base dependency: {a_roots:?}"
+    );
+    assert!(a_roots["newdep"].ends_with("dep_new"), "{a_roots:?}");
+    let base_roots = lock.roots_for(&[]).unwrap();
+    assert!(base_roots["shared"].ends_with("dep_base"), "{base_roots:?}");
+
+    let remove_profile_only = run_in(&dir, &["remove", "newdep", "--profile", "a"]);
+    assert_eq!(
+        remove_profile_only.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_profile_only)
+    );
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(!lock
+        .roots_for(&["a".to_string()])
+        .unwrap()
+        .contains_key("newdep"));
+    let lock_text = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(!lock_text.contains("dep_new"), "{lock_text}");
+
+    let remove_base = run_in(&dir, &["remove", "shared"]);
+    assert_eq!(
+        remove_base.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_base)
+    );
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    for stack in [Vec::new(), vec!["a".to_string()], vec!["b".to_string()]] {
+        assert!(
+            !lock.roots_for(&stack).unwrap().contains_key("shared"),
+            "{stack:?}"
+        );
+    }
+    let b_roots = lock.roots_for(&["b".to_string()]).unwrap();
+    assert!(b_roots["extra"].ends_with("dep_extra"), "{b_roots:?}");
+    let lock_text = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(!lock_text.contains("dep_base"), "{lock_text}");
+    assert!(!lock_text.contains("dep_a"), "{lock_text}");
+    assert!(lock_text.contains("dep_extra"), "{lock_text}");
+
+    let remove_extra = run_in(&dir, &["remove", "extra", "--profile", "b"]);
+    assert_eq!(
+        remove_extra.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_extra)
+    );
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(lock.roots_for(&["b".to_string()]).unwrap().is_empty());
+    let lock_text = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(!lock_text.contains("dep_extra"), "{lock_text}");
+    let loaded = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert!(loaded.profile_names().contains(&"b"));
+}
+
+fn git_named_package(tag: &str, package: &str, value: i64) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lt-cli-profile-vendor-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        &format!("{package}.lt"),
+        &format!("{package} :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+    );
+    git(&dir, &["init", "--quiet"]);
+    git(&dir, &["add", "."]);
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ],
+    );
+    git(&dir, &["tag", "v1.0.0"]);
+    dir
+}
+
+#[test]
+fn vendor_scopes_to_selected_profile_graph_or_all_profiles() {
+    let base_repo = git_named_package("base", "basepkg", 1);
+    let profile_repo = git_named_package("prof", "profpkg", 2);
+    let base_url = format!("file://{}", base_repo.to_string_lossy().replace('\\', "/"));
+    let profile_url = format!(
+        "file://{}",
+        profile_repo.to_string_lossy().replace('\\', "/")
+    );
+    let dir = temp_project("vendor-profiles");
+    write(
+        &dir,
+        "lt.toml",
+        &format!(
+            r#"
+[dependencies]
+base_dep = {{ git = "{base_url}", version = "=1.0.0" }}
+
+[profiles.a]
+remove = ["dependencies.base_dep"]
+[profiles.a.dependencies]
+prof_dep = {{ git = "{profile_url}", version = "=1.0.0" }}
+"#
+        ),
+    );
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+
+    let base_vendor = run_in(&dir, &["vendor"]);
+    assert_eq!(
+        base_vendor.status.code(),
+        Some(0),
+        "{}",
+        stderr(&base_vendor)
+    );
+    assert!(
+        stdout(&base_vendor).contains("vendored 1 package(s)"),
+        "{}",
+        stdout(&base_vendor)
+    );
+    assert!(find_file(&dir.join("vendor"), "basepkg.lt").is_some());
+    assert!(find_file(&dir.join("vendor"), "profpkg.lt").is_none());
+
+    std::fs::remove_dir_all(dir.join("vendor")).unwrap();
+    let profile_vendor = run_in(&dir, &["vendor", "--profile", "a"]);
+    assert_eq!(
+        profile_vendor.status.code(),
+        Some(0),
+        "{}",
+        stderr(&profile_vendor)
+    );
+    assert!(
+        stdout(&profile_vendor).contains("vendored 1 package(s)"),
+        "{}",
+        stdout(&profile_vendor)
+    );
+    assert!(find_file(&dir.join("vendor"), "profpkg.lt").is_some());
+    assert!(find_file(&dir.join("vendor"), "basepkg.lt").is_none());
+
+    std::fs::remove_dir_all(dir.join("vendor")).unwrap();
+    let all_vendor = run_in(&dir, &["vendor", "--all-profiles", "--offline"]);
+    assert_eq!(all_vendor.status.code(), Some(0), "{}", stderr(&all_vendor));
+    assert!(
+        stdout(&all_vendor).contains("vendored 2 package(s)"),
+        "{}",
+        stdout(&all_vendor)
+    );
+    assert!(find_file(&dir.join("vendor"), "basepkg.lt").is_some());
+    assert!(find_file(&dir.join("vendor"), "profpkg.lt").is_some());
+
+    let _ = std::fs::remove_dir_all(&base_repo);
+    let _ = std::fs::remove_dir_all(&profile_repo);
+}
+
+#[test]
+fn dependency_removal_updates_profile_remove_paths_without_stale_errors() {
+    let dir = temp_project("dep-edit-remove-paths");
+    write_dependency(&dir, "dep_base", "  export value :: () -> I64 { 1 }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+base = { path = "dep_base" }
+
+[profiles.inherit.build]
+target = "py"
+"#,
+    );
+    write(
+        &dir,
+        "lt.profiles/prune.toml",
+        "remove = [\"dependencies.base\"]\n\n[build]\ntarget = \"go\"\n",
+    );
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+
+    let remove_inherited = run_in(&dir, &["remove", "base", "--profile", "inherit"]);
+    assert_eq!(
+        remove_inherited.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_inherited)
+    );
+    let inherit =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["inherit".to_string()])
+            .unwrap();
+    assert!(!inherit.dependencies.contains_key("base"));
+    assert_eq!(inherit.build.target.as_deref(), Some("py"));
+    let root_text = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(root_text.contains("dependencies.base"), "{root_text}");
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(!lock
+        .roots_for(&["inherit".to_string()])
+        .unwrap()
+        .contains_key("base"));
+    assert!(lock.roots_for(&[]).unwrap().contains_key("base"));
+
+    let remove_base = run_in(&dir, &["remove", "base"]);
+    assert_eq!(
+        remove_base.status.code(),
+        Some(0),
+        "{}",
+        stderr(&remove_base)
+    );
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    for stack in [
+        Vec::new(),
+        vec!["inherit".to_string()],
+        vec!["prune".to_string()],
+    ] {
+        assert!(!lock.roots_for(&stack).unwrap().contains_key("base"));
+    }
+    assert!(lock.packages.is_empty(), "{:?}", lock.packages);
+    let prune_text = std::fs::read_to_string(dir.join("lt.profiles/prune.toml")).unwrap();
+    assert!(!prune_text.contains("dependencies.base"), "{prune_text}");
+    assert!(prune_text.contains("target = \"go\""), "{prune_text}");
+    let loaded = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
+    assert!(loaded.profile_names().contains(&"prune"));
+
+    let add_profile = run_in(
+        &dir,
+        &["add", "base", "--path", "dep_base", "--profile", "prune"],
+    );
+    assert_eq!(
+        add_profile.status.code(),
+        Some(0),
+        "{}",
+        stderr(&add_profile)
+    );
+    let prune_text = std::fs::read_to_string(dir.join("lt.profiles/prune.toml")).unwrap();
+    assert!(!prune_text.contains("dependencies.base"), "{prune_text}");
+    assert!(
+        prune_text.contains(r#"base = { path = "dep_base" }"#),
+        "{prune_text}"
+    );
+    let prune =
+        lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["prune".to_string()]).unwrap();
+    assert!(prune.dependencies.contains_key("base"));
+}

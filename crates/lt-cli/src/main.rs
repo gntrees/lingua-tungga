@@ -3179,9 +3179,24 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
 
 fn backup_project_manifests(manager: &Manager) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut paths = vec![manager.root.join("lt.toml")];
+    let mut dirs = vec![manager.root.clone()];
     if let Some(workspace) = &manager.manifest.workspace {
         for member in &workspace.members {
-            paths.push(manager.root.join(member).join("lt.toml"));
+            let dir = manager.root.join(member);
+            paths.push(dir.join("lt.toml"));
+            dirs.push(dir);
+        }
+    }
+    for dir in dirs {
+        let profiles_dir = dir.join("lt.profiles");
+        let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_file() {
+                paths.push(path);
+            }
         }
     }
     paths.push(manager.lock_path.clone());
@@ -3275,11 +3290,21 @@ fn print_manager_warnings(manager: &Manager) {
 }
 
 fn cmd_vendor(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut offline = false;
-    for arg in args {
+    let mut all_profiles = false;
+    for arg in &args {
         if arg == "--offline" {
             offline = true;
+        } else if arg == "--all-profiles" {
+            all_profiles = true;
         } else if arg.starts_with('-') {
             eprintln!("lt: unknown flag `{arg}`");
             return 2;
@@ -3304,13 +3329,18 @@ fn cmd_vendor(args: &[String]) -> i32 {
             .collect();
         project_root(&entries)
     };
-    let mut manager = Manager::new(&root, Mode::Locked);
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "vendor", &config_vars);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
-    match manager.vendor() {
+    let result = if all_profiles {
+        manager.vendor_all_profiles()
+    } else {
+        manager.vendor()
+    };
+    match result {
         Ok(count) => {
             println!(
                 "vendored {count} package(s) into {}",
@@ -3326,16 +3356,27 @@ fn cmd_vendor(args: &[String]) -> i32 {
 }
 
 fn cmd_add(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut key: Option<String> = None;
     let mut git: Option<String> = None;
     let mut path: Option<String> = None;
     let mut registry: Option<String> = None;
     let mut version: Option<String> = None;
     let mut root: Option<String> = None;
+    let mut base = false;
 
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
+            "--base" => {
+                base = true;
+            }
             "--git" => {
                 index += 1;
                 match args.get(index) {
@@ -3434,7 +3475,11 @@ fn cmd_add(args: &[String]) -> i32 {
         root,
     };
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = if base {
+        Manager::new_with_base_config(&root, Mode::Update, "add", &config_vars)
+    } else {
+        new_profile_manager(&root, Mode::Update, &profiles, "add", &config_vars)
+    };
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
@@ -3455,22 +3500,45 @@ fn cmd_add(args: &[String]) -> i32 {
 }
 
 fn cmd_remove(args: &[String]) -> i32 {
-    let Some(key) = args.first() else {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut base = false;
+    let mut key: Option<String> = None;
+    for arg in &args {
+        match arg.as_str() {
+            "--base" => base = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value if key.is_none() => key = Some(value.to_string()),
+            _ => {
+                eprintln!("lt: `remove` takes one dependency key");
+                return 2;
+            }
+        }
+    }
+    let Some(key) = key else {
         eprintln!("lt: `remove` needs a dependency key");
         return 2;
     };
-    if args.len() > 1 {
-        eprintln!("lt: `remove` takes one dependency key");
-        return 2;
-    }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = if base {
+        Manager::new_with_base_config(&root, Mode::Update, "remove", &config_vars)
+    } else {
+        new_profile_manager(&root, Mode::Update, &profiles, "remove", &config_vars)
+    };
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
     let backups = backup_project_manifests(&manager);
-    if let Err(error) = manager.remove(key) {
+    if let Err(error) = manager.remove(&key) {
         restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
