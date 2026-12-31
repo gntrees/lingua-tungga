@@ -80,3 +80,13 @@ _Avoid_: proof checker, property tests
 **Ghost syntax**:
 Declaration-only syntax for contracts and models consumed by **Verification** and erased from emitted library code.
 _Avoid_: annotations, specs
+
+## Engineering
+
+**Approved seam**:
+One of three public boundaries for behaviour tests: the `lt` CLI with `.lt` source, Rust public crate APIs, or target contract surfaces. Tests assert observable results at an approved seam, never private helpers or internal shapes.
+_Avoid_: test hook, internal boundary
+
+**Code audit**:
+A read-only review of existing code, run one component at a time to find latent bugs and recorded separately from `code-review`; it does not replace the gate or **Conformance**.
+_Avoid_: static analysis, test run, code review
