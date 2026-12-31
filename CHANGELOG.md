@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Project scripts and pure-code invocation.** `[scripts]` in `lt.toml` runs argv-only project commands through `lt run`, and `lt call` invokes Lingua Tungga functions or bindings through the shared IR interpreter (`lt-interp`), with optional `--target ts|py|go|c|rs` host runners.
+
 ## 0.19.0 — 2026-12-30
 
 ### Added

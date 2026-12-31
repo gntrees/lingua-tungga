@@ -567,7 +567,7 @@ fn parse_script(name: &str, value: &toml::Value) -> Result<Script, String> {
                     if value.trim().is_empty() {
                         return Err(format!("`[scripts.{name}]` `cwd` must not be empty"));
                     }
-                    if Path::new(value).is_absolute() {
+                    if !is_portable_relative_script_cwd(value) {
                         return Err(format!(
                             "`[scripts.{name}]` `cwd` must be a relative path, found `{value}`"
                         ));
@@ -599,6 +599,18 @@ fn parse_script(name: &str, value: &toml::Value) -> Result<Script, String> {
             "`[scripts.{name}]` must be an argv array or a table with `argv`, `cwd`, and `description`"
         )),
     }
+}
+
+fn is_portable_relative_script_cwd(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if value.starts_with('/') || value.starts_with('\\') {
+        return false;
+    }
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    let path = Path::new(value);
+    !path.is_absolute() && !path.has_root()
 }
 
 fn parse_script_argv(
@@ -6527,6 +6539,14 @@ ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = "tools",
             ),
             (
                 "check = { argv = [\"tool\"], cwd = \"/abs\" }\n",
+                vec!["check", "cwd", "relative"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = \"\\\\abs\" }\n",
+                vec!["check", "cwd", "relative"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = \"C:/abs\" }\n",
                 vec!["check", "cwd", "relative"],
             ),
             (
