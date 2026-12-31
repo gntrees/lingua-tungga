@@ -264,3 +264,20 @@ export Tree :: struct { children: List<Tree> }"#,
     );
     assert_ok(&[("indirect.lt", indirect.as_str())], "indirect.lt");
 }
+
+#[test]
+fn predicate_resolves_aliased_and_qualified_std_enums() {
+    let alias = pkg(
+        "predalias",
+        r#"ord { Ordering as Cmp } :: import "std"
+export api Box :: struct { o: Cmp } invariant self.o == Cmp.Less"#,
+    );
+    assert_ok(&[("predalias.lt", alias.as_str())], "predalias.lt");
+
+    let qualified = pkg(
+        "predqual",
+        r#"ord :: import "std"
+export api Box :: struct { o: ord.Ordering } invariant self.o == ord.Ordering.Less"#,
+    );
+    assert_ok(&[("predqual.lt", qualified.as_str())], "predqual.lt");
+}

@@ -2586,7 +2586,7 @@ fn std_origin(
 
 /// Package + source item name of an unqualified import binding that points at
 /// a standard-library package export (directly or through a re-export).
-fn std_imported_item(
+pub(crate) fn std_imported_item(
     program: &Program,
     module_id: ModuleId,
     binding: &str,
