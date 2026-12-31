@@ -4,8 +4,8 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Behaviour tests exercise the public wasm API/contract rather than private helpers, covering the observable compile/diagnostic path used by the playground.
-- [ ] Tests use independent expected values and do not rely only on internal structures or snapshots.
-- [ ] The covering tests and `cargo test -p lt-wasm` pass in the repo's supported environment.
+- [x] Behaviour tests exercise the public wasm API/contract rather than private helpers, covering the observable compile/diagnostic path used by the playground.
+- [x] Tests use independent expected values and do not rely only on internal structures or snapshots.
+- [x] The covering tests and `cargo test -p lt-wasm` pass in the repo's supported environment.
