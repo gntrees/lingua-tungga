@@ -835,7 +835,8 @@ impl<'a> Lexer<'a> {
                 }
             }
             other => {
-                self.error_at(mark, format!("invalid escape `\\{other}`"));
+                let esc = self.mark();
+                self.error_at(esc, format!("invalid escape `\\{other}`"));
                 out.push(other);
                 self.bump();
             }

@@ -104,3 +104,17 @@ fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
     let file = parse_clean(src);
     assert!(!file.packages[0].items.is_empty());
 }
+
+#[test]
+fn invalid_escape_diagnostic_points_at_the_escape_character() {
+    let src = r#"p :: package { A :: "\q" }"#;
+    let (_, errors) = tokenize(src);
+    let error = errors.first().expect("invalid escape diagnostic");
+    let offset = src.find('q').expect("q offset");
+    assert_eq!(error.span.start, offset, "diagnostic: {error:#?}");
+    assert_eq!(
+        error.col,
+        src[..offset].chars().count() as u32 + 1,
+        "diagnostic: {error:#?}"
+    );
+}
