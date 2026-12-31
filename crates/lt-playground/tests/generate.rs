@@ -681,3 +681,86 @@ fn keeps_a_failing_import_helper_in_the_case_files() {
     let files = case["files"].as_object().unwrap();
     assert!(files.contains_key("_helper.lt"), "{files:?}");
 }
+
+#[test]
+fn rejects_a_usage_test_that_binds_a_private_type_with_let() {
+    let root = temp_root("private-let");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n  expect :: import \"std\"\n\n  Hidden :: struct {\n    x: I64\n  }\n\n  export make :: () -> Hidden {\n    Hidden(x: 1)\n  }\n\n  passes :: test {\n    hidden :: make()\n    expect.true(true)\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `Hidden`"), "{error}");
+}
+
+#[test]
+fn rejects_a_usage_test_that_renders_a_private_type_in_a_literal() {
+    let root = temp_root("private-literal");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n  list { List } :: import \"std\"\n  expect :: import \"std\"\n\n  Hidden :: struct {\n    x: I64\n  }\n\n  export make :: () -> Hidden {\n    Hidden(x: 1)\n  }\n\n  passes :: test {\n    xs: List<Hidden> :: [make()]\n    expect.true(true)\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `Hidden`"), "{error}");
+}
+
+#[test]
+fn api_usage_allows_public_names_ending_in_impl() {
+    let root = temp_root("api-impl-suffix");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n  expect :: import \"std\"\n\n  export api optimize_impl :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(optimize_impl(1), 1)\n  }\n\n}\n",
+    );
+    generate(&options(&root, true)).unwrap();
+}
+
+#[test]
+fn rejects_duplicate_feature_ids() {
+    let root = temp_root("duplicate-feature");
+    fixture(&root);
+    write(
+        &root,
+        "features.toml",
+        "[[feature]]\nid = \"demo/run\"\ngroup = \"basic\"\ntitle = \"One\"\nspec = \"#1\"\n\n[[feature]]\nid = \"demo/diag\"\ngroup = \"debugging\"\ntitle = \"Two\"\nspec = \"#15\"\n\n[[feature]]\nid = \"demo/run\"\ngroup = \"basic\"\ntitle = \"Again\"\nspec = \"#2\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("more than once"), "{error}");
+    assert!(error.contains("demo/run"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn skips_symlinked_directory_cycles() {
+    let root = temp_root("symlink-loop");
+    fixture(&root);
+    std::os::unix::fs::symlink(".", root.join("cases/demo/loop")).unwrap();
+    let summary = generate(&options(&root, true)).unwrap();
+    assert_eq!(summary.cases, 1);
+    let data = corpus(&root);
+    let ids: Vec<&str> = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["demo/ok", "diag/bad"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_non_utf8_case_directory_names() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let root = temp_root("bad-dir-name");
+    fixture(&root);
+    let name = OsString::from_vec(vec![b'd', b'e', b'm', b'o', 0xff]);
+    std::fs::create_dir_all(root.join("cases").join(name)).unwrap();
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("invalid directory name"), "{error}");
+}

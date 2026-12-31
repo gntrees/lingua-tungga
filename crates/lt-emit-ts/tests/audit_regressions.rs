@@ -11,7 +11,10 @@ fn lower_with_names(files: &[(&str, &str)], entry: &str) -> IrProgram {
     }
     let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
     assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
-    let root = Path::new(entry).parent().unwrap_or(Path::new(".")).to_path_buf();
+    let root = Path::new(entry)
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
     let names = checked
         .program
         .modules
@@ -49,7 +52,8 @@ fn find(files: &[EmittedFile], path: &str) -> String {
 #[test]
 fn shadowed_local_restores_static_type_for_later_equality() {
     let module = find(
-        &emit(r#"scope_ts :: package {
+        &emit(
+            r#"scope_ts :: package {
   export Point :: struct {
     x: I64
     y: I64
@@ -58,7 +62,8 @@ fn shadowed_local_restores_static_type_for_later_equality() {
     if flag { p: Utf8 :: "text" }
     p == q
   }
-}"#),
+}"#,
+        ),
         "src/scope_ts.ts",
     );
     assert!(module.contains("lt.eq(p, q)"), "{module}");
@@ -67,9 +72,11 @@ fn shadowed_local_restores_static_type_for_later_equality() {
 #[test]
 fn nested_decimal_description_uses_runtime_descriptor() {
     let module = find(
-        &emit(r#"desc_ts :: package {
+        &emit(
+            r#"desc_ts :: package {
   export show :: (x: Option<Decimal<2, I64>>) -> Utf8 { `${x}` }
-}"#),
+}"#,
+        ),
         "src/desc_ts.ts",
     );
     assert!(
@@ -80,9 +87,11 @@ fn nested_decimal_description_uses_runtime_descriptor() {
 
 #[test]
 fn array_only_program_selects_list_runtime_module() {
-    let files = emit(r#"array_ts :: package {
+    let files = emit(
+        r#"array_ts :: package {
   export api keep :: (xs: U8[2]) -> U8[2] { xs }
-}"#);
+}"#,
+    );
     assert!(
         files
             .iter()
@@ -94,7 +103,8 @@ fn array_only_program_selects_list_runtime_module() {
 #[test]
 fn host_globals_are_routed_through_runtime_helpers() {
     let module = find(
-        &emit(r#"globals_ts :: package {
+        &emit(
+            r#"globals_ts :: package {
   map { Map as StdMap } :: import "std"
   set { Set as StdSet } :: import "std"
   export api String :: struct { value: I64 }
@@ -104,7 +114,8 @@ fn host_globals_are_routed_through_runtime_helpers() {
   export api show :: (s: String, xs: U8[2], b: Bytes, m: StdMap<Utf8, I64>, st: StdSet<I64>) -> Utf8 {
     `${s.value}`
   }
-}"#),
+}"#,
+        ),
         "src/globals_ts.ts",
     );
     assert!(module.contains("lt.strOf("), "{module}");
@@ -167,9 +178,11 @@ fn local_module_aliases_are_reserved() {
 #[test]
 fn strict_mode_restricted_names_are_escaped() {
     let module = find(
-        &emit(r#"strict_ts :: package {
+        &emit(
+            r#"strict_ts :: package {
   export f :: (eval: I64, arguments: I64) -> I64 { eval }
-}"#),
+}"#,
+        ),
         "src/strict_ts.ts",
     );
     assert!(module.contains("eval$"), "{module}");
@@ -179,11 +192,13 @@ fn strict_mode_restricted_names_are_escaped() {
 #[test]
 fn struct_field_named_to_string_does_not_collide_with_method() {
     let module = find(
-        &emit(r#"field_ts :: package {
+        &emit(
+            r#"field_ts :: package {
   export S :: struct { to_string: I64 }
   export make :: () -> S { S(to_string: 1) }
   export show :: (s: S) -> Utf8 { `${s.to_string}` }
-}"#),
+}"#,
+        ),
         "src/field_ts.ts",
     );
     assert!(module.contains("toString$"), "{module}");
@@ -193,14 +208,16 @@ fn struct_field_named_to_string_does_not_collide_with_method() {
 
 #[test]
 fn recursive_generic_enum_runner_returns_unsupported_error() {
-    let ir = lower(r#"rec_ts :: package {
+    let ir = lower(
+        r#"rec_ts :: package {
   list { List } :: import "std"
   export K<T> :: enum {
     Raw(T)
     Next(K<List<T>>)
   }
   export show :: (k: K<U8>) -> Utf8 { `${k}` }
-}"#);
+}"#,
+    );
     let module = ir
         .modules
         .iter()
@@ -211,11 +228,7 @@ fn recursive_generic_enum_runner_returns_unsupported_error() {
         .iter()
         .position(|function| function.name == "show")
         .expect("show");
-    let error = lt_emit_ts::emit_runner(
-        &ir,
-        module.id,
-        RunnerTarget::Function(function_index),
-    )
-    .expect_err("recursive generic enum should be unsupported");
+    let error = lt_emit_ts::emit_runner(&ir, module.id, RunnerTarget::Function(function_index))
+        .expect_err("recursive generic enum should be unsupported");
     assert!(error.contains("recursive"), "{error}");
 }
