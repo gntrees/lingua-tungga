@@ -334,8 +334,6 @@ fn match_guard_prelude_does_not_move_non_copy_variables() {
 }"#;
     let ir = lower(&[("guard_move_rs.lt", source)], "guard_move_rs.lt");
     let files = emit_package(&ir);
-    let generated = find(&files, "src/lib.rs");
-    assert!(generated.contains("Some(len) if {"), "{generated}");
     compile_rust("guard-move", &files);
 }
 

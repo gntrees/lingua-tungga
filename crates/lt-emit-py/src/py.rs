@@ -221,7 +221,18 @@ pub(crate) fn value_symbol(
                     f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
                 }) || module.bindings.iter().any(|b| {
                     b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate
-                })
+                }) || module
+                    .structs
+                    .iter()
+                    .any(|decl| type_symbol(program, module.id, &decl.name) == candidate)
+                    || module
+                        .enums
+                        .iter()
+                        .any(|decl| type_symbol(program, module.id, &decl.name) == candidate)
+                    || module
+                        .handles
+                        .iter()
+                        .any(|handle| type_symbol(program, module.id, &handle.name) == candidate)
             });
             if !is_import_alias(&candidate) && !taken {
                 break;
