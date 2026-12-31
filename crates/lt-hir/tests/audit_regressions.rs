@@ -281,3 +281,23 @@ export api Box :: struct { o: ord.Ordering } invariant self.o == ord.Ordering.Le
     );
     assert_ok(&[("predqual.lt", qualified.as_str())], "predqual.lt");
 }
+
+#[test]
+fn namespace_int_and_decimal_calls_contextualize_literal_operands() {
+    let int_ctx = pkg(
+        "intctx",
+        r#"int :: import "std"
+export f :: (a: U8) -> Result<U8, NumError> { int.add(1, a) }
+export g :: () -> Result<U8, NumError> { int.add(1, 2) }"#,
+    );
+    assert_ok(&[("intctx.lt", int_ctx.as_str())], "intctx.lt");
+
+    let dec_ctx = pkg(
+        "decctx",
+        r#"decimal :: import "std"
+export f :: (a: Decimal<2>) -> Result<Decimal<2>, NumError> { decimal.add(1.0, a) }
+export g :: (a: Decimal<2, I64>) -> Result<Decimal<3, I64>, NumError> { decimal.mul(1.5, a) }
+export h :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> { decimal.div(1.0, a) }"#,
+    );
+    assert_ok(&[("decctx.lt", dec_ctx.as_str())], "decctx.lt");
+}

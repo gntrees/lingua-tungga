@@ -8679,7 +8679,7 @@ impl<'a> Checker<'a> {
                 return Ty::Bool;
             }
             "eq" => return self.call_eq_namespace(name, args, span),
-            "int" => return self.call_int_namespace(name, args, span),
+            "int" => return self.call_int_namespace(name, args, span, expected),
             "expect" => return self.call_expect(name, args, span),
             "display" => return self.call_display(name, args, span, expected),
             "utf8" | "ascii" | "utf16" | "utf32" | "list" | "map" | "dict" | "set" | "array"
@@ -9295,10 +9295,19 @@ impl<'a> Checker<'a> {
         Ty::Bool
     }
 
-    fn call_int_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn call_int_namespace(
+        &mut self,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let Some(items) = self.positional(args, span, name) else {
             return Ty::Error;
         };
+        let expected_fixed = self
+            .literal_target(expected)
+            .filter(|ty| matches!(ty, Ty::Fixed(_)));
         let check_count = |checker: &mut Self, count: usize| -> bool {
             if items.len() != count {
                 checker.diag(
@@ -9331,11 +9340,44 @@ impl<'a> Checker<'a> {
                 if !check_count(self, 2) {
                     return Ty::Error;
                 }
-                let Some(first) = fixed_arg(self, items[0], None, "left argument") else {
-                    return Ty::Error;
-                };
-                let Some(second) = fixed_arg(self, items[1], Some(&first), "right argument") else {
-                    return Ty::Error;
+                let left_lit = Self::is_int_literal_expr(items[0]);
+                let right_lit = Self::is_int_literal_expr(items[1]);
+                let (first, second) = if left_lit && right_lit {
+                    let hint = expected_fixed.as_ref();
+                    let Some(first) = fixed_arg(self, items[0], hint, "left argument") else {
+                        return Ty::Error;
+                    };
+                    let Some(second) = fixed_arg(self, items[1], hint, "right argument") else {
+                        return Ty::Error;
+                    };
+                    (first, second)
+                } else if left_lit {
+                    let Some(second) = fixed_arg(self, items[1], None, "right argument") else {
+                        return Ty::Error;
+                    };
+                    let Some(first) = fixed_arg(self, items[0], Some(&second), "left argument")
+                    else {
+                        return Ty::Error;
+                    };
+                    (first, second)
+                } else if right_lit {
+                    let Some(first) = fixed_arg(self, items[0], None, "left argument") else {
+                        return Ty::Error;
+                    };
+                    let Some(second) = fixed_arg(self, items[1], Some(&first), "right argument")
+                    else {
+                        return Ty::Error;
+                    };
+                    (first, second)
+                } else {
+                    let Some(first) = fixed_arg(self, items[0], None, "left argument") else {
+                        return Ty::Error;
+                    };
+                    let Some(second) = fixed_arg(self, items[1], Some(&first), "right argument")
+                    else {
+                        return Ty::Error;
+                    };
+                    (first, second)
                 };
                 if first != second {
                     self.diag(
@@ -9352,7 +9394,8 @@ impl<'a> Checker<'a> {
                 if !check_count(self, 1) {
                     return Ty::Error;
                 }
-                let Some(base) = fixed_arg(self, items[0], None, "argument") else {
+                let Some(base) = fixed_arg(self, items[0], expected_fixed.as_ref(), "argument")
+                else {
                     return Ty::Error;
                 };
                 Ty::result(base, self.num_error_ty())
@@ -9396,27 +9439,39 @@ impl<'a> Checker<'a> {
             checker.diags.len() == before
         };
         let fixed_target = self.fixed_decimal_target(expected);
+        let expected_decimal =
+            fixed_target.map(|(scale, width)| Ty::decimal_fixed(scale, width));
+        let validate_decimal =
+            |checker: &mut Self, item: &ast::Expr, ty: Ty, which: &str| -> Option<(Ty, bool)> {
+                let (base, wrapped) = checker.numeric_operand(
+                    &ty,
+                    item.span(),
+                    &format!("`decimal.{name}` {which}"),
+                )?;
+                if !matches!(base, Ty::DecimalFixed { .. }) {
+                    checker.diag(
+                        item.span(),
+                        format!("`decimal.{name}` {which} needs `Decimal<S, W>`, found `{base}`"),
+                    );
+                    return None;
+                }
+                Some((base, wrapped))
+            };
         let check_fixed_arg = |checker: &mut Self,
                                item: &ast::Expr,
                                which: &str,
-                               use_hint: bool|
+                               hint: Option<&Ty>|
          -> Option<(Ty, bool)> {
-            let hint = if use_hint {
-                fixed_target.map(|(scale, width)| Ty::decimal_fixed(scale, width))
-            } else {
-                None
-            };
-            let ty = checker.check_expr(item, hint.as_ref());
-            let (base, wrapped) =
-                checker.numeric_operand(&ty, item.span(), &format!("`decimal.{name}` {which}"))?;
-            if !matches!(base, Ty::DecimalFixed { .. }) {
-                checker.diag(
-                    item.span(),
-                    format!("`decimal.{name}` {which} needs `Decimal<S, W>`, found `{base}`"),
-                );
-                return None;
-            }
-            Some((base, wrapped))
+            let ty = checker.check_expr(item, hint);
+            validate_decimal(checker, item, ty, which)
+        };
+        let check_literal_width = |checker: &mut Self,
+                                   item: &ast::Expr,
+                                   width: Option<DecimalWidth>,
+                                   which: &str|
+         -> Option<(Ty, bool)> {
+            let ty = checker.check_decimal_literal_width(item, width);
+            validate_decimal(checker, item, ty, which)
         };
         if name == "from_json_number" {
             if !check_args(self, 1) {
@@ -9468,13 +9523,104 @@ impl<'a> Checker<'a> {
                 if !check_args(self, 2) {
                     return Ty::Error;
                 }
-                let Some((left_base, _)) = check_fixed_arg(self, items[0], "left argument", false)
-                else {
-                    return Ty::Error;
+                let left_lit = decimal_literal_parts(items[0]).is_some();
+                let right_lit = decimal_literal_parts(items[1]).is_some();
+                let resolve_operands = |checker: &mut Self| -> Option<(Ty, Ty)> {
+                    let (left, right) = if name == "mul" {
+                        if left_lit && right_lit {
+                            let width = fixed_target.map(|(_, width)| width);
+                            (
+                                check_literal_width(
+                                    checker,
+                                    items[0],
+                                    width,
+                                    "left argument",
+                                )?
+                                .0,
+                                check_literal_width(
+                                    checker,
+                                    items[1],
+                                    width,
+                                    "right argument",
+                                )?
+                                .0,
+                            )
+                        } else if left_lit {
+                            let right = check_fixed_arg(checker, items[1], "right argument", None)?.0;
+                            let width = decimal_width_hint(&right)
+                                .or_else(|| fixed_target.map(|(_, width)| width));
+                            let left = check_literal_width(
+                                checker,
+                                items[0],
+                                width,
+                                "left argument",
+                            )?
+                            .0;
+                            (left, right)
+                        } else if right_lit {
+                            let left = check_fixed_arg(checker, items[0], "left argument", None)?.0;
+                            let width = decimal_width_hint(&left)
+                                .or_else(|| fixed_target.map(|(_, width)| width));
+                            let right = check_literal_width(
+                                checker,
+                                items[1],
+                                width,
+                                "right argument",
+                            )?
+                            .0;
+                            (left, right)
+                        } else {
+                            (
+                                check_fixed_arg(checker, items[0], "left argument", None)?.0,
+                                check_fixed_arg(checker, items[1], "right argument", None)?.0,
+                            )
+                        }
+                    } else if left_lit && right_lit {
+                        (
+                            check_fixed_arg(
+                                checker,
+                                items[0],
+                                "left argument",
+                                expected_decimal.as_ref(),
+                            )?
+                            .0,
+                            check_fixed_arg(
+                                checker,
+                                items[1],
+                                "right argument",
+                                expected_decimal.as_ref(),
+                            )?
+                            .0,
+                        )
+                    } else if left_lit {
+                        let right = check_fixed_arg(checker, items[1], "right argument", None)?.0;
+                        let left = check_fixed_arg(
+                            checker,
+                            items[0],
+                            "left argument",
+                            Some(&right),
+                        )?
+                        .0;
+                        (left, right)
+                    } else if right_lit {
+                        let left = check_fixed_arg(checker, items[0], "left argument", None)?.0;
+                        let right = check_fixed_arg(
+                            checker,
+                            items[1],
+                            "right argument",
+                            Some(&left),
+                        )?
+                        .0;
+                        (left, right)
+                    } else {
+                        (
+                            check_fixed_arg(checker, items[0], "left argument", None)?.0,
+                            check_fixed_arg(checker, items[1], "right argument", None)?.0,
+                        )
+                    };
+                    Some((left, right))
                 };
-                let Some((right_base, _)) =
-                    check_fixed_arg(self, items[1], "right argument", false)
-                else {
+                let Some((left_base, right_base)) = resolve_operands(self) else {
                     return Ty::Error;
                 };
                 let (
@@ -9524,7 +9670,7 @@ impl<'a> Checker<'a> {
                 if !check_args(self, 1) {
                     return Ty::Error;
                 }
-                let Some((base, _)) = check_fixed_arg(self, items[0], "argument", true) else {
+                let Some((base, _)) = check_fixed_arg(self, items[0], "argument", expected_decimal.as_ref()) else {
                     return Ty::Error;
                 };
                 if let Ty::DecimalFixed { scale, width } = base {
@@ -9544,7 +9690,7 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Error;
                 };
-                let Some((base, _)) = check_fixed_arg(self, items[0], "value", false) else {
+                let Some((base, _)) = check_fixed_arg(self, items[0], "value", None) else {
                     return Ty::Error;
                 };
                 if !matches!(base, Ty::DecimalFixed { .. }) || !plain_rounding(self, items[1]) {
