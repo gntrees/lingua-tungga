@@ -224,13 +224,14 @@ fn resolve_entries(options: &CallOptions) -> Result<Vec<PathBuf>, i32> {
     if !options.entries.is_empty() {
         return Ok(options.entries.clone());
     }
-    let (manifest_dir, manifest, _) = match resolve_run_manifest(&[]) {
-        Ok(resolved) => resolved,
-        Err((code, error)) => {
-            eprintln!("lt: {error}");
-            return Err(code);
-        }
-    };
+    let (manifest_dir, manifest, _) =
+        match resolve_run_manifest(&[], "call", &std::collections::BTreeMap::new()) {
+            Ok(resolved) => resolved,
+            Err((code, error)) => {
+                eprintln!("lt: {error}");
+                return Err(code);
+            }
+        };
     let configured_out = manifest
         .build
         .out

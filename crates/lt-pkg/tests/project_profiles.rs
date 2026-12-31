@@ -822,3 +822,88 @@ fn build_package_mapping_validation_and_entry_resolution() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn pure_lt_config_overlay_merges_through_public_manifest_api() {
+    let dir = temp_project("config-overlay-api");
+    write(
+        &dir.join("lt.toml"),
+        r#"
+[build]
+out = "base-out"
+target = "ts"
+
+[scripts]
+keep = ["tool", "base"]
+drop = ["tool", "drop"]
+
+[profiles.ci.build]
+out = "ci-out"
+target = "py"
+"#,
+    );
+    write(
+        &dir.join("lt.config.lt"),
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    out_dir: Utf8 :: match ctx.vars["out"] {
+      Some(value) => value
+      None => "lt-out"
+    }
+    target: Utf8 :: if ctx.profile == "ci" { "go" } else { "ts" }
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "hello",
+      ConfigScript(argv: ["sh", "-c", "printf lt"], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(out_dir), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.drop"]
+    )
+  }
+}
+"#,
+    );
+    let mut vars = std::collections::BTreeMap::new();
+    vars.insert("out".to_string(), "api-out".to_string());
+    let manifest = Manifest::load_with_profile_config(
+        &dir.join("lt.toml"),
+        &["ci".to_string()],
+        None,
+        "build",
+        &vars,
+    )
+    .unwrap();
+    assert_eq!(manifest.build.out.as_deref(), Some("api-out"));
+    assert_eq!(manifest.build.target.as_deref(), Some("go"));
+    assert!(manifest.scripts.contains_key("keep"));
+    assert!(!manifest.scripts.contains_key("drop"));
+    assert!(manifest.scripts.contains_key("hello"));
+    assert_eq!(
+        manifest
+            .scripts
+            .get("hello")
+            .map(|script| script.argv.as_slice()),
+        Some(&["sh".to_string(), "-c".to_string(), "printf lt".to_string()][..])
+    );
+
+    // The same API path surfaces evaluation/type errors clearly.
+    write(
+        &dir.join("lt.config.lt"),
+        "lt_config :: package {\n  helper :: import\n}\n",
+    );
+    let error = Manifest::load_with_profile_config(&dir.join("lt.toml"), &[], None, "build", &vars)
+        .unwrap_err();
+    assert!(error.contains("may import only from `std`"), "{error}");
+    assert!(error.contains("lt.config.lt"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

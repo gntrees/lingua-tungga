@@ -1243,3 +1243,371 @@ z_good = "c"
         "a later target group must not run after an earlier group fails"
     );
 }
+
+
+const CONFIG_VALID_SKELETON: &str = r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "hello",
+      ConfigScript(argv: ["sh", "-c", "printf lt"], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    CONFIG_BODY
+  }
+}
+"#;
+
+fn config_fixture(body: &str) -> String {
+    CONFIG_VALID_SKELETON.replace("CONFIG_BODY", body)
+}
+
+#[test]
+fn lt_config_overlay_is_final_layer_and_merges_with_remove_rules() {
+    let dir = temp_project("lt-config-merge");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "base-out"
+target = "ts"
+
+[scripts]
+hello = ["sh", "-c", "printf base"]
+old = ["sh", "-c", "printf old"]
+
+[profiles.ci.build]
+out = "ci-out"
+target = "py"
+"#,
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("lt-out"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.old"]
+    )"#,
+        ),
+    );
+    write(&dir, "app.lt", APP);
+
+    let build = run_in(&dir, &["build", "--profile", "ci", "app.lt"]);
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    assert!(dir.join("lt-out/ts/src/app.ts").is_file());
+    assert!(!dir.join("ci-out").exists());
+    assert!(!dir.join("base-out").exists());
+
+    let run = run_in(&dir, &["run", "--profile", "ci", "hello"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "lt");
+
+    let list = run_in(&dir, &["run", "--profile", "ci", "--list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
+    let listing = stdout(&list);
+    assert!(listing.contains("hello"), "{listing}");
+    assert!(!listing.contains("old"), "{listing}");
+}
+
+#[test]
+fn lt_config_context_exposes_command_profiles_root_and_config_vars() {
+    let dir = temp_project("lt-config-context");
+    write(&dir, "lt.toml", "[build]\nout = \"base-out\"\n");
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  list { List }, map { Map }, utf8 :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    label: Utf8 :: match ctx.vars["label"] {
+      Some(value) => value
+      None => "none"
+    }
+    first: Utf8 :: match ctx.profiles.get(0) {
+      Some(value) => value
+      None => "none"
+    }
+    root_tag: Utf8 :: if ctx.root.contains("lt-config-context-") { "root-ok" } else { "root-bad" }
+    out_dir: Utf8 :: `${ctx.command}-${ctx.profile}-${ctx.profiles.len()}-${first}-${root_tag}-${label}`
+    target: Utf8 :: if ctx.command == "test" { "py" } else { "ts" }
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(out_dir), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.unused"]
+    )
+  }
+}
+"#,
+    );
+    // Provide the selected profiles and removed script so the overlay is valid.
+    write(
+        &dir,
+        "lt.toml",
+        "[build]\nout = \"base-out\"\n[profiles.one]\n[profiles.two]\n[scripts]\nunused = [\"sh\", \"-c\", \"true\"]\n",
+    );
+    write(&dir, "app.lt", APP);
+
+    let build = run_in(
+        &dir,
+        &[
+            "build",
+            "--profile",
+            "one",
+            "--profile",
+            "two",
+            "--config-var",
+            "label=blue",
+            "app.lt",
+        ],
+    );
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    assert!(
+        dir.join("build-two-2-one-root-ok-blue/ts/src/app.ts")
+            .is_file(),
+        "expected context-derived out directory; stderr: {}",
+        stderr(&build)
+    );
+
+    let check = run_in(
+        &dir,
+        &[
+            "check",
+            "--profile",
+            "one",
+            "--profile",
+            "two",
+            "--config-var=label=green",
+            "app.lt",
+        ],
+    );
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+
+    write(&dir, "suite.lt", SUITE);
+    let test = run_in(
+        &dir,
+        &[
+            "test",
+            "--profile",
+            "two",
+            "--config-var=label=red",
+            "suite.lt",
+        ],
+    );
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    assert!(
+        dir.join("test-two-1-two-root-ok-red/py/tests/test_suite.py")
+            .is_file(),
+        "expected test command context; stderr: {}",
+        stderr(&test)
+    );
+}
+
+#[test]
+fn lt_config_errors_are_reported_with_file_and_line_context() {
+    let dir = temp_project("lt-config-errors");
+    write(&dir, "lt.toml", "");
+    write(&dir, "app.lt", APP);
+
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(42), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.unused"]
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("lt.config.lt:"), "{err}");
+    assert!(err.contains("-->"), "{err}");
+    assert!(err.contains("lt.config.lt:12:"), "{err}");
+
+    write(
+        &dir,
+        "lt.config.lt",
+        "lt_config :: package {\n  helper :: import\n}\n",
+    );
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("may import only from `std`"), "{err}");
+    assert!(err.contains("lt.config.lt:"), "{err}");
+
+    for package in ["fs", "net", "env"] {
+        write(
+            &dir,
+            "lt.config.lt",
+            &format!("lt_config :: package {{\n  {package} :: import \"std\"\n}}\n"),
+        );
+        let output = run_in(&dir, &["build", "app.lt"]);
+        assert_eq!(output.status.code(), Some(1), "{package}: {:?}", output);
+        let err = stderr(&output);
+        assert!(err.contains("pure"), "{package}: {err}");
+        assert!(err.contains(&format!("std.{package}")), "{package}: {err}");
+        assert!(err.contains("lt.config.lt:"), "{package}: {err}");
+    }
+}
+
+#[test]
+fn lt_config_rejects_identity_unknown_and_invalid_overlay_fields() {
+    let dir = temp_project("lt-config-invalid");
+    write(&dir, "lt.toml", "");
+    write(&dir, "app.lt", APP);
+
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("ok"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["package.name"]
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("identity"), "{err}");
+    assert!(err.contains("lt.config.lt"), "{err}");
+
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("ok"), target: Some("bogus"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("unknown target"), "{err}");
+    assert!(err.contains("lt.config.lt"), "{err}");
+
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("ok"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      package: None
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("lt.config.lt:"), "{err}");
+    assert!(err.contains("package"), "{err}");
+    assert!(err.contains("field") || err.contains("unknown"), "{err}");
+
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("ok"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      profiles: map.empty()
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("lt.config.lt:"), "{err}");
+    assert!(err.contains("profiles"), "{err}");
+}
+
+#[test]
+fn lt_config_evaluation_is_deterministic_for_identical_context() {
+    let dir = temp_project("lt-config-determinism");
+    write(
+        &dir,
+        "lt.toml",
+        "[scripts]\nunused = [\"sh\", \"-c\", \"true\"]\n",
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    target: Utf8 :: if ctx.command == "build" { "ts" } else { "py" }
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "hello",
+      ConfigScript(argv: ["sh", "-c", "printf det"], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("det-out"), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.unused"]
+    )
+  }
+}
+"#,
+    );
+    write(&dir, "app.lt", APP);
+
+    let first = run_in(&dir, &["build", "--config-var", "key=value", "app.lt"]);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let artifact = dir.join("det-out/ts/src/app.ts");
+    let first_bytes = std::fs::read(&artifact).unwrap();
+
+    let second = run_in(&dir, &["build", "--config-var", "key=value", "app.lt"]);
+    assert_eq!(second.status.code(), Some(0), "{}", stderr(&second));
+    assert_eq!(std::fs::read(&artifact).unwrap(), first_bytes);
+
+    let list_one = run_in(&dir, &["run", "--list"]);
+    let list_two = run_in(&dir, &["run", "--list"]);
+    assert_eq!(list_one.status.code(), Some(0), "{}", stderr(&list_one));
+    assert_eq!(list_two.status.code(), Some(0), "{}", stderr(&list_two));
+    assert_eq!(stdout(&list_one), stdout(&list_two));
+    assert!(stdout(&list_one).contains("hello"));
+    assert!(!stdout(&list_one).contains("unused"));
+}

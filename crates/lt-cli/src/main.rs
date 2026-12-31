@@ -171,11 +171,24 @@ fn env_profile() -> Option<String> {
     std::env::var("LT_PROFILE").ok()
 }
 
+fn parse_config_var(raw: &str) -> Result<(String, String), String> {
+    let Some((key, value)) = raw.split_once('=') else {
+        return Err(format!("`--config-var` expects key=value, found `{raw}`"));
+    };
+    if key.is_empty() {
+        return Err(format!(
+            "`--config-var` expects a non-empty key before `=`, found `{raw}`"
+        ));
+    }
+    Ok((key.to_string(), value.to_string()))
+}
+
 fn extract_profile_flags(
     args: &[String],
     stop_at_double_dash: bool,
-) -> Result<(Vec<String>, Vec<String>), String> {
+) -> Result<(Vec<String>, BTreeMap<String, String>, Vec<String>), String> {
     let mut profiles = Vec::new();
+    let mut config_vars = BTreeMap::new();
     let mut rest = Vec::new();
     let mut index = 0;
     let mut after_double_dash = false;
@@ -209,19 +222,41 @@ fn extract_profile_flags(
             index += 1;
             continue;
         }
+        if arg == "--config-var" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                return Err("`--config-var` expects key=value".to_string());
+            };
+            let (key, value) = parse_config_var(value)?;
+            config_vars.insert(key, value);
+            index += 1;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--config-var=") {
+            let (key, value) = parse_config_var(value)?;
+            config_vars.insert(key, value);
+            index += 1;
+            continue;
+        }
         rest.push(arg.clone());
         index += 1;
     }
-    Ok((profiles, rest))
+    Ok((profiles, config_vars, rest))
 }
 
-fn new_profile_manager(root: &Path, mode: Mode, profiles: &[String]) -> Manager {
+fn new_profile_manager(
+    root: &Path,
+    mode: Mode,
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
+) -> Manager {
     let env = env_profile();
-    Manager::new_with_profile_args(root, mode, profiles, env.as_deref())
+    Manager::new_with_profile_config(root, mode, profiles, env.as_deref(), command, config_vars)
 }
 
 fn cmd_check(inputs: &[String]) -> i32 {
-    let (profiles, inputs) = match extract_profile_flags(inputs, false) {
+    let (profiles, config_vars, inputs) = match extract_profile_flags(inputs, false) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -254,7 +289,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
     let paths = resolve_entries(&paths);
 
     let root = project_root(&paths);
-    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles);
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "check", &config_vars);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
@@ -280,7 +315,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
 }
 
 fn cmd_run(args: &[String]) -> i32 {
-    let (profiles, args) = match extract_profile_flags(args, true) {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, true) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -289,7 +324,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     let args = &args[..];
     if args.is_empty() || (args.len() == 1 && args[0] == "--list") {
-        let (_, manifest, _) = match resolve_run_manifest(&profiles) {
+        let (_, manifest, _) = match resolve_run_manifest(&profiles, "run", &config_vars) {
             Ok(resolved) => resolved,
             Err((code, error)) => {
                 eprintln!("lt: {error}");
@@ -323,7 +358,8 @@ fn cmd_run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    let (manifest_dir, manifest, selected_profiles) = match resolve_run_manifest(&profiles) {
+    let (manifest_dir, manifest, selected_profiles) =
+        match resolve_run_manifest(&profiles, "run", &config_vars) {
         Ok(resolved) => resolved,
         Err((code, error)) => {
             eprintln!("lt: {error}");
@@ -376,6 +412,8 @@ fn cmd_run(args: &[String]) -> i32 {
 
 fn resolve_run_manifest(
     profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
 ) -> Result<(PathBuf, Manifest, Vec<String>), (i32, String)> {
     let cwd = std::env::current_dir()
         .map_err(|error| (1, format!("cannot determine current directory: {error}")))?;
@@ -388,9 +426,14 @@ fn resolve_run_manifest(
             let selected =
                 resolve_profile_selection(profiles, env.as_deref(), base.default_profile())
                     .map_err(|error| (1, error))?;
-            let manifest = base
-                .effective_with_profiles(&selected)
-                .map_err(|error| (1, error))?;
+            let manifest = Manifest::load_with_profile_config(
+                &candidate,
+                profiles,
+                env.as_deref(),
+                command,
+                config_vars,
+            )
+            .map_err(|error| (1, error))?;
             return Ok((directory, manifest, selected));
         }
         if !directory.pop() {
@@ -884,7 +927,16 @@ fn prepare(
     offline: bool,
     ownership: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    prepare_with_profiles(entries, mode, offline, ownership, &[])
+    prepare_ex_with_profiles(
+        entries,
+        mode,
+        offline,
+        ownership,
+        true,
+        &[],
+        "",
+        &BTreeMap::new(),
+    )
 }
 
 fn prepare_with_profiles(
@@ -893,8 +945,19 @@ fn prepare_with_profiles(
     offline: bool,
     ownership: bool,
     profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    prepare_ex_with_profiles(entries, mode, offline, ownership, true, profiles)
+    prepare_ex_with_profiles(
+        entries,
+        mode,
+        offline,
+        ownership,
+        true,
+        profiles,
+        command,
+        config_vars,
+    )
 }
 
 fn prepare_ex(
@@ -904,7 +967,16 @@ fn prepare_ex(
     ownership: bool,
     save_lock: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    prepare_ex_with_profiles(entries, mode, offline, ownership, save_lock, &[])
+    prepare_ex_with_profiles(
+        entries,
+        mode,
+        offline,
+        ownership,
+        save_lock,
+        &[],
+        "",
+        &BTreeMap::new(),
+    )
 }
 
 fn prepare_ex_with_profiles(
@@ -914,10 +986,12 @@ fn prepare_ex_with_profiles(
     ownership: bool,
     save_lock: bool,
     profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     let entries = resolve_entries(entries);
     let root = project_root(&entries);
-    let mut manager = new_profile_manager(&root, mode, profiles);
+    let mut manager = new_profile_manager(&root, mode, profiles, command, config_vars);
     manager.offline = offline;
     prepare_with_manager(manager, &entries, &[], ownership, save_lock)
 }
@@ -1084,7 +1158,7 @@ fn cmd_ir(args: &[String]) -> i32 {
 }
 
 fn cmd_test(args: &[String]) -> i32 {
-    let (profiles, args) = match extract_profile_flags(args, false) {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -1146,11 +1220,18 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (checked, mut ir, mut manager) =
-        match prepare_with_profiles(&entries, Mode::Locked, offline, ownership, &profiles) {
-            Ok(prepared) => prepared,
-            Err(code) => return code,
-        };
+    let (checked, mut ir, mut manager) = match prepare_with_profiles(
+        &entries,
+        Mode::Locked,
+        offline,
+        ownership,
+        &profiles,
+        "test",
+        &config_vars,
+    ) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
     let target = match target {
         Some(target) => target,
         None => manager
@@ -1559,6 +1640,7 @@ fn build_target_group(
     offline: bool,
     ownership: bool,
     profiles: &[String],
+    config_vars: &BTreeMap<String, String>,
 ) -> Result<(), i32> {
     let mut root_entries = Vec::new();
     let mut dependency_entries = Vec::new();
@@ -1585,7 +1667,7 @@ fn build_target_group(
             None => root_entries.push(normalize(entry.path.clone())),
         }
     }
-    let mut manager = new_profile_manager(project_root, Mode::Locked, profiles);
+    let mut manager = new_profile_manager(project_root, Mode::Locked, profiles, "build", config_vars);
     manager.offline = offline;
     let (checked, mut ir, mut manager) =
         prepare_with_manager(manager, &root_entries, &dependency_entries, ownership, true)?;
@@ -1614,7 +1696,7 @@ fn build_target_group(
 }
 
 fn cmd_build(args: &[String]) -> i32 {
-    let (profiles, args) = match extract_profile_flags(args, false) {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -1677,7 +1759,7 @@ fn cmd_build(args: &[String]) -> i32 {
     match entry_arg {
         None => {
             let root = cwd_manifest_root();
-            let mut manager = new_profile_manager(&root, Mode::Locked, &profiles);
+            let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
             manager.offline = offline;
             if let Some(error) = &manager.load_error {
                 eprintln!("lt: {error}");
@@ -1715,6 +1797,7 @@ fn cmd_build(args: &[String]) -> i32 {
                     offline,
                     ownership,
                     &profiles,
+                    &config_vars,
                 ) {
                     return code;
                 }
@@ -1726,7 +1809,7 @@ fn cmd_build(args: &[String]) -> i32 {
                 let resolved = resolve_entries(&[PathBuf::from(&arg)]);
                 let path = resolved[0].clone();
                 let root = project_root(&[path.clone()]);
-                let mut manager = new_profile_manager(&root, Mode::Locked, &profiles);
+                let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
                 manager.offline = offline;
                 if let Some(error) = &manager.load_error {
                     eprintln!("lt: {error}");
@@ -1769,7 +1852,7 @@ fn cmd_build(args: &[String]) -> i32 {
                 (root, manager, item, configured_target)
             } else {
                 let root = cwd_manifest_root();
-                let mut manager = new_profile_manager(&root, Mode::Locked, &profiles);
+                let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
                 manager.offline = offline;
                 if let Some(error) = &manager.load_error {
                     eprintln!("lt: {error}");
@@ -1820,6 +1903,7 @@ fn cmd_build(args: &[String]) -> i32 {
                 offline,
                 ownership,
                 &profiles,
+                &config_vars,
             ) {
                 Ok(()) => 0,
                 Err(code) => code,
@@ -2955,7 +3039,7 @@ fn restore_project_manifests(backups: &[(PathBuf, Option<Vec<u8>>)]) {
 }
 
 fn cmd_update(args: &[String]) -> i32 {
-    let (profiles, args) = match extract_profile_flags(args, false) {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
         Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -2983,7 +3067,7 @@ fn cmd_update(args: &[String]) -> i32 {
         return 2;
     }
     let root = cwd_project_root();
-    let mut manager = new_profile_manager(&root, Mode::Update, &profiles);
+    let mut manager = new_profile_manager(&root, Mode::Update, &profiles, "update", &config_vars);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;

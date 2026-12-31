@@ -9,6 +9,7 @@
 //! - `build`/`check` are read-only; only `add`/`remove`/`update` write the lock;
 //! - path dependencies are live; git and registry dependencies are pinned.
 
+mod config_overlay;
 pub mod registry;
 #[path = "semver.rs"]
 mod version_semver;
@@ -137,6 +138,36 @@ pub fn resolve_profile_selection(
         validate_profile_name(name)?;
     }
     Ok(selected)
+}
+
+/// Explicit inputs passed to a pure-LT config overlay (`lt.config.lt`).
+///
+/// `profile` is the current profile name: the last active profile, or the
+/// empty string when no profile is selected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfigContext {
+    pub command: String,
+    pub profiles: Vec<String>,
+    pub profile: String,
+    pub project_root: String,
+    pub vars: BTreeMap<String, String>,
+}
+
+impl ConfigContext {
+    pub fn new(
+        command: &str,
+        profiles: &[String],
+        project_root: &str,
+        vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            command: command.to_string(),
+            profiles: profiles.to_vec(),
+            profile: profiles.last().cloned().unwrap_or_default(),
+            project_root: project_root.to_string(),
+            vars: vars.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -353,6 +384,7 @@ pub struct Manifest {
     profiles: BTreeMap<String, ProfileLayer>,
     default_profile: Option<String>,
     base_overlay: toml::Table,
+    source_path: Option<PathBuf>,
     allow_native: bool,
     allow_scripts: bool,
 }
@@ -379,6 +411,7 @@ impl Manifest {
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let mut manifest = Self::parse_text(&text, allow_native, allow_scripts)
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        manifest.source_path = Some(path.to_path_buf());
         if discover_profiles {
             let files = discover_profile_files(path)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -493,6 +526,7 @@ impl Manifest {
             profiles,
             default_profile,
             base_overlay,
+            source_path: None,
             allow_native,
             allow_scripts,
         })
@@ -519,6 +553,26 @@ impl Manifest {
         manifest.effective_with_profiles(&selected)
     }
 
+    /// Load a manifest, resolve profile selection, and evaluate the pure-LT
+    /// `lt.config.lt` overlay with an explicit command and `--config-var` map.
+    pub fn load_with_profile_config(
+        path: &Path,
+        cli_profiles: &[String],
+        env_profile: Option<&str>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let manifest = Self::load(path)?;
+        let selected = resolve_profile_selection(
+            cli_profiles,
+            env_profile,
+            manifest.default_profile.as_deref(),
+        )?;
+        let root = manifest.default_project_root();
+        let context = ConfigContext::new(command, &selected, &root, config_vars);
+        manifest.effective_with_profiles_and_context(&selected, &context)
+    }
+
     /// Names of all project profiles defined by this manifest.
     pub fn profile_names(&self) -> Vec<&str> {
         self.profiles.keys().map(String::as_str).collect()
@@ -529,15 +583,36 @@ impl Manifest {
         self.default_profile.as_deref()
     }
 
-    /// Apply selected project profiles on top of the base manifest config.
+    /// Root path derived from the manifest file, made absolute and normalized.
+    fn default_project_root(&self) -> String {
+        let base = self
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        absolute_path(base).display().to_string()
+    }
+
+    /// Apply selected project profiles on top of the base manifest config,
+    /// evaluating the root `lt.config.lt` overlay last with a default context.
     pub fn effective_with_profiles(&self, selected: &[String]) -> Result<Self, String> {
+        let root = self.default_project_root();
+        let context = ConfigContext::new("", selected, &root, &BTreeMap::new());
+        self.effective_with_profiles_and_context(selected, &context)
+    }
+
+    /// Apply selected project profiles and then the root `lt.config.lt` overlay
+    /// with an explicit [`ConfigContext`].
+    pub fn effective_with_profiles_and_context(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<Self, String> {
         for name in selected {
             validate_profile_name(name)?;
         }
         let order = self.resolve_profile_order(selected)?;
-        if order.is_empty() {
-            return Ok(self.clone());
-        }
         let mut overlay = self.base_overlay.clone();
         for name in &order {
             let layer = self
@@ -546,6 +621,44 @@ impl Manifest {
                 .expect("resolved profile must exist");
             deep_merge_table(&mut overlay, &layer.overlay);
             apply_remove_paths(&mut overlay, &layer.remove_paths, name)?;
+        }
+        let config_path = self
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join("lt.config.lt");
+        if config_path.is_file() {
+            let mut eval_context = context.clone();
+            eval_context.profiles = selected.to_vec();
+            eval_context.profile = selected.last().cloned().unwrap_or_default();
+            if eval_context.project_root.is_empty() {
+                eval_context.project_root = self.default_project_root();
+            }
+            let raw = config_overlay::evaluate_config_overlay(&config_path, &eval_context)?;
+            let label = config_path.display().to_string();
+            let layer = parse_profile_layer(
+                "lt.config.lt",
+                &toml::Value::Table(raw),
+                ProfileSource::File(config_path.clone()),
+                &label,
+            )
+            .map_err(|error| {
+                format!(
+                    "{label}: {}",
+                    error.replacen("project profile `lt.config.lt`", "config overlay", 1)
+                )
+            })?;
+            deep_merge_table(&mut overlay, &layer.overlay);
+            apply_remove_paths(&mut overlay, &layer.remove_paths, "lt.config.lt").map_err(
+                |error| {
+                    format!(
+                        "{label}: {}",
+                        error.replacen("project profile `lt.config.lt`", "config overlay", 1)
+                    )
+                },
+            )?;
         }
         let mut root = toml::Table::new();
         if let Some(package) = &self.package {
@@ -581,6 +694,7 @@ impl Manifest {
         manifest.profiles = self.profiles.clone();
         manifest.default_profile = self.default_profile.clone();
         manifest.base_overlay = overlay;
+        manifest.source_path = self.source_path.clone();
         Ok(manifest)
     }
 
@@ -2870,6 +2984,10 @@ pub struct Manager {
     member_bases: Vec<(PathBuf, Manifest)>,
     /// Selected effective profile stack for this manager.
     selected_profiles: Vec<String>,
+    /// Command name supplied to pure-LT config overlays.
+    config_command: String,
+    /// Explicit `--config-var` values supplied to pure-LT config overlays.
+    config_vars: BTreeMap<String, String>,
     /// Effective root dependency key -> directory of the manifest declaring it.
     dep_origin: HashMap<String, PathBuf>,
     manifests: HashMap<PathBuf, Manifest>,
@@ -2901,12 +3019,24 @@ enum ProfileRequest<'a> {
 
 impl Manager {
     pub fn new(project_root: &Path, mode: Mode) -> Self {
-        Self::new_with_request(project_root, mode, ProfileRequest::Base)
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Base,
+            "",
+            &BTreeMap::new(),
+        )
     }
 
     /// Construct a manager with an explicit list of selected project profiles.
     pub fn new_with_profiles(project_root: &Path, mode: Mode, profiles: &[String]) -> Self {
-        Self::new_with_request(project_root, mode, ProfileRequest::Explicit(profiles))
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Explicit(profiles),
+            "",
+            &BTreeMap::new(),
+        )
     }
 
     /// Construct a manager resolving selection from CLI profiles, `LT_PROFILE`,
@@ -2924,10 +3054,40 @@ impl Manager {
                 cli: cli_profiles,
                 env: env_profile,
             },
+            "",
+            &BTreeMap::new(),
         )
     }
 
-    fn new_with_request(project_root: &Path, mode: Mode, request: ProfileRequest<'_>) -> Self {
+    /// Construct a manager with profile selection plus the explicit command
+    /// name and `--config-var` values passed to `lt.config.lt`.
+    pub fn new_with_profile_config(
+        project_root: &Path,
+        mode: Mode,
+        cli_profiles: &[String],
+        env_profile: Option<&str>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Args {
+                cli: cli_profiles,
+                env: env_profile,
+            },
+            command,
+            config_vars,
+        )
+    }
+
+    fn new_with_request(
+        project_root: &Path,
+        mode: Mode,
+        request: ProfileRequest<'_>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
         let origin_root = absolute_path(if project_root.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
@@ -2976,10 +3136,10 @@ impl Manager {
                 Vec::new()
             }
         };
-        let mut effective = if selected.is_empty() {
-            root_manifest.clone()
-        } else {
-            match root_manifest.effective_with_profiles(&selected) {
+        let context =
+            ConfigContext::new(command, &selected, &root.display().to_string(), config_vars);
+        let mut effective =
+            match root_manifest.effective_with_profiles_and_context(&selected, &context) {
                 Ok(manifest) => manifest,
                 Err(error) => {
                     if manifest_error.is_none() {
@@ -2987,8 +3147,7 @@ impl Manager {
                     }
                     root_manifest.clone()
                 }
-            }
-        };
+            };
         let mut dep_origin = HashMap::new();
         let mut members = Vec::new();
         let mut member_bases = Vec::new();
@@ -3100,6 +3259,8 @@ impl Manager {
             members,
             member_bases,
             selected_profiles: selected,
+            config_command: command.to_string(),
+            config_vars: config_vars.clone(),
             dep_origin,
             manifests,
             resolved_keys: HashMap::new(),
@@ -3132,11 +3293,15 @@ impl Manager {
         } else {
             self.root.join("lt.toml")
         };
-        let mut effective = if selected.is_empty() {
-            self.root_manifest.clone()
-        } else {
-            self.root_manifest.effective_with_profiles(selected)?
-        };
+        let context = ConfigContext::new(
+            &self.config_command,
+            selected,
+            &self.root.display().to_string(),
+            &self.config_vars,
+        );
+        let mut effective = self
+            .root_manifest
+            .effective_with_profiles_and_context(selected, &context)?;
         let root_dir = if self.root == Path::new(".") {
             PathBuf::from(".")
         } else {
