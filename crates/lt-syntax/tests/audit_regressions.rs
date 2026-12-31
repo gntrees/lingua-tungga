@@ -66,3 +66,28 @@ fn refine_declaration_allows_where_on_a_following_line() {
     });
     assert!(is_refine, "expected Month to parse as a refine declaration");
 }
+
+#[test]
+fn import_items_and_destructuring_aliases_reject_active_keywords() {
+    let import = parse("p :: package {\n  pkg { match } :: import\n}\n");
+    assert!(
+        import
+            .diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("`match` is a keyword")),
+        "import item should reject active keyword: {:#?}",
+        import.diagnostics
+    );
+
+    let destructure = parse(
+        "p :: package {\n  export P :: struct { x: I64 }\n  export f :: (p: P) -> I64 {\n    P { x as match } :: p\n    x\n  }\n}\n",
+    );
+    assert!(
+        destructure
+            .diagnostics
+            .iter()
+            .any(|diag| diag.message.contains("`match` is a keyword")),
+        "destructuring alias should reject active keyword: {:#?}",
+        destructure.diagnostics
+    );
+}

@@ -773,7 +773,7 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
-                    let Some((first_name, _)) = self.expect_any_name("as imported name") else {
+                    let Some((first_name, _)) = self.expect_soft_name("as imported name") else {
                         while !self.at_eof()
                             && !self.at(&TokenKind::Comma)
                             && !self.at(&TokenKind::RBrace)
@@ -2419,7 +2419,7 @@ impl<'a> Parser<'a> {
                 fields.push((source, Some(first)));
             } else if self.at_contextual("as") {
                 self.bump();
-                let (alias, _) = self.expect_any_name("as a destructuring alias")?;
+                let (alias, _) = self.expect_soft_name("as a destructuring alias")?;
                 fields.push((first, Some(alias)));
             } else {
                 fields.push((first, None));
