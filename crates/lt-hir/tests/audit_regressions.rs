@@ -252,35 +252,6 @@ api one :: (x: I64) -> I64 { x }"#,
 }
 
 #[test]
-fn non_api_by_value_recursion_is_rejected_but_indirection_is_allowed() {
-    let direct = pkg(
-        "rec",
-        r#"export Chain :: struct { next: Chain }
-export Tree :: enum {
-  Leaf
-  Branch(Tree)
-}"#,
-    );
-    let messages = check(&[("direct.lt", direct.as_str())], "direct.lt");
-    assert!(
-        messages
-            .iter()
-            .filter(|m| m.contains("recursive by value"))
-            .count()
-            >= 2,
-        "expected recursive by-value diagnostics, got {messages:#?}"
-    );
-
-    let indirect = pkg(
-        "indirect",
-        r#"list { List } :: import "std"
-export Node :: struct { next: Option<Node> }
-export Tree :: struct { children: List<Tree> }"#,
-    );
-    assert_ok(&[("indirect.lt", indirect.as_str())], "indirect.lt");
-}
-
-#[test]
 fn predicate_resolves_aliased_and_qualified_std_enums() {
     let alias = pkg(
         "predalias",

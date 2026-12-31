@@ -28,7 +28,6 @@ pub fn check_program(
     check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
     check_api_surface(&program, &mut diagnostics);
-    check_nominal_recursion(&program, &mut diagnostics);
     check_abi_surface(&program, &mut diagnostics);
     check_imports(&program, &mut diagnostics, &mut refs);
     check_function_placements(&program, &mut diagnostics);
@@ -507,117 +506,6 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                 ),
             ));
         }
-    }
-}
-
-/// Reject by-value recursion in ordinary nominal types. Recursion through an
-/// indirection such as `Option` or `List` stays allowed because those have a
-/// bounded heap representation; `api`/`api abi` graphs keep their stricter
-/// checks in `check_api_surface` and `check_abi_surface`.
-fn check_nominal_recursion(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
-    let mut types: HashSet<TypeName> = HashSet::new();
-    for module in &program.modules {
-        for strukt in &module.structs {
-            if !strukt.is_api {
-                types.insert(TypeName {
-                    module: module.id,
-                    name: strukt.name.clone(),
-                });
-            }
-        }
-        for enumeration in &module.enums {
-            if !enumeration.is_api {
-                types.insert(TypeName {
-                    module: module.id,
-                    name: enumeration.name.clone(),
-                });
-            }
-        }
-    }
-    let mut adjacency: HashMap<TypeName, Vec<TypeName>> = HashMap::new();
-    for module in &program.modules {
-        for strukt in &module.structs {
-            if strukt.is_api {
-                continue;
-            }
-            let name = TypeName {
-                module: module.id,
-                name: strukt.name.clone(),
-            };
-            let mut edges = Vec::new();
-            for field in &strukt.fields {
-                collect_by_value_refs(&field.ty, &types, &mut edges);
-            }
-            adjacency.insert(name, edges);
-        }
-        for enumeration in &module.enums {
-            if enumeration.is_api {
-                continue;
-            }
-            let name = TypeName {
-                module: module.id,
-                name: enumeration.name.clone(),
-            };
-            let mut edges = Vec::new();
-            for variant in &enumeration.variants {
-                for payload in &variant.payload {
-                    collect_by_value_refs(payload, &types, &mut edges);
-                }
-            }
-            adjacency.insert(name, edges);
-        }
-    }
-    let mut state: HashMap<TypeName, u8> = HashMap::new();
-    let mut cyclic: HashSet<TypeName> = HashSet::new();
-    for name in adjacency.keys() {
-        let mut stack = Vec::new();
-        visit_api_graph(name, &adjacency, &mut state, &mut stack, &mut cyclic);
-    }
-    let mut cyclic_nodes: Vec<TypeName> = cyclic.into_iter().collect();
-    cyclic_nodes.sort_by_key(|name| match api_type_span(program, name) {
-        Some((module_id, span)) => (module_id, span.start, name.name.clone()),
-        None => (usize::MAX, usize::MAX, name.name.clone()),
-    });
-    for cyclic in cyclic_nodes {
-        if let Some((module_id, span)) = api_type_span(program, &cyclic) {
-            let loc = line_col_at(&program.modules[module_id].source, span.start);
-            diagnostics.push((
-                module_id,
-                Diagnostic::error(
-                    format!(
-                        "type `{}` is recursive by value; recursion requires indirection through `Option` or `List`",
-                        cyclic.name
-                    ),
-                    span,
-                    loc.line,
-                    loc.col,
-                ),
-            ));
-        }
-    }
-}
-
-fn collect_by_value_refs(ty: &Ty, types: &HashSet<TypeName>, out: &mut Vec<TypeName>) {
-    match ty {
-        Ty::Named(name, args) => {
-            if types.contains(name) {
-                out.push(name.clone());
-            }
-            for arg in args {
-                collect_by_value_refs(arg, types, out);
-            }
-        }
-        Ty::Array(inner, _) => collect_by_value_refs(inner, types, out),
-        Ty::Option(_)
-        | Ty::List(_)
-        | Ty::Map(_, _)
-        | Ty::Dict(_)
-        | Ty::Set(_)
-        | Ty::Result(_, _)
-        | Ty::Fn(_, _)
-        | Ty::FnPtr(_, _)
-        | Ty::Handle(_) => {}
-        _ => {}
     }
 }
 
