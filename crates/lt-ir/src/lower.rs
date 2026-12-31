@@ -3394,6 +3394,15 @@ impl<'a> Lowerer<'a> {
         let ast::Args::Named(named) = args else {
             return self.unsupported(span, "construction needs named arguments");
         };
+        let subst: HashMap<String, Ty> = match &ty {
+            Ty::Named(_, type_args) if type_args.len() == decl.generics.len() => decl
+                .generics
+                .iter()
+                .cloned()
+                .zip(type_args.iter().cloned())
+                .collect(),
+            _ => HashMap::new(),
+        };
         let lowered: Vec<(String, IrExpr)> = decl
             .fields
             .iter()
@@ -3404,7 +3413,8 @@ impl<'a> Lowerer<'a> {
                     .map(|arg| {
                         let value = self.expr(&arg.value);
                         let actual = self.ty_of(&arg.value);
-                        self.coerce(value, &actual, &field.ty)
+                        let expected = substitute(&field.ty, &subst);
+                        self.coerce(value, &actual, &expected)
                     })
                     .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
                 (field.name.clone(), value)

@@ -72,3 +72,28 @@ fn bindings_ordered_after_callee_binding_in_call_value() {
     let a = names.iter().position(|name| *name == "A").expect("A binding");
     assert!(f < a, "expected F before A, got {names:?}");
 }
+
+#[test]
+fn generic_struct_construction_substitutes_field_types_before_coercion() {
+    let ir = lower(
+        r#"generic_struct :: package {
+  export Base :: struct { id: I64 }
+  export Derived :: struct {
+    embed b: Base
+    extra: I64
+  }
+  export Box<T> :: struct { item: T }
+  export make :: (d: Derived) -> Box<Base> { Box(item: d) }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "generic_struct")
+        .expect("generic_struct module");
+    let debug = format!("{module:?}");
+    assert!(
+        debug.contains("Upcast"),
+        "generic field coercion lost the embed upcast: {debug}"
+    );
+}
