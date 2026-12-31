@@ -538,17 +538,16 @@ impl<'a> Parser<'a> {
         if !self.at_contextual("refine") {
             return false;
         }
-        let line = self.peek().line;
         let next = self.peek_at(1);
-        if next.line != line || !is_soft_name_token(&next.kind) {
+        if !is_soft_name_token(&next.kind) {
             return false;
         }
-        // Require `where` on the same declaration line before committing, so a
-        // package binding such as `Y :: refine(1)` stays a binding.
+        // A `where` may wrap onto a following line; a binding such as
+        // `Y :: refine(1)` is still rejected by the name check above.
         let mut n = 2usize;
         while n <= 40 {
             let tok = self.peek_at(n);
-            if tok.line != line || same_kind(&tok.kind, &TokenKind::Eof) {
+            if same_kind(&tok.kind, &TokenKind::Eof) {
                 return false;
             }
             if is_contextual_word(&tok.kind, "where") {

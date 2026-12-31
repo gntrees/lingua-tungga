@@ -56,3 +56,13 @@ fn procedures_with_clauses_and_no_return_type_are_recognized() {
         "ghost helper did not parse as a spec function: {functions:#?}"
     );
 }
+
+#[test]
+fn refine_declaration_allows_where_on_a_following_line() {
+    let src = "p :: package {\n  Month :: refine U8\n    where self >= 1\n}\n";
+    let file = parse_clean(src);
+    let is_refine = file.packages[0].items.iter().any(|item| {
+        matches!(item, lt_syntax::ast::PackageItem::Refine(decl) if decl.name == "Month")
+    });
+    assert!(is_refine, "expected Month to parse as a refine declaration");
+}
