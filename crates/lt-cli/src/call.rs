@@ -354,7 +354,9 @@ fn scan_dir(
                 files,
                 visited,
             )?;
-        } else if metadata.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+        } else if metadata.is_file()
+            && path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+            && !lt_hir::is_config_lt_path(&path)
         {
             files.push(path);
         }

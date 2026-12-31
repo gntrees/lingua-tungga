@@ -558,6 +558,7 @@ impl SourceLoader for Overlay<'_> {
         for path in self.docs.keys() {
             let path = PathBuf::from(path);
             if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
                 && (root == Path::new(".") || path.starts_with(root))
                 && !out.contains(&path)
             {

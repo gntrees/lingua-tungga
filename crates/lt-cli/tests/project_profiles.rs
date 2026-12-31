@@ -4340,3 +4340,199 @@ out = "inline-out"
     assert!(err.contains("ruby"), "{err}");
     assert!(err.contains("lt.config.lt"), "{err}");
 }
+
+#[test]
+fn config_and_profile_lt_files_are_not_indexed_or_scanned_as_source() {
+    let dir = temp_project("config-exclusion");
+    write(&dir, "lt.toml", "");
+    write(&dir, "app.lt", APP);
+    let profile = profile_fixture(
+        r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+    );
+    write(&dir, "lt.profiles/ci.lt", &profile);
+    write(&dir, "lt.profiles/release.lt", &profile);
+    let config = config_fixture(
+        r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+    );
+    write(&dir, "lt.config.lt", &config);
+
+    let single = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(single.status.code(), Some(0), "{}", stderr(&single));
+
+    let dir_check = run_in(&dir, &["check", "."]);
+    assert_eq!(dir_check.status.code(), Some(0), "{}", stderr(&dir_check));
+
+    let fmt = run_in(&dir, &["fmt", "."]);
+    assert_eq!(fmt.status.code(), Some(0), "{}", stderr(&fmt));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.config.lt")).unwrap(),
+        config
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.profiles/ci.lt")).unwrap(),
+        profile
+    );
+}
+
+#[test]
+fn consumer_loads_dependency_with_file_default_profile() {
+    let dir = temp_project("dep-file-profile");
+    write(&dir, "dep/lt.toml", "[profile]\ndefault = \"ci\"\n");
+    write(
+        &dir,
+        "dep/lt.profiles/ci.toml",
+        "[build]\ntarget = \"py\"\n",
+    );
+    write(
+        &dir,
+        "dep/util.lt",
+        "util :: package {\n  export value :: () -> I64 { 9 }\n}\n",
+    );
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"dep\" }\n",
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn check_all_profiles_includes_member_only_profiles_in_source_checking() {
+    let dir = temp_project("member-all-profiles");
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"app\"]\n");
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[dependencies]
+util = { path = "../dep-ok" }
+
+[profiles.memberonly.dependencies]
+util = { path = "../dep-bad" }
+"#,
+    );
+    write(
+        &dir,
+        "app/app.lt",
+        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+    write(&dir, "dep-ok/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "dep-ok/util.lt",
+        "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+    );
+    write(&dir, "dep-bad/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "dep-bad/util.lt",
+        "util :: package {\n  export other :: () -> I64 { 2 }\n}\n",
+    );
+
+    let base = run_in(&dir, &["check", "app/app.lt"]);
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+
+    let selected = run_in(&dir, &["check", "--profile", "memberonly", "app/app.lt"]);
+    assert_eq!(selected.status.code(), Some(1), "{:?}", selected);
+
+    let all = run_in(&dir, &["check", "--all-profiles", "app/app.lt"]);
+    assert_eq!(all.status.code(), Some(1), "{:?}", all);
+}
+
+#[test]
+fn build_target_flag_overrides_grouped_profile_packages() {
+    let dir = temp_project("grouped-target-flag");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "out"
+
+[build.packages]
+app = "py"
+"#,
+    );
+    write(&dir, "src/app.lt", APP);
+    let output = run_in(&dir, &["build", "-t", "ts"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(find_file(&dir.join("out/ts"), "app.ts").is_some());
+    assert!(find_file(&dir.join("out/py"), "app.py").is_none());
+}
+
+#[test]
+fn workspace_root_default_can_name_member_profile_and_member_default_is_rejected_in_migrate() {
+    let dir = temp_project("workspace-default-migrate");
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"app\"]\n\n[profile]\ndefault = \"dev\"\n",
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        "[profiles.dev.build]\ntarget = \"py\"\n",
+    );
+    write(&dir, "app/app.lt", APP);
+
+    let ok = run_in(&dir.join("app"), &["migrate"]);
+    assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+
+    write(
+        &dir,
+        "app/lt.toml",
+        "[profile]\ndefault = \"dev\"\n\n[profiles.dev.build]\ntarget = \"py\"\n",
+    );
+    let rejected = run_in(&dir.join("app"), &["migrate"]);
+    assert_eq!(rejected.status.code(), Some(1), "{:?}", rejected);
+    let err = stderr(&rejected);
+    assert!(err.contains("workspace root"), "{err}");
+}
+
+#[test]
+fn dependency_edits_from_root_can_target_member_only_profile() {
+    let dir = temp_project("member-profile-edit");
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"app\"]\n");
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/lt.profiles/ci.toml",
+        "[build]\ntarget = \"py\"\n",
+    );
+    write_workspace_dependency(&dir, "deps/dep", "dep", 5);
+
+    let add = run_in(
+        &dir,
+        &["add", "dep", "--path", "../deps/dep", "--profile", "ci"],
+    );
+    assert_eq!(add.status.code(), Some(0), "{}", stderr(&add));
+    let profile = std::fs::read_to_string(dir.join("app/lt.profiles/ci.toml")).unwrap();
+    assert!(profile.contains("../deps/dep"), "{profile}");
+    let root_manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(!root_manifest.contains("../deps/dep"), "{root_manifest}");
+
+    let remove = run_in(&dir, &["remove", "dep", "--profile", "ci"]);
+    assert_eq!(remove.status.code(), Some(0), "{}", stderr(&remove));
+    let profile = std::fs::read_to_string(dir.join("app/lt.profiles/ci.toml")).unwrap();
+    assert!(!profile.contains("../deps/dep"), "{profile}");
+}

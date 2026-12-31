@@ -22,6 +22,16 @@ pub trait SourceLoader {
     fn list(&mut self, root: &Path) -> Vec<PathBuf>;
 }
 
+/// True when a `.lt` path is a pure-LT config file rather than a project source
+/// Package: root `lt.config.lt` and files under an `lt.profiles` directory.
+pub fn is_config_lt_path(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+        && (path.file_name().and_then(|name| name.to_str()) == Some("lt.config.lt")
+            || path
+                .components()
+                .any(|component| component.as_os_str() == "lt.profiles"))
+}
+
 pub struct FsLoader;
 
 impl FsLoader {
@@ -50,11 +60,17 @@ impl FsLoader {
             };
             let ft = meta.file_type();
             if ft.is_dir() {
-                if matches!(name, ".git" | "target" | "out" | "node_modules") {
+                if matches!(
+                    name,
+                    ".git" | "target" | "out" | "node_modules" | "lt.profiles"
+                ) {
                     continue;
                 }
                 Self::collect(&path, out, visited);
-            } else if ft.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if ft.is_file()
+                && path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !is_config_lt_path(&path)
+            {
                 out.push(normalize(path));
             }
         }
@@ -102,6 +118,7 @@ impl SourceLoader for MapLoader {
             .keys()
             .filter(|path| {
                 path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                    && !is_config_lt_path(path)
                     && (root == Path::new(".") || path.starts_with(&root))
             })
             .cloned()

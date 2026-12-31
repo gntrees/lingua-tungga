@@ -160,8 +160,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for path in entries {
         let metadata = std::fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
+            if path.file_name().and_then(|name| name.to_str()) == Some("lt.profiles") {
+                continue;
+            }
             walk(&path, out)?;
-        } else if metadata.is_file() && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
+        } else if metadata.is_file()
+            && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
+            && !lt_hir::is_config_lt_path(&path)
         {
             out.push(path);
         }
@@ -352,7 +357,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
 
     if all_profiles {
         let mut selections: Vec<Vec<String>> = vec![Vec::new()];
-        for name in manager.root_profile_names() {
+        for name in manager.workspace_profile_names() {
             selections.push(vec![name]);
         }
         for selected in selections {
@@ -1922,13 +1927,18 @@ fn cmd_build(args: &[String]) -> i32 {
                 eprintln!("lt: {error}");
                 return 1;
             }
-            let configured = match resolve_configured_build_entries(&mut manager) {
+            let mut configured = match resolve_configured_build_entries(&mut manager) {
                 Ok(entries) => entries,
                 Err(error) => {
                     eprintln!("lt: {error}");
                     return 1;
                 }
             };
+            if let Some(explicit) = &target {
+                for item in &mut configured {
+                    item.target = explicit.clone();
+                }
+            }
             if configured.is_empty() {
                 eprintln!(
                     "lt: `build` needs an entry file, package identity, or non-empty `[build.packages]` configuration"
@@ -3970,10 +3980,42 @@ fn cmd_migrate(args: &[String]) -> i32 {
         lt_pkg::Manifest::default()
     };
     let dependencies_before = base_manifest.dependencies.clone();
+    let local_dir = normalize(if root == Path::new(".") {
+        PathBuf::from(".")
+    } else {
+        root.clone()
+    });
+    let workspace_root = find_workspace_root(&local_dir);
+    let is_member = workspace_root
+        .as_ref()
+        .is_some_and(|candidate| normalize(candidate.clone()) != normalize(local_dir.clone()));
+    let (root_dir, root_manifest, default_profile) = if is_member {
+        let root_dir = workspace_root.expect("member has workspace root");
+        if let Some(default) = base_manifest.default_profile() {
+            eprintln!(
+                "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                manifest_path.display()
+            );
+            return 1;
+        }
+        let root_manifest = match lt_pkg::Manifest::load(&root_dir.join("lt.toml")) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        };
+        let default = root_manifest.default_profile().map(str::to_string);
+        (root_dir, root_manifest, default)
+    } else {
+        let root_dir = workspace_root.unwrap_or_else(|| normalize(local_dir.clone()));
+        let default = base_manifest.default_profile().map(str::to_string);
+        (root_dir, base_manifest.clone(), default)
+    };
     let selected = match resolve_profile_selection(
         &profiles,
         env_profile().as_deref(),
-        base_manifest.default_profile(),
+        default_profile.as_deref(),
     ) {
         Ok(selected) => selected,
         Err(error) => {
@@ -3981,6 +4023,33 @@ fn cmd_migrate(args: &[String]) -> i32 {
             return 1;
         }
     };
+    let known = match workspace_profile_names(&root_dir, &root_manifest, &local_dir, &base_manifest)
+    {
+        Ok(names) => names,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    };
+    for name in &selected {
+        if !known.contains(name) {
+            let suffix = if known.is_empty() {
+                "no project profiles are defined".to_string()
+            } else {
+                format!(
+                    "defined project profiles: {}",
+                    known.iter().cloned().collect::<Vec<_>>().join(", ")
+                )
+            };
+            eprintln!("unknown project profile `{name}` ({suffix})");
+            return 1;
+        }
+    }
+    let local_selected: Vec<String> = selected
+        .iter()
+        .filter(|name| base_manifest.profile_names().contains(&name.as_str()))
+        .cloned()
+        .collect();
     let root_abs = if root.is_absolute() {
         root.clone()
     } else {
@@ -3994,14 +4063,14 @@ fn cmd_migrate(args: &[String]) -> i32 {
         &root_abs.display().to_string(),
         &config_vars,
     );
-    let mut manifest = match base_manifest.effective_with_profiles_and_context(&selected, &context)
-    {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            eprintln!("lt: {error}");
-            return 1;
-        }
-    };
+    let mut manifest =
+        match base_manifest.effective_with_profiles_and_context(&local_selected, &context) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        };
     let mut base_manifest = base_manifest;
     let effective_before = manifest.dependencies.clone();
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
@@ -4846,7 +4915,10 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
             if metadata.is_dir() {
-                if matches!(name, ".git" | "target" | "out" | "node_modules" | "vendor") {
+                if matches!(
+                    name,
+                    ".git" | "target" | "out" | "node_modules" | "vendor" | "lt.profiles"
+                ) {
                     continue;
                 }
                 // A nested directory with its own manifest is a separate project
@@ -4855,7 +4927,9 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
                     continue;
                 }
                 visit(&path, visited, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
+            {
                 if let Ok(source) = std::fs::read_to_string(&path) {
                     let parsed = parse(&source);
                     for package in parsed.file.packages {

@@ -16,9 +16,9 @@ use lt_syntax::Diagnostic;
 
 pub use check::check_program;
 pub use loader::{
-    load, load_with_dependencies, load_with_dependency_entries, normalize, DependencyEntry,
-    DependencyResolver, FsLoader, MapLoader, NoDependencies, ResolvedDependency, SourceLoader,
-    PRELUDE_PATH,
+    is_config_lt_path, load, load_with_dependencies, load_with_dependency_entries, normalize,
+    DependencyEntry, DependencyResolver, FsLoader, MapLoader, NoDependencies, ResolvedDependency,
+    SourceLoader, PRELUDE_PATH,
 };
 pub use program::{
     builtin_enum, runtime_check_name, BindingInfo, DeclKind, Dependency, DependencyId, EnumInfo,
