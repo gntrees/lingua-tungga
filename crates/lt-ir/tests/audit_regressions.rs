@@ -97,3 +97,33 @@ fn generic_struct_construction_substitutes_field_types_before_coercion() {
         "generic field coercion lost the embed upcast: {debug}"
     );
 }
+
+#[test]
+fn callback_lambda_return_matches_its_ir_return_type() {
+    let ir = lower(
+        r#"callback_return :: package {
+  list { List } :: import "std"
+  export Base :: struct { id: I64 }
+  export Derived :: struct {
+    embed b: Base
+    extra: I64
+  }
+  export make :: (xs: List<I64>) -> Base {
+    xs.fold(
+      Derived(b: Base(id: 0), extra: 0),
+      (acc, x) => { return Derived(b: acc, extra: x) },
+    )
+  }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "callback_return")
+        .expect("callback_return module");
+    let debug = format!("{module:?}");
+    assert!(
+        !debug.contains("Return(Some(Upcast"),
+        "callback return was coerced against the enclosing return type: {debug}"
+    );
+}

@@ -4164,7 +4164,8 @@ impl<'a> Lowerer<'a> {
 
         let expected_ret = match self.ty_of(expr) {
             Ty::Fn(_, ret) | Ty::FnPtr(_, ret) => Some(*ret),
-            _ => None,
+            Ty::Error => None,
+            other => Some(other),
         };
         let previous_ret_ty = self.ret_ty.clone();
         if let Some(ret) = &expected_ret {
