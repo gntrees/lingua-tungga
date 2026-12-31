@@ -508,9 +508,19 @@ impl<'a> Parser<'a> {
         let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
             return false;
         };
-        self.tokens.get(close + 1).is_some_and(|token| {
-            same_kind(&token.kind, &TokenKind::Arrow) || same_kind(&token.kind, &TokenKind::LBrace)
-        })
+        let Some(next) = self.tokens.get(close + 1) else {
+            return false;
+        };
+        same_kind(&next.kind, &TokenKind::Arrow)
+            || same_kind(&next.kind, &TokenKind::LBrace)
+            || matches!(
+                &next.kind,
+                TokenKind::Ident(word)
+                    if matches!(
+                        word.as_str(),
+                        "requires" | "ensures" | "assume" | "decreases"
+                    )
+            )
     }
 
     fn at_contextual(&self, word: &str) -> bool {

@@ -29,3 +29,30 @@ fn block_inside_delimiters_keeps_its_own_statement_boundaries() {
         "second statement was swallowed:\n{rendered}"
     );
 }
+
+#[test]
+fn procedures_with_clauses_and_no_return_type_are_recognized() {
+    let src = r#"p :: package {
+  export f :: (x: I64) requires x >= 0 { x }
+  ghost :: spec (x: I64) requires x >= 0 { x >= 0 }
+}
+"#;
+    let file = parse_clean(src);
+    let package = &file.packages[0];
+    let functions: Vec<&lt_syntax::ast::FnDecl> = package
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            lt_syntax::ast::PackageItem::Fn(decl) => Some(decl),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        functions.iter().any(|decl| decl.name == "f" && !decl.clauses.is_empty()),
+        "f did not parse as a procedure with clauses: {functions:#?}"
+    );
+    assert!(
+        functions.iter().any(|decl| decl.name == "ghost" && decl.ghost),
+        "ghost helper did not parse as a spec function: {functions:#?}"
+    );
+}
