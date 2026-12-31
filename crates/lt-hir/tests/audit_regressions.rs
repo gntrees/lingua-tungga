@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use lt_hir::{check_entries, MapLoader, normalize};
+use lt_hir::{check_entries, normalize, MapLoader};
 
 fn check(files: &[(&str, &str)], entry: &str) -> Vec<String> {
     let mut loader = MapLoader::new();
@@ -63,7 +63,9 @@ export g :: () -> I64 {
         "expected duplicate parameter diagnostic, got {messages:#?}"
     );
     assert!(
-        messages.iter().any(|m| m.contains("already declared in this scope")),
+        messages
+            .iter()
+            .any(|m| m.contains("already declared in this scope")),
         "expected duplicate local diagnostic, got {messages:#?}"
     );
 }
@@ -74,13 +76,18 @@ fn duplicate_generic_parameters_are_rejected() {
         "dup",
         "export Box<T, T> :: struct { v: T }\nexport f<T, T> :: (x: T) -> T { x }",
     );
-    assert_has(&[("dup.lt", source.as_str())], "dup.lt", "duplicate type parameter");
+    assert_has(
+        &[("dup.lt", source.as_str())],
+        "dup.lt",
+        "duplicate type parameter",
+    );
 }
 
 #[test]
 fn aliased_import_reference_points_at_source_name() {
     let dep = pkg("dep", "export value :: () -> I64 { 1 }");
-    let main = "main :: package {\n  dep { value as v } :: import\n  export f :: () -> I64 { v() }\n}\n";
+    let main =
+        "main :: package {\n  dep { value as v } :: import\n  export f :: () -> I64 { v() }\n}\n";
     let mut loader = MapLoader::new();
     loader.add("dep.lt", dep.as_str());
     loader.add("main.lt", main);
@@ -138,11 +145,15 @@ export g :: (xs: List<I64>) -> I64 {
     );
     let messages = check(&[("lambda_loop.lt", source.as_str())], "lambda_loop.lt");
     assert!(
-        messages.iter().any(|m| m.contains("`break` is only valid inside a loop")),
+        messages
+            .iter()
+            .any(|m| m.contains("`break` is only valid inside a loop")),
         "expected break diagnostic, got {messages:#?}"
     );
     assert!(
-        messages.iter().any(|m| m.contains("`continue` is only valid inside a loop")),
+        messages
+            .iter()
+            .any(|m| m.contains("`continue` is only valid inside a loop")),
         "expected continue diagnostic, got {messages:#?}"
     );
 }
@@ -252,7 +263,11 @@ export Tree :: enum {
     );
     let messages = check(&[("direct.lt", direct.as_str())], "direct.lt");
     assert!(
-        messages.iter().filter(|m| m.contains("recursive by value")).count() >= 2,
+        messages
+            .iter()
+            .filter(|m| m.contains("recursive by value"))
+            .count()
+            >= 2,
         "expected recursive by-value diagnostics, got {messages:#?}"
     );
 
@@ -300,4 +315,27 @@ export g :: (a: Decimal<2, I64>) -> Result<Decimal<3, I64>, NumError> { decimal.
 export h :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> { decimal.div(1.0, a) }"#,
     );
     assert_ok(&[("decctx.lt", dec_ctx.as_str())], "decctx.lt");
+}
+
+#[test]
+fn binding_cycle_through_same_module_function_is_rejected() {
+    let cyclic = pkg(
+        "cyclic_binding",
+        r#"export A :: helper()
+helper :: () -> I64 { A }"#,
+    );
+    assert_has(
+        &[("cyclic.lt", cyclic.as_str())],
+        "cyclic.lt",
+        "initialization cycle",
+    );
+
+    let indirect = pkg(
+        "indirect_binding",
+        r#"export read :: () -> I64 { A }
+export A :: helper()
+B :: 2
+helper :: () -> I64 { B }"#,
+    );
+    assert_ok(&[("indirect.lt", indirect.as_str())], "indirect.lt");
 }

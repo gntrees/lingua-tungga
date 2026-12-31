@@ -120,7 +120,7 @@ pub fn lower_with_boundary(
         // Bindings are eager and order-independent in the language, but target
         // runtimes evaluate in file order: emit a binding after the bindings it
         // reads (the checker rejects cycles).
-        let bindings = order_bindings(bindings, module_id);
+        let bindings = order_bindings(bindings, module_id, &functions);
 
         modules.push(IrModule {
             id: module_id,
@@ -166,8 +166,52 @@ fn source_identifiers(source: &str) -> HashSet<String> {
 }
 
 /// Bindings in dependency order: a binding that reads another follows it.
-fn order_bindings(bindings: Vec<IrBinding>, module: ModuleId) -> Vec<IrBinding> {
+/// A binding also follows bindings read by same-module functions it calls.
+fn order_bindings(
+    bindings: Vec<IrBinding>,
+    module: ModuleId,
+    functions: &[IrFn],
+) -> Vec<IrBinding> {
     let names: HashSet<String> = bindings.iter().map(|b| b.name.clone()).collect();
+    let mut fn_deps: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut fn_calls: HashMap<String, HashSet<String>> = HashMap::new();
+    for function in functions {
+        let mut direct = Vec::new();
+        block_deps(&function.body, module, &mut direct);
+        fn_deps
+            .entry(function.name.clone())
+            .or_default()
+            .extend(direct);
+        let mut calls = HashSet::new();
+        collect_fn_calls_block(&function.body, module, &mut calls);
+        fn_calls
+            .entry(function.name.clone())
+            .or_default()
+            .extend(calls);
+    }
+    loop {
+        let mut changed = false;
+        let names: Vec<String> = fn_deps.keys().cloned().collect();
+        for function in names {
+            let calls = fn_calls.get(&function).cloned().unwrap_or_default();
+            let mut extra = Vec::new();
+            for call in calls {
+                if let Some(deps) = fn_deps.get(&call) {
+                    extra.extend(deps.iter().cloned());
+                }
+            }
+            let entry = fn_deps.entry(function).or_default();
+            for dep in extra {
+                if entry.insert(dep) {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     let mut pending: Vec<IrBinding> = bindings;
     let mut emitted: HashSet<String> = HashSet::new();
     let mut order: Vec<IrBinding> = Vec::new();
@@ -177,6 +221,13 @@ fn order_bindings(bindings: Vec<IrBinding>, module: ModuleId) -> Vec<IrBinding> 
         for binding in pending {
             let mut deps = Vec::new();
             binding_deps(&binding.value, module, &mut deps);
+            let mut calls = HashSet::new();
+            collect_fn_calls_expr(&binding.value, module, &mut calls);
+            for call in calls {
+                if let Some(extra) = fn_deps.get(&call) {
+                    deps.extend(extra.iter().cloned());
+                }
+            }
             let ready = deps
                 .iter()
                 .all(|dep| !names.contains(dep) || emitted.contains(dep));
@@ -302,6 +353,120 @@ fn block_deps(block: &IrBlock, module: ModuleId, out: &mut Vec<String>) {
             IrStmt::While { cond, body } => {
                 binding_deps(cond, module, out);
                 block_deps(body, module, out);
+            }
+        }
+    }
+}
+
+fn collect_fn_calls_expr(expr: &IrExpr, module: ModuleId, out: &mut HashSet<String>) {
+    match expr {
+        IrExpr::FnCall {
+            module: target,
+            name,
+            args,
+            ..
+        } => {
+            if *target == module {
+                out.insert(name.clone());
+            }
+            for arg in args {
+                collect_fn_calls_expr(arg, module, out);
+            }
+        }
+        IrExpr::List { items, .. }
+        | IrExpr::Expect { args: items, .. }
+        | IrExpr::Json { args: items, .. }
+        | IrExpr::NewVariant { args: items, .. }
+        | IrExpr::CallValue { args: items, .. }
+        | IrExpr::Template { exprs: items, .. } => {
+            for item in items {
+                collect_fn_calls_expr(item, module, out);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => collect_fn_calls_expr(entries, module, out),
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            collect_fn_calls_expr(left, module, out);
+            collect_fn_calls_expr(right, module, out);
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                collect_fn_calls_expr(key, module, out);
+                collect_fn_calls_expr(value, module, out);
+            }
+        }
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                collect_fn_calls_expr(value, module, out);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            collect_fn_calls_expr(receiver, module, out);
+            for arg in args {
+                collect_fn_calls_expr(arg, module, out);
+            }
+        }
+        IrExpr::Print { value }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Field { base: value, .. }
+        | IrExpr::Upcast { value, .. }
+        | IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Un { value, .. } => collect_fn_calls_expr(value, module, out),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_fn_calls_expr(cond, module, out);
+            collect_fn_calls_block(then_block, module, out);
+            match else_branch {
+                Some(IrElse::Block(block)) => collect_fn_calls_block(block, module, out),
+                Some(IrElse::If(expr)) => collect_fn_calls_expr(expr, module, out),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_fn_calls_expr(scrutinee, module, out);
+            for arm in arms {
+                collect_fn_calls_block(&arm.body, module, out);
+                if let Some(guard) = &arm.guard {
+                    collect_fn_calls_expr(guard, module, out);
+                }
+            }
+        }
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => collect_fn_calls_expr(expr, module, out),
+            IrLambdaBody::Block(block) => collect_fn_calls_block(block, module, out),
+        },
+        _ => {}
+    }
+}
+
+fn collect_fn_calls_block(block: &IrBlock, module: ModuleId, out: &mut HashSet<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
+                collect_fn_calls_expr(value, module, out)
+            }
+            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => {
+                collect_fn_calls_expr(value, module, out)
+            }
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                collect_fn_calls_expr(iter, module, out);
+                collect_fn_calls_block(body, module, out);
+            }
+            IrStmt::While { cond, body } => {
+                collect_fn_calls_expr(cond, module, out);
+                collect_fn_calls_block(body, module, out);
             }
         }
     }
