@@ -98,16 +98,27 @@ pub struct PackageDecl {
     pub span: Span,
 }
 
-/// `expose { Name, ... }` at the end of a **Package**.
+/// `expose { Name, ... } [to Audience, ...]` at the end of a **Package**.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExposureDecl {
     pub items: Vec<ExposureItem>,
+    /// Empty for public exposure; non-empty for qualified exposure.
+    pub audiences: Vec<AudienceRef>,
     pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExposureItem {
     pub name: String,
+    pub span: Span,
+}
+
+/// An audience **Package** in a qualified exposure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudienceRef {
+    /// `None` for a package in the same dependency; `Some(key)` for `key/pkg`.
+    pub dependency: Option<String>,
+    pub package: String,
     pub span: Span,
 }
 

@@ -284,3 +284,187 @@ fn exposure_errors_are_reported() {
         assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
     }
 }
+
+fn run_check(dir: &std::path::Path, entry: &str) -> (bool, String, String) {
+    let output = Command::new(bin())
+        .current_dir(dir)
+        .arg("check")
+        .arg(entry)
+        .output()
+        .unwrap();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn qualified_exposure_allows_only_listed_packages() {
+    let dir = temp_dir("expose-qualified");
+    std::fs::write(
+        dir.join("a.lt"),
+        "a :: package {\n  secret :: () -> I64 { 1 }\n\n  expose { secret } to b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { secret } :: use\n\n  read :: () -> I64 { secret() }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "b.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    std::fs::write(
+        dir.join("c.lt"),
+        "c :: package {\n  a { secret } :: use\n\n  read :: () -> I64 { secret() }\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "c.lt");
+    assert!(!ok, "expected c to be rejected");
+    assert!(stderr.contains("private"), "{stderr}");
+}
+
+#[test]
+fn qualified_exposure_errors_are_reported() {
+    for (tag, source, needle) in [
+        (
+            "self-audience",
+            "a :: package {\n  x :: () -> I64 { 1 }\n  expose { x } to a\n}\n",
+            "itself",
+        ),
+        (
+            "empty-to",
+            "a :: package {\n  x :: () -> I64 { 1 }\n  expose { x } to\n}\n",
+            "expected an audience package after `to`",
+        ),
+        (
+            "duplicate-audience",
+            "a :: package {\n  x :: () -> I64 { 1 }\n  expose { x } to b, b\n}\n",
+            "listed more than once",
+        ),
+    ] {
+        let (ok, stdout, stderr) = check_source(tag, source);
+        assert!(!ok, "expected error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
+    }
+
+    let (ok, stdout, stderr) = check_source(
+        "symbolic-audience",
+        "a :: package {\n  x :: () -> I64 { 1 }\n  expose { x } to missing\n}\n",
+    );
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+}
+
+#[test]
+fn re_exposure_cannot_widen_the_effective_audience() {
+    let dir = temp_dir("expose-reexport");
+    std::fs::write(
+        dir.join("a.lt"),
+        "a :: package {\n  secret :: () -> I64 { 1 }\n\n  expose { secret } to b, c\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { secret } :: use\n\n  expose { secret } to c\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("c.lt"),
+        "c :: package {\n  b { secret } :: use\n\n  read :: () -> I64 { secret() }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "c.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { secret } :: use\n\n  expose { secret }\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "c.lt");
+    assert!(!ok);
+    assert!(stderr.contains("publicly re-exposed"), "{stderr}");
+
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { secret } :: use\n\n  expose { secret } to d\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "c.lt");
+    assert!(!ok);
+    assert!(stderr.contains("widens its effective audience"), "{stderr}");
+}
+
+#[test]
+fn qualified_exposure_works_across_dependencies() {
+    let dir = temp_dir("expose-cross-dep");
+    std::fs::create_dir_all(dir.join("billing")).unwrap();
+    std::fs::create_dir_all(dir.join("wallet")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nbilling = { path = \"billing\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("rootapp.lt"),
+        "rootapp :: package {\n  billingapp { check } :: use \"billing\"\n\n  main :: () -> I64 { check() }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("billing/lt.toml"),
+        "[dependencies]\nwallet = { path = \"../wallet\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("billing/billingapp.lt"),
+        "billingapp :: package {\n  audit { secret } :: use \"wallet\"\n\n  check :: () -> I64 { secret() }\n\n  expose { check }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("wallet/lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("wallet/audit.lt"),
+        "audit :: package {\n  secret :: () -> I64 { 1 }\n\n  expose { secret } to billing/billingapp\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "rootapp.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["build", "-t", "ts", "rootapp.lt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn fmt_orders_exposure_clauses_and_keeps_to_usable_as_identifier() {
+    let dir = temp_dir("expose-fmt-qualified");
+    let file = dir.join("main.lt");
+    std::fs::write(
+        &file,
+        "m :: package {\n  C :: () -> I64 { 1 }\n  B :: () -> I64 { 2 }\n  A :: () -> I64 { 3 }\n\n  Range :: struct { to: I64 }\n\n  to :: (r: Range) -> I64 { r.to }\n\n  expose { C } to wallet/audit, billing\n  expose { B } to audit\n  expose { A }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let formatted = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        formatted,
+        "m :: package {\n  C :: () -> I64 {\n    1\n  }\n\n  B :: () -> I64 {\n    2\n  }\n\n  A :: () -> I64 {\n    3\n  }\n\n  Range :: struct {\n    to: I64\n  }\n\n  to :: (r: Range) -> I64 {\n    r.to\n  }\n\n  expose { A }\n\n  expose { B } to audit\n\n  expose { C } to billing, wallet/audit\n}\n"
+    );
+    let check = Command::new(bin())
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}

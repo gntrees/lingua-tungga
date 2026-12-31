@@ -1146,9 +1146,48 @@ impl<'a> Parser<'a> {
                 self.peek().col,
             );
         }
+        let mut audiences = Vec::new();
+        if self.at_contextual("to") && self.peek().line == close.line {
+            let to_token = self.bump();
+            loop {
+                if self.at_eof()
+                    || self.peek().line != to_token.line
+                    || !is_soft_name_token(&self.peek().kind)
+                {
+                    self.error_here("expected an audience package after `to`");
+                    break;
+                }
+                let audience_start = self.peek().span.start;
+                let Some((first, _)) = self.expect_soft_name("as an audience package") else {
+                    break;
+                };
+                let (dependency, package) = if self.eat(&TokenKind::Slash).is_some() {
+                    let Some((package, _)) = self.expect_soft_name("as an audience package") else {
+                        break;
+                    };
+                    (Some(first), package)
+                } else {
+                    (None, first)
+                };
+                audiences.push(AudienceRef {
+                    dependency,
+                    package,
+                    span: Span::new(audience_start, self.last_end),
+                });
+                if self.eat(&TokenKind::Comma).is_some() {
+                    if self.at_eof() || self.peek().line != to_token.line {
+                        self.error_here("expected an audience package after `,` in a `to` list");
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
         self.reject_exposure_interior_comments(token_start, self.pos);
         Some(ExposureDecl {
             items,
+            audiences,
             span: Span::new(start, self.last_end),
         })
     }
@@ -1181,12 +1220,43 @@ impl<'a> Parser<'a> {
 
     fn apply_exposures(
         &mut self,
+        package_name: &str,
         imports: &mut [ImportDecl],
         items: &mut [PackageItem],
         exposures: &[ExposureDecl],
     ) {
         if exposures.is_empty() {
             return;
+        }
+        for exposure in exposures {
+            let mut seen_audiences: Vec<(Option<String>, String)> = Vec::new();
+            for audience in &exposure.audiences {
+                let key = (audience.dependency.clone(), audience.package.clone());
+                if audience.dependency.is_none() && audience.package == package_name {
+                    let (line, col) = self.position(audience.span.start);
+                    self.error(
+                        format!(
+                            "cannot qualified-expose to package `{package_name}` itself; remove the `to` target"
+                        ),
+                        audience.span,
+                        line,
+                        col,
+                    );
+                } else if seen_audiences.contains(&key) {
+                    let (line, col) = self.position(audience.span.start);
+                    self.error(
+                        format!(
+                            "audience package `{}` is listed more than once",
+                            audience.package
+                        ),
+                        audience.span,
+                        line,
+                        col,
+                    );
+                } else {
+                    seen_audiences.push(key);
+                }
+            }
         }
         let has_inline = items.iter().any(|item| match item {
             PackageItem::Struct(decl) => decl.is_export,
@@ -1421,7 +1491,7 @@ impl<'a> Parser<'a> {
             }
         }
 
-        self.apply_exposures(&mut imports, &mut items, &exposures);
+        self.apply_exposures(&name, &mut imports, &mut items, &exposures);
         Some(PackageDecl {
             name,
             kind,

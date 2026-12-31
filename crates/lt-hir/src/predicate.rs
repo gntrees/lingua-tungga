@@ -444,7 +444,7 @@ fn variant_support(
                 return None;
             };
             let module = package_ref(ctx.program, ctx.module, owner)?;
-            qualified_enum(ctx.program, module, enum_name)?
+            qualified_enum(ctx.program, ctx.module, module, enum_name)?
         }
         _ => return None,
     };
@@ -480,7 +480,7 @@ fn enum_ref<'a>(
         return Some((module, decl));
     }
     if let Some((target, target_name)) = destructured_import(program, module, name) {
-        if let Some(found) = find_public_enum(program, target, &target_name) {
+        if let Some(found) = find_public_enum(program, module, target, &target_name) {
             return Some(found);
         }
     }
@@ -503,6 +503,7 @@ fn enum_ref<'a>(
 
 fn qualified_enum<'a>(
     program: &'a Program,
+    viewer: ModuleId,
     module: ModuleId,
     name: &str,
 ) -> Option<(ModuleId, &'a EnumInfo)> {
@@ -516,7 +517,7 @@ fn qualified_enum<'a>(
         }
         return None;
     }
-    find_public_enum(program, module, name)
+    find_public_enum(program, viewer, module, name)
 }
 
 fn destructured_import(
@@ -547,15 +548,20 @@ fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(M
 
 fn find_public_enum<'a>(
     program: &'a Program,
+    viewer: ModuleId,
     module: ModuleId,
     name: &str,
 ) -> Option<(ModuleId, &'a EnumInfo)> {
     let target = &program.modules[module];
     if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
-        if decl.is_export {
+        if decl.is_export && crate::check::visible_to(program, module, name, viewer) {
             return Some((module, decl));
         }
+        return None;
     }
     let (next, target_name) = reexport_target(program, module, name)?;
-    find_public_enum(program, next, &target_name)
+    if !crate::check::visible_to(program, module, name, viewer) {
+        return None;
+    }
+    find_public_enum(program, viewer, next, &target_name)
 }

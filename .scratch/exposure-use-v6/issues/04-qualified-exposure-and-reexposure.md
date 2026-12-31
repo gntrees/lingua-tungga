@@ -4,14 +4,14 @@
 
 **Blocked by:** 03 — Public Exposure block as the single visibility source
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `expose { ... } to billing` allows only that same-dependency **Package** to import the listed items; other packages get a private/not-exposed diagnostic.
-- [ ] `expose { ... } to wallet/audit` addresses a cross-dependency **Package** identity; same-dependency names remain unqualified.
-- [ ] One clause accepts multiple comma-separated audiences; duplicate audiences, empty `to` lists, and exposing to the containing **Package** itself are compile errors.
-- [ ] Audience references are symbolic: declaring an exposure does not require importing or loading the target **Package**.
-- [ ] **Re-exposure** is allowed only when every destination is within the original declaration's **Effective audience**; public exposure has every **Package** as effective audience; provenance follows the **Originating package**.
-- [ ] Qualified-exposed items are emitted host-visible so an allowed consumer can build/call them, while the LT checker remains the enforcement point.
-- [ ] `to` is contextual only in exposure clauses and remains usable as an identifier elsewhere.
-- [ ] `lt fmt` orders public exposure first, then qualified clauses sorted by audience, with sorted items and idempotent output.
-- [ ] CLI end-to-end tests cover public/qualified matrix, cross-dependency workspaces/fixtures, re-exposure allow/deny chains, edge diagnostics, and host build behavior.
+- [x] `expose { ... } to billing` allows only that same-dependency **Package** to import the listed items; other packages get a private/not-exposed diagnostic.
+- [x] `expose { ... } to wallet/audit` addresses a cross-dependency **Package** identity; same-dependency names remain unqualified.
+- [x] One clause accepts multiple comma-separated audiences; duplicate audiences, empty `to` lists, and exposing to the containing **Package** itself are compile errors.
+- [x] Audience references are symbolic: declaring an exposure does not require importing or loading the target **Package**.
+- [x] **Re-exposure** is allowed only when every destination is within the original declaration's **Effective audience**; public exposure has every **Package** as effective audience; provenance follows the **Originating package**.
+- [x] Qualified-exposed items are emitted host-visible so an allowed consumer can build/call them, while the LT checker remains the enforcement point.
+- [x] `to` is contextual only in exposure clauses and remains usable as an identifier elsewhere.
+- [x] `lt fmt` orders public exposure first, then qualified clauses sorted by audience, with sorted items and idempotent output.
+- [x] CLI end-to-end tests cover public/qualified matrix, cross-dependency workspaces/fixtures, re-exposure allow/deny chains, edge diagnostics, and host build behavior.

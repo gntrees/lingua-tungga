@@ -26,6 +26,23 @@ fn pad(level: usize) -> String {
     INDENT.repeat(level)
 }
 
+fn exposure_sort_key(exposure: &ExposureDecl) -> (u8, String) {
+    if exposure.audiences.is_empty() {
+        (0, String::new())
+    } else {
+        let mut key: Vec<String> = exposure
+            .audiences
+            .iter()
+            .map(|audience| match &audience.dependency {
+                Some(dependency) => format!("{dependency}/{}", audience.package),
+                None => audience.package.clone(),
+            })
+            .collect();
+        key.sort();
+        (1, key.join(","))
+    }
+}
+
 fn fits_at(indent: usize, text: &str) -> bool {
     !text.contains('\n') && indent * INDENT.len() + text.chars().count() <= WIDTH
 }
@@ -919,7 +936,9 @@ impl Formatter<'_> {
             if !package.imports.is_empty() || !package.items.is_empty() {
                 body.push('\n');
             }
-            for (index, exposure) in package.exposures.iter().enumerate() {
+            let mut exposures: Vec<&ExposureDecl> = package.exposures.iter().collect();
+            exposures.sort_by_key(|exposure| exposure_sort_key(exposure));
+            for (index, exposure) in exposures.into_iter().enumerate() {
                 if index > 0 {
                     body.push('\n');
                 }
@@ -957,7 +976,26 @@ impl Formatter<'_> {
             .map(|item| item.name.as_str())
             .collect();
         names.sort_unstable();
-        let single = format!("expose {{ {} }}", names.join(", "));
+        let mut audiences: Vec<&AudienceRef> = exposure.audiences.iter().collect();
+        audiences.sort_by_key(|audience| {
+            (
+                audience.dependency.as_deref().unwrap_or(""),
+                audience.package.as_str(),
+            )
+        });
+        let suffix = if audiences.is_empty() {
+            String::new()
+        } else {
+            let rendered: Vec<String> = audiences
+                .iter()
+                .map(|audience| match &audience.dependency {
+                    Some(dependency) => format!("{dependency}/{}", audience.package),
+                    None => audience.package.clone(),
+                })
+                .collect();
+            format!(" to {}", rendered.join(", "))
+        };
+        let single = format!("expose {{ {} }}{suffix}", names.join(", "));
         if fits_at(indent, &single) {
             return single;
         }
@@ -969,6 +1007,7 @@ impl Formatter<'_> {
         }
         out.push_str(&pad(indent));
         out.push('}');
+        out.push_str(&suffix);
         out
     }
 
