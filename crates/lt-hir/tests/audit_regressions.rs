@@ -207,3 +207,18 @@ fn decimal_multiplication_inherits_expected_width() {
     );
     assert_ok(&[("decmul.lt", source.as_str())], "decmul.lt");
 }
+
+#[test]
+fn namespace_fold_uses_the_expected_result_type() {
+    let source = pkg(
+        "foldctx",
+        r#"list { List } :: import "std"
+export f :: (xs: List<I64>) -> U64 {
+  list.fold(xs, 0, (acc, x) => acc)
+}
+export g :: (xs: List<I64>) -> U64 {
+  xs.fold(0, (acc, x) => acc)
+}"#,
+    );
+    assert_ok(&[("foldctx.lt", source.as_str())], "foldctx.lt");
+}

@@ -10064,7 +10064,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Ty::Text(kind) => self.text_method(*kind, name, args, span, expected),
-            Ty::List(element) => self.list_method(element, name, args, span),
+            Ty::List(element) => self.list_method(element, name, args, span, expected),
             Ty::Array(inner, dims) => {
                 if name == "len" {
                     self.require_arity(args, span, 0, name);
@@ -10477,7 +10477,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn list_method(&mut self, element: &Ty, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn list_method(
+        &mut self,
+        element: &Ty,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let element = element.clone();
         let list_ty = Ty::list(element.clone());
 
@@ -10557,7 +10564,7 @@ impl<'a> Checker<'a> {
                     self.diag(span, "`List.fold` expects 2 arguments".to_string());
                     return Ty::Error;
                 }
-                let accumulator = self.check_expr(items[0], None);
+                let accumulator = self.check_expr(items[0], expected);
                 let Some(result) =
                     self.check_lambda(items[1], &[accumulator.clone(), element], "fold")
                 else {
