@@ -9169,6 +9169,9 @@ impl<'a> Checker<'a> {
                 match child {
                     ast::JsxChild::Element(nested) => {
                         let ty = self.check_jsx(nested);
+                        let resolved = self.resolve_deep(&ty);
+                        self.types
+                            .insert((nested.span.start, nested.span.end), resolved.clone());
                         self.expect(nested.span, &element_ty, &ty, " as a JSX child");
                     }
                     ast::JsxChild::Text(_) => {

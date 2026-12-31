@@ -4556,6 +4556,15 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
             );
         };
         let class = class.clone();
+        let subst: HashMap<String, Ty> = match &ty {
+            Ty::Named(_, type_args) if type_args.len() == class.generics.len() => class
+                .generics
+                .iter()
+                .cloned()
+                .zip(type_args.iter().cloned())
+                .collect(),
+            _ => HashMap::new(),
+        };
 
         let mut provided: HashMap<String, IrExpr> = HashMap::new();
         for attr in &element.attrs {
@@ -4570,7 +4579,8 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
         }
 
         if let Some(children_field) = class.fields.iter().find(|field| field.name == "children") {
-            let element_ty = match &children_field.ty {
+            let children_ty = substitute(&children_field.ty, &subst);
+            let element_ty = match &children_ty {
                 Ty::List(inner) => (**inner).clone(),
                 _ => Ty::Error,
             };
@@ -4579,16 +4589,17 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
                 .iter()
                 .map(|child| {
                     let (value, actual) = match child {
-                        ast::JsxChild::Element(nested) => match self.jsx_struct(&nested.path) {
-                            Some((_, type_name)) => {
-                                // The child keeps its own type; the coercion
-                                // below adds the `embed` upcast into the
-                                // parent's `children` element type.
-                                let own = Ty::Named(type_name, Vec::new());
-                                (self.jsx(nested, own.clone()), own)
-                            }
-                            None => (self.jsx(nested, element_ty.clone()), element_ty.clone()),
-                        },
+                        ast::JsxChild::Element(nested) => {
+                            let own = self
+                                .types
+                                .get(self.module, (nested.span.start, nested.span.end))
+                                .cloned()
+                                .unwrap_or_else(|| match self.jsx_struct(&nested.path) {
+                                    Some((_, type_name)) => Ty::Named(type_name, Vec::new()),
+                                    None => element_ty.clone(),
+                                });
+                            (self.jsx(nested, own.clone()), own)
+                        }
                         ast::JsxChild::Text(text) => (
                             IrExpr::Str {
                                 value: text.clone(),
@@ -4614,6 +4625,7 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
             .fields
             .iter()
             .map(|field| {
+                let expected = substitute(&field.ty, &subst);
                 let value = provided
                     .remove(&field.name)
                     .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
@@ -4622,9 +4634,9 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
                         ast::JsxAttrValue::Expr(expr) => self.ty_of(expr),
                         ast::JsxAttrValue::Str(_) => Ty::Text(TextType::Utf8),
                     },
-                    None => field.ty.clone(),
+                    None => expected.clone(),
                 };
-                (field.name.clone(), self.coerce(value, &actual, &field.ty))
+                (field.name.clone(), self.coerce(value, &actual, &expected))
             })
             .collect();
 

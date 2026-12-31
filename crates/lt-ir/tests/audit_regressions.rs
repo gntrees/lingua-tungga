@@ -152,3 +152,24 @@ fn match_arm_bindings_shadow_packages_and_outer_locals_in_scope() {
         "match arm binding was not treated as a local: {debug}"
     );
 }
+
+#[test]
+fn generic_jsx_children_use_instantiated_element_type() {
+    let ir = lower(
+        r#"generic_jsx :: package {
+  list { List } :: import "std"
+  export Box<T> :: struct { children: List<T> }
+  export make :: () -> Box<I64> { <Box>{1}</Box> }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "generic_jsx")
+        .expect("generic_jsx module");
+    let debug = format!("{module:?}");
+    assert!(
+        debug.contains("ty: List(Fixed(I64))"),
+        "JSX children list did not use the instantiated element type: {debug}"
+    );
+}
