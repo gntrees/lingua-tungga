@@ -16,7 +16,10 @@ use lt_hir::{
     DependencyEntry, FsLoader, ResolvedDependency, TextType, Ty,
 };
 use lt_ir::IrProgram;
-use lt_pkg::{resolve_profile_selection, Manager, Manifest, Mode, NativeCwd, NativePackageId};
+use lt_pkg::{
+    find_workspace_root, resolve_profile_selection, ConfigContext, Manager, Manifest, Mode,
+    NativeCwd, NativePackageId,
+};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -491,6 +494,46 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
+fn workspace_profile_names(
+    root_dir: &Path,
+    root_manifest: &Manifest,
+    local_dir: &Path,
+    local_manifest: &Manifest,
+) -> Result<BTreeSet<String>, String> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for name in root_manifest.profile_names() {
+        names.insert(name.to_string());
+    }
+    let local_dir = normalize(local_dir.to_path_buf());
+    if let Some(workspace) = &root_manifest.workspace {
+        for member in &workspace.members {
+            let member_dir = normalize(if root_dir == Path::new(".") {
+                PathBuf::from(member)
+            } else {
+                root_dir.join(member)
+            });
+            let manifest = if member_dir == local_dir {
+                local_manifest.clone()
+            } else {
+                Manifest::load(&member_dir.join("lt.toml"))?
+            };
+            if let Some(default) = manifest.default_profile() {
+                return Err(format!(
+                    "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                    member_dir.join("lt.toml").display()
+                ));
+            }
+            for name in manifest.profile_names() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    for name in local_manifest.profile_names() {
+        names.insert(name.to_string());
+    }
+    Ok(names)
+}
+
 fn resolve_run_manifest(
     profiles: &[String],
     command: &str,
@@ -504,17 +547,63 @@ fn resolve_run_manifest(
         if candidate.is_file() {
             let env = env_profile();
             let base = Manifest::load(&candidate).map_err(|error| (1, error))?;
+            let local_dir = normalize(directory.clone());
+            let workspace_root = find_workspace_root(&local_dir);
+            let is_member = workspace_root
+                .as_ref()
+                .is_some_and(|root| normalize(root.clone()) != local_dir);
+            let (root_dir, root_manifest, default_profile) = if is_member {
+                let root_dir = workspace_root.expect("member has workspace root");
+                if let Some(default) = base.default_profile() {
+                    return Err((
+                        1,
+                        format!(
+                            "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                            candidate.display()
+                        ),
+                    ));
+                }
+                let root_manifest =
+                    Manifest::load(&root_dir.join("lt.toml")).map_err(|error| (1, error))?;
+                let default = root_manifest.default_profile().map(str::to_string);
+                (root_dir, root_manifest, default)
+            } else {
+                let root_dir = workspace_root.unwrap_or_else(|| local_dir.clone());
+                let default = base.default_profile().map(str::to_string);
+                (root_dir, base.clone(), default)
+            };
             let selected =
-                resolve_profile_selection(profiles, env.as_deref(), base.default_profile())
+                resolve_profile_selection(profiles, env.as_deref(), default_profile.as_deref())
                     .map_err(|error| (1, error))?;
-            let manifest = Manifest::load_with_profile_config(
-                &candidate,
-                profiles,
-                env.as_deref(),
+            let known = workspace_profile_names(&root_dir, &root_manifest, &local_dir, &base)
+                .map_err(|error| (1, error))?;
+            for name in &selected {
+                if !known.contains(name) {
+                    let suffix = if known.is_empty() {
+                        "no project profiles are defined".to_string()
+                    } else {
+                        format!(
+                            "defined project profiles: {}",
+                            known.iter().cloned().collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    return Err((1, format!("unknown project profile `{name}` ({suffix})")));
+                }
+            }
+            let local_selected: Vec<String> = selected
+                .iter()
+                .filter(|name| base.profile_names().contains(&name.as_str()))
+                .cloned()
+                .collect();
+            let context = ConfigContext::new(
                 command,
+                &selected,
+                &local_dir.display().to_string(),
                 config_vars,
-            )
-            .map_err(|error| (1, error))?;
+            );
+            let manifest = base
+                .effective_with_profiles_and_context(&local_selected, &context)
+                .map_err(|error| (1, error))?;
             return Ok((directory, manifest, selected));
         }
         if !directory.pop() {

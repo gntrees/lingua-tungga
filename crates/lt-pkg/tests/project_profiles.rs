@@ -906,3 +906,126 @@ target = "py"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn workspace_manager_composes_same_name_profiles_from_root_and_member() {
+    let dir = temp_project("workspace-manager");
+    write(
+        &dir.join("lt.toml"),
+        r#"
+[workspace]
+members = ["app"]
+
+[build]
+out = "base-root"
+target = "ts"
+
+[dependencies]
+util = { path = "deps/root-base" }
+
+[profiles.ci.build]
+out = "root-ci"
+target = "py"
+
+[profiles.ci.dependencies]
+util = { path = "deps/root-ci" }
+"#,
+    );
+    write(
+        &dir.join("app/lt.toml"),
+        r#"
+[dependencies]
+extra = { path = "../deps/member-base" }
+
+[profiles.ci.dependencies]
+extra = { path = "../deps/member-ci" }
+"#,
+    );
+    write(
+        &dir.join("app/lt.profiles/member-only.toml"),
+        "[dependencies]\nextra = { path = \"../deps/member-only\" }\n",
+    );
+    for name in ["root-base", "root-ci"] {
+        write(
+            &dir.join(format!("deps/{name}/lt.toml")),
+            "[dependencies]\n",
+        );
+    }
+    for name in ["member-base", "member-ci", "member-only"] {
+        write(
+            &dir.join(format!("deps/{name}/lt.toml")),
+            "[dependencies]\n",
+        );
+    }
+
+    let from_root = Manager::new_with_profiles(&dir, Mode::Locked, &["ci".to_string()]);
+    assert!(from_root.load_error.is_none(), "{:?}", from_root.load_error);
+    let from_member =
+        Manager::new_with_profiles(&dir.join("app"), Mode::Locked, &["ci".to_string()]);
+    assert!(
+        from_member.load_error.is_none(),
+        "{:?}",
+        from_member.load_error
+    );
+    for manager in [&from_root, &from_member] {
+        assert_eq!(manager.root, dir);
+        assert_eq!(manager.manifest.build.out.as_deref(), Some("root-ci"));
+        assert_eq!(manager.manifest.build.target.as_deref(), Some("py"));
+        assert_eq!(
+            manager
+                .manifest
+                .dependencies
+                .get("util")
+                .and_then(|spec| spec.path.as_deref()),
+            Some("deps/root-ci")
+        );
+        assert_eq!(
+            manager
+                .manifest
+                .dependencies
+                .get("extra")
+                .and_then(|spec| spec.path.as_deref()),
+            Some("../deps/member-ci")
+        );
+    }
+    assert_eq!(
+        lt_pkg::find_workspace_root(&dir.join("app")),
+        Some(dir.clone())
+    );
+
+    // Member-only profile names are global across the workspace.
+    let member_only =
+        Manager::new_with_profiles(&dir.join("app"), Mode::Locked, &["member-only".to_string()]);
+    assert!(
+        member_only.load_error.is_none(),
+        "{:?}",
+        member_only.load_error
+    );
+    assert_eq!(
+        member_only
+            .manifest
+            .dependencies
+            .get("extra")
+            .and_then(|spec| spec.path.as_deref()),
+        Some("../deps/member-only")
+    );
+    assert_eq!(member_only.manifest.build.out.as_deref(), Some("base-root"));
+
+    // Member manifests may not define a default profile.
+    write(
+        &dir.join("app/lt.toml"),
+        r#"
+[profile]
+default = "ci"
+
+[profiles.ci.dependencies]
+extra = { path = "../deps/member-ci" }
+"#,
+    );
+    let invalid = Manager::new(&dir.join("app"), Mode::Locked);
+    let error = invalid.load_error.unwrap_or_default();
+    assert!(error.contains("default"), "{error}");
+    assert!(error.contains("workspace root"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

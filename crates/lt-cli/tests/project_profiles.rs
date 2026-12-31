@@ -2244,3 +2244,459 @@ fn fmt_and_init_are_profile_agnostic_and_reject_profile_flags() {
     assert_eq!(init_env.status.code(), Some(0), "{}", stderr(&init_env));
     assert!(target.join("lt.toml").is_file());
 }
+
+
+#[test]
+fn workspace_root_config_overlay_applies_after_member_dependency_merge() {
+    let dir = temp_project("workspace-overlay-final");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[build]
+out = "overlay-out"
+target = "ts"
+
+[dependencies]
+util = { path = "deps/root-base" }
+"#,
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    dependencies: Map<Utf8, ConfigDependency> :: map.empty().insert(
+      "extra",
+      ConfigDependency(
+        git: None,
+        path: Some("deps/overlay-extra"),
+        registry: None,
+        version: None,
+        root: None
+      )
+    )
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("overlay-out"), target: Some("ts"), packages: map.empty())),
+      dependencies: dependencies,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        "[dependencies]\nextra = { path = \"../deps/member-extra\" }\n",
+    );
+    write(&dir, "deps/root-base/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/root-base/util.lt",
+        "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+    );
+    write(&dir, "deps/member-extra/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/member-extra/extra.lt",
+        "extra :: package {\n  export value :: () -> I64 { 2 }\n}\n",
+    );
+    write(&dir, "deps/overlay-extra/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/overlay-extra/extra.lt",
+        "extra :: package {\n  export value :: () -> I64 { 3 }\n}\n",
+    );
+    write(
+        &dir,
+        "app/app.lt",
+        "app :: package {\n  util { value as util_value } :: import \"util\"\n  extra { value as extra_value } :: import \"extra\"\n  export answer :: () -> I64 { util_value() }\n  export extra_answer :: () -> I64 { extra_value() }\n}\n",
+    );
+
+    for (label, cwd, entry) in [
+        ("root", dir.to_path_buf(), "app/app.lt"),
+        ("member", dir.join("app"), "app.lt"),
+    ] {
+        let build = run_in(&cwd, &["build", entry]);
+        assert_eq!(build.status.code(), Some(0), "{label}: {}", stderr(&build));
+        let emitted = find_file(&dir.join("overlay-out"), "extra.ts")
+            .unwrap_or_else(|| panic!("{label}: missing emitted extra.ts"));
+        let text = std::fs::read_to_string(emitted).unwrap();
+        assert!(text.contains('3'), "{label}: {text}");
+        let _ = std::fs::remove_dir_all(dir.join("overlay-out"));
+    }
+}
+
+fn write_workspace_dependency(dir: &Path, path: &str, package: &str, value: i64) {
+    write(dir, &format!("{path}/lt.toml"), "[dependencies]\n");
+    write(
+        dir,
+        &format!("{path}/{package}.lt"),
+        &format!("{package} :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+    );
+}
+
+#[test]
+fn workspace_profiles_compose_same_name_root_and_member_from_files() {
+    let dir = temp_project("workspace-compose");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[build]
+out = "base-root"
+target = "ts"
+
+[dependencies]
+util = { path = "deps/root-base" }
+
+[profiles.ci.build]
+out = "ci-root"
+target = "py"
+
+[profiles.ci.dependencies]
+util = { path = "deps/root-ci" }
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[dependencies]
+extra = { path = "../deps/member-base" }
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.profiles/ci.toml",
+        r#"
+[dependencies]
+extra = { path = "../deps/member-ci" }
+"#,
+    );
+    write_workspace_dependency(&dir, "deps/root-base", "util", 10);
+    write_workspace_dependency(&dir, "deps/root-ci", "util", 11);
+    write_workspace_dependency(&dir, "deps/member-base", "extra", 20);
+    write_workspace_dependency(&dir, "deps/member-ci", "extra", 22);
+    write(
+        &dir,
+        "app/app.lt",
+        "app :: package {\n  util { value as util_value } :: import \"util\"\n  extra { value as extra_value } :: import \"extra\"\n  export answer :: () -> I64 { util_value() }\n  export extra_answer :: () -> I64 { extra_value() }\n}\n",
+    );
+
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("profiles = [\"ci\"]"), "{lock}");
+    assert!(lock.contains("path+deps/root-base"), "{lock}");
+    assert!(lock.contains("path+deps/root-ci"), "{lock}");
+    assert!(lock.contains("path+deps/member-base"), "{lock}");
+    assert!(lock.contains("path+deps/member-ci"), "{lock}");
+
+    for (label, cwd, entry, profile_args, out_dir, target, util_value, extra_value) in [
+        (
+            "root base",
+            dir.to_path_buf(),
+            "app/app.lt",
+            vec![],
+            "base-root",
+            "ts",
+            "10",
+            "20",
+        ),
+        (
+            "member base",
+            dir.join("app"),
+            "app.lt",
+            vec![],
+            "base-root",
+            "ts",
+            "10",
+            "20",
+        ),
+        (
+            "root ci",
+            dir.to_path_buf(),
+            "app/app.lt",
+            vec!["--profile", "ci"],
+            "ci-root",
+            "py",
+            "11",
+            "22",
+        ),
+        (
+            "member ci",
+            dir.join("app"),
+            "app.lt",
+            vec!["--profile", "ci"],
+            "ci-root",
+            "py",
+            "11",
+            "22",
+        ),
+    ] {
+        let mut args = vec!["build"];
+        args.extend(profile_args);
+        args.push(entry);
+        let build = run_in(&cwd, &args);
+        assert_eq!(build.status.code(), Some(0), "{label}: {}", stderr(&build));
+        let root_out = dir.join(out_dir).join(target);
+        let util_file = if target == "py" {
+            find_file(&root_out, "util.py")
+        } else {
+            find_file(&root_out, "util.ts")
+        }
+        .unwrap_or_else(|| panic!("{label}: missing util module"));
+        let extra_file = if target == "py" {
+            find_file(&root_out, "extra.py")
+        } else {
+            find_file(&root_out, "extra.ts")
+        }
+        .unwrap_or_else(|| panic!("{label}: missing extra module"));
+        let util_text = std::fs::read_to_string(util_file).unwrap();
+        let extra_text = std::fs::read_to_string(extra_file).unwrap();
+        assert!(util_text.contains(util_value), "{label}: {util_text}");
+        assert!(extra_text.contains(extra_value), "{label}: {extra_text}");
+        let _ = std::fs::remove_dir_all(dir.join(out_dir));
+    }
+}
+
+#[test]
+fn workspace_root_default_applies_to_members_and_member_default_is_rejected() {
+    let dir = temp_project("workspace-default");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[profile]
+default = "dev"
+
+[build]
+out = "base-root"
+target = "ts"
+
+[profiles.dev.build]
+out = "dev-root"
+target = "py"
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[scripts]
+which = ["sh", "-c", "printf member-base"]
+
+[profiles.dev.scripts]
+which = ["sh", "-c", "printf member-dev"]
+"#,
+    );
+    write(
+        &dir,
+        "app/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+    );
+
+    let build = run_in(&dir.join("app"), &["build", "app.lt"]);
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    assert!(dir.join("dev-root/py/gen/app.py").is_file());
+    assert!(!dir.join("base-root").exists());
+
+    let run = run_in(&dir.join("app"), &["run", "which"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(stdout(&run), "member-dev");
+
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[profile]
+default = "dev"
+
+[scripts]
+which = ["sh", "-c", "printf member-base"]
+
+[profiles.dev.scripts]
+which = ["sh", "-c", "printf member-dev"]
+"#,
+    );
+    let from_root = run_in(&dir, &["build", "app/app.lt"]);
+    assert_eq!(from_root.status.code(), Some(1), "{:?}", from_root);
+    let err = stderr(&from_root);
+    assert!(err.contains("default"), "{err}");
+    assert!(err.contains("workspace root"), "{err}");
+
+    let from_member = run_in(&dir.join("app"), &["run", "which"]);
+    assert_eq!(from_member.status.code(), Some(1), "{:?}", from_member);
+    let err = stderr(&from_member);
+    assert!(err.contains("default"), "{err}");
+    assert!(err.contains("workspace root"), "{err}");
+}
+
+#[test]
+fn workspace_member_profile_names_are_global_for_selection() {
+    let dir = temp_project("workspace-member-only");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[build]
+out = "solo-root"
+target = "ts"
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[dependencies]
+extra = { path = "../deps/base" }
+
+[profiles.solo.dependencies]
+extra = { path = "../deps/solo" }
+"#,
+    );
+    write_workspace_dependency(&dir, "deps/base", "extra", 20);
+    write_workspace_dependency(&dir, "deps/solo", "extra", 42);
+    write(
+        &dir,
+        "app/app.lt",
+        "app :: package {\n  extra { value } :: import \"extra\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("profiles = [\"solo\"]"), "{lock}");
+
+    for (label, cwd, entry) in [
+        ("root", dir.to_path_buf(), "app/app.lt"),
+        ("member", dir.join("app"), "app.lt"),
+    ] {
+        let build = run_in(&cwd, &["build", "--profile", "solo", entry]);
+        assert_eq!(build.status.code(), Some(0), "{label}: {}", stderr(&build));
+        let emitted = find_file(&dir.join("solo-root/ts"), "extra.ts")
+            .unwrap_or_else(|| panic!("{label}: missing emitted extra.ts"));
+        let text = std::fs::read_to_string(emitted).unwrap();
+        assert!(text.contains("42"), "{label}: {text}");
+        let _ = std::fs::remove_dir_all(dir.join("solo-root"));
+    }
+}
+
+#[test]
+fn workspace_profile_extends_stays_manifest_local() {
+    let dir = temp_project("workspace-extends-local");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[profiles.root-profile]
+extends = ["member-profile"]
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[profiles.member-profile]
+[profiles.member-profile.build]
+out = "member-out"
+"#,
+    );
+    write(&dir, "app/app.lt", APP);
+
+    let from_root = run_in(&dir, &["build", "app/app.lt"]);
+    assert_eq!(from_root.status.code(), Some(1), "{:?}", from_root);
+    let err = stderr(&from_root);
+    assert!(err.contains("extends"), "{err}");
+    assert!(err.contains("member-profile"), "{err}");
+
+    // The reverse direction fails when loading the member manifest.
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"app\"]\n\n[profiles.root-profile]\n",
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        "[profiles.member-profile]\nextends = [\"root-profile\"]\n",
+    );
+    let from_member = run_in(
+        &dir,
+        &["build", "--profile", "member-profile", "app/app.lt"],
+    );
+    assert_eq!(from_member.status.code(), Some(1), "{:?}", from_member);
+    let err = stderr(&from_member);
+    assert!(err.contains("extends"), "{err}");
+    assert!(err.contains("root-profile"), "{err}");
+}
+
+#[test]
+fn workspace_dependency_conflicts_are_checked_per_effective_profile() {
+    let dir = temp_project("workspace-profile-conflict");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[profiles.ci.dependencies]
+util = { path = "deps/root-ci" }
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[profiles.ci.dependencies]
+util = { path = "../deps/member-ci" }
+"#,
+    );
+    write(&dir, "app/app.lt", APP);
+    write_workspace_dependency(&dir, "deps/root-ci", "util", 1);
+    write_workspace_dependency(&dir, "deps/member-ci", "util", 2);
+
+    let base = run_in(&dir, &["build", "app/app.lt"]);
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+
+    let ci = run_in(&dir, &["build", "--profile", "ci", "app/app.lt"]);
+    assert_eq!(ci.status.code(), Some(1), "{:?}", ci);
+    let err = stderr(&ci);
+    assert!(err.contains("different specs"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "{}",
+            dir.join("lt.toml")
+                .canonicalize()
+                .unwrap_or_else(|_| dir.join("lt.toml"))
+                .display()
+        )) || err.contains("lt.toml"),
+        "{err}"
+    );
+    assert!(err.contains("app/lt.toml"), "{err}");
+}

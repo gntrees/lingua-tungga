@@ -612,6 +612,15 @@ impl Manifest {
         for name in selected {
             validate_profile_name(name)?;
         }
+        let mut overlay = self.overlay_with_profiles(selected)?;
+        self.apply_config_overlay(&mut overlay, selected, context)?;
+        self.manifest_from_overlay(overlay)
+    }
+
+    fn overlay_with_profiles(&self, selected: &[String]) -> Result<toml::Table, String> {
+        for name in selected {
+            validate_profile_name(name)?;
+        }
         let order = self.resolve_profile_order(selected)?;
         let mut overlay = self.base_overlay.clone();
         for name in &order {
@@ -622,6 +631,16 @@ impl Manifest {
             deep_merge_table(&mut overlay, &layer.overlay);
             apply_remove_paths(&mut overlay, &layer.remove_paths, name)?;
         }
+        Ok(overlay)
+    }
+
+    fn apply_config_overlay(
+        &self,
+        overlay: &mut toml::Table,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut dependency_keys = BTreeSet::new();
         let config_path = self
             .source_path
             .as_deref()
@@ -629,37 +648,43 @@ impl Manifest {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .join("lt.config.lt");
-        if config_path.is_file() {
-            let mut eval_context = context.clone();
-            eval_context.profiles = selected.to_vec();
-            eval_context.profile = selected.last().cloned().unwrap_or_default();
-            if eval_context.project_root.is_empty() {
-                eval_context.project_root = self.default_project_root();
-            }
-            let raw = config_overlay::evaluate_config_overlay(&config_path, &eval_context)?;
-            let label = config_path.display().to_string();
-            let layer = parse_profile_layer(
-                "lt.config.lt",
-                &toml::Value::Table(raw),
-                ProfileSource::File(config_path.clone()),
-                &label,
-            )
-            .map_err(|error| {
-                format!(
-                    "{label}: {}",
-                    error.replacen("project profile `lt.config.lt`", "config overlay", 1)
-                )
-            })?;
-            deep_merge_table(&mut overlay, &layer.overlay);
-            apply_remove_paths(&mut overlay, &layer.remove_paths, "lt.config.lt").map_err(
-                |error| {
-                    format!(
-                        "{label}: {}",
-                        error.replacen("project profile `lt.config.lt`", "config overlay", 1)
-                    )
-                },
-            )?;
+        if !config_path.is_file() {
+            return Ok(dependency_keys);
         }
+        let mut eval_context = context.clone();
+        eval_context.profiles = selected.to_vec();
+        eval_context.profile = selected.last().cloned().unwrap_or_default();
+        if eval_context.project_root.is_empty() {
+            eval_context.project_root = self.default_project_root();
+        }
+        let raw = config_overlay::evaluate_config_overlay(&config_path, &eval_context)?;
+        let label = config_path.display().to_string();
+        let layer = parse_profile_layer(
+            "lt.config.lt",
+            &toml::Value::Table(raw),
+            ProfileSource::File(config_path.clone()),
+            &label,
+        )
+        .map_err(|error| {
+            format!(
+                "{label}: {}",
+                error.replacen("project profile `lt.config.lt`", "config overlay", 1)
+            )
+        })?;
+        if let Some(toml::Value::Table(dependencies)) = layer.overlay.get("dependencies") {
+            dependency_keys.extend(dependencies.keys().cloned());
+        }
+        deep_merge_table(overlay, &layer.overlay);
+        apply_remove_paths(overlay, &layer.remove_paths, "lt.config.lt").map_err(|error| {
+            format!(
+                "{label}: {}",
+                error.replacen("project profile `lt.config.lt`", "config overlay", 1)
+            )
+        })?;
+        Ok(dependency_keys)
+    }
+
+    fn manifest_from_overlay(&self, overlay: toml::Table) -> Result<Self, String> {
         let mut root = toml::Table::new();
         if let Some(package) = &self.package {
             let mut table = toml::Table::new();
@@ -2960,6 +2985,176 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn overlay_dependencies(
+    overlay: &toml::Table,
+    context: &str,
+) -> Result<BTreeMap<String, DepSpec>, String> {
+    let Some(value) = overlay.get("dependencies") else {
+        return Ok(BTreeMap::new());
+    };
+    let table = value
+        .as_table()
+        .ok_or_else(|| format!("{context}: `dependencies` must be a table"))?;
+    let mut dependencies = BTreeMap::new();
+    for (key, value) in table {
+        let spec: DepSpec = value
+            .clone()
+            .try_into()
+            .map_err(|error| format!("{context}: dependency `{key}` is invalid: {error}"))?;
+        dependencies.insert(key.clone(), spec);
+    }
+    Ok(dependencies)
+}
+
+fn insert_overlay_dependency(
+    overlay: &mut toml::Table,
+    source: &Manifest,
+    key: &str,
+) -> Result<(), String> {
+    let raw = source
+        .base_overlay
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .and_then(|dependencies| dependencies.get(key))
+        .cloned()
+        .ok_or_else(|| format!("dependency `{key}` is missing from effective dependency table"))?;
+    let dependencies = overlay
+        .entry("dependencies".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let table = dependencies
+        .as_table_mut()
+        .ok_or_else(|| "`dependencies` must be a table".to_string())?;
+    table.insert(key.to_string(), raw);
+    Ok(())
+}
+
+fn compose_workspace(
+    root_manifest: &Manifest,
+    root_dir: &Path,
+    root_manifest_path: &Path,
+    member_bases: &[(PathBuf, Manifest)],
+    selected: &[String],
+    context: &ConfigContext,
+) -> Result<
+    (
+        Manifest,
+        Vec<(PathBuf, Manifest)>,
+        HashMap<String, PathBuf>,
+        HashMap<PathBuf, Manifest>,
+    ),
+    String,
+> {
+    let mut known_profiles: BTreeSet<String> = root_manifest.profiles.keys().cloned().collect();
+    for (_, member_base) in member_bases {
+        known_profiles.extend(member_base.profiles.keys().cloned());
+    }
+    for name in selected {
+        if !known_profiles.contains(name) {
+            let suffix = if known_profiles.is_empty() {
+                "no project profiles are defined".to_string()
+            } else {
+                format!(
+                    "defined project profiles: {}",
+                    known_profiles
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            return Err(format!("unknown project profile `{name}` ({suffix})"));
+        }
+    }
+
+    let root_selected: Vec<String> = selected
+        .iter()
+        .filter(|name| root_manifest.profiles.contains_key(*name))
+        .cloned()
+        .collect();
+    let mut root_overlay = root_manifest.overlay_with_profiles(&root_selected)?;
+    let mut workspace_dependencies = overlay_dependencies(&root_overlay, "workspace root")?;
+    let mut dep_origin = HashMap::new();
+    for key in workspace_dependencies.keys() {
+        dep_origin.insert(key.clone(), root_dir.to_path_buf());
+    }
+
+    let mut members = Vec::new();
+    for (member_dir, member_base) in member_bases {
+        let member_manifest_path = member_dir.join("lt.toml");
+        if let Some(default) = member_base.default_profile() {
+            return Err(format!(
+                "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                normalize_path(member_manifest_path.clone()).display()
+            ));
+        }
+        let member_selected: Vec<String> = selected
+            .iter()
+            .filter(|name| member_base.profiles.contains_key(*name))
+            .cloned()
+            .collect();
+        let member_manifest = if member_selected.is_empty() {
+            member_base.clone()
+        } else {
+            member_base.effective_with_profiles(&member_selected)?
+        };
+        for (key, spec) in &member_manifest.dependencies {
+            if let Some(existing) = workspace_dependencies.get(key) {
+                if existing != spec {
+                    let existing_manifest = normalize_path(
+                        dep_origin
+                            .get(key)
+                            .map(|dir| dir.join("lt.toml"))
+                            .unwrap_or_else(|| root_manifest_path.to_path_buf()),
+                    );
+                    return Err(format!(
+                        "dependency `{key}` has different specs in `{}` and `{}`",
+                        existing_manifest.display(),
+                        normalize_path(member_manifest_path.clone()).display()
+                    ));
+                }
+            } else {
+                workspace_dependencies.insert(key.clone(), spec.clone());
+                dep_origin.insert(key.clone(), member_dir.clone());
+                insert_overlay_dependency(&mut root_overlay, &member_manifest, key)?;
+            }
+        }
+        members.push((member_dir.clone(), member_manifest));
+    }
+
+    let overlay_dependency_keys =
+        root_manifest.apply_config_overlay(&mut root_overlay, selected, context)?;
+    for key in overlay_dependency_keys {
+        if workspace_dependencies.contains_key(&key)
+            || root_overlay
+                .get("dependencies")
+                .and_then(toml::Value::as_table)
+                .is_some_and(|dependencies| dependencies.contains_key(&key))
+        {
+            dep_origin.insert(key, root_dir.to_path_buf());
+        }
+    }
+    let effective = root_manifest.manifest_from_overlay(root_overlay)?;
+    let mut manifests = HashMap::new();
+    manifests.insert(root_dir.to_path_buf(), effective.clone());
+    for (member_dir, member_manifest) in &members {
+        manifests.insert(member_dir.clone(), member_manifest.clone());
+    }
+    Ok((effective, members, dep_origin, manifests))
+}
+
+fn fallback_workspace(
+    root_manifest: &Manifest,
+    root_dir: &Path,
+    member_bases: &[(PathBuf, Manifest)],
+) -> (Manifest, Vec<(PathBuf, Manifest)>, HashMap<String, PathBuf>) {
+    let effective = root_manifest.clone();
+    let mut dep_origin = HashMap::new();
+    for key in effective.dependencies.keys() {
+        dep_origin.insert(key.clone(), root_dir.to_path_buf());
+    }
+    (effective, member_bases.to_vec(), dep_origin)
+}
+
 pub struct Manager {
     pub root: PathBuf,
     pub manifest: Manifest,
@@ -3154,96 +3349,54 @@ impl Manager {
                 Vec::new()
             }
         };
-        let context =
-            ConfigContext::new(command, &selected, &root.display().to_string(), config_vars);
-        let mut effective =
-            match root_manifest.effective_with_profiles_and_context(&selected, &context) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    if manifest_error.is_none() {
-                        manifest_error = Some(error);
-                    }
-                    root_manifest.clone()
-                }
-            };
-        let mut dep_origin = HashMap::new();
-        let mut members = Vec::new();
-        let mut member_bases = Vec::new();
         let root_dir = if root == Path::new(".") {
             PathBuf::from(".")
         } else {
             root.clone()
         };
-        for key in effective.dependencies.keys() {
-            dep_origin.insert(key.clone(), root_dir.clone());
-        }
-        if let Some(workspace) = &root_manifest.workspace {
-            for member in &workspace.members {
-                let member_dir = normalize_path(if root == Path::new(".") {
-                    PathBuf::from(member)
-                } else {
-                    root.join(member)
-                });
-                let member_manifest_path = member_dir.join("lt.toml");
-                match Manifest::load(&member_manifest_path) {
-                    Ok(member_base) => {
-                        member_bases.push((member_dir.clone(), member_base.clone()));
-                        let member_selected: Vec<String> = selected
-                            .iter()
-                            .filter(|name| {
-                                member_base
-                                    .profile_names()
-                                    .iter()
-                                    .any(|defined| defined == name)
-                            })
-                            .cloned()
-                            .collect();
-                        let member_manifest = if member_selected.is_empty() {
-                            member_base
-                        } else {
-                            match member_base.effective_with_profiles(&member_selected) {
-                                Ok(manifest) => manifest,
-                                Err(error) => {
-                                    if manifest_error.is_none() {
-                                        manifest_error = Some(error);
-                                    }
-                                    member_base
-                                }
+        let mut member_bases = Vec::new();
+        if manifest_error.is_none() {
+            if let Some(workspace) = &root_manifest.workspace {
+                for member in &workspace.members {
+                    let member_dir = normalize_path(if root == Path::new(".") {
+                        PathBuf::from(member)
+                    } else {
+                        root.join(member)
+                    });
+                    let member_manifest_path = member_dir.join("lt.toml");
+                    match Manifest::load(&member_manifest_path) {
+                        Ok(member_base) => member_bases.push((member_dir, member_base)),
+                        Err(error) => {
+                            if manifest_error.is_none() {
+                                manifest_error = Some(error);
                             }
-                        };
-                        for (key, spec) in &member_manifest.dependencies {
-                            if let Some(existing) = effective.dependencies.get(key) {
-                                if existing != spec {
-                                    let existing_manifest = normalize_path(
-                                        dep_origin
-                                            .get(key)
-                                            .map(|dir| dir.join("lt.toml"))
-                                            .unwrap_or_else(|| root_manifest_path.clone()),
-                                    );
-                                    if manifest_error.is_none() {
-                                        manifest_error = Some(format!(
-                                            "dependency `{key}` has different specs in `{}` and `{}`",
-                                            existing_manifest.display(),
-                                            normalize_path(member_manifest_path.clone()).display()
-                                        ));
-                                    }
-                                    continue;
-                                }
-                            } else {
-                                effective.dependencies.insert(key.clone(), spec.clone());
-                                dep_origin.insert(key.clone(), member_dir.clone());
-                            }
-                        }
-                        members.push((member_dir.clone(), member_manifest));
-                    }
-                    Err(error) => {
-                        if manifest_error.is_none() {
-                            manifest_error = Some(error);
                         }
                     }
                 }
             }
         }
+        let context =
+            ConfigContext::new(command, &selected, &root.display().to_string(), config_vars);
+        let (effective, members, dep_origin) = if manifest_error.is_none() {
+            match compose_workspace(
+                &root_manifest,
+                &root_dir,
+                &root_manifest_path,
+                &member_bases,
+                &selected,
+                &context,
+            ) {
+                Ok((effective, members, dep_origin, _manifests)) => {
+                    (effective, members, dep_origin)
+                }
+                Err(error) => {
+                    manifest_error = Some(error);
+                    fallback_workspace(&root_manifest, &root_dir, &member_bases)
+                }
+            }
+        } else {
+            fallback_workspace(&root_manifest, &root_dir, &member_bases)
+        };
         let mut manifests = HashMap::new();
         manifests.insert(root.clone(), effective.clone());
         for (member_dir, member_manifest) in &members {
@@ -3311,70 +3464,25 @@ impl Manager {
         } else {
             self.root.join("lt.toml")
         };
+        let root_dir = if self.root == Path::new(".") {
+            PathBuf::from(".")
+        } else {
+            self.root.clone()
+        };
         let context = ConfigContext::new(
             &self.config_command,
             selected,
             &self.root.display().to_string(),
             &self.config_vars,
         );
-        let mut effective = self
-            .root_manifest
-            .effective_with_profiles_and_context(selected, &context)?;
-        let root_dir = if self.root == Path::new(".") {
-            PathBuf::from(".")
-        } else {
-            self.root.clone()
-        };
-        let mut dep_origin = HashMap::new();
-        for key in effective.dependencies.keys() {
-            dep_origin.insert(key.clone(), root_dir.clone());
-        }
-        let mut members = Vec::new();
-        for (member_dir, member_base) in &self.member_bases {
-            let member_manifest_path = member_dir.join("lt.toml");
-            let member_selected: Vec<String> = selected
-                .iter()
-                .filter(|name| {
-                    member_base
-                        .profile_names()
-                        .iter()
-                        .any(|defined| defined == name)
-                })
-                .cloned()
-                .collect();
-            let member_manifest = if member_selected.is_empty() {
-                member_base.clone()
-            } else {
-                member_base.effective_with_profiles(&member_selected)?
-            };
-            for (key, spec) in &member_manifest.dependencies {
-                if let Some(existing) = effective.dependencies.get(key) {
-                    if existing != spec {
-                        let existing_manifest = normalize_path(
-                            dep_origin
-                                .get(key)
-                                .map(|dir| dir.join("lt.toml"))
-                                .unwrap_or_else(|| root_manifest_path.clone()),
-                        );
-                        return Err(format!(
-                            "dependency `{key}` has different specs in `{}` and `{}`",
-                            existing_manifest.display(),
-                            normalize_path(member_manifest_path.clone()).display()
-                        ));
-                    }
-                } else {
-                    effective.dependencies.insert(key.clone(), spec.clone());
-                    dep_origin.insert(key.clone(), member_dir.clone());
-                }
-            }
-            members.push((member_dir.clone(), member_manifest));
-        }
-        let mut manifests = HashMap::new();
-        manifests.insert(self.root.clone(), effective.clone());
-        for (member_dir, member_manifest) in &members {
-            manifests.insert(member_dir.clone(), member_manifest.clone());
-        }
-        Ok((effective, members, dep_origin, manifests))
+        compose_workspace(
+            &self.root_manifest,
+            &root_dir,
+            &root_manifest_path,
+            &self.member_bases,
+            selected,
+            &context,
+        )
     }
 
     /// Names of the profiles defined in the root manifest (excluding members).
@@ -5085,6 +5193,12 @@ fn structural_workspace_members(text: &str) -> Option<Option<Vec<String>>> {
         line == "[workspace]" || line.starts_with("[workspace.") || line.starts_with("workspace.")
     });
     has_workspace.then_some(None)
+}
+
+/// Locate the workspace root manifest directory governing `start`, if any.
+pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    let start = absolute_path(start);
+    discover_workspace_root(&start)
 }
 
 fn discover_workspace_root(start: &Path) -> Option<PathBuf> {
