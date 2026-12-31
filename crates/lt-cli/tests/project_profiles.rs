@@ -871,3 +871,375 @@ fn profile_git_graphs_pin_distinct_versions_and_verify_selected_graph() {
 
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+#[test]
+fn build_without_entry_groups_profile_packages_by_target_and_runs_emitted_outputs() {
+    let dir = temp_project("mixed-build");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "deps/util" }
+
+[build]
+out = "base-out"
+target = "ts"
+
+[profiles.mixed.build]
+out = "mixed-out"
+
+[profiles.mixed.build.packages]
+app = "c"
+helper = "py"
+"util/math" = "py"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+    );
+    write(
+        &dir,
+        "src/helper.lt",
+        "helper :: package {\n  api answer :: () -> I64 { 7 }\n}\n",
+    );
+    write(&dir, "deps/util/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/util/math.lt",
+        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+    );
+    write(&dir, "mixed-out/py/stale.txt", "keep");
+
+    let build = run_in(&dir, &["build", "--profile", "mixed"]);
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    assert!(!dir.join("base-out").exists());
+    assert!(dir.join("mixed-out/c/lt_api.h").is_file());
+    assert!(dir.join("mixed-out/py/gen/helper.py").is_file());
+    assert!(dir.join("mixed-out/py/gen/_deps/util/math.py").is_file());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("mixed-out/py/stale.txt")).unwrap(),
+        "keep"
+    );
+
+    let py = Command::new("python3")
+        .args([
+            "-c",
+            "import gen.helper as helper; from gen._deps.util import math; assert helper.answer() == 7; assert math.answer() == 43",
+        ])
+        .current_dir(dir.join("mixed-out/py"))
+        .output()
+        .expect("python3");
+    assert!(
+        py.status.success(),
+        "python output failed: {}",
+        String::from_utf8_lossy(&py.stderr)
+    );
+
+    let consumer = dir.join("consumer.c");
+    write(
+        &dir,
+        "consumer.c",
+        "#include \"lt_api.h\"\n#include <assert.h>\nint main(void) {\n  assert(app_answer() == 42);\n  return 0;\n}\n",
+    );
+    let mut c_sources: Vec<PathBuf> = std::fs::read_dir(dir.join("mixed-out/c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    c_sources.sort();
+    let mut cc = Command::new("cc");
+    cc.args(["-std=c11", "-I"]).arg(dir.join("mixed-out/c"));
+    for source in &c_sources {
+        cc.arg(source);
+    }
+    cc.arg(&consumer)
+        .args(["-lm", "-o"])
+        .arg(dir.join("consumer"));
+    let compile = cc.output().expect("cc");
+    assert!(
+        compile.status.success(),
+        "C compile failed: {}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = Command::new(dir.join("consumer")).output().expect("run c");
+    assert!(
+        run.status.success(),
+        "C consumer failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn build_entry_accepts_path_or_identity_and_applies_target_and_out_precedence() {
+    let dir = temp_project("build-precedence");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "deps/util" }
+
+[build]
+out = "base-out"
+target = "go"
+
+[build.packages]
+app = "py"
+"util/math" = "ts"
+
+[profiles.ci.build]
+out = "ci-out"
+
+[profiles.ci.build.packages]
+app = "c"
+
+[profiles.fallback]
+remove = ["build.packages"]
+
+[profiles.fallback.build]
+out = "fallback-out"
+
+[profiles.default-ts]
+remove = ["build.packages", "build.target"]
+
+[profiles.default-ts.build]
+out = "default-out"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+    );
+    write(&dir, "deps/util/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/util/math.lt",
+        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+    );
+
+    // Configured entry target beats [build] target; identity and path agree.
+    let by_id = run_in(&dir, &["build", "--out", "by-id", "app"]);
+    assert_eq!(by_id.status.code(), Some(0), "{}", stderr(&by_id));
+    let by_path = run_in(&dir, &["build", "--out", "by-path", "src/app.lt"]);
+    assert_eq!(by_path.status.code(), Some(0), "{}", stderr(&by_path));
+    assert!(dir.join("by-id/py/gen/app.py").is_file());
+    assert!(dir.join("by-path/py/gen/app.py").is_file());
+    assert!(!dir.join("by-id/go").exists());
+    assert!(!dir.join("by-path/go").exists());
+
+    // Explicit -t overrides the configured entry target.
+    let forced = run_in(&dir, &["build", "-t", "go", "--out", "forced", "app"]);
+    assert_eq!(forced.status.code(), Some(0), "{}", stderr(&forced));
+    assert!(dir.join("forced/go/gen/app/app.go").is_file());
+    assert!(!dir.join("forced/py").exists());
+
+    // Dependency package identities resolve to their owning dependency and
+    // emit under _deps/<key>/.
+    let dep = run_in(&dir, &["build", "--out", "dep-out", "util/math"]);
+    assert_eq!(dep.status.code(), Some(0), "{}", stderr(&dep));
+    assert!(dir.join("dep-out/ts/src/_deps/util/math.ts").is_file());
+    assert!(!dir.join("dep-out/ts/src/math.ts").exists());
+
+    // Profile out and per-entry target override base config.
+    let ci = run_in(&dir, &["build", "--profile", "ci", "app"]);
+    assert_eq!(ci.status.code(), Some(0), "{}", stderr(&ci));
+    assert!(dir.join("ci-out/c/lt_api.h").is_file());
+    assert!(!dir.join("base-out").exists());
+
+    // --out overrides profile out.
+    std::fs::remove_dir_all(dir.join("ci-out")).unwrap();
+    let flag = run_in(
+        &dir,
+        &["build", "--profile", "ci", "app", "--out", "flag-out"],
+    );
+    assert_eq!(flag.status.code(), Some(0), "{}", stderr(&flag));
+    assert!(dir.join("flag-out/c/lt_api.h").is_file());
+    assert!(!dir.join("ci-out").exists());
+
+    // [build] target applies when a profile removes build.packages.
+    let fallback = run_in(
+        &dir,
+        &[
+            "build",
+            "--profile",
+            "fallback",
+            "app",
+            "--out",
+            "fallback-out-cmd",
+        ],
+    );
+    assert_eq!(fallback.status.code(), Some(0), "{}", stderr(&fallback));
+    assert!(dir.join("fallback-out-cmd/go/gen/app/app.go").is_file());
+
+    // With no configured target, ts is the fallback.
+    let default_ts = run_in(
+        &dir,
+        &[
+            "build",
+            "--profile",
+            "default-ts",
+            "app",
+            "--out",
+            "default-out-cmd",
+        ],
+    );
+    assert_eq!(default_ts.status.code(), Some(0), "{}", stderr(&default_ts));
+    assert!(dir.join("default-out-cmd/ts/src/app.ts").is_file());
+}
+
+#[test]
+fn build_entry_errors_are_clear_for_invalid_entries_targets_and_empty_config() {
+    let dir = temp_project("build-errors");
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+    );
+    write(&dir, "src/fs.lt", "fs :: native {\n}\n");
+    write(&dir, "deps/util/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/util/math.lt",
+        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+    );
+
+    // No entry and no [build.packages] is a clear usage/config error.
+    write(&dir, "lt.toml", "[build]\ntarget = \"ts\"\n");
+    let empty = run_in(&dir, &["build"]);
+    assert_eq!(empty.status.code(), Some(2), "{:?}", empty);
+    let err = stderr(&empty);
+    assert!(
+        err.contains("entry") && err.contains("build.packages"),
+        "{err}"
+    );
+
+    // Explicit CLI target validation.
+    let bad_flag = run_in(&dir, &["build", "-t", "ruby", "src/app.lt"]);
+    assert_eq!(bad_flag.status.code(), Some(2), "{:?}", bad_flag);
+    assert!(
+        stderr(&bad_flag).contains("unknown target"),
+        "{}",
+        stderr(&bad_flag)
+    );
+
+    // Manifest target validation.
+    write(&dir, "lt.toml", "[build.packages]\napp = \"ruby\"\n");
+    let bad_manifest = run_in(&dir, &["build"]);
+    assert_eq!(bad_manifest.status.code(), Some(1), "{:?}", bad_manifest);
+    let err = stderr(&bad_manifest);
+    assert!(
+        err.contains("unknown target") && err.contains("ruby"),
+        "{err}"
+    );
+
+    write(&dir, "lt.toml", "[build.packages]\nstd = \"ts\"\n");
+    let std_entry = run_in(&dir, &["build"]);
+    assert_eq!(std_entry.status.code(), Some(1), "{:?}", std_entry);
+    assert!(stderr(&std_entry).contains("std"), "{}", stderr(&std_entry));
+
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"deps/util\" }\n\n[build.packages]\nmissing = \"ts\"\n",
+    );
+    let unknown = run_in(&dir, &["build"]);
+    assert_eq!(unknown.status.code(), Some(1), "{:?}", unknown);
+    let err = stderr(&unknown);
+    assert!(
+        err.contains("missing") && err.contains("not found"),
+        "{err}"
+    );
+
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"deps/util\" }\n\n[build.packages]\nfs = \"ts\"\n",
+    );
+    let native = run_in(&dir, &["build"]);
+    assert_eq!(native.status.code(), Some(1), "{:?}", native);
+    assert!(stderr(&native).contains("Native"), "{}", stderr(&native));
+
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"deps/util\" }\n\n[build.packages]\n\"util/missing\" = \"ts\"\n",
+    );
+    let unknown_dep = run_in(&dir, &["build"]);
+    assert_eq!(unknown_dep.status.code(), Some(1), "{:?}", unknown_dep);
+    let err = stderr(&unknown_dep);
+    assert!(
+        err.contains("util/missing") && err.contains("not found"),
+        "{err}"
+    );
+
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"deps/util\" }\n\n[build.packages]\n\"other/math\" = \"ts\"\n",
+    );
+    let non_direct = run_in(&dir, &["build"]);
+    assert_eq!(non_direct.status.code(), Some(1), "{:?}", non_direct);
+    let err = stderr(&non_direct);
+    assert!(err.contains("not a direct dependency"), "{err}");
+
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\nutil = { path = \"deps/util\" }\n",
+    );
+    let unknown_identity = run_in(&dir, &["build", "missing"]);
+    assert_eq!(
+        unknown_identity.status.code(),
+        Some(1),
+        "{:?}",
+        unknown_identity
+    );
+    assert!(
+        stderr(&unknown_identity).contains("not found"),
+        "{}",
+        stderr(&unknown_identity)
+    );
+}
+
+#[test]
+fn build_stops_on_the_first_failed_target_group() {
+    let dir = temp_project("stop-group");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "stop-out"
+
+[build.packages]
+a_bad = "py"
+z_good = "c"
+"#,
+    );
+    write(
+        &dir,
+        "src/a_bad.lt",
+        "a_bad :: package {\n  export broken :: () -> I64 { \"not an int\" }\n}\n",
+    );
+    write(
+        &dir,
+        "src/z_good.lt",
+        "z_good :: package {\n  api answer :: () -> I64 { 9 }\n}\n",
+    );
+
+    let output = run_in(&dir, &["build"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    assert!(
+        stderr(&output).contains("expected `I64`") || stderr(&output).contains("type"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !dir.join("stop-out/c").exists(),
+        "a later target group must not run after an earlier group fails"
+    );
+}

@@ -16,8 +16,9 @@ use lt_syntax::Diagnostic;
 
 pub use check::check_program;
 pub use loader::{
-    load, load_with_dependencies, normalize, DependencyResolver, FsLoader, MapLoader,
-    NoDependencies, ResolvedDependency, SourceLoader, PRELUDE_PATH,
+    load, load_with_dependencies, load_with_dependency_entries, normalize, DependencyEntry,
+    DependencyResolver, FsLoader, MapLoader, NoDependencies, ResolvedDependency, SourceLoader,
+    PRELUDE_PATH,
 };
 pub use program::{
     builtin_enum, runtime_check_name, BindingInfo, DeclKind, Dependency, DependencyId, EnumInfo,
@@ -57,7 +58,17 @@ pub fn check_entries_with_dependencies(
     loader: &mut dyn SourceLoader,
     deps: &mut dyn DependencyResolver,
 ) -> CheckOutput {
-    let loaded = load_with_dependencies(entries, loader, deps);
+    check_entries_with_dependency_entries(entries, &[], loader, deps)
+}
+
+/// Check root entries plus explicit dependency package entries in one program.
+pub fn check_entries_with_dependency_entries(
+    entries: &[PathBuf],
+    dependency_entries: &[DependencyEntry],
+    loader: &mut dyn SourceLoader,
+    deps: &mut dyn DependencyResolver,
+) -> CheckOutput {
+    let loaded = load_with_dependency_entries(entries, dependency_entries, loader, deps);
 
     // If a file could not be read, parsed, or fetched, type checking would only
     // add cascading "unknown type" noise. Report the load errors instead.

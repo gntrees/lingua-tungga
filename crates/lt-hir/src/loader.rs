@@ -157,6 +157,14 @@ pub struct LoadResult {
     pub diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
 
+/// A `.lt` file loaded as a package entry inside a direct dependency instead
+/// of as a root-project entry.
+#[derive(Debug, Clone)]
+pub struct DependencyEntry {
+    pub dependency: ResolvedDependency,
+    pub path: PathBuf,
+}
+
 /// The built-in `Value` package. Loaded last, so every program can name
 /// `Value` and `json.parse` has something to return.
 pub const PRELUDE_PATH: &str = "__prelude__.lt";
@@ -244,6 +252,15 @@ pub fn load_with_dependencies(
     loader: &mut dyn SourceLoader,
     deps: &mut dyn DependencyResolver,
 ) -> LoadResult {
+    load_with_dependency_entries(entries, &[], loader, deps)
+}
+
+pub fn load_with_dependency_entries(
+    entries: &[PathBuf],
+    dependency_entries: &[DependencyEntry],
+    loader: &mut dyn SourceLoader,
+    deps: &mut dyn DependencyResolver,
+) -> LoadResult {
     let mut diagnostics = Vec::new();
     let root = match entries.first() {
         Some(entry) => match deps.project_root(entry) {
@@ -308,6 +325,10 @@ pub fn load_with_dependencies(
 
     for entry in entries {
         let _ = state.load_local(normalize(entry.clone()), 0);
+    }
+    for entry in dependency_entries {
+        let dependency = state.ensure_dependency(entry.dependency.clone(), 0);
+        let _ = state.load_local(normalize(entry.path.clone()), dependency);
     }
 
     // The compiler core prelude loads last so existing module ids (and the

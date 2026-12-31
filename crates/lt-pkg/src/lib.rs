@@ -61,6 +61,31 @@ pub struct BuildConfig {
     pub packages: BTreeMap<String, String>,
 }
 
+/// One build entry Package resolved to the `.lt` file that declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildEntry {
+    /// Package name as declared in the source file.
+    pub package: String,
+    /// Direct dependency key for dependency entries; `None` for root entries.
+    pub dependency: Option<String>,
+    /// `.lt` file declaring the package.
+    pub path: PathBuf,
+    /// Root directory of the owning project or dependency.
+    pub root: PathBuf,
+    /// Canonical source identity for dependency entries.
+    pub source: Option<String>,
+}
+
+impl BuildEntry {
+    /// Entry Package identity as written in `[build.packages]`.
+    pub fn identity(&self) -> String {
+        match &self.dependency {
+            Some(dependency) => format!("{dependency}/{}", self.package),
+            None => self.package.clone(),
+        }
+    }
+}
+
 /// One valid project-profile name: `[a-z][a-z0-9_-]*`.
 pub fn is_valid_profile_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -1297,6 +1322,40 @@ fn validate_build_value(value: &toml::Value) -> Result<(), String> {
     Ok(())
 }
 
+fn split_build_entry_identity(identity: &str) -> Result<(Option<String>, String), String> {
+    let mut parts = identity.split('/');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next();
+    if parts.next().is_some() {
+        return Err(format!(
+            "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+        ));
+    }
+    if first == "std" || second == Some("std") {
+        return Err(format!(
+            "build entry `{identity}`: `std` packages cannot be build entries"
+        ));
+    }
+    match second {
+        None => {
+            if !is_dependency_key(first) {
+                return Err(format!(
+                    "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+                ));
+            }
+            Ok((None, first.to_string()))
+        }
+        Some(package) => {
+            if !is_dependency_key(first) || !is_dependency_key(package) {
+                return Err(format!(
+                    "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+                ));
+            }
+            Ok((Some(first.to_string()), package.to_string()))
+        }
+    }
+}
+
 fn validate_build_config(build: &BuildConfig) -> Result<(), String> {
     if let Some(out) = &build.out {
         validate_out(out)?;
@@ -1889,6 +1948,62 @@ fn scan_lt_packages(root: &Path) -> Result<BTreeMap<String, bool>, String> {
                             .entry(package.name)
                             .and_modify(|known_native| *known_native |= is_native)
                             .or_insert(is_native);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut packages = BTreeMap::new();
+    visit(root, &mut packages)?;
+    Ok(packages)
+}
+
+/// Scan every root project `.lt` file (skipping nested manifests and generated
+/// output trees) for package declarations.
+fn scan_lt_package_declarations(
+    root: &Path,
+) -> Result<BTreeMap<String, Vec<(PathBuf, bool)>>, String> {
+    fn visit(
+        directory: &Path,
+        packages: &mut BTreeMap<String, Vec<(PathBuf, bool)>>,
+    ) -> Result<(), String> {
+        let entries = std::fs::read_dir(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let mut entries: Vec<_> = entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if file_type.is_dir() {
+                if matches!(
+                    name.as_ref(),
+                    ".git" | "target" | "out" | "node_modules" | "vendor" | "_deps"
+                ) {
+                    continue;
+                }
+                if path.join("lt.toml").is_file() {
+                    continue;
+                }
+                visit(&path, packages)?;
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+                if let Ok(source) = std::fs::read_to_string(&path) {
+                    let parsed = lt_syntax::parse(&source);
+                    for package in parsed.file.packages {
+                        let is_native = package.is_native();
+                        packages
+                            .entry(package.name)
+                            .or_default()
+                            .push((path.clone(), is_native));
                     }
                 }
             }
@@ -3087,6 +3202,54 @@ impl Manager {
         self.manifests = manifests;
         self.selected_profiles = selected.to_vec();
         Ok(())
+    }
+
+    /// Resolve an entry Package identity (`pkg` or direct `dep/pkg`) to the
+    /// `.lt` file that declares it in the owning manifest or dependency.
+    pub fn resolve_build_entry(&mut self, identity: &str) -> Result<BuildEntry, String> {
+        let (dependency, package) = split_build_entry_identity(identity)?;
+        let (root, source) = match &dependency {
+            None => (self.root.clone(), None),
+            Some(key) => {
+                if !self.manifest.dependencies.contains_key(key) {
+                    return Err(format!(
+                        "build entry `{identity}`: dependency `{key}` is not a direct dependency in lt.toml"
+                    ));
+                }
+                let from = self.root.clone();
+                let resolved = <Self as DependencyResolver>::resolve(self, &from, key)
+                    .map_err(|error| format!("build entry `{identity}`: {error}"))?;
+                (resolved.root, Some(resolved.source))
+            }
+        };
+        let declarations = scan_lt_package_declarations(&root)?;
+        let matches = declarations.get(&package).map(Vec::as_slice).unwrap_or(&[]);
+        match matches {
+            [] => Err(format!(
+                "build entry package `{identity}` was not found in `{}`",
+                root.display()
+            )),
+            [(_, true), ..] => Err(format!(
+                "build entry `{identity}` names Native package `{package}`; Native packages cannot be build entries"
+            )),
+            [(path, false)] => Ok(BuildEntry {
+                package,
+                dependency,
+                path: path.clone(),
+                root,
+                source,
+            }),
+            _ => {
+                let paths = matches
+                    .iter()
+                    .map(|(path, _)| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "build entry package `{identity}` is declared in multiple files ({paths}); package names must be unique within one project or dependency"
+                ))
+            }
+        }
     }
 
     pub fn save(&mut self) -> Result<(), String> {

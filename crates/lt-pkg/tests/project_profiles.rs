@@ -736,3 +736,89 @@ target = "go"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn build_package_mapping_validation_and_entry_resolution() {
+    let dir = temp_project("build-entries");
+    for (manifest, needle) in [
+        ("[build]\ntarget = \"ruby\"\n", "unknown target"),
+        ("[build.packages]\napp = \"cobol\"\n", "unknown target"),
+        ("[build.packages]\nstd = \"ts\"\n", "std"),
+        ("[build.packages]\n\"std/list\" = \"ts\"\n", "std"),
+        (
+            "[build.packages]\n\"Bad/pkg\" = \"ts\"\n",
+            "package identity",
+        ),
+        ("[build.packages]\n\"a/b/c\" = \"ts\"\n", "package identity"),
+    ] {
+        let error = Manifest::parse(manifest).unwrap_err();
+        assert!(error.contains(needle), "{manifest}: {error}");
+    }
+
+    write(
+        &dir.join("lt.toml"),
+        "[dependencies]\ndep = { path = \"dep\" }\n",
+    );
+    write(
+        &dir.join("src/app.lt"),
+        "app :: package {\n  export id :: () -> I64 { 1 }\n}\n",
+    );
+    write(&dir.join("src/fs.lt"), "fs :: native {\n}\n");
+    write(
+        &dir.join("src/dup_a.lt"),
+        "dup :: package {\n  export a :: () -> I64 { 1 }\n}\n",
+    );
+    write(
+        &dir.join("src/dup_b.lt"),
+        "dup :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+    );
+    write(&dir.join("dep/lt.toml"), "[dependencies]\n");
+    write(
+        &dir.join("dep/math.lt"),
+        "math :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+    );
+    write(&dir.join("dep/nat.lt"), "nat :: native {\n}\n");
+    write(
+        &dir.join("dep/dup_a.lt"),
+        "dup :: package {\n  export a :: () -> I64 { 1 }\n}\n",
+    );
+    write(
+        &dir.join("dep/dup_b.lt"),
+        "dup :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+    );
+
+    let mut manager = Manager::new(&dir, Mode::Locked);
+    assert!(manager.load_error.is_none(), "{:?}", manager.load_error);
+
+    let app = manager.resolve_build_entry("app").unwrap();
+    assert_eq!(app.dependency, None);
+    assert_eq!(app.package, "app");
+    assert!(app.path.ends_with("src/app.lt"), "{}", app.path.display());
+    assert_eq!(app.identity(), "app");
+
+    let math = manager.resolve_build_entry("dep/math").unwrap();
+    assert_eq!(math.dependency.as_deref(), Some("dep"));
+    assert_eq!(math.package, "math");
+    assert!(
+        math.path.ends_with("dep/math.lt"),
+        "{}",
+        math.path.display()
+    );
+    assert_eq!(math.identity(), "dep/math");
+
+    for (identity, needle) in [
+        ("missing", "not found"),
+        ("fs", "Native"),
+        ("dep/missing", "not found"),
+        ("dep/nat", "Native"),
+        ("other/math", "not a direct dependency"),
+        ("dup", "multiple"),
+        ("dep/dup", "multiple"),
+        ("std/list", "`std`"),
+    ] {
+        let error = manager.resolve_build_entry(identity).unwrap_err();
+        assert!(error.contains(needle), "{identity}: {error}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
