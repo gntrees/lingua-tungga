@@ -590,7 +590,64 @@ fn by_value_recursion_error(ir: &IrProgram, go: bool) -> Option<lt_hir::TypeName
 struct ByValueFrame {
     key: String,
     name: lt_hir::TypeName,
-    arg_size: usize,
+    args: Vec<Ty>,
+}
+
+/// Homeomorphic embedding over by-value type expressions: a generic variable
+/// embeds any type, constructors couple argument-wise, and an older type also
+/// embeds a newer one when it appears inside a newer argument (diving). An
+/// ancestor occurrence embedding a descendant occurrence signals an infinite
+/// recursive generic expansion.
+fn by_value_ty_embeds(old: &Ty, new: &Ty) -> bool {
+    if old == new || matches!(old, Ty::Generic(_)) {
+        return true;
+    }
+    let coupled = match (old, new) {
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::Dict(a), Ty::Dict(b)) => by_value_ty_embeds(a, b),
+        (Ty::Array(a, da), Ty::Array(b, db)) => da == db && by_value_ty_embeds(a, b),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+            by_value_ty_embeds(ak, bk) && by_value_ty_embeds(av, bv)
+        }
+        (Ty::Named(an, aa), Ty::Named(bn, ba)) => {
+            an == bn
+                && aa.len() == ba.len()
+                && aa
+                    .iter()
+                    .zip(ba.iter())
+                    .all(|(a, b)| by_value_ty_embeds(a, b))
+        }
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br)) => {
+            ap.len() == bp.len()
+                && ap
+                    .iter()
+                    .zip(bp.iter())
+                    .all(|(a, b)| by_value_ty_embeds(a, b))
+                && by_value_ty_embeds(ar, br)
+        }
+        _ => false,
+    };
+    if coupled {
+        return true;
+    }
+    match new {
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Option(inner)
+        | Ty::Dict(inner)
+        | Ty::Array(inner, _) => by_value_ty_embeds(old, inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            by_value_ty_embeds(old, key) || by_value_ty_embeds(old, value)
+        }
+        Ty::Named(_, args) => args.iter().any(|arg| by_value_ty_embeds(old, arg)),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(|param| by_value_ty_embeds(old, param))
+                || by_value_ty_embeds(old, ret)
+        }
+        _ => false,
+    }
 }
 
 fn by_value_ty_size(ty: &Ty) -> usize {
@@ -646,16 +703,22 @@ fn by_value_named_hits(
     // exponentially/forever. Acyclic nested instantiations such as
     // `Pair<Pair<I64>>` only shrink their argument size.
     if arg_size > 4096
-        || stack
-            .iter()
-            .any(|frame| frame.name == *name && arg_size > frame.arg_size)
+        || stack.iter().any(|frame| {
+            frame.name == *name
+                && frame.args.len() == args.len()
+                && frame
+                    .args
+                    .iter()
+                    .zip(args.iter())
+                    .all(|(old, new)| by_value_ty_embeds(old, new))
+        })
     {
         return true;
     }
     stack.push(ByValueFrame {
         key: key.clone(),
         name: name.clone(),
-        arg_size,
+        args: args.to_vec(),
     });
     let subst: HashMap<String, Ty> = def
         .generics

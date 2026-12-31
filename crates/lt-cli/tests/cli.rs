@@ -2111,6 +2111,30 @@ fn deep_acyclic_by_value_chain_is_not_rejected_as_recursive() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+
+    std::fs::write(
+        dir.join("intervening.lt"),
+        "acyclic :: package {\n  export Holder :: struct { b: Box<Box<I64>> }\n  export Foo :: struct { p: Box<Holder> }\n  export Box<T> :: struct { inner: T }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "intervening.lt",
+                "--out",
+                &format!("out-intervening-{target}"),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target} rejected acyclic intervening-struct generics: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[cfg(unix)]
