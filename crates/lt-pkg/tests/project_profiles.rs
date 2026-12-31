@@ -1084,3 +1084,88 @@ fn manager_add_and_remove_edit_selected_profile_layer_and_lock_graph() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+#[test]
+fn lt_profile_file_merges_through_public_manifest_api() {
+    let dir = temp_project("lt-profile-api");
+    write(
+        &dir.join("lt.toml"),
+        r#"
+[build]
+out = "base-out"
+target = "ts"
+
+[scripts]
+keep = ["tool", "keep"]
+drop = ["tool", "drop"]
+
+[profiles.inline.build]
+out = "inline-out"
+"#,
+    );
+    write(
+        &dir.join("lt.profiles/ci.lt"),
+        r#"lt_profile :: package {
+  map { Map } :: import "std"
+
+  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+    out_dir: Utf8 :: match ctx.vars["out"] {
+      Some(value) => value
+      None => "lt-out"
+    }
+    target: Utf8 :: if ctx.command == "build" && ctx.profile == "ci" { "go" } else { "ts" }
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "hello",
+      ConfigScript(argv: ["tool", "hello"], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(out_dir), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.drop"]
+    )
+  }
+}
+"#,
+    );
+    let mut vars = std::collections::BTreeMap::new();
+    vars.insert("out".to_string(), "api-ci-out".to_string());
+    let manifest = Manifest::load_with_profile_config(
+        &dir.join("lt.toml"),
+        &["ci".to_string()],
+        None,
+        "build",
+        &vars,
+    )
+    .unwrap();
+    assert_eq!(manifest.build.out.as_deref(), Some("api-ci-out"));
+    assert_eq!(manifest.build.target.as_deref(), Some("go"));
+    assert!(manifest.scripts.contains_key("keep"));
+    assert!(manifest.scripts.contains_key("hello"));
+    assert!(!manifest.scripts.contains_key("drop"));
+    assert_eq!(
+        manifest
+            .scripts
+            .get("hello")
+            .map(|script| script.argv.as_slice()),
+        Some(&["tool".to_string(), "hello".to_string()][..])
+    );
+    assert!(manifest.profile_lt_path("ci").is_some());
+
+    // `.toml` and `.lt` definitions for the same profile name conflict.
+    write(
+        &dir.join("lt.profiles/ci.toml"),
+        "[build]\ntarget = \"py\"\n",
+    );
+    let error = Manifest::load(&dir.join("lt.toml")).unwrap_err();
+    assert!(error.contains("duplicate"), "{error}");
+    assert!(error.contains("ci.lt"), "{error}");
+    assert!(error.contains("ci.toml"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

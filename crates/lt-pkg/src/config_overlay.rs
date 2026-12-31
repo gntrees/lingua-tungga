@@ -1,4 +1,5 @@
-//! Pure-LT config overlay evaluation for root `lt.config.lt`.
+//! Pure-LT config overlay evaluation for root/member `lt.config.lt` and
+//! `lt.profiles/<name>.lt` profile definitions.
 //!
 //! The config file is type-checked and evaluated with the same pure LT/IR
 //! interpreter used by the rest of the toolchain. Only `std` imports are
@@ -66,9 +67,46 @@ export ConfigContext :: struct {
 }
 "#;
 
+#[derive(Clone, Copy)]
+enum OverlayKind {
+    Config,
+    Profile,
+}
+
+impl OverlayKind {
+    fn function_name(self) -> &'static str {
+        match self {
+            Self::Config => "config",
+            Self::Profile => "profile",
+        }
+    }
+
+    fn subject(self) -> &'static str {
+        match self {
+            Self::Config => "`lt.config.lt`",
+            Self::Profile => "profile `.lt` file",
+        }
+    }
+}
+
 pub(crate) fn evaluate_config_overlay(
     path: &Path,
     context: &ConfigContext,
+) -> Result<toml::Table, String> {
+    evaluate_overlay(path, context, OverlayKind::Config)
+}
+
+pub(crate) fn evaluate_profile_overlay(
+    path: &Path,
+    context: &ConfigContext,
+) -> Result<toml::Table, String> {
+    evaluate_overlay(path, context, OverlayKind::Profile)
+}
+
+fn evaluate_overlay(
+    path: &Path,
+    context: &ConfigContext,
+    kind: OverlayKind,
 ) -> Result<toml::Table, String> {
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -81,20 +119,23 @@ pub(crate) fn evaluate_config_overlay(
         ));
     }
     validate_config_imports(path, &source, &parsed.file)?;
+    let function = kind.function_name();
     if parsed.file.packages.len() != 1 {
         return Err(format!(
-            "{}: `lt.config.lt` must declare exactly one package exporting `config :: (ctx: ConfigContext) -> ConfigOverlay`",
-            path.display()
+            "{}: {} must declare exactly one package exporting `{function} :: (ctx: ConfigContext) -> ConfigOverlay`",
+            path.display(),
+            kind.subject()
         ));
     }
     let package = &parsed.file.packages[0];
     if package.is_native() {
         return Err(format!(
-            "{}: `lt.config.lt` must be a `package`, not a `native` package",
-            path.display()
+            "{}: {} must be a `package`, not a `native` package",
+            path.display(),
+            kind.subject()
         ));
     }
-    validate_config_signature(path, &source, package)?;
+    validate_config_signature(path, &source, package, kind)?;
 
     let augmented = inject_config_prelude(&source, package)?;
     let normalized_path = normalize(path.to_path_buf());
@@ -138,19 +179,25 @@ pub(crate) fn evaluate_config_overlay(
                 && module
                     .functions
                     .iter()
-                    .any(|function| function.name == "config" && function.is_export)
+                    .any(|function| function.name == kind.function_name() && function.is_export)
         })
         .ok_or_else(|| {
             format!(
-                "{}: `lt.config.lt` does not export `config`",
-                path.display()
+                "{}: {} does not export `{function}`",
+                path.display(),
+                kind.subject()
             )
         })?;
 
     let context_value = build_context_value(&ir, module_id, context);
     let mut call_ctx = new_ctx(1_000_000);
-    let overlay_value = invoke_fn(&ir, module_id, "config", vec![context_value], &mut call_ctx)
-        .map_err(|error| format!("{}: evaluating `config` failed: {error}", path.display()))?;
+    let overlay_value = invoke_fn(&ir, module_id, function, vec![context_value], &mut call_ctx)
+        .map_err(|error| {
+            format!(
+                "{}: evaluating `{function}` failed: {error}",
+                path.display()
+            )
+        })?;
     decode_overlay(&overlay_value)
         .map_err(|error| format!("{}: invalid config overlay: {error}", path.display()))
 }
@@ -259,13 +306,18 @@ fn validate_config_signature(
     path: &Path,
     source: &str,
     package: &ast::PackageDecl,
+    kind: OverlayKind,
 ) -> Result<(), String> {
-    let expected = "`lt.config.lt` must export `config :: (ctx: ConfigContext) -> ConfigOverlay`";
+    let function = kind.function_name();
+    let expected = format!(
+        "{} must export `{function} :: (ctx: ConfigContext) -> ConfigOverlay`",
+        kind.subject()
+    );
     let configs: Vec<&ast::FnDecl> = package
         .items
         .iter()
         .filter_map(|item| match item {
-            ast::PackageItem::Fn(decl) if decl.name == "config" => Some(decl),
+            ast::PackageItem::Fn(decl) if decl.name == function => Some(decl),
             _ => None,
         })
         .collect();
@@ -274,8 +326,9 @@ fn validate_config_signature(
     };
     if configs.len() > 1 {
         return Err(format!(
-            "{}: `lt.config.lt` declares `config` more than once; {expected}",
-            path.display()
+            "{}: {} declares `{function}` more than once; {expected}",
+            path.display(),
+            kind.subject()
         ));
     }
     let valid = decl.is_export
@@ -289,7 +342,7 @@ fn validate_config_signature(
     if !valid {
         let line_col = line_col_at(source, decl.span.start);
         let message = format!(
-            "{expected} (found an exported config with a different signature at line {}, column {})",
+            "{expected} (found an exported `{function}` with a different signature at line {}, column {})",
             line_col.line, line_col.col
         );
         return Err(format!("{}: {message}", path.display()));

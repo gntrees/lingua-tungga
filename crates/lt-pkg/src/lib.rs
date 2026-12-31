@@ -174,6 +174,16 @@ impl ConfigContext {
 enum ProfileSource {
     Inline,
     File(PathBuf),
+    LtFile(PathBuf),
+}
+
+impl ProfileSource {
+    fn location(&self, manifest_path: &Path) -> String {
+        match self {
+            Self::Inline => manifest_path.display().to_string(),
+            Self::File(path) | Self::LtFile(path) => path.display().to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -484,14 +494,8 @@ impl Manifest {
                 .map_err(|error| format!("{}: {error}", path.display()))?;
             for (name, layer) in files {
                 if let Some(existing) = manifest.profiles.get(&name) {
-                    let existing_location = match &existing.source {
-                        ProfileSource::Inline => path.display().to_string(),
-                        ProfileSource::File(file) => file.display().to_string(),
-                    };
-                    let new_location = match &layer.source {
-                        ProfileSource::Inline => path.display().to_string(),
-                        ProfileSource::File(file) => file.display().to_string(),
-                    };
+                    let existing_location = existing.source.location(path);
+                    let new_location = layer.source.location(path);
                     return Err(format!(
                         "{}: duplicate project profile `{name}` defined in {} and {}",
                         path.display(),
@@ -669,6 +673,14 @@ impl Manifest {
         self.default_profile.as_deref()
     }
 
+    /// Source path of a profile defined in `lt.profiles/<name>.lt`, if any.
+    pub fn profile_lt_path(&self, name: &str) -> Option<&Path> {
+        match &self.profiles.get(name)?.source {
+            ProfileSource::LtFile(path) => Some(path.as_path()),
+            ProfileSource::Inline | ProfileSource::File(_) => None,
+        }
+    }
+
     /// Root path derived from the manifest file, made absolute and normalized.
     fn default_project_root(&self) -> String {
         let base = self
@@ -698,12 +710,26 @@ impl Manifest {
         for name in selected {
             validate_profile_name(name)?;
         }
-        let mut overlay = self.overlay_with_profiles(selected)?;
-        self.apply_config_overlay(&mut overlay, selected, context)?;
+        let mut eval_context = context.clone();
+        if eval_context.profiles.is_empty() && !selected.is_empty() {
+            eval_context.profiles = selected.to_vec();
+        }
+        if eval_context.profile.is_empty() {
+            eval_context.profile = eval_context.profiles.last().cloned().unwrap_or_default();
+        }
+        if eval_context.project_root.is_empty() {
+            eval_context.project_root = self.default_project_root();
+        }
+        let mut overlay = self.overlay_with_profiles(selected, &eval_context)?;
+        self.apply_config_overlay(&mut overlay, selected, &eval_context)?;
         self.manifest_from_overlay(overlay)
     }
 
-    fn overlay_with_profiles(&self, selected: &[String]) -> Result<toml::Table, String> {
+    fn overlay_with_profiles(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<toml::Table, String> {
         for name in selected {
             validate_profile_name(name)?;
         }
@@ -714,8 +740,25 @@ impl Manifest {
                 .profiles
                 .get(name)
                 .expect("resolved profile must exist");
-            deep_merge_table(&mut overlay, &layer.overlay);
-            apply_remove_paths(&mut overlay, &layer.remove_paths, name)?;
+            match &layer.source {
+                ProfileSource::LtFile(path) => {
+                    let raw = config_overlay::evaluate_profile_overlay(path, context)?;
+                    let evaluated = parse_profile_layer(
+                        name,
+                        &toml::Value::Table(raw),
+                        ProfileSource::LtFile(path.clone()),
+                        &path.display().to_string(),
+                    )
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                    deep_merge_table(&mut overlay, &evaluated.overlay);
+                    apply_remove_paths(&mut overlay, &evaluated.remove_paths, name)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                }
+                _ => {
+                    deep_merge_table(&mut overlay, &layer.overlay);
+                    apply_remove_paths(&mut overlay, &layer.remove_paths, name)?;
+                }
+            }
         }
         Ok(overlay)
     }
@@ -723,7 +766,7 @@ impl Manifest {
     fn apply_config_overlay(
         &self,
         overlay: &mut toml::Table,
-        selected: &[String],
+        _selected: &[String],
         context: &ConfigContext,
     ) -> Result<BTreeSet<String>, String> {
         let mut dependency_keys = BTreeSet::new();
@@ -738,8 +781,12 @@ impl Manifest {
             return Ok(dependency_keys);
         }
         let mut eval_context = context.clone();
-        eval_context.profiles = selected.to_vec();
-        eval_context.profile = selected.last().cloned().unwrap_or_default();
+        if eval_context.profiles.is_empty() && !_selected.is_empty() {
+            eval_context.profiles = _selected.to_vec();
+        }
+        if eval_context.profile.is_empty() {
+            eval_context.profile = eval_context.profiles.last().cloned().unwrap_or_default();
+        }
         if eval_context.project_root.is_empty() {
             eval_context.project_root = self.default_project_root();
         }
@@ -2018,7 +2065,8 @@ fn discover_profile_files(manifest_path: &Path) -> Result<Vec<(String, ProfileLa
         if !file_type.is_file() {
             continue;
         }
-        if path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        if !matches!(extension, Some("toml") | Some("lt")) {
             continue;
         }
         let name = path
@@ -2026,6 +2074,19 @@ fn discover_profile_files(manifest_path: &Path) -> Result<Vec<(String, ProfileLa
             .and_then(|stem| stem.to_str())
             .ok_or_else(|| format!("{}: profile file name is not valid UTF-8", path.display()))?;
         validate_profile_name(name).map_err(|error| format!("{}: {error}", path.display()))?;
+        if extension == Some("lt") {
+            out.push((
+                name.to_string(),
+                ProfileLayer {
+                    extends: Vec::new(),
+                    remove: Vec::new(),
+                    remove_paths: Vec::new(),
+                    overlay: toml::Table::new(),
+                    source: ProfileSource::LtFile(path.clone()),
+                },
+            ));
+            continue;
+        }
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let value: toml::Value = toml::from_str(&text).map_err(|error| {
@@ -3268,7 +3329,7 @@ fn compose_workspace(
         .filter(|name| root_manifest.profiles.contains_key(*name))
         .cloned()
         .collect();
-    let mut root_overlay = root_manifest.overlay_with_profiles(&root_selected)?;
+    let mut root_overlay = root_manifest.overlay_with_profiles(&root_selected, context)?;
     let mut workspace_dependencies = overlay_dependencies(&root_overlay, "workspace root")?;
     let mut dep_origin = HashMap::new();
     for key in workspace_dependencies.keys() {
@@ -3289,11 +3350,21 @@ fn compose_workspace(
             .filter(|name| member_base.profiles.contains_key(*name))
             .cloned()
             .collect();
-        let member_manifest = if member_selected.is_empty() {
-            member_base.clone()
-        } else {
-            member_base.effective_with_profiles(&member_selected)?
-        };
+        let member_root = absolute_path(member_dir);
+        let member_context = ConfigContext::new(
+            &context.command,
+            selected,
+            &member_root.display().to_string(),
+            &context.vars,
+        );
+        let member_manifest = member_base
+            .effective_with_profiles_and_context(&member_selected, &member_context)
+            .map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    normalize_path(member_dir.join("lt.toml")).display()
+                )
+            })?;
         for (key, spec) in &member_manifest.dependencies {
             if let Some(existing) = workspace_dependencies.get(key) {
                 if existing != spec {
@@ -3769,36 +3840,54 @@ impl Manager {
     /// the root and workspace member manifests, including pure-LT config
     /// overlay evaluation. This does not resolve dependencies or check source.
     pub fn validate_all_profiles(&self) -> Result<(), String> {
-        self.effective_workspace_for(&[])?;
-        for name in self.root_manifest.profile_names() {
-            self.effective_workspace_for(&[name.to_string()])?;
+        let mut names: BTreeSet<String> = self
+            .root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (_, member_base) in &self.member_bases {
+            names.extend(member_base.profile_names().into_iter().map(str::to_string));
         }
-        for (member_dir, member_base) in &self.member_bases {
-            let member_root = member_dir.display().to_string();
-            let base_selected: Vec<String> = Vec::new();
-            let base_context = ConfigContext::new(
-                &self.config_command,
-                &base_selected,
-                &member_root,
-                &self.config_vars,
-            );
-            member_base
-                .effective_with_profiles_and_context(&base_selected, &base_context)
-                .map_err(|error| format!("{}/lt.toml: {error}", member_dir.display()))?;
-            for name in member_base.profile_names() {
-                let selected = vec![name.to_string()];
-                let context = ConfigContext::new(
-                    &self.config_command,
-                    &selected,
-                    &member_root,
-                    &self.config_vars,
-                );
-                member_base
-                    .effective_with_profiles_and_context(&selected, &context)
-                    .map_err(|error| format!("{}/lt.toml: {error}", member_dir.display()))?;
-            }
+        self.effective_workspace_for(&[])?;
+        for name in names {
+            self.effective_workspace_for(&[name])?;
         }
         Ok(())
+    }
+
+    /// Whether any manifest in this workspace defines a project profile `name`.
+    pub fn profile_defined(&self, name: &str) -> bool {
+        self.root_manifest.profiles.contains_key(name)
+            || self
+                .member_bases
+                .iter()
+                .any(|(_, base)| base.profiles.contains_key(name))
+    }
+
+    /// Path of the `.lt` profile definition for `name`, preferring the manifest
+    /// containing the invocation directory when names collide across manifests.
+    pub fn profile_lt_path(&self, name: &str) -> Option<PathBuf> {
+        let local_member = self
+            .member_bases
+            .iter()
+            .find(|(dir, _)| normalize_path(dir.clone()) == self.origin_root)
+            .map(|(_, base)| base);
+        if self.origin_root == self.root {
+            if let Some(path) = self.root_manifest.profile_lt_path(name) {
+                return Some(path.to_path_buf());
+            }
+        } else if let Some(base) = local_member {
+            if let Some(path) = base.profile_lt_path(name) {
+                return Some(path.to_path_buf());
+            }
+        }
+        if let Some(path) = self.root_manifest.profile_lt_path(name) {
+            return Some(path.to_path_buf());
+        }
+        self.member_bases
+            .iter()
+            .find_map(|(_, base)| base.profile_lt_path(name).map(Path::to_path_buf))
     }
 
     fn apply_selected_profiles(&mut self, selected: &[String]) -> Result<(), String> {
@@ -4280,6 +4369,12 @@ impl Manager {
                         path.display()
                     ));
                 }
+                ProfileSource::LtFile(path) => {
+                    return Err(format!(
+                        "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                        path.display()
+                    ));
+                }
                 ProfileSource::File(path) => path.clone(),
             };
             return Ok(DependencyEditTarget::Profile {
@@ -4484,6 +4579,12 @@ impl Manager {
                                 manifest,
                             ));
                         }
+                        Some(ProfileSource::LtFile(path)) => {
+                            return Err(format!(
+                                "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                                path.display()
+                            ));
+                        }
                         Some(ProfileSource::File(_)) => {
                             let layer = match owner {
                                 Some(index) => {
@@ -4596,6 +4697,7 @@ impl Manager {
                                 ProfileSource::File(path) => {
                                     changed_profile_files.push(path.clone())
                                 }
+                                ProfileSource::LtFile(_) => {}
                             }
                         }
                     }
@@ -4611,6 +4713,7 @@ impl Manager {
                                     ProfileSource::File(path) => {
                                         changed_profile_files.push(path.clone())
                                     }
+                                    ProfileSource::LtFile(_) => {}
                                 }
                             }
                         }
@@ -4703,6 +4806,12 @@ impl Manager {
                             writes.push(DependencyWrite::Manifest(
                                 owner_dir.join("lt.toml"),
                                 manifest,
+                            ));
+                        }
+                        Some(ProfileSource::LtFile(path)) => {
+                            return Err(format!(
+                                "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                                path.display()
                             ));
                         }
                         Some(ProfileSource::File(_)) => {

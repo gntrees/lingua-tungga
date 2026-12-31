@@ -2879,7 +2879,17 @@ target = "py"
         .dependencies
         .contains_key("multibase"));
 
-    write(&dir, "lt.profiles/generated.lt", "// generated profile\n");
+    let generated_source = profile_fixture(
+        r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+    );
+    write(&dir, "lt.profiles/generated.lt", &generated_source);
     let generated_add = run_in(
         &dir,
         &["add", "gen", "--path", "dep_a", "--profile", "generated"],
@@ -2896,7 +2906,7 @@ target = "py"
     );
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.profiles/generated.lt")).unwrap(),
-        "// generated profile\n"
+        generated_source
     );
     let generated_remove = run_in(&dir, &["remove", "dep_a", "--profile", "generated"]);
     assert_eq!(
@@ -2932,7 +2942,7 @@ target = "py"
     assert!(!inline.dependencies.contains_key("dep_a"));
     assert_eq!(inline.build.target.as_deref(), Some("py"));
     let base = lt_pkg::Manifest::load(&dir.join("lt.toml")).unwrap();
-    assert_eq!(base.profile_names(), vec!["file", "inline"]);
+    assert_eq!(base.profile_names(), vec!["file", "generated", "inline"]);
 
     let remove_file = run_in(&dir, &["remove", "dep_b", "--profile", "file"]);
     assert_eq!(
@@ -3256,4 +3266,559 @@ target = "py"
     let prune =
         lt_pkg::Manifest::load_with_profiles(&dir.join("lt.toml"), &["prune".to_string()]).unwrap();
     assert!(prune.dependencies.contains_key("base"));
+}
+
+
+fn profile_fixture(body: &str) -> String {
+    format!(
+        r#"lt_profile :: package {{
+  map {{ Map }} :: import "std"
+
+  export profile :: (ctx: ConfigContext) -> ConfigOverlay {{
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "from_lt",
+      ConfigScript(argv: ["sh", "-c", "printf lt"], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    {body}
+  }}
+}}
+"#
+    )
+}
+
+#[test]
+fn lt_profile_file_composes_with_extends_and_selection_order() {
+    let dir = temp_project("lt-profile-compose");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "base-out"
+target = "ts"
+
+[scripts]
+keep = ["sh", "-c", "printf keep"]
+old = ["sh", "-c", "printf old"]
+
+[profiles.inline]
+extends = ["shared"]
+[profiles.inline.build]
+out = "inline-out"
+"#,
+    );
+    write(
+        &dir,
+        "lt.profiles/shared.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("shared-out"), target: Some("py"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["scripts.old"]
+    )"#,
+        ),
+    );
+    write(
+        &dir,
+        "lt.profiles/ci.toml",
+        "extends = [\"shared\"]\n\n[build]\nout = \"ci-out\"\n",
+    );
+    write(&dir, "app.lt", APP);
+
+    let shared = run_in(&dir, &["build", "--profile", "shared", "app.lt"]);
+    assert_eq!(shared.status.code(), Some(0), "{}", stderr(&shared));
+    assert!(dir.join("shared-out/py/gen/app.py").is_file());
+    assert!(!dir.join("base-out").exists());
+
+    let ci = run_in(&dir, &["build", "--profile", "ci", "app.lt"]);
+    assert_eq!(ci.status.code(), Some(0), "{}", stderr(&ci));
+    assert!(dir.join("ci-out/py/gen/app.py").is_file());
+
+    let inline = run_in(&dir, &["build", "--profile", "inline", "app.lt"]);
+    assert_eq!(inline.status.code(), Some(0), "{}", stderr(&inline));
+    assert!(dir.join("inline-out/py/gen/app.py").is_file());
+
+    let run_lt = run_in(&dir, &["run", "--profile", "ci", "from_lt"]);
+    assert_eq!(run_lt.status.code(), Some(0), "{}", stderr(&run_lt));
+    assert_eq!(stdout(&run_lt), "lt");
+
+    let keep = run_in(&dir, &["run", "--profile", "ci", "keep"]);
+    assert_eq!(keep.status.code(), Some(0), "{}", stderr(&keep));
+    assert_eq!(stdout(&keep), "keep");
+
+    let removed = run_in(&dir, &["run", "--profile", "ci", "old"]);
+    assert_eq!(removed.status.code(), Some(2), "{:?}", removed);
+    assert!(
+        stderr(&removed).contains("unknown script `old`"),
+        "{}",
+        stderr(&removed)
+    );
+
+    // A `.toml` and `.lt` definition with the same name in one manifest is a clear error.
+    write(
+        &dir,
+        "lt.profiles/shared.toml",
+        "[build]\ntarget = \"ts\"\n",
+    );
+    let duplicate = run_in(&dir, &["build", "--profile", "ci", "app.lt"]);
+    assert_eq!(duplicate.status.code(), Some(1), "{:?}", duplicate);
+    let err = stderr(&duplicate);
+    assert!(err.contains("duplicate"), "{err}");
+    assert!(err.contains("shared"), "{err}");
+    assert!(err.contains("shared.toml"), "{err}");
+    assert!(err.contains("shared.lt"), "{err}");
+
+    // Inline plus `.lt` is also a duplicate.
+    std::fs::remove_file(dir.join("lt.profiles/shared.toml")).unwrap();
+    write(
+        &dir,
+        "lt.toml",
+        "[profiles.shared]\n[build]\ntarget = \"ts\"\n",
+    );
+    let duplicate_inline = run_in(&dir, &["build", "--profile", "shared", "app.lt"]);
+    assert_eq!(
+        duplicate_inline.status.code(),
+        Some(1),
+        "{:?}",
+        duplicate_inline
+    );
+    let err = stderr(&duplicate_inline);
+    assert!(err.contains("duplicate"), "{err}");
+    assert!(err.contains("shared"), "{err}");
+    assert!(err.contains("shared.lt"), "{err}");
+}
+
+#[test]
+fn member_lt_profiles_and_config_apply_before_workspace_merge_with_context() {
+    let dir = temp_project("member-context");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[build]
+out = "base-root"
+target = "ts"
+
+[dependencies]
+util = { path = "deps/root-base" }
+
+[profiles.ci.build]
+out = "root-ci"
+target = "py"
+"#,
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    dependencies: Map<Utf8, ConfigDependency> :: map.empty()
+      .insert(
+        "extra",
+        ConfigDependency(git: None, path: Some("deps/root-final"), registry: None, version: None, root: None)
+      )
+      .insert(
+        "rootcfg",
+        ConfigDependency(git: None, path: Some("deps/rootcfg"), registry: None, version: None, root: None)
+      )
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("root-ci"), target: Some("py"), packages: map.empty())),
+      dependencies: dependencies,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/lt.profiles/ci.lt",
+        r#"lt_profile :: package {
+  map { Map }, utf8 :: import "std"
+
+  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+    first_ok: Bool :: match ctx.profiles.get(0) {
+      Some(value) => value == "ci"
+      None => false
+    }
+    root_ok: Bool :: ctx.root.contains("/app")
+    good: Bool :: ctx.profile == "ci" && first_ok && root_ok
+    profile_msg: Utf8 :: if good { "profile-context-ok" } else { "profile-context-bad" }
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+      .insert(
+        "extra",
+        ConfigDependency(
+          git: None,
+          path: Some(if good { "../deps/member-good" } else { "../deps/member-bad" }),
+          registry: None,
+          version: None,
+          root: None
+        )
+      )
+      .insert(
+        "memberlt",
+        ConfigDependency(
+          git: None,
+          path: Some(if good { "../deps/memberlt-good" } else { "../deps/memberlt-bad" }),
+          registry: None,
+          version: None,
+          root: None
+        )
+      )
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "member_lt",
+      ConfigScript(argv: ["sh", "-c", `printf ${profile_msg}`], cwd: None, description: None)
+    )
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("member-lt-out"), target: Some("go"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "app/lt.config.lt",
+        r#"lt_config :: package {
+  map { Map }, utf8 :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    first_ok: Bool :: match ctx.profiles.get(0) {
+      Some(value) => value == "ci"
+      None => false
+    }
+    root_ok: Bool :: ctx.root.contains("/app")
+    good: Bool :: ctx.profile == "ci" && first_ok && root_ok
+    config_msg: Utf8 :: if good { "config-context-ok" } else { "config-context-bad" }
+    dependencies: Map<Utf8, ConfigDependency> :: map.empty().insert(
+      "membercfg",
+      ConfigDependency(
+        git: None,
+        path: Some(if good { "../deps/membercfg-good" } else { "../deps/membercfg-bad" }),
+        registry: None,
+        version: None,
+        root: None
+      )
+    )
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "member_cfg",
+      ConfigScript(argv: ["sh", "-c", `printf ${config_msg}`], cwd: None, description: None)
+    )
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: None,
+      dependencies: dependencies,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    write_workspace_dependency(&dir, "deps/root-base", "util", 10);
+    write_workspace_dependency(&dir, "deps/root-final", "extra", 52);
+    write_workspace_dependency(&dir, "deps/rootcfg", "rootcfg", 53);
+    write_workspace_dependency(&dir, "deps/member-good", "extra", 41);
+    write_workspace_dependency(&dir, "deps/member-bad", "extra", 40);
+    write_workspace_dependency(&dir, "deps/memberlt-good", "memberlt", 42);
+    write_workspace_dependency(&dir, "deps/memberlt-bad", "memberlt", 43);
+    write_workspace_dependency(&dir, "deps/membercfg-good", "membercfg", 31);
+    write_workspace_dependency(&dir, "deps/membercfg-bad", "membercfg", 30);
+    write(
+        &dir,
+        "app/app.lt",
+        r#"app :: package {
+  util { value as util_value } :: import "util"
+  extra { value as extra_value } :: import "extra"
+  membercfg { value as membercfg_value } :: import "membercfg"
+  memberlt { value as memberlt_value } :: import "memberlt"
+  rootcfg { value as rootcfg_value } :: import "rootcfg"
+
+  export util_answer :: () -> I64 { util_value() }
+  export extra_answer :: () -> I64 { extra_value() }
+  export membercfg_answer :: () -> I64 { membercfg_value() }
+  export memberlt_answer :: () -> I64 { memberlt_value() }
+  export rootcfg_answer :: () -> I64 { rootcfg_value() }
+}
+"#,
+    );
+
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+
+    for (label, cwd, entry) in [
+        ("root", dir.to_path_buf(), "app/app.lt"),
+        ("member", dir.join("app"), "app.lt"),
+    ] {
+        let build = run_in(&cwd, &["build", "--profile", "ci", entry]);
+        assert_eq!(build.status.code(), Some(0), "{label}: {}", stderr(&build));
+        let out = dir.join("root-ci/py");
+        let extra = std::fs::read_to_string(find_file(&out, "extra.py").unwrap()).unwrap();
+        let membercfg = std::fs::read_to_string(find_file(&out, "membercfg.py").unwrap()).unwrap();
+        let memberlt = std::fs::read_to_string(find_file(&out, "memberlt.py").unwrap()).unwrap();
+        let rootcfg = std::fs::read_to_string(find_file(&out, "rootcfg.py").unwrap()).unwrap();
+        assert!(extra.contains("52"), "{label} extra: {extra}");
+        assert!(membercfg.contains("31"), "{label} membercfg: {membercfg}");
+        assert!(memberlt.contains("42"), "{label} memberlt: {memberlt}");
+        assert!(rootcfg.contains("53"), "{label} rootcfg: {rootcfg}");
+        let _ = std::fs::remove_dir_all(dir.join("root-ci"));
+    }
+
+    let profile_run = run_in(&dir.join("app"), &["run", "--profile", "ci", "member_lt"]);
+    assert_eq!(
+        profile_run.status.code(),
+        Some(0),
+        "{}",
+        stderr(&profile_run)
+    );
+    assert_eq!(stdout(&profile_run), "profile-context-ok");
+
+    let config_run = run_in(&dir.join("app"), &["run", "--profile", "ci", "member_cfg"]);
+    assert_eq!(config_run.status.code(), Some(0), "{}", stderr(&config_run));
+    assert_eq!(stdout(&config_run), "config-context-ok");
+}
+
+#[test]
+fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
+    let dir = temp_project("check-lt-configs");
+    write(&dir, "lt.toml", "[build]\nout = \"base-out\"\n");
+    write(&dir, "app.lt", APP);
+    write(
+        &dir,
+        "lt.profiles/good.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("good-out"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+
+    // An unselected profile `.lt` with a type error still fails `lt check`.
+    write(
+        &dir,
+        "lt.profiles/bad.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(42), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let type_error = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(type_error.status.code(), Some(1), "{:?}", type_error);
+    let err = stderr(&type_error);
+    assert!(err.contains("bad.lt:"), "{err}");
+    assert!(err.contains("-->"), "{err}");
+
+    // Profile `.lt` files enforce the same std-only purity rule.
+    for package in ["fs", "net", "env"] {
+        write(
+            &dir,
+            "lt.profiles/bad.lt",
+            &format!("lt_profile :: package {{\n  {package} :: import \"std\"\n}}\n"),
+        );
+        let output = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+        assert_eq!(output.status.code(), Some(1), "{package}: {:?}", output);
+        let err = stderr(&output);
+        assert!(err.contains("bad.lt:"), "{package}: {err}");
+        assert!(err.contains(&format!("std.{package}")), "{package}: {err}");
+        assert!(err.contains("pure"), "{package}: {err}");
+    }
+
+    // Local/dependency imports are rejected in profile `.lt` files too.
+    write(
+        &dir,
+        "lt.profiles/bad.lt",
+        "lt_profile :: package {\n  helper :: import\n}\n",
+    );
+    let local_import = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(local_import.status.code(), Some(1), "{:?}", local_import);
+    let err = stderr(&local_import);
+    assert!(err.contains("may import only from `std`"), "{err}");
+    assert!(err.contains("bad.lt:"), "{err}");
+
+    // The entry point must be `profile`, not `config`.
+    write(
+        &dir,
+        "lt.profiles/bad.lt",
+        "lt_profile :: package {\n  map { Map } :: import \"std\"\n  export config :: (ctx: ConfigContext) -> ConfigOverlay {\n    deps: Map<Utf8, ConfigDependency> :: map.empty()\n    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()\n    scripts: Map<Utf8, ConfigScript> :: map.empty()\n    ConfigOverlay(build: None, dependencies: deps, native: native, scripts: scripts, api: None, remove: [])\n  }\n}\n",
+    );
+    let wrong_entry = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(wrong_entry.status.code(), Some(1), "{:?}", wrong_entry);
+    let err = stderr(&wrong_entry);
+    assert!(err.contains("must export `profile"), "{err}");
+    assert!(err.contains("bad.lt"), "{err}");
+
+    // Identity removal is rejected for profile `.lt` overlays.
+    write(
+        &dir,
+        "lt.profiles/bad.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("bad-out"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: ["package.name"]
+    )"#,
+        ),
+    );
+    let identity = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(identity.status.code(), Some(1), "{:?}", identity);
+    let err = stderr(&identity);
+    assert!(err.contains("identity"), "{err}");
+    assert!(err.contains("bad.lt"), "{err}");
+
+    // Workspace member config `.lt` and member profile `.lt` are also
+    // type-checked even when another profile is selected for source checking.
+    std::fs::remove_file(dir.join("lt.profiles/bad.lt")).unwrap();
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"app\"]\n");
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(42), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let member_config = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(member_config.status.code(), Some(1), "{:?}", member_config);
+    let err = stderr(&member_config);
+    assert!(err.contains("app/lt.config.lt:"), "{err}");
+    assert!(err.contains("-->"), "{err}");
+
+    write(
+        &dir,
+        "app/lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    write(
+        &dir,
+        "app/lt.profiles/member_bad.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(42), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let member_profile = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
+    assert_eq!(
+        member_profile.status.code(),
+        Some(1),
+        "{:?}",
+        member_profile
+    );
+    let err = stderr(&member_profile);
+    assert!(err.contains("member_bad.lt:"), "{err}");
+    assert!(err.contains("-->"), "{err}");
+}
+
+#[test]
+fn add_and_remove_reject_lt_profile_edits_and_keep_base_editing() {
+    let dir = temp_project("lt-profile-add-remove");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(&dir, "app.lt", APP);
+    write(
+        &dir,
+        "lt.profiles/generated.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    write_workspace_dependency(&dir, "deps/dep", "dep", 7);
+    write_workspace_dependency(&dir, "deps/base", "base", 8);
+
+    for args in [
+        vec!["add", "--profile", "generated", "dep", "--path", "deps/dep"],
+        vec!["remove", "--profile", "generated", "dep"],
+    ] {
+        let output = run_in(&dir, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {:?}", output);
+        let err = stderr(&output);
+        assert!(err.contains("generated.lt"), "{args:?}: {err}");
+        assert!(
+            err.contains("generated") && err.contains("profile"),
+            "{args:?}: {err}"
+        );
+        assert!(
+            err.contains("edit") || err.contains("rewrite"),
+            "{args:?}: {err}"
+        );
+    }
+
+    // Base editing still works on a project that also has `.lt` profiles.
+    let add = run_in(&dir, &["add", "base", "--path", "deps/base"]);
+    assert_eq!(add.status.code(), Some(0), "{}", stderr(&add));
+    let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(
+        manifest.contains("base = { path = \"deps/base\" }"),
+        "{manifest}"
+    );
+
+    let remove = run_in(&dir, &["remove", "base"]);
+    assert_eq!(remove.status.code(), Some(0), "{}", stderr(&remove));
+    let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(!manifest.contains("base = { path"), "{manifest}");
 }
