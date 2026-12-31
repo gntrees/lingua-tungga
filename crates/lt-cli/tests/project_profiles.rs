@@ -317,7 +317,7 @@ out = "ci-out"
 }
 
 #[test]
-fn strict_profile_errors_and_temporary_dependency_rejection_surface() {
+fn strict_profile_errors_surface_without_rejecting_profile_dependencies() {
     let dir = temp_project("errors");
     write(&dir, "app.lt", APP);
 
@@ -342,23 +342,398 @@ fn strict_profile_errors_and_temporary_dependency_rejection_surface() {
         "{}",
         stderr(&output)
     );
+}
+
+fn write_dependency(dir: &Path, name: &str, package_body: &str) {
+    write(dir, &format!("{name}/lt.toml"), "[dependencies]\n");
+    write(
+        dir,
+        &format!("{name}/util.lt"),
+        &format!("util :: package {{\n{package_body}}}\n"),
+    );
+    if name == "dep_extra" {
+        write(
+            dir,
+            &format!("{name}/extra.lt"),
+            &format!("extra :: package {{\n{package_body}}}\n"),
+        );
+    }
+}
+
+#[test]
+fn profile_dependency_graphs_drive_build_check_test_and_lock_v3() {
+    let dir = temp_project("dep-graphs");
+    write_dependency(
+        &dir,
+        "dep_base",
+        "  export value :: () -> I64 { 33 }\n  export base_only :: () -> I64 { 33 }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  export value :: () -> I64 { 11 }\n  export a_only :: () -> I64 { 11 }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  export value :: () -> I64 { 22 }\n  export b_only :: () -> I64 { 22 }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_extra",
+        "  export value :: () -> I64 { 44 }\n  export extra_only :: () -> I64 { 44 }\n",
+    );
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "dep_base" }
+
+[profiles.a.dependencies]
+util = { path = "dep_a" }
+
+[profiles.b.dependencies]
+util = { path = "dep_b" }
+
+[profiles.lite]
+remove = ["dependencies.util"]
+[profiles.lite.dependencies]
+extra = { path = "dep_extra" }
+"#,
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+    write(
+        &dir,
+        "check_a.lt",
+        "check_a :: package {\n  util { a_only } :: import \"util\"\n  export run :: () -> I64 { a_only() }\n}\n",
+    );
+    write(
+        &dir,
+        "check_b.lt",
+        "check_b :: package {\n  util { b_only } :: import \"util\"\n  export run :: () -> I64 { b_only() }\n}\n",
+    );
+    write(
+        &dir,
+        "lite.lt",
+        "lite :: package {\n  extra { value } :: import \"extra\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+    write(
+        &dir,
+        "suite_a.lt",
+        "suite_a :: package {\n  expect :: import \"std\"\n  util { value, a_only } :: import \"util\"\n  sample :: test {\n    expect.eq(value(), 11)\n    expect.eq(a_only(), 11)\n  }\n}\n",
+    );
+    write(
+        &dir,
+        "suite_b.lt",
+        "suite_b :: package {\n  expect :: import \"std\"\n  util { value, b_only } :: import \"util\"\n  sample :: test {\n    expect.eq(value(), 22)\n    expect.eq(b_only(), 22)\n  }\n}\n",
+    );
+
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("version = 3"), "{lock}");
+    assert!(lock.contains("profiles = []"), "{lock}");
+    assert!(lock.contains("profiles = [\"a\"]"), "{lock}");
+    assert!(lock.contains("profiles = [\"b\"]"), "{lock}");
+    assert!(lock.contains("profiles = [\"lite\"]"), "{lock}");
+    assert!(lock.contains("path+dep_base"), "{lock}");
+    assert!(lock.contains("path+dep_a"), "{lock}");
+    assert!(lock.contains("path+dep_b"), "{lock}");
+    assert!(lock.contains("path+dep_extra"), "{lock}");
+
+    // update --all is deterministic across runs.
+    let update_again = run_in(&dir, &["update", "--all"]);
+    assert_eq!(
+        update_again.status.code(),
+        Some(0),
+        "{}",
+        stderr(&update_again)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.lock")).unwrap(),
+        lock,
+        "lock output must be deterministic"
+    );
+
+    // check uses the selected profile's dependency graph.
+    let check_a = run_in(&dir, &["check", "--profile", "a", "check_a.lt"]);
+    assert_eq!(check_a.status.code(), Some(0), "{}", stderr(&check_a));
+    let check_b = run_in(&dir, &["check", "--profile", "b", "check_b.lt"]);
+    assert_eq!(check_b.status.code(), Some(0), "{}", stderr(&check_b));
+    let wrong_check = run_in(&dir, &["check", "--profile", "a", "check_b.lt"]);
+    assert_eq!(wrong_check.status.code(), Some(1), "{:?}", wrong_check);
+    assert!(
+        stderr(&wrong_check).contains("b_only") || stderr(&wrong_check).contains("not exported"),
+        "{}",
+        stderr(&wrong_check)
+    );
+
+    // test uses the selected profile's dependency graph.
+    let test_a = run_in(&dir, &["test", "--profile", "a", "suite_a.lt"]);
+    assert_eq!(test_a.status.code(), Some(0), "{}", stderr(&test_a));
+    let test_b = run_in(&dir, &["test", "--profile", "b", "suite_b.lt"]);
+    assert_eq!(test_b.status.code(), Some(0), "{}", stderr(&test_b));
+    let wrong_test = run_in(&dir, &["test", "--profile", "a", "suite_b.lt"]);
+    assert_eq!(wrong_test.status.code(), Some(1), "{:?}", wrong_test);
+
+    // build emits from the selected graph: 11 / 22 / 33 / 44.
+    for (profiles, entry, expected) in [
+        (vec!["--profile", "a"], "app.lt", "11"),
+        (vec!["--profile", "b"], "app.lt", "22"),
+        (vec![], "app.lt", "33"),
+        (vec!["--profile", "lite"], "lite.lt", "44"),
+    ] {
+        let out_name = if profiles.is_empty() {
+            "out-base".to_string()
+        } else {
+            format!("out-{}", profiles[1])
+        };
+        let mut args = vec!["build".to_string()];
+        args.extend(profiles.iter().map(|s| s.to_string()));
+        args.push(entry.to_string());
+        args.push("--out".to_string());
+        args.push(out_name.clone());
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let build = run_in(&dir, &arg_refs);
+        assert_eq!(build.status.code(), Some(0), "{args:?}: {}", stderr(&build));
+        let dep_module = if profiles.contains(&"--profile") && profiles[1] == "lite" {
+            "extra.ts"
+        } else {
+            "util.ts"
+        };
+        let emitted = find_file(&dir.join(&out_name), dep_module)
+            .unwrap_or_else(|| panic!("missing emitted {dep_module} under {out_name}"));
+        let text = std::fs::read_to_string(emitted).unwrap();
+        assert!(text.contains(expected), "{text}");
+    }
+
+    // build/check/test are read-only for lt.lock.
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    let check = run_in(&dir, &["check", "--profile", "a", "app.lt"]);
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+    let build = run_in(
+        &dir,
+        &["build", "--profile", "b", "app.lt", "--out", "out-ro"],
+    );
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    let test = run_in(&dir, &["test", "--profile", "a", "suite_a.lt"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.lock")).unwrap(),
+        lock,
+        "build/check/test must not rewrite lt.lock"
+    );
+
+    // Lock v2 is rejected clearly and is not used for resolution.
+    write(&dir, "lt.lock", "version = 2\nroot = []\npackage = []\n");
+    let rejected = run_in(&dir, &["check", "--profile", "a", "app.lt"]);
+    assert_eq!(rejected.status.code(), Some(1), "{:?}", rejected);
+    let err = stderr(&rejected);
+    assert!(err.contains("unsupported lock version 2"), "{err}");
+    assert!(err.contains("version 3"), "{err}");
+}
+
+fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some(name) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn update_key_refreshes_the_selected_profile_graph_only() {
+    let dir = temp_project("update-selected");
+    write_dependency(&dir, "dep_a", "  export value :: () -> I64 { 1 }\n");
+    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 2 }\n");
+    write_dependency(&dir, "dep_b2", "  export value :: () -> I64 { 3 }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "dep_a" }
+
+[profiles.b.dependencies]
+util = { path = "dep_b" }
+"#,
+    );
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+    let before = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(before.contains("path+dep_b"), "{before}");
 
     write(
         &dir,
         "lt.toml",
         r#"
 [dependencies]
+util = { path = "dep_a" }
 
-[profiles.ci.dependencies]
-dep = { path = "dep" }
+[profiles.b.dependencies]
+util = { path = "dep_b2" }
 "#,
     );
-    let output = run_in(&dir, &["build", "--profile", "ci", "app.lt"]);
-    assert_eq!(output.status.code(), Some(1), "{:?}", output);
-    let err = stderr(&output);
-    assert!(err.contains("dependencies"), "{err}");
-    assert!(err.contains("not supported"), "{err}");
+    let update_key = run_in(&dir, &["update", "util", "--profile", "b"]);
+    assert_eq!(update_key.status.code(), Some(0), "{}", stderr(&update_key));
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("path+dep_b2"), "{lock}");
+    // Base graph stays pinned to dep_a.
+    let base_section = lock
+        .split("profiles = [\"b\"]")
+        .next()
+        .expect("base graph before profile b");
+    assert!(base_section.contains("path+dep_a"), "{lock}");
+    assert!(!base_section.contains("path+dep_b2"), "{lock}");
+}
 
-    let base = run_in(&dir, &["build", "app.lt"]);
-    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+fn git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn git_dep(tag: &str, value: i64) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lt-cli-profile-git-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "util.lt",
+        &format!("util :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+    );
+    git(&dir, &["init", "--quiet"]);
+    git(&dir, &["add", "."]);
+    git(
+        &dir,
+        &[
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ],
+    );
+    dir
+}
+
+#[test]
+fn profile_git_graphs_pin_distinct_versions_and_verify_selected_graph() {
+    let repo = git_dep("repo", 11);
+    git(&repo, &["tag", "v1.0.0"]);
+    write(
+        &repo,
+        "util.lt",
+        "util :: package {\n  export value :: () -> I64 { 22 }\n}\n",
+    );
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "second",
+        ],
+    );
+    git(&repo, &["tag", "v2.0.0"]);
+    let url = format!("file://{}", repo.to_string_lossy().replace('\\', "/"));
+    let dir = temp_project("git-graphs");
+    write(
+        &dir,
+        "lt.toml",
+        &format!(
+            "[dependencies]\nutil = {{ git = \"{url}\", version = \"=1.0.0\" }}\n\n[profiles.b.dependencies]\nutil = {{ git = \"{url}\", version = \"=2.0.0\" }}\n"
+        ),
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("version = 3"), "{lock}");
+    assert!(lock.contains("profiles = [\"b\"]"), "{lock}");
+    assert!(
+        lock.matches(&format!("source = \"git+{url}\"")).count() >= 2
+            || lock.matches("kind = \"git\"").count() >= 2,
+        "{lock}"
+    );
+
+    let build_base = run_in(&dir, &["build", "app.lt", "--out", "out-base"]);
+    assert_eq!(build_base.status.code(), Some(0), "{}", stderr(&build_base));
+    let base_ts = find_file(&dir.join("out-base"), "util.ts").unwrap();
+    let base_text = std::fs::read_to_string(base_ts).unwrap();
+    assert!(base_text.contains("11"), "{base_text}");
+
+    let build_b = run_in(
+        &dir,
+        &["build", "--profile", "b", "app.lt", "--out", "out-b"],
+    );
+    assert_eq!(build_b.status.code(), Some(0), "{}", stderr(&build_b));
+    let b_ts = find_file(&dir.join("out-b"), "util.ts").unwrap();
+    let b_text = std::fs::read_to_string(b_ts).unwrap();
+    assert!(b_text.contains("22"), "{b_text}");
+
+    // A stack with no lock graph must not fall back to the base graph.
+    write(
+        &dir,
+        "lt.toml",
+        &format!(
+            "[dependencies]\nutil = {{ git = \"{url}\", version = \"=1.0.0\" }}\n\n[profiles.b.dependencies]\nutil = {{ git = \"{url}\", version = \"=2.0.0\" }}\n\n[profiles.c]\n"
+        ),
+    );
+    let missing = run_in(&dir, &["build", "--profile", "c", "app.lt"]);
+    assert_eq!(missing.status.code(), Some(1), "{:?}", missing);
+    assert!(
+        stderr(&missing).contains("not locked"),
+        "{}",
+        stderr(&missing)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.lock")).unwrap(),
+        lock,
+        "failed locked build must not rewrite the lock"
+    );
+
+    let _ = std::fs::remove_dir_all(&repo);
 }

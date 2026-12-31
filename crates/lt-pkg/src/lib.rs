@@ -519,7 +519,6 @@ impl Manifest {
                 .profiles
                 .get(name)
                 .expect("resolved profile must exist");
-            reject_profile_dependencies(name, layer)?;
             deep_merge_table(&mut overlay, &layer.overlay);
             apply_remove_paths(&mut overlay, &layer.remove_paths, name)?;
         }
@@ -1792,24 +1791,6 @@ fn visit_profile(
     Ok(())
 }
 
-fn reject_profile_dependencies(name: &str, layer: &ProfileLayer) -> Result<(), String> {
-    let changes_dependencies = layer
-        .overlay
-        .get("dependencies")
-        .and_then(|value| value.as_table())
-        .is_some_and(|table| !table.is_empty());
-    let removes_dependencies = layer
-        .remove_paths
-        .iter()
-        .any(|path| path.first().map(String::as_str) == Some("dependencies"));
-    if changes_dependencies || removes_dependencies {
-        return Err(format!(
-            "project profile `{name}` changes `[dependencies]`, which is not supported yet (temporary limitation until per-profile dependency graphs are implemented)"
-        ));
-    }
-    Ok(())
-}
-
 fn deep_merge_table(base: &mut toml::Table, overlay: &toml::Table) {
     for (key, value) in overlay {
         match (base.get_mut(key), value) {
@@ -2142,19 +2123,37 @@ fn validate_out(out: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub const LOCK_VERSION: u32 = 3;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockFile {
     version: u32,
     #[serde(default)]
-    root: Vec<LockRoot>,
+    graph: Vec<LockGraphFile>,
     #[serde(default)]
     package: Vec<LockPackage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LockGraphFile {
+    #[serde(default)]
+    profiles: Vec<String>,
+    #[serde(default)]
+    root: Vec<LockRoot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockRoot {
     key: String,
     id: String,
+}
+
+/// One resolved dependency graph for an ordered effective profile stack.
+/// The empty `profiles` stack is the base graph.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockGraph {
+    pub profiles: Vec<String>,
+    pub roots: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2209,17 +2208,22 @@ pub struct LockEdge {
 #[derive(Debug, Clone)]
 pub struct Lockfile {
     pub version: u32,
-    /// Direct dependencies of the project: key -> node id.
+    /// Base graph direct dependencies (empty profile stack), kept for
+    /// compatibility with callers that inspect the default graph directly.
     pub roots: BTreeMap<String, String>,
+    /// Package nodes shared by every profile graph.
     pub packages: BTreeMap<String, LockPackage>,
+    /// Resolved graphs keyed by ordered effective profile stack.
+    pub graphs: BTreeMap<Vec<String>, LockGraph>,
 }
 
 impl Default for Lockfile {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: LOCK_VERSION,
             roots: BTreeMap::new(),
             packages: BTreeMap::new(),
+            graphs: BTreeMap::new(),
         }
     }
 }
@@ -2253,43 +2257,71 @@ impl Lockfile {
                 path.display()
             ));
         };
-        if version != 2 {
+        if version != i64::from(LOCK_VERSION) {
             return Err(format!(
-                "{}: unsupported lock version {}; run `lt update --all`",
-                path.display(),
-                version
+                "{}: unsupported lock version {version}; lt.lock version {LOCK_VERSION} is required (no migration path; run `lt update --all` to regenerate)",
+                path.display()
             ));
         }
         let file: LockFile = value
             .try_into()
             .map_err(|error| format!("{}: invalid lock: {error}", path.display()))?;
         validate_lock(&file, path)?;
-        Ok(Self {
-            version: 2,
-            roots: file
+        let packages = file
+            .package
+            .into_iter()
+            .map(|package| (package.id.clone(), package))
+            .collect();
+        let mut graphs = BTreeMap::new();
+        for graph in file.graph {
+            let profiles = graph.profiles;
+            let roots = graph
                 .root
                 .into_iter()
                 .map(|root| (root.key, root.id))
-                .collect(),
-            packages: file
-                .package
-                .into_iter()
-                .map(|package| (package.id.clone(), package))
-                .collect(),
+                .collect();
+            graphs.insert(profiles.clone(), LockGraph { profiles, roots });
+        }
+        let roots = graphs
+            .get(&Vec::new())
+            .map(|graph| graph.roots.clone())
+            .unwrap_or_default();
+        Ok(Self {
+            version: LOCK_VERSION,
+            roots,
+            packages,
+            graphs,
         })
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        let mut graphs = self.graphs.clone();
+        if graphs.is_empty() {
+            graphs.insert(
+                Vec::new(),
+                LockGraph {
+                    profiles: Vec::new(),
+                    roots: self.roots.clone(),
+                },
+            );
+        }
+        let graph_files: Vec<LockGraphFile> = graphs
+            .iter()
+            .map(|(profiles, graph)| LockGraphFile {
+                profiles: profiles.clone(),
+                root: graph
+                    .roots
+                    .iter()
+                    .map(|(key, id)| LockRoot {
+                        key: key.clone(),
+                        id: id.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
         let file = LockFile {
-            version: 2,
-            root: self
-                .roots
-                .iter()
-                .map(|(key, id)| LockRoot {
-                    key: key.clone(),
-                    id: id.clone(),
-                })
-                .collect(),
+            version: LOCK_VERSION,
+            graph: graph_files,
             package: self.packages.values().cloned().collect(),
         };
         let text = toml::to_string_pretty(&file)
@@ -2299,6 +2331,60 @@ impl Lockfile {
             format!("# Generated by lt. Do not edit by hand.\n{text}"),
         )
         .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    /// Direct dependency roots for one effective profile stack.
+    pub fn roots_for(&self, profiles: &[String]) -> Option<&BTreeMap<String, String>> {
+        if let Some(graph) = self.graphs.get(profiles) {
+            return Some(&graph.roots);
+        }
+        if self.graphs.is_empty() && profiles.is_empty() {
+            return Some(&self.roots);
+        }
+        None
+    }
+
+    pub fn graph(&self, profiles: &[String]) -> Option<&LockGraph> {
+        self.graphs.get(profiles)
+    }
+
+    /// Replace the graph for an ordered profile stack.
+    pub fn set_graph(&mut self, profiles: &[String], roots: BTreeMap<String, String>) {
+        let profiles = profiles.to_vec();
+        if profiles.is_empty() {
+            self.roots = roots.clone();
+        }
+        self.graphs
+            .insert(profiles.clone(), LockGraph { profiles, roots });
+    }
+
+    /// Keep the compatibility base-roots field aligned with the base graph.
+    pub fn sync_roots(&mut self) {
+        if let Some(graph) = self.graphs.get(&Vec::new()) {
+            self.roots = graph.roots.clone();
+        } else if self.graphs.is_empty() {
+            // Leave roots as-is for locks constructed via the legacy fields.
+        }
+    }
+
+    /// Remove one root key from a single profile graph.
+    pub fn remove_root(&mut self, profiles: &[String], key: &str) {
+        if let Some(graph) = self.graphs.get_mut(profiles) {
+            graph.roots.remove(key);
+        }
+        if profiles.is_empty() {
+            self.roots.remove(key);
+        }
+    }
+
+    fn all_root_ids(&self) -> Vec<String> {
+        if self.graphs.is_empty() {
+            return self.roots.values().cloned().collect();
+        }
+        self.graphs
+            .values()
+            .flat_map(|graph| graph.roots.values().cloned())
+            .collect()
     }
 }
 
@@ -2568,19 +2654,78 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
             }
         }
     }
-    let mut root_keys = HashSet::new();
-    for root in &file.root {
-        if !is_dependency_key(&root.key) {
-            return fail(format!("lock root key `{}` is invalid", root.key));
+    let packages_by_id: HashMap<&str, &LockPackage> = file
+        .package
+        .iter()
+        .map(|package| (package.id.as_str(), package))
+        .collect();
+    let mut seen_graphs: HashSet<Vec<String>> = HashSet::new();
+    for graph in &file.graph {
+        if !seen_graphs.insert(graph.profiles.clone()) {
+            let label = if graph.profiles.is_empty() {
+                "base".to_string()
+            } else {
+                graph.profiles.join(",")
+            };
+            return fail(format!("duplicate lock graph for profile stack `{label}`"));
         }
-        if !root_keys.insert(root.key.clone()) {
-            return fail(format!("duplicate lock root key `{}`", root.key));
+        for profile in &graph.profiles {
+            if !is_valid_profile_name(profile) {
+                return fail(format!(
+                    "lock graph contains invalid project profile name `{profile}`"
+                ));
+            }
         }
-        if !ids.contains(&root.id) {
-            return fail(format!(
-                "lock root `{}` points to missing id `{}`",
-                root.key, root.id
-            ));
+        let label = if graph.profiles.is_empty() {
+            "base".to_string()
+        } else {
+            graph.profiles.join(",")
+        };
+        let mut root_keys = HashSet::new();
+        let mut roots = BTreeMap::new();
+        for root in &graph.root {
+            if !is_dependency_key(&root.key) {
+                return fail(format!("lock root key `{}` is invalid", root.key));
+            }
+            if !root_keys.insert(root.key.clone()) {
+                return fail(format!(
+                    "duplicate lock root key `{}` in graph `{label}`",
+                    root.key
+                ));
+            }
+            if !ids.contains(&root.id) {
+                return fail(format!(
+                    "lock root `{}` points to missing id `{}`",
+                    root.key, root.id
+                ));
+            }
+            roots.insert(root.key.clone(), root.id.clone());
+        }
+        let mut source_to_id: HashMap<&str, &str> = HashMap::new();
+        let mut stack: Vec<&str> = roots.values().map(String::as_str).collect();
+        let mut visited: HashSet<&str> = HashSet::new();
+        while let Some(id) = stack.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(package) = packages_by_id.get(id) else {
+                return fail(format!(
+                    "graph `{label}` points to missing package id `{id}`"
+                ));
+            };
+            if let Some(existing) = source_to_id.get(package.source.as_str()) {
+                if *existing != package.id.as_str() {
+                    return fail(format!(
+                        "lock graph `{label}` resolves source `{}` to multiple versions `{existing}` and `{}`",
+                        package.source, package.id
+                    ));
+                }
+            } else {
+                source_to_id.insert(package.source.as_str(), package.id.as_str());
+            }
+            for edge in &package.dependencies {
+                stack.push(edge.id.as_str());
+            }
         }
     }
     Ok(())
@@ -2604,8 +2749,12 @@ pub struct Manager {
     origin_root: PathBuf,
     /// Root manifest's own dependency table (without workspace members).
     root_manifest: Manifest,
-    /// Workspace member directories and their manifests.
+    /// Workspace member directories and their selected effective manifests.
     members: Vec<(PathBuf, Manifest)>,
+    /// Workspace member directories and their base manifests.
+    member_bases: Vec<(PathBuf, Manifest)>,
+    /// Selected effective profile stack for this manager.
+    selected_profiles: Vec<String>,
     /// Effective root dependency key -> directory of the manifest declaring it.
     dep_origin: HashMap<String, PathBuf>,
     manifests: HashMap<PathBuf, Manifest>,
@@ -2727,6 +2876,7 @@ impl Manager {
         };
         let mut dep_origin = HashMap::new();
         let mut members = Vec::new();
+        let mut member_bases = Vec::new();
         let root_dir = if root == Path::new(".") {
             PathBuf::from(".")
         } else {
@@ -2745,6 +2895,7 @@ impl Manager {
                 let member_manifest_path = member_dir.join("lt.toml");
                 match Manifest::load(&member_manifest_path) {
                     Ok(member_base) => {
+                        member_bases.push((member_dir.clone(), member_base.clone()));
                         let member_selected: Vec<String> = selected
                             .iter()
                             .filter(|name| {
@@ -2832,6 +2983,8 @@ impl Manager {
             origin_root,
             root_manifest,
             members,
+            member_bases,
+            selected_profiles: selected,
             dep_origin,
             manifests,
             resolved_keys: HashMap::new(),
@@ -2845,6 +2998,95 @@ impl Manager {
             dirty: false,
             updating: false,
         }
+    }
+
+    fn effective_workspace_for(
+        &self,
+        selected: &[String],
+    ) -> Result<
+        (
+            Manifest,
+            Vec<(PathBuf, Manifest)>,
+            HashMap<String, PathBuf>,
+            HashMap<PathBuf, Manifest>,
+        ),
+        String,
+    > {
+        let root_manifest_path = if self.root == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            self.root.join("lt.toml")
+        };
+        let mut effective = if selected.is_empty() {
+            self.root_manifest.clone()
+        } else {
+            self.root_manifest.effective_with_profiles(selected)?
+        };
+        let root_dir = if self.root == Path::new(".") {
+            PathBuf::from(".")
+        } else {
+            self.root.clone()
+        };
+        let mut dep_origin = HashMap::new();
+        for key in effective.dependencies.keys() {
+            dep_origin.insert(key.clone(), root_dir.clone());
+        }
+        let mut members = Vec::new();
+        for (member_dir, member_base) in &self.member_bases {
+            let member_manifest_path = member_dir.join("lt.toml");
+            let member_selected: Vec<String> = selected
+                .iter()
+                .filter(|name| {
+                    member_base
+                        .profile_names()
+                        .iter()
+                        .any(|defined| defined == name)
+                })
+                .cloned()
+                .collect();
+            let member_manifest = if member_selected.is_empty() {
+                member_base.clone()
+            } else {
+                member_base.effective_with_profiles(&member_selected)?
+            };
+            for (key, spec) in &member_manifest.dependencies {
+                if let Some(existing) = effective.dependencies.get(key) {
+                    if existing != spec {
+                        let existing_manifest = normalize_path(
+                            dep_origin
+                                .get(key)
+                                .map(|dir| dir.join("lt.toml"))
+                                .unwrap_or_else(|| root_manifest_path.clone()),
+                        );
+                        return Err(format!(
+                            "dependency `{key}` has different specs in `{}` and `{}`",
+                            existing_manifest.display(),
+                            normalize_path(member_manifest_path.clone()).display()
+                        ));
+                    }
+                } else {
+                    effective.dependencies.insert(key.clone(), spec.clone());
+                    dep_origin.insert(key.clone(), member_dir.clone());
+                }
+            }
+            members.push((member_dir.clone(), member_manifest));
+        }
+        let mut manifests = HashMap::new();
+        manifests.insert(self.root.clone(), effective.clone());
+        for (member_dir, member_manifest) in &members {
+            manifests.insert(member_dir.clone(), member_manifest.clone());
+        }
+        Ok((effective, members, dep_origin, manifests))
+    }
+
+    fn apply_selected_profiles(&mut self, selected: &[String]) -> Result<(), String> {
+        let (effective, members, dep_origin, manifests) = self.effective_workspace_for(selected)?;
+        self.manifest = effective;
+        self.members = members;
+        self.dep_origin = dep_origin;
+        self.manifests = manifests;
+        self.selected_profiles = selected.to_vec();
+        Ok(())
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -2985,10 +3227,14 @@ impl Manager {
         let mut keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         keys.retain(|other| other != key);
         keys.insert(0, key.to_string());
-        let synced = self
-            .resolve_update(&keys, false, Some(key))
-            .and_then(|()| self.sync_native_providers(&[key.to_string()]))
-            .and_then(|()| self.save_root_manifest_if_native_changed(&previous_root.native));
+        self.warnings.clear();
+        let synced = (|| -> Result<(), String> {
+            let (graph, packages) = self.resolve_selected_graph(&keys, false, Some(key))?;
+            self.merge_graph_into_lock(graph, packages);
+            self.sync_native_providers(&[key.to_string()])?;
+            self.save_root_manifest_if_native_changed(&previous_root.native)?;
+            Ok(())
+        })();
         if let Err(error) = synced {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
@@ -3010,27 +3256,78 @@ impl Manager {
     pub fn update_all(&mut self) -> Result<(), String> {
         let previous_effective = self.manifest.clone();
         let previous_root = self.root_manifest.clone();
+        let previous_members = self.members.clone();
+        let previous_origin = self.dep_origin.clone();
         let previous_manifests = self.manifests.clone();
+        let previous_selected = self.selected_profiles.clone();
         let previous_lock = self.lock.clone();
         let previous_dirty = self.dirty;
         let previous_roots = self.root_dependency_roots.clone();
+        let previous_warnings = self.warnings.clone();
         let previous_lock_load_error = self.lock_load_error.clone();
-        let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
-        let synced = self
-            .resolve_update(&keys, true, None)
-            .and_then(|()| {
-                self.sync_native_providers(&keys)?;
-                self.cleanup_stale_managed_providers(&keys);
-                Ok(())
-            })
-            .and_then(|()| self.save_root_manifest_if_native_changed(&previous_root.native));
+        let original_selected = self.selected_profiles.clone();
+        let original_keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+        let mut known_profiles: BTreeSet<String> = BTreeSet::new();
+        for name in self.root_manifest.profile_names() {
+            known_profiles.insert(name.to_string());
+        }
+        for (_, member_base) in &self.member_bases {
+            for name in member_base.profile_names() {
+                known_profiles.insert(name.to_string());
+            }
+        }
+        let mut stacks: BTreeSet<Vec<String>> = BTreeSet::new();
+        stacks.insert(Vec::new());
+        for name in &known_profiles {
+            stacks.insert(vec![name.clone()]);
+        }
+        for profiles in self.lock.graphs.keys() {
+            if profiles.iter().all(|name| known_profiles.contains(name)) {
+                stacks.insert(profiles.clone());
+            }
+        }
+        if original_selected
+            .iter()
+            .all(|name| known_profiles.contains(name))
+        {
+            stacks.insert(original_selected.clone());
+        }
+        let synced = (|| -> Result<(), String> {
+            self.warnings.clear();
+            let mut graphs = BTreeMap::new();
+            let mut packages = BTreeMap::new();
+            let mut captured_roots = HashMap::new();
+            for stack in &stacks {
+                self.apply_selected_profiles(stack)?;
+                let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+                let (graph, graph_packages) = self.resolve_selected_graph(&keys, true, None)?;
+                packages.extend(graph_packages);
+                graphs.insert(stack.clone(), graph);
+                if stack == &original_selected {
+                    captured_roots = self.root_dependency_roots.clone();
+                }
+            }
+            self.lock.graphs = graphs;
+            self.lock.packages = packages;
+            self.lock.sync_roots();
+            self.apply_selected_profiles(&original_selected)?;
+            self.root_dependency_roots = captured_roots;
+            self.sync_native_providers(&original_keys)?;
+            self.cleanup_stale_managed_providers(&original_keys);
+            self.save_root_manifest_if_native_changed(&previous_root.native)?;
+            Ok(())
+        })();
         if let Err(error) = synced {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
+            self.members = previous_members;
+            self.dep_origin = previous_origin;
             self.manifests = previous_manifests;
+            self.selected_profiles = previous_selected;
             self.lock = previous_lock;
             self.dirty = previous_dirty;
             self.root_dependency_roots = previous_roots;
+            self.warnings = previous_warnings;
             self.lock_load_error = previous_lock_load_error;
             self.resolved_keys.clear();
             self.root_sources.clear();
@@ -3046,21 +3343,21 @@ impl Manager {
         Ok(())
     }
 
-    fn resolve_update(
+    fn resolve_selected_graph(
         &mut self,
         keys: &[String],
         all_movable: bool,
         target_key: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
         let previous_updating = self.updating;
         self.updating = true;
-        let result = (|| -> Result<(), String> {
-            self.warnings.clear();
+        let result = (|| -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
             self.fetched_anchors.clear();
             self.root_dependency_roots.clear();
             let mut solver = Solver::new(self, all_movable, target_key.map(str::to_string));
             let solution = solver.solve(keys)?;
-            let new_lock = self.materialize_solution(&solution)?;
+            let profiles = self.selected_profiles.clone();
+            let (graph, packages) = self.materialize_solution(&solution, &profiles)?;
             for edge in &solution.root_edges {
                 let Some(decision) = solution.decisions.get(&edge.source) else {
                     continue;
@@ -3080,16 +3377,25 @@ impl Manager {
                     self.root_dependency_roots.insert(edge.key.clone(), root);
                 }
             }
-            self.lock = new_lock;
             self.resolved_keys.clear();
             self.root_sources.clear();
             self.root_ids.clear();
             self.package_keys.clear();
             self.fetched_anchors.clear();
-            Ok(())
+            Ok((graph, packages))
         })();
         self.updating = previous_updating;
         result
+    }
+
+    fn merge_graph_into_lock(&mut self, graph: LockGraph, packages: BTreeMap<String, LockPackage>) {
+        let profiles = graph.profiles.clone();
+        for (id, package) in packages {
+            self.lock.packages.insert(id, package);
+        }
+        self.lock.set_graph(&profiles, graph.roots);
+        self.prune_lock();
+        self.lock.sync_roots();
     }
 
     pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
@@ -3100,6 +3406,7 @@ impl Manager {
         let previous_effective = self.manifest.clone();
         let previous_root = self.root_manifest.clone();
         let previous_members = self.members.clone();
+        let previous_bases = self.member_bases.clone();
         let previous_origin = self.dep_origin.clone();
         let previous_manifests = self.manifests.clone();
         let previous_lock = self.lock.clone();
@@ -3136,6 +3443,13 @@ impl Manager {
                     .1
                     .dependencies
                     .insert(key.to_string(), spec.clone());
+                if let Some((_, base)) = self
+                    .member_bases
+                    .iter_mut()
+                    .find(|(dir, _)| dir == &self.members[index].0)
+                {
+                    base.dependencies.insert(key.to_string(), spec.clone());
+                }
                 self.manifests
                     .insert(self.members[index].0.clone(), self.members[index].1.clone());
             }
@@ -3150,31 +3464,33 @@ impl Manager {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         let mut ordered = vec![key.to_string()];
         ordered.extend(keys.into_iter().filter(|other| other != key));
-        let written = self
-            .resolve_update(&ordered, false, Some(key))
-            .and_then(|()| self.sync_native_providers(&[key.to_string()]))
-            .and_then(|()| {
-                let mut writes: Vec<(PathBuf, Manifest)> = Vec::new();
-                match member_index {
-                    Some(index) => {
-                        writes.push((
-                            self.members[index].0.join("lt.toml"),
-                            self.members[index].1.clone(),
-                        ));
-                        if self.root_manifest.native != previous_root.native {
-                            writes.push((self.root.join("lt.toml"), self.root_manifest.clone()));
-                        }
-                    }
-                    None => {
+        self.warnings.clear();
+        let written = (|| -> Result<(), String> {
+            let (graph, packages) = self.resolve_selected_graph(&ordered, false, Some(key))?;
+            self.merge_graph_into_lock(graph, packages);
+            self.sync_native_providers(&[key.to_string()])?;
+            let mut writes: Vec<(PathBuf, Manifest)> = Vec::new();
+            match member_index {
+                Some(index) => {
+                    writes.push((
+                        self.members[index].0.join("lt.toml"),
+                        self.members[index].1.clone(),
+                    ));
+                    if self.root_manifest.native != previous_root.native {
                         writes.push((self.root.join("lt.toml"), self.root_manifest.clone()));
                     }
                 }
-                save_manifest_writes(&writes)
-            });
+                None => {
+                    writes.push((self.root.join("lt.toml"), self.root_manifest.clone()));
+                }
+            }
+            save_manifest_writes(&writes)
+        })();
         if let Err(error) = written {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
             self.members = previous_members;
+            self.member_bases = previous_bases;
             self.dep_origin = previous_origin;
             self.manifests = previous_manifests;
             self.lock = previous_lock;
@@ -3255,6 +3571,9 @@ impl Manager {
         }
         self.root_manifest = root_updated;
         self.members = members_updated;
+        for (_, member_base) in &mut self.member_bases {
+            member_base.dependencies.remove(key);
+        }
         self.manifest.dependencies.remove(key);
         self.manifest.native = self.root_manifest.native.clone();
         self.dep_origin.remove(key);
@@ -3265,8 +3584,9 @@ impl Manager {
             self.manifests
                 .insert(member_dir.clone(), member_manifest.clone());
         }
-        self.lock.roots.remove(key);
+        self.lock.remove_root(&self.selected_profiles, key);
         self.prune_lock();
+        self.lock.sync_roots();
         self.resolved_keys.clear();
         self.root_sources.clear();
         self.root_ids.clear();
@@ -3278,7 +3598,7 @@ impl Manager {
 
     fn prune_lock(&mut self) {
         let mut live: HashSet<String> = HashSet::new();
-        let mut stack: Vec<String> = self.lock.roots.values().cloned().collect();
+        let mut stack: Vec<String> = self.lock.all_root_ids();
         while let Some(id) = stack.pop() {
             if !live.insert(id.clone()) {
                 continue;
@@ -3748,7 +4068,11 @@ impl Manager {
         Ok(())
     }
 
-    fn materialize_solution(&mut self, solution: &SolveState) -> Result<Lockfile, String> {
+    fn materialize_solution(
+        &mut self,
+        solution: &SolveState,
+        profiles: &[String],
+    ) -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
         struct NodeInfo {
             id: String,
             source: String,
@@ -3949,11 +4273,13 @@ impl Manager {
                 .ok_or_else(|| format!("missing root node for `{}`", edge.source))?;
             roots.insert(edge.key.clone(), node.id.clone());
         }
-        Ok(Lockfile {
-            version: 2,
-            roots,
+        Ok((
+            LockGraph {
+                profiles: profiles.to_vec(),
+                roots,
+            },
             packages,
-        })
+        ))
     }
 }
 
@@ -4071,6 +4397,11 @@ impl DependencyResolver for Manager {
         } else {
             from.clone()
         };
+        let selected_roots = self
+            .lock
+            .roots_for(&self.selected_profiles)
+            .cloned()
+            .unwrap_or_default();
         let resolved = if let Some(path) = &spec.path {
             if Path::new(path).is_absolute() {
                 return Err(format!(
@@ -4133,7 +4464,7 @@ impl DependencyResolver for Manager {
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
                 target
             } else if workspace_root {
-                let id = self.lock.roots.get(key).ok_or_else(|| {
+                let id = selected_roots.get(key).ok_or_else(|| {
                     format!("dependency `{key}` is not locked; run `lt update {key}`")
                 })?;
                 self.lock.packages.get(id).cloned().ok_or_else(|| {
@@ -4208,7 +4539,7 @@ impl DependencyResolver for Manager {
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
                 target
             } else if workspace_root {
-                let id = self.lock.roots.get(key).ok_or_else(|| {
+                let id = selected_roots.get(key).ok_or_else(|| {
                     format!("dependency `{key}` is not locked; run `lt update {key}`")
                 })?;
                 self.lock.packages.get(id).cloned().ok_or_else(|| {
@@ -4297,6 +4628,36 @@ impl DependencyResolver for Manager {
 }
 
 impl Manager {
+    fn graph_package_ids(&self, profiles: &[String]) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        let Some(roots) = self.lock.roots_for(profiles) else {
+            return ids;
+        };
+        let mut stack: Vec<String> = roots.values().cloned().collect();
+        while let Some(id) = stack.pop() {
+            if !ids.insert(id.clone()) {
+                continue;
+            }
+            if let Some(package) = self.lock.packages.get(&id) {
+                for edge in &package.dependencies {
+                    stack.push(edge.id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    fn locked_package_for_source(&self, source: &str, kind: &str) -> Option<LockPackage> {
+        let ids = self.graph_package_ids(&self.selected_profiles);
+        self.lock
+            .packages
+            .values()
+            .find(|package| {
+                ids.contains(&package.id) && package.source == source && package.kind == kind
+            })
+            .cloned()
+    }
+
     fn lock_parent_edge_target(&self, from: &Path, key: &str) -> Option<LockPackage> {
         let parent_id = self.root_ids.get(from)?;
         let parent = self.lock.packages.get(parent_id)?;
@@ -5776,12 +6137,7 @@ impl<'a> Solver<'a> {
     }
 
     fn locked_git_package(&self, source: &str) -> Option<LockPackage> {
-        self.manager
-            .lock
-            .packages
-            .values()
-            .find(|package| package.source == source && package.kind == "git")
-            .cloned()
+        self.manager.locked_package_for_source(source, "git")
     }
 
     fn registry_candidates(
@@ -5814,13 +6170,7 @@ impl<'a> Solver<'a> {
             })
             .collect::<Result<_, _>>()
             .map_err(SolveError::Hard)?;
-        let locked = self
-            .manager
-            .lock
-            .packages
-            .values()
-            .find(|package| package.source == source && package.kind == "registry")
-            .cloned();
+        let locked = self.manager.locked_package_for_source(source, "registry");
         if !movable {
             if let Some(locked_package) = &locked {
                 if let Some(version) = &locked_package.version {

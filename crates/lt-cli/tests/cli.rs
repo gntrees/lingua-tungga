@@ -801,7 +801,7 @@ fn update_repairs_an_unsupported_lock() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
     let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
-    assert!(lock.contains("version = 2"), "{lock}");
+    assert!(lock.contains("version = 3"), "{lock}");
 }
 
 #[test]
@@ -1784,7 +1784,7 @@ fn add_registry_dependency_from_file_registry() {
     let manifest = std::fs::read_to_string(project.join("lt.toml")).unwrap();
     assert!(manifest.contains("registry = \"main\""), "{manifest}");
     let lock = std::fs::read_to_string(project.join("lt.lock")).unwrap();
-    assert!(lock.contains("version = 2"), "{lock}");
+    assert!(lock.contains("version = 3"), "{lock}");
     assert!(
         lock.contains(&format!("registry+{index_url}#money@1.0.0")),
         "{lock}"

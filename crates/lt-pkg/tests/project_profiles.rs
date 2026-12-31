@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use lt_hir::BoundaryMode;
+use lt_hir::{BoundaryMode, DependencyResolver};
 use lt_pkg::{resolve_profile_selection, Manager, Manifest, Mode, Script};
 
 fn temp_project(tag: &str) -> PathBuf {
@@ -360,31 +360,269 @@ fn strict_validation_rejects_unknown_fields_and_bad_profile_names() {
 }
 
 #[test]
-fn profile_dependency_changes_fail_with_temporary_unsupported_error() {
+fn profile_dependency_changes_merge_add_override_and_remove() {
     let dir = temp_project("deps");
     write(
         &dir.join("lt.toml"),
         r#"
 [dependencies]
 util = { path = "util" }
+keep = { path = "keep" }
 
 [profiles.with-dep.dependencies]
 extra = { path = "extra" }
+
+[profiles.override-dep.dependencies]
+util = { path = "util-v2" }
 
 [profiles.remove-dep]
 remove = ["dependencies.util"]
 "#,
     );
-    // Unselected profiles do not fail base loading.
+    // Unselected profiles keep the base dependency table.
     let base = Manifest::load(&dir.join("lt.toml")).unwrap();
     assert!(base.dependencies.contains_key("util"));
 
-    for profile in ["with-dep", "remove-dep"] {
-        let error =
-            Manifest::load_with_profiles(&dir.join("lt.toml"), &[profile.to_string()]).unwrap_err();
-        assert!(error.contains("dependencies"), "{profile}: {error}");
-        assert!(error.contains("not supported"), "{profile}: {error}");
+    let with =
+        Manifest::load_with_profiles(&dir.join("lt.toml"), &["with-dep".to_string()]).unwrap();
+    assert!(with.dependencies.contains_key("util"));
+    assert_eq!(
+        with.dependencies
+            .get("extra")
+            .and_then(|spec| spec.path.as_deref()),
+        Some("extra")
+    );
+
+    let overridden =
+        Manifest::load_with_profiles(&dir.join("lt.toml"), &["override-dep".to_string()]).unwrap();
+    assert_eq!(
+        overridden
+            .dependencies
+            .get("util")
+            .and_then(|spec| spec.path.as_deref()),
+        Some("util-v2")
+    );
+
+    let removed =
+        Manifest::load_with_profiles(&dir.join("lt.toml"), &["remove-dep".to_string()]).unwrap();
+    assert!(!removed.dependencies.contains_key("util"));
+    assert!(removed.dependencies.contains_key("keep"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lock_v3_round_trips_profile_graphs_with_shared_packages() {
+    let dir = temp_project("lock-v3");
+    let path = dir.join("lt.lock");
+    let second = dir.join("lt-2.lock");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let id = format!("git+example.test/a#{commit}");
+    let mut lock = lt_pkg::Lockfile::default();
+    assert_eq!(lock.version, 3);
+    lock.packages.insert(
+        id.clone(),
+        lt_pkg::LockPackage {
+            id: id.clone(),
+            source: "git+example.test/a".to_string(),
+            kind: "git".to_string(),
+            url: Some("https://example.test/a".to_string()),
+            registry: None,
+            version: Some("v1.0.0".to_string()),
+            commit: Some(commit.to_string()),
+            checksum: None,
+            root: ".".to_string(),
+            yanked: false,
+            attestation: None,
+            log_checkpoint: None,
+            files: Vec::new(),
+            dependencies: Vec::new(),
+        },
+    );
+    let mut base_roots = std::collections::BTreeMap::new();
+    base_roots.insert("a".to_string(), id.clone());
+    lock.set_graph(&[], base_roots.clone());
+    let mut ci_roots = std::collections::BTreeMap::new();
+    ci_roots.insert("a".to_string(), id.clone());
+    lock.set_graph(&["ci".to_string()], ci_roots.clone());
+
+    lock.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("version = 3"), "{text}");
+    assert!(text.contains("profiles = [\"ci\"]"), "{text}");
+    assert!(!text.contains("version = 2"), "{text}");
+
+    let reloaded = lt_pkg::Lockfile::load(&path).unwrap();
+    assert_eq!(reloaded.version, 3);
+    assert_eq!(reloaded.roots, base_roots);
+    assert_eq!(reloaded.roots_for(&["ci".to_string()]), Some(&ci_roots));
+    assert_eq!(reloaded.packages.len(), 1);
+    assert_eq!(reloaded.graphs.len(), 2);
+
+    reloaded.save(&second).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&second).unwrap(),
+        text,
+        "lock serialization must be deterministic"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lock_v3_rejects_v2_and_duplicate_sources_in_one_graph() {
+    let dir = temp_project("lock-v3-invalid");
+    let path = dir.join("lt.lock");
+    write(&path, "version = 2\n");
+    let error = lt_pkg::Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("unsupported lock version 2"), "{error}");
+    assert!(error.contains("version 3"), "{error}");
+
+    let index = "https://example.test/index";
+    let source = format!("registry+{index}#money");
+    let id1 = format!("{source}@1.0.0");
+    let id2 = format!("{source}@2.0.0");
+    let checksum = "a".repeat(64);
+    write(
+        &path,
+        &format!(
+            r#"version = 3
+
+[[graph]]
+profiles = []
+
+[[graph.root]]
+key = "one"
+id = "{id1}"
+
+[[graph.root]]
+key = "two"
+id = "{id2}"
+
+[[package]]
+id = "{id1}"
+source = "{source}"
+kind = "registry"
+registry = "{index}"
+version = "1.0.0"
+checksum = "{checksum}"
+root = "."
+
+[[package]]
+id = "{id2}"
+source = "{source}"
+kind = "registry"
+registry = "{index}"
+version = "2.0.0"
+checksum = "{checksum}"
+root = "."
+"#
+        ),
+    );
+    let error = lt_pkg::Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("multiple"), "{error}");
+    assert!(error.contains("source"), "{error}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn manager_resolves_each_profile_dependency_graph_and_selects_by_stack() {
+    let dir = temp_project("manager-graphs");
+    write(
+        &dir.join("lt.toml"),
+        r#"
+[dependencies]
+util = { path = "dep_base" }
+
+[profiles.a.dependencies]
+util = { path = "dep_a" }
+
+[profiles.b.dependencies]
+util = { path = "dep_b" }
+"#,
+    );
+    for name in ["dep_base", "dep_a", "dep_b"] {
+        write(&dir.join(name).join("lt.toml"), "[dependencies]\n");
+        write(
+            &dir.join(name).join("util.lt"),
+            "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+        );
     }
+    let cache = dir.join("cache");
+    let mut manager = Manager::new(&dir, Mode::Update);
+    manager.cache_dir = cache.clone();
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert_eq!(lock.version, 3);
+    let base_roots = lock.roots_for(&[]).expect("base graph");
+    let a_roots = lock.roots_for(&["a".to_string()]).expect("profile a graph");
+    let b_roots = lock.roots_for(&["b".to_string()]).expect("profile b graph");
+    assert_ne!(base_roots.get("util"), a_roots.get("util"));
+    assert_ne!(a_roots.get("util"), b_roots.get("util"));
+    assert!(base_roots
+        .get("util")
+        .is_some_and(|id| id.ends_with("dep_base")));
+    assert!(a_roots.get("util").is_some_and(|id| id.ends_with("dep_a")));
+    assert!(b_roots.get("util").is_some_and(|id| id.ends_with("dep_b")));
+
+    for (profile, expected) in [("a", "dep_a"), ("b", "dep_b")] {
+        let mut locked = Manager::new_with_profiles(&dir, Mode::Locked, &[profile.to_string()]);
+        locked.cache_dir = cache.clone();
+        assert!(locked.load_error.is_none(), "{:?}", locked.load_error);
+        let resolved = locked.resolve(&dir, "util").unwrap();
+        assert!(
+            resolved.root.ends_with(expected),
+            "{}: {}",
+            profile,
+            resolved.root.display()
+        );
+    }
+
+    // Rewriting all graphs reflects manifest changes for every profile while
+    // keeping deterministic serialization.
+    write(
+        &dir.join("lt.toml"),
+        r#"
+[dependencies]
+util = { path = "dep_base" }
+
+[profiles.a.dependencies]
+util = { path = "dep_a2" }
+
+[profiles.b.dependencies]
+util = { path = "dep_b" }
+"#,
+    );
+    write(&dir.join("dep_a2/lt.toml"), "[dependencies]\n");
+    write(
+        &dir.join("dep_a2/util.lt"),
+        "util :: package {\n  export value :: () -> I64 { 2 }\n}\n",
+    );
+    let mut updated = Manager::new(&dir, Mode::Update);
+    updated.cache_dir = cache.clone();
+    updated.update_all().unwrap();
+    updated.save().unwrap();
+    let first_text = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    let reloaded = lt_pkg::Lockfile::load(&dir.join("lt.lock")).unwrap();
+    assert!(reloaded
+        .roots_for(&["a".to_string()])
+        .and_then(|roots| roots.get("util"))
+        .is_some_and(|id| id.ends_with("dep_a2")));
+    assert!(reloaded
+        .roots_for(&["b".to_string()])
+        .and_then(|roots| roots.get("util"))
+        .is_some_and(|id| id.ends_with("dep_b")));
+
+    updated.update_all().unwrap();
+    updated.save().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.lock")).unwrap(),
+        first_text,
+        "update --all serialization must be deterministic"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2659,9 +2659,16 @@ fn restore_project_manifests(backups: &[(PathBuf, Option<Vec<u8>>)]) {
 }
 
 fn cmd_update(args: &[String]) -> i32 {
+    let (profiles, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut all = false;
     let mut key: Option<String> = None;
-    for arg in args {
+    for arg in &args {
         match arg.as_str() {
             "--all" => all = true,
             flag if flag.starts_with('-') => {
@@ -2680,7 +2687,7 @@ fn cmd_update(args: &[String]) -> i32 {
         return 2;
     }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = new_profile_manager(&root, Mode::Update, &profiles);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
