@@ -486,7 +486,9 @@ fn load_dir(
             )?;
             continue;
         }
-        if path.extension().and_then(|ext| ext.to_str()) != Some("lt") {
+        if path.extension().and_then(|ext| ext.to_str()) != Some("lt")
+            || lt_hir::is_config_lt_path(&path)
+        {
             continue;
         }
         let stem = path

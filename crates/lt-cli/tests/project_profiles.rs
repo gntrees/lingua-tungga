@@ -4536,3 +4536,93 @@ fn dependency_edits_from_root_can_target_member_only_profile() {
     let profile = std::fs::read_to_string(dir.join("app/lt.profiles/ci.toml")).unwrap();
     assert!(!profile.contains("../deps/dep"), "{profile}");
 }
+
+#[test]
+fn workspace_unknown_default_profile_errors_even_when_cli_selects_other_profile() {
+    let dir = temp_project("unknown-default-cli");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[workspace]
+members = ["app"]
+
+[profile]
+default = "ghost"
+
+[profiles.ci.build]
+target = "py"
+"#,
+    );
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(&dir, "app/app.lt", APP);
+
+    let run = run_in(&dir.join("app"), &["run", "--profile", "ci", "--list"]);
+    assert_eq!(run.status.code(), Some(1), "{:?}", run);
+    let err = stderr(&run);
+    assert!(err.contains("ghost"), "{err}");
+    assert!(err.contains("unknown project profile"), "{err}");
+
+    let migrate = run_in(&dir.join("app"), &["migrate", "--profile", "ci"]);
+    assert_eq!(migrate.status.code(), Some(1), "{:?}", migrate);
+    let err = stderr(&migrate);
+    assert!(err.contains("ghost"), "{err}");
+    assert!(err.contains("unknown project profile"), "{err}");
+}
+
+#[test]
+fn config_path_predicate_ignores_ancestor_directory_named_lt_profiles() {
+    let outer = temp_project("ancestor-lt-profiles");
+    let dir = outer.join("lt.profiles/repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    write(&dir, "lt.toml", "");
+    write(
+        &dir,
+        "src/nested.lt",
+        "nested :: package {\n  export value :: () -> I64 { 3 }\n}\n",
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  nested { value } :: import\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+}
+
+#[test]
+fn migrate_from_workspace_root_uses_member_effective_profile_for_member_files() {
+    let dir = temp_project("workspace-migrate-member-profile");
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"app\"]\n");
+    write(
+        &dir,
+        "a_root.lt",
+        "root :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+    );
+    write(
+        &dir,
+        "app/lt.toml",
+        r#"
+[profiles.ci.dependencies]
+blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
+"#,
+    );
+    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n";
+    write(&dir, "app/src/post.lt", legacy);
+    let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
+
+    let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
+    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        root_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/lt.toml")).unwrap(),
+        member_before
+    );
+}

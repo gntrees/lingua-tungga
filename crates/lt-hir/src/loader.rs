@@ -25,11 +25,21 @@ pub trait SourceLoader {
 /// True when a `.lt` path is a pure-LT config file rather than a project source
 /// Package: root `lt.config.lt` and files under an `lt.profiles` directory.
 pub fn is_config_lt_path(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()) == Some("lt")
-        && (path.file_name().and_then(|name| name.to_str()) == Some("lt.config.lt")
-            || path
-                .components()
-                .any(|component| component.as_os_str() == "lt.profiles"))
+    if path.extension().and_then(|ext| ext.to_str()) != Some("lt") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if path.file_name().and_then(|name| name.to_str()) == Some("lt.config.lt") {
+        return parent.join("lt.toml").is_file();
+    }
+    if parent.file_name().and_then(|name| name.to_str()) == Some("lt.profiles") {
+        return parent
+            .parent()
+            .is_some_and(|root| root.join("lt.toml").is_file());
+    }
+    false
 }
 
 pub struct FsLoader;

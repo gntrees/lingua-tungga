@@ -2317,7 +2317,7 @@ fn scan_lt_packages(root: &Path) -> Result<BTreeMap<String, bool>, String> {
             if file_type.is_dir() {
                 if matches!(
                     name.as_ref(),
-                    ".git" | "target" | "out" | "node_modules" | "vendor" | "lt.profiles"
+                    ".git" | "target" | "out" | "node_modules" | "vendor"
                 ) {
                     continue;
                 }
@@ -3911,6 +3911,13 @@ impl Manager {
             .into_iter()
             .map(str::to_string)
             .collect()
+    }
+
+    /// Effective manifest for a workspace root or member directory, if it is
+    /// part of this manager's discovered workspace.
+    pub fn effective_manifest_for_dir(&self, manifest_root: &Path) -> Option<Manifest> {
+        let dir = absolute_path(manifest_root);
+        self.manifests.get(&dir).cloned()
     }
 
     /// Names of every profile defined in the workspace (root and members).

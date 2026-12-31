@@ -160,9 +160,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for path in entries {
         let metadata = std::fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
-            if path.file_name().and_then(|name| name.to_str()) == Some("lt.profiles") {
-                continue;
-            }
             walk(&path, out)?;
         } else if metadata.is_file()
             && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
@@ -501,6 +498,20 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
+fn validate_workspace_default_profile(
+    known: &BTreeSet<String>,
+    default_profile: Option<&str>,
+) -> Result<(), String> {
+    if let Some(default) = default_profile {
+        if !known.contains(default) {
+            return Err(format!(
+                "`profile.default` names unknown project profile `{default}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn workspace_profile_names(
     root_dir: &Path,
     root_manifest: &Manifest,
@@ -583,6 +594,8 @@ fn resolve_run_manifest(
                 resolve_profile_selection(profiles, env.as_deref(), default_profile.as_deref())
                     .map_err(|error| (1, error))?;
             let known = workspace_profile_names(&root_dir, &root_manifest, &local_dir, &base)
+                .map_err(|error| (1, error))?;
+            validate_workspace_default_profile(&known, default_profile.as_deref())
                 .map_err(|error| (1, error))?;
             for name in &selected {
                 if !known.contains(name) {
@@ -3979,7 +3992,6 @@ fn cmd_migrate(args: &[String]) -> i32 {
     } else {
         lt_pkg::Manifest::default()
     };
-    let dependencies_before = base_manifest.dependencies.clone();
     let local_dir = normalize(if root == Path::new(".") {
         PathBuf::from(".")
     } else {
@@ -4031,6 +4043,10 @@ fn cmd_migrate(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if let Err(error) = validate_workspace_default_profile(&known, default_profile.as_deref()) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
     for name in &selected {
         if !known.contains(name) {
             let suffix = if known.is_empty() {
@@ -4045,11 +4061,6 @@ fn cmd_migrate(args: &[String]) -> i32 {
             return 1;
         }
     }
-    let local_selected: Vec<String> = selected
-        .iter()
-        .filter(|name| base_manifest.profile_names().contains(&name.as_str()))
-        .cloned()
-        .collect();
     let root_abs = if root.is_absolute() {
         root.clone()
     } else {
@@ -4063,20 +4074,66 @@ fn cmd_migrate(args: &[String]) -> i32 {
         &root_abs.display().to_string(),
         &config_vars,
     );
-    let mut manifest =
-        match base_manifest.effective_with_profiles_and_context(&local_selected, &context) {
-            Ok(manifest) => manifest,
-            Err(error) => {
-                eprintln!("lt: {error}");
-                return 1;
-            }
-        };
-    let mut base_manifest = base_manifest;
-    let effective_before = manifest.dependencies.clone();
+    let workspace_manager = lt_pkg::Manager::new_with_profiles_and_config(
+        &local_dir,
+        Mode::Locked,
+        &selected,
+        "migrate",
+        &config_vars,
+    );
+    let mut effective_cache: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
+    let mut base_manifests: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
+    let mut base_before: BTreeMap<PathBuf, BTreeMap<String, lt_pkg::DepSpec>> = BTreeMap::new();
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut removals: Vec<PathBuf> = Vec::new();
     for path in &paths {
-        match migrate_file(path, split, &mut manifest) {
+        let owning = normalize(project_root(std::slice::from_ref(path)));
+        if !base_manifests.contains_key(&owning) {
+            let manifest_file = if owning == Path::new(".") {
+                PathBuf::from("lt.toml")
+            } else {
+                owning.join("lt.toml")
+            };
+            let base_doc = if manifest_file.is_file() {
+                match lt_pkg::Manifest::load(&manifest_file) {
+                    Ok(manifest) => manifest,
+                    Err(error) => {
+                        eprintln!("lt: {error}");
+                        return 1;
+                    }
+                }
+            } else {
+                lt_pkg::Manifest::default()
+            };
+            base_before.insert(owning.clone(), base_doc.dependencies.clone());
+            base_manifests.insert(owning.clone(), base_doc);
+        }
+        if !effective_cache.contains_key(&owning) {
+            let effective =
+                if let Some(manifest) = workspace_manager.effective_manifest_for_dir(&owning) {
+                    manifest
+                } else {
+                    let base_doc = base_manifests.get(&owning).expect("base manifest exists");
+                    let selected_here: Vec<String> = selected
+                        .iter()
+                        .filter(|name| base_doc.profile_names().contains(&name.as_str()))
+                        .cloned()
+                        .collect();
+                    match base_doc.effective_with_profiles_and_context(&selected_here, &context) {
+                        Ok(manifest) => manifest,
+                        Err(error) => {
+                            eprintln!("lt: {error}");
+                            return 1;
+                        }
+                    }
+                };
+            effective_cache.insert(owning.clone(), effective);
+        }
+        let manifest_for_file = effective_cache
+            .get_mut(&owning)
+            .expect("effective manifest");
+        let before = manifest_for_file.dependencies.clone();
+        match migrate_file(path, split, manifest_for_file) {
             Ok(result) => {
                 if result.remove_original {
                     removals.push(path.clone());
@@ -4088,18 +4145,35 @@ fn cmd_migrate(args: &[String]) -> i32 {
                 return 1;
             }
         }
+        let added: Vec<(String, lt_pkg::DepSpec)> = manifest_for_file
+            .dependencies
+            .iter()
+            .filter(|(key, _)| !before.contains_key(*key))
+            .map(|(key, spec)| (key.clone(), spec.clone()))
+            .collect();
+        if let Some(base_doc) = base_manifests.get_mut(&owning) {
+            for (key, spec) in added {
+                base_doc.dependencies.insert(key, spec);
+            }
+        }
     }
-    let added: Vec<(String, lt_pkg::DepSpec)> = manifest
-        .dependencies
-        .iter()
-        .filter(|(key, _)| !effective_before.contains_key(*key))
-        .map(|(key, spec)| (key.clone(), spec.clone()))
+    let changed_manifests: Vec<(PathBuf, Manifest)> = base_manifests
+        .into_iter()
+        .filter(|(dir, manifest)| {
+            base_before
+                .get(dir)
+                .is_some_and(|before| before != &manifest.dependencies)
+        })
+        .map(|(dir, manifest)| {
+            let path = if dir == Path::new(".") {
+                PathBuf::from("lt.toml")
+            } else {
+                dir.join("lt.toml")
+            };
+            (path, manifest)
+        })
         .collect();
-    for (key, spec) in added {
-        base_manifest.dependencies.insert(key, spec);
-    }
-
-    let dependencies_changed = base_manifest.dependencies != dependencies_before;
+    let dependencies_changed = !changed_manifests.is_empty();
     if writes.is_empty() && removals.is_empty() && !dependencies_changed {
         println!("nothing to migrate");
         return 0;
@@ -4111,7 +4185,9 @@ fn cmd_migrate(args: &[String]) -> i32 {
         println!("remove {}", path.display());
     }
     if dependencies_changed {
-        println!("{}", manifest_path.display());
+        for (path, _) in &changed_manifests {
+            println!("{}", path.display());
+        }
     }
     if !write {
         println!("dry run; pass --write to apply");
@@ -4137,9 +4213,11 @@ fn cmd_migrate(args: &[String]) -> i32 {
         }
     }
     if dependencies_changed {
-        if let Err(error) = base_manifest.save(&manifest_path) {
-            eprintln!("lt: {error}");
-            return 1;
+        for (path, manifest) in &changed_manifests {
+            if let Err(error) = manifest.save(path) {
+                eprintln!("lt: {error}");
+                return 1;
+            }
         }
     }
     println!("migrated {} file(s)", writes.len());
@@ -4915,10 +4993,7 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
             if metadata.is_dir() {
-                if matches!(
-                    name,
-                    ".git" | "target" | "out" | "node_modules" | "vendor" | "lt.profiles"
-                ) {
+                if matches!(name, ".git" | "target" | "out" | "node_modules" | "vendor") {
                     continue;
                 }
                 // A nested directory with its own manifest is a separate project
