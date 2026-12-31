@@ -501,10 +501,10 @@ pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> 
             ));
         }
     }
-    if target == "c" {
+    if target == "c" || target == "rs" {
         if let Some(cyclic) = by_value_recursion_error(ir, false) {
             return Some(format!(
-                "target `c` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
+                "target `{target}` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
                 cyclic.name
             ));
         }

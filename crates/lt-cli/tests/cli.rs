@@ -1967,7 +1967,7 @@ fn generic_by_value_recursion_ignores_heap_wrappers() {
 }
 "#;
     std::fs::write(dir.join("rec_ok.lt"), source).unwrap();
-    for target in ["go", "c"] {
+    for target in ["go", "c", "rs"] {
         let output = run_in(&dir, &["build", "-t", target, "rec_ok.lt", "--out", "out"]);
         assert!(
             output.status.success(),
@@ -1993,6 +1993,35 @@ fn generic_by_value_recursion_ignores_heap_wrappers() {
         "Go rejected a heap Variant enum wrapper: {}",
         String::from_utf8_lossy(&go.stderr)
     );
+}
+
+#[test]
+fn rs_rejects_recursive_by_value_types() {
+    let dir = temp_dir("rs-rec");
+    std::fs::write(
+        dir.join("rec.lt"),
+        "rec_rs :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "rs", "rec.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("target `rs`"), "{stderr}");
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+
+    std::fs::write(
+        dir.join("rec_opt.lt"),
+        "rec_opt_rs :: package {\n  export Tree :: enum {\n    Leaf\n    Next(Option<Tree>)\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(
+        &dir,
+        &["build", "-t", "rs", "rec_opt.lt", "--out", "out-opt"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("target `rs`"), "{stderr}");
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
 }
 
 #[cfg(unix)]
