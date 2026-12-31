@@ -316,10 +316,10 @@ fn api_manifest_uses_emitted_c_names_for_prelude_enums() {
     for item in items {
         seen.insert(item["name"].as_str().unwrap().to_string(), item.clone());
     }
-    let num_error = &seen["prelude_c_keep_num_error"];
+    let num_error = &seen["prelude__c_keep__num__error"];
     assert_eq!(num_error["params"][0]["type"], "Lt_value_NumError");
     assert_eq!(num_error["ret"], "Lt_value_NumError");
-    let rounding = &seen["prelude_c_keep_rounding"];
+    let rounding = &seen["prelude__c_keep__rounding"];
     assert_eq!(rounding["params"][0]["type"], "Lt_value_Rounding");
     assert_eq!(rounding["ret"], "Lt_value_Rounding");
 }
@@ -354,7 +354,7 @@ fn api_manifest_matches_the_emitted_c_header_and_consumer() {
         "C header still has a tagged Option<fnptr>: {header}"
     );
     assert!(
-        header.contains("int64_t shop_call_handler(shop_Handler l_h, int64_t l_x);"),
+        header.contains("int64_t shop_call__handler(shop_Handler l_h, int64_t l_x);"),
         "C header is missing the callback-taking function: {header}"
     );
 
@@ -370,14 +370,14 @@ static int64_t one(int64_t x) { return x + 1; }
 
 int main(void) {
     shop_Handler h = { .tag = 5, .run = add, .maybe = NULL };
-    assert(shop_call_handler(h, 3) == 8);
-    shop_Handler h2 = shop_make_handler(2, add);
-    assert(shop_call_handler(h2, 4) == 6);
-    assert(shop_apply_twice(one, 3) == 5);
+    assert(shop_call__handler(h, 3) == 8);
+    shop_Handler h2 = shop_make__handler(2, add);
+    assert(shop_call__handler(h2, 4) == 6);
+    assert(shop_apply__twice(one, 3) == 5);
     shop_Genre fiction = { .tag = 0, .u.Reference = 0 };
-    assert(shop_genre_rank(fiction) == 0);
+    assert(shop_genre__rank(fiction) == 0);
     shop_Genre reference = { .tag = 1, .u.Reference = 7 };
-    assert(shop_genre_rank(reference) == 7);
+    assert(shop_genre__rank(reference) == 7);
     return 0;
 }
 "#,
@@ -685,7 +685,7 @@ fn api_manifest_target_mapping() {
         ("py", "parse", "str", "_lt.Opt[Book]"),
         ("go", "Parse", "lt.Utf8", "lt.Variant"),
         ("c", "shop_parse", "lt_utf8", "Lt_o_n_shop_Book"),
-        ("rs", "parse", "lt::Utf8", "Option<Book>"),
+        ("rs", "parse", "crate::lt::Utf8", "Option<Book>"),
     ] {
         let output = Command::new(bin())
             .args(["api", "--target", target])
@@ -776,17 +776,17 @@ fn api_target_maps_bytes_consistently() {
     assert_eq!(maybe["ret"], "Option<Bytes>");
 
     let cases: [(&str, &str, &str, &str, &str); 5] = [
-        (
-            "ts",
-            "Uint8Array",
-            "Uint8Array",
-            "lt.Opt<Uint8Array>",
-            "echo",
-        ),
+        ("ts", "lt.Bytes", "lt.Bytes", "lt.Opt<lt.Bytes>", "echo"),
         ("py", "bytes", "bytes", "_lt.Opt[bytes]", "echo"),
         ("go", "[]byte", "[]byte", "lt.Variant", "Echo"),
-        ("c", "lt_bytes", "lt_bytes", "Lt_o_by", "bytes_api_echo"),
-        ("rs", "lt::Bytes", "lt::Bytes", "Option<lt::Bytes>", "echo"),
+        ("c", "lt_bytes", "lt_bytes", "Lt_o_by", "bytes__api_echo"),
+        (
+            "rs",
+            "crate::lt::Bytes",
+            "crate::lt::Bytes",
+            "Option<crate::lt::Bytes>",
+            "echo",
+        ),
     ];
     for (target, field_ty, param_ty, option_ty, echo_name) in cases {
         let output = Command::new(bin())
@@ -813,7 +813,7 @@ fn api_target_maps_bytes_consistently() {
         let maybe_name = match target {
             "ts" => "maybeBytes",
             "go" => "MaybeBytes",
-            "c" => "bytes_api_maybe_bytes",
+            "c" => "bytes__api_maybe__bytes",
             _ => "maybe_bytes",
         };
         let maybe = items
@@ -828,11 +828,11 @@ fn api_target_maps_bytes_consistently() {
     assert!(ts_out.join("ts/_lingua_rt/bytes.ts").is_file());
     let ts_source = emitted(&ts_out, "ts/src/bytes_api.ts");
     assert!(
-        ts_source.contains("readonly data: Uint8Array;"),
+        ts_source.contains("readonly data: lt.Bytes;"),
         "{ts_source}"
     );
     assert!(
-        ts_source.contains("export function echo(b: Uint8Array): Uint8Array"),
+        ts_source.contains("export function echo(b: lt.Bytes): lt.Bytes"),
         "{ts_source}"
     );
 
@@ -866,7 +866,7 @@ fn api_target_maps_bytes_consistently() {
     let c_header = emitted(&c_out, "c/lt_api.h");
     assert!(c_header.contains("lt_bytes data;"), "{c_header}");
     assert!(
-        c_header.contains("lt_bytes bytes_api_echo(lt_bytes l_b);"),
+        c_header.contains("lt_bytes bytes__api_echo(lt_bytes l_b);"),
         "{c_header}"
     );
     let c_runtime_h = emitted(&c_out, "c/lt_runtime.h");
@@ -949,11 +949,11 @@ fn api_manifest_maps_native_and_fallback_collections() {
         (
             "ts",
             "readonly string[]",
-            "Map<string, bigint>",
-            "Map<bigint, string>",
-            "Map<string, string>",
+            "lt.NativeMap<string, bigint>",
+            "lt.NativeMap<bigint, string>",
+            "lt.NativeMap<string, string>",
             "lt.LMap<Point, bigint>",
-            "Set<string>",
+            "lt.NativeSet<string>",
             "lt.LSet<Point>",
         ),
         (
@@ -981,13 +981,13 @@ fn api_manifest_maps_native_and_fallback_collections() {
         ),
         (
             "rs",
-            "Vec<lt::Utf8>",
-            "LtDict<i64>",
-            "BTreeMap<i64, lt::Utf8>",
-            "BTreeMap<lt::Utf8, lt::Utf8>",
-            "BTreeMap<Point, i64>",
-            "BTreeSet<lt::Utf8>",
-            "BTreeSet<Point>",
+            "std::vec::Vec<crate::lt::Utf8>",
+            "crate::lt::LtDict<i64>",
+            "std::collections::BTreeMap<i64, crate::lt::Utf8>",
+            "std::collections::BTreeMap<crate::lt::Utf8, crate::lt::Utf8>",
+            "std::collections::BTreeMap<Point, i64>",
+            "std::collections::BTreeSet<crate::lt::Utf8>",
+            "std::collections::BTreeSet<Point>",
         ),
     ];
     for (target, names, prices, by_id, by_name, by_point, tags, points) in cases {
@@ -1099,7 +1099,10 @@ fn api_manifest_qualifies_cross_package_named_types() {
     )
     .unwrap();
 
-    for (target, expected) in [("go", "m1.Point"), ("rs", "alpha::Point")] {
+    for (target, expected) in [
+        ("go", "m1.Point"),
+        ("rs", "crate::__lt_dep_alpha_0_alpha::Point"),
+    ] {
         let output = Command::new(bin())
             .args(["api", "--target", target])
             .arg(&entry)
@@ -1114,5 +1117,117 @@ fn api_manifest_qualifies_cross_package_named_types() {
             .unwrap();
         assert_eq!(wrap["params"][0]["type"], expected, "{target}: {value}");
         assert_eq!(wrap["ret"], expected, "{target}: {value}");
+    }
+}
+
+#[test]
+fn api_manifest_matches_emitter_for_prelude_pair_and_ordering() {
+    let dir = temp_dir("prelude-pair-order");
+    let entry = dir.join("pair_ord.lt");
+    std::fs::write(
+        &entry,
+        r#"pair_ord :: package {
+  ord { Ordering } :: import "std"
+  export api pair_it :: (p: Pair<I64, I64>) -> Pair<I64, I64> { p }
+  export api order_it :: (o: Ordering) -> Ordering { o }
+}
+"#,
+    )
+    .unwrap();
+    for target in ["ts", "py", "go"] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let pair = items
+            .iter()
+            .find(|item| {
+                item["kind"] == "fn"
+                    && item["name"]
+                        .as_str()
+                        .unwrap()
+                        .to_lowercase()
+                        .contains("pair")
+            })
+            .unwrap();
+        let pair_ty = pair["params"][0]["type"].as_str().unwrap().to_string();
+        let order = items
+            .iter()
+            .find(|item| {
+                item["kind"] == "fn"
+                    && item["name"]
+                        .as_str()
+                        .unwrap()
+                        .to_lowercase()
+                        .contains("order")
+            })
+            .unwrap();
+        let order_ty = order["params"][0]["type"].as_str().unwrap().to_string();
+        let out = dir.join(format!("out-{target}"));
+        build(target, &entry, &out);
+        let source = match target {
+            "ts" => std::fs::read_to_string(out.join("ts/src/pair_ord.ts")).unwrap(),
+            "py" => std::fs::read_to_string(out.join("py/gen/pair_ord.py")).unwrap(),
+            _ => std::fs::read_to_string(out.join("go/gen/pair_ord/pair_ord.go")).unwrap(),
+        };
+        assert!(
+            source.contains(&pair_ty),
+            "{target}: manifest type `{pair_ty}` missing from emitted source:\n{source}"
+        );
+        assert!(
+            source.contains(&order_ty),
+            "{target}: manifest type `{order_ty}` missing from emitted source:\n{source}"
+        );
+    }
+}
+
+#[test]
+fn api_manifest_encodes_dependency_module_names_for_c_and_rs() {
+    let dir = temp_dir("encoded-deps");
+    let dep = dir.join("dep/src");
+    std::fs::create_dir_all(&dep).unwrap();
+    std::fs::write(dir.join("dep/lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dep.join("types.lt"),
+        "types :: package {\n  export api Thing :: struct { x: I64 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\ndep = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        "app :: package {\n  types { Thing } :: import \"dep\"\n  export api wrap :: (t: Thing) -> Thing { t }\n}\n",
+    )
+    .unwrap();
+    for target in ["c", "rs"] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let wrap = items.iter().find(|item| item["kind"] == "fn").unwrap();
+        let ty = wrap["params"][0]["type"].as_str().unwrap().to_string();
+        let out = dir.join(format!("out-{target}"));
+        build(target, &entry, &out);
+        let source = if target == "c" {
+            std::fs::read_to_string(out.join("c/lt_api.h")).unwrap()
+        } else {
+            std::fs::read_to_string(out.join("rs/src/lib.rs")).unwrap()
+        };
+        assert!(
+            source.contains(&ty),
+            "{target}: manifest type `{ty}` missing from emitted source"
+        );
     }
 }

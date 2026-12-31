@@ -565,8 +565,9 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
 }
 
 struct RunResult {
-    ok: bool,
     requires_ok: bool,
+    requires_true: Vec<bool>,
+    failed_ensures: Vec<usize>,
     unsupported: Option<String>,
     #[allow(dead_code)]
     error: Option<String>,
@@ -580,6 +581,11 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         .enumerate()
         .map(|(i, (p, _))| (p.clone(), args[i].clone()))
         .collect();
+    let requires_count = fn_decl
+        .clauses
+        .iter()
+        .filter(|c| c.kind == ClauseKind::Requires)
+        .count();
     let inner = (|| -> Result<RunResult, String> {
         // Refined/invariant parameter values must satisfy their predicates.
         for (pname, pty) in &fn_decl.params {
@@ -599,25 +605,42 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 rt.pkg = previous_pkg;
                 if !pred_res? {
                     return Ok(RunResult {
-                        ok: true,
                         requires_ok: false,
+                        requires_true: vec![false; requires_count],
+                        failed_ensures: Vec::new(),
                         unsupported: None,
                         error: None,
                     });
                 }
             }
         }
+        let mut requires_true = vec![false; requires_count];
+        let mut requires_ok = true;
+        let mut req_index = 0usize;
         for c in &fn_decl.clauses {
-            if c.kind == ClauseKind::Requires || c.kind == ClauseKind::Assume {
-                if !eval_contract(&c.e, &bindings, rt, &mut ctx)? {
-                    return Ok(RunResult {
-                        ok: true,
-                        requires_ok: false,
-                        unsupported: None,
-                        error: None,
-                    });
+            match c.kind {
+                ClauseKind::Requires => {
+                    let satisfied = eval_contract(&c.e, &bindings, rt, &mut ctx)?;
+                    requires_true[req_index] = satisfied;
+                    req_index += 1;
+                    requires_ok &= satisfied;
                 }
+                ClauseKind::Assume => {
+                    if !eval_contract(&c.e, &bindings, rt, &mut ctx)? {
+                        requires_ok = false;
+                    }
+                }
+                ClauseKind::Ensures => {}
             }
+        }
+        if !requires_ok {
+            return Ok(RunResult {
+                requires_ok: false,
+                requires_true,
+                failed_ensures: Vec::new(),
+                unsupported: None,
+                error: None,
+            });
         }
         let out = match rt.call_fn(&fn_decl.name, args.to_vec(), &mut ctx) {
             Ok(v) => v,
@@ -628,8 +651,9 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                     None
                 };
                 return Ok(RunResult {
-                    ok: unsupported.is_some(),
                     requires_ok: true,
+                    requires_true,
+                    failed_ensures: Vec::new(),
                     unsupported,
                     error: Some(e),
                 });
@@ -637,22 +661,21 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         };
         let mut bindings2 = bindings.clone();
         bindings2.push(("out".to_string(), out));
-        for c in &fn_decl.clauses {
-            if c.kind != ClauseKind::Ensures {
-                continue;
-            }
+        let mut failed_ensures = Vec::new();
+        for (idx, c) in fn_decl
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Ensures)
+            .enumerate()
+        {
             if !eval_contract(&c.e, &bindings2, rt, &mut ctx)? {
-                return Ok(RunResult {
-                    ok: false,
-                    requires_ok: true,
-                    unsupported: None,
-                    error: None,
-                });
+                failed_ensures.push(idx);
             }
         }
         Ok(RunResult {
-            ok: true,
             requires_ok: true,
+            requires_true,
+            failed_ensures,
             unsupported: None,
             error: None,
         })
@@ -666,8 +689,9 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 None
             };
             RunResult {
-                ok: unsupported.is_some(),
                 requires_ok: true,
+                requires_true: vec![false; requires_count],
+                failed_ensures: Vec::new(),
                 unsupported,
                 error: Some(e),
             }
@@ -675,7 +699,13 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
     }
 }
 
-fn shrink(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val], pkg: &Package) -> Vec<Val> {
+fn shrink(
+    rt: &mut Runtime,
+    fn_decl: &FnDecl,
+    args: &[Val],
+    pkg: &Package,
+    clause_index: usize,
+) -> Vec<Val> {
     let mut best: Vec<Val> = args.to_vec();
     for _ in 0..50 {
         let mut improved = false;
@@ -685,7 +715,7 @@ fn shrink(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val], pkg: &Package) -> Ve
                 let mut trial = best.clone();
                 trial[i] = cand;
                 let r = run_case(rt, fn_decl, &trial);
-                if r.requires_ok && !r.ok {
+                if r.requires_ok && r.failed_ensures.contains(&clause_index) {
                     best = trial;
                     improved = true;
                     break;
@@ -815,9 +845,9 @@ pub fn verify_contracts(
         let mut rng = Rng::new(seed);
         let mut accepted = 0u64;
         let mut attempts_done = 0u64;
-        let mut failed = false;
         let mut unsupported = false;
-        let mut shrunk: Option<Vec<Val>> = None;
+        let mut shrunk_ensures: Vec<Option<Vec<Val>>> = vec![None; ensures.len()];
+        let mut requires_satisfied: Vec<u64> = vec![0; requires.len()];
         let mut first_accepted: Option<Vec<Val>> = None;
         for _ in 0..opts.attempts {
             attempts_done += 1;
@@ -841,6 +871,11 @@ pub fn verify_contracts(
                 unsupported = true;
                 break;
             }
+            for (idx, satisfied) in r.requires_true.iter().enumerate() {
+                if *satisfied {
+                    requires_satisfied[idx] += 1;
+                }
+            }
             if !r.requires_ok {
                 continue;
             }
@@ -848,61 +883,41 @@ pub fn verify_contracts(
             if first_accepted.is_none() {
                 first_accepted = Some(args.clone());
             }
-            if !r.ok {
-                failed = true;
-                let s = shrink(rt, fn_decl, &args, pkg);
-                shrunk = Some(s);
+            for clause_index in 0..ensures.len() {
+                if shrunk_ensures[clause_index].is_none()
+                    && r.failed_ensures.contains(&clause_index)
+                {
+                    let shrunk = shrink(rt, fn_decl, &args, pkg, clause_index);
+                    shrunk_ensures[clause_index] = Some(shrunk);
+                }
+            }
+            if !ensures.is_empty() && shrunk_ensures.iter().all(Option::is_some) {
                 break;
             }
         }
-        let status = if unsupported {
-            Status::Unknown
-        } else if failed && shrunk.is_some() {
-            Status::Failed
-        } else if accepted == 0 {
-            Status::Failed
-        } else if accepted < opts.min_accepted {
-            Status::Unknown
-        } else {
-            Status::Tested
-        };
-        let reason: Option<String> = if unsupported {
-            Some("unknown: unsupported-construct".to_string())
-        } else if !(failed && shrunk.is_some()) && accepted == 0 {
-            Some("no_accepted_samples".to_string())
-        } else if !(failed && shrunk.is_some()) && accepted < opts.min_accepted {
-            Some("under-sampled".to_string())
-        } else {
-            None
-        };
-        let shrunk_json: Option<Json> = shrunk.as_ref().map(|vals| {
+
+        let param_json = |values: &[Val]| -> Json {
             let mut fields = Vec::new();
             for (i, (pname, _)) in fn_decl.params.iter().enumerate() {
-                fields.push((pname.clone(), value_to_json(&vals[i])));
+                fields.push((pname.clone(), value_to_json(&values[i])));
             }
             Json::Obj(fields)
-        });
-
-        let req_status = if unsupported {
-            Status::Unknown
-        } else if accepted == 0 {
-            Status::Failed
-        } else if accepted < opts.min_accepted {
-            Status::Unknown
-        } else {
-            Status::Tested
-        };
-        let req_reason: Option<String> = if unsupported {
-            Some("unknown: unsupported-construct".to_string())
-        } else if accepted == 0 {
-            Some("no_accepted_samples".to_string())
-        } else if accepted < opts.min_accepted {
-            Some("under-sampled".to_string())
-        } else {
-            None
         };
 
-        for (idx, _) in requires.iter().enumerate() {
+        for idx in 0..requires.len() {
+            let satisfied = requires_satisfied[idx];
+            let (req_status, req_reason) = if unsupported {
+                (
+                    Status::Unknown,
+                    Some("unknown: unsupported-construct".to_string()),
+                )
+            } else if satisfied == 0 {
+                (Status::Failed, Some("no_accepted_samples".to_string()))
+            } else if satisfied < opts.min_accepted {
+                (Status::Unknown, Some("under-sampled".to_string()))
+            } else {
+                (Status::Tested, None)
+            };
             let st = mark_assumed(assumption_list.len(), req_status);
             let entry = target_entry(opts, seed, attempts_done, accepted, st, None);
             let mut ob = Obligation::base(
@@ -915,13 +930,29 @@ pub fn verify_contracts(
             );
             ob.trivially_satisfied = false;
             ob.assumptions = assumption_list.clone();
-            ob.reason = req_reason.clone();
+            ob.reason = req_reason;
             ob.targets = Some(vec![entry]);
             out.push(ob);
         }
 
         for (idx, clause) in ensures.iter().enumerate() {
-            let st = mark_assumed(assumption_list.len(), status);
+            let shrunk = shrunk_ensures[idx].as_ref();
+            let shrunk_json = shrunk.map(|vals| param_json(vals));
+            let (ensure_status, ensure_reason) = if unsupported {
+                (
+                    Status::Unknown,
+                    Some("unknown: unsupported-construct".to_string()),
+                )
+            } else if shrunk_json.is_some() {
+                (Status::Failed, None)
+            } else if accepted == 0 {
+                (Status::Failed, Some("no_accepted_samples".to_string()))
+            } else if accepted < opts.min_accepted {
+                (Status::Unknown, Some("under-sampled".to_string()))
+            } else {
+                (Status::Tested, None)
+            };
+            let st = mark_assumed(assumption_list.len(), ensure_status);
             let entry = target_entry(
                 opts,
                 seed,
@@ -943,7 +974,7 @@ pub fn verify_contracts(
                 ob.counterexample = Ce::Value(sj.clone());
             }
             ob.assumptions = assumption_list.clone();
-            ob.reason = reason.clone();
+            ob.reason = ensure_reason;
             ob.targets = Some(vec![entry]);
             out.push(ob);
         }

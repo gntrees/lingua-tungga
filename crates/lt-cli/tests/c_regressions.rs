@@ -84,14 +84,14 @@ static int calls = 0;
 static uint64_t one(void) { calls += 1; return 1; }
 
 int main(void) {
-    lt_utf8 s = c_reg_text();
+    lt_utf8 s = c__reg_text();
     assert(s.len == 6);
     assert(memcmp(s.data, "huh\?\?!", 6) == 0);
     Lt_a_i64_3 xs = { .v = { 10, 20, 30 } };
-    Lt_o_i64 r = c_reg_at(xs, one);
+    Lt_o_i64 r = c__reg_at(xs, one);
     assert(calls == 1);
     assert(r.tag == 1 && r.value == 20);
-    (void)c_reg_outer;
+    (void)c__reg_outer;
     return 0;
 }
 "#,
@@ -315,15 +315,15 @@ audit_c_special :: package {
     assert!(status.success(), "C test emit failed");
     let generated = std::fs::read_to_string(out.join("c/lt_gen.c")).unwrap();
     assert!(
-        generated.contains("Lt_audit_c_generic_to_string__i64"),
+        generated.contains("Lt_audit__c__generic_to__string__i64"),
         "{generated}"
     );
     assert!(
-        generated.contains("LtDisp_n_audit_c_generic_Boxed_i64(Lt_audit_c_generic_Boxed_i64 a) { return Lt_audit_c_generic_to_string__i64(a); }"),
+        generated.contains("LtDisp_n_audit__c__generic_Boxed_i64(Lt_audit__c__generic_Boxed_i64 a) { return Lt_audit__c__generic_to__string__i64(a); }"),
         "{generated}"
     );
     assert!(
-        generated.contains("lt_utf8 LtDisp_n_audit_c_special_Wrap_i64("),
+        generated.contains("lt_utf8 LtDisp_n_audit__c__special_Wrap_i64("),
         "{generated}"
     );
     let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
@@ -435,15 +435,15 @@ int main(int argc, char **argv) {
         lt_utf8 invalid = { bad, 1 };
         lt_dict bad_dict = lt_dict_new(sizeof(int64_t));
         bad_dict = lt_dict_insert(bad_dict, invalid, &value);
-        trap_dict_echo_dict(bad_dict);
+        trap__dict_echo__dict(bad_dict);
         return 0;
     }
     lt_dict dict = lt_dict_new(sizeof(int64_t));
     dict = lt_dict_insert(dict, key, &value);
-    lt_dict echoed = trap_dict_echo_dict(dict);
+    lt_dict echoed = trap__dict_echo__dict(dict);
     assert(echoed.len == 1);
     assert(echoed.keys[0].len == 3 && echoed.keys[0].data[1] == 0);
-    assert(trap_dict_dict_len(dict) == 1);
+    assert(trap__dict_dict__len(dict) == 1);
     return 0;
 }
 "#,
@@ -493,16 +493,16 @@ fn c_bytes_slice_uses_unsigned_clamping() {
 int main(void) {
     const uint8_t data[6] = { 'a', 'b', 'c', 'd', 'e', 'f' };
     lt_bytes value = { data, 6 };
-    lt_bytes tail = bytes_u64_slice_bytes(value, 3, UINT64_MAX);
+    lt_bytes tail = bytes__u64_slice__bytes(value, 3, UINT64_MAX);
     assert(tail.len == 3 && memcmp(tail.data, "def", 3) == 0);
-    lt_bytes empty = bytes_u64_slice_bytes(value, UINT64_MAX, 6);
+    lt_bytes empty = bytes__u64_slice__bytes(value, UINT64_MAX, 6);
     assert(empty.len == 0);
-    lt_bytes empty2 = bytes_u64_slice_bytes(value, UINT64_MAX, UINT64_MAX);
+    lt_bytes empty2 = bytes__u64_slice__bytes(value, UINT64_MAX, UINT64_MAX);
     assert(empty2.len == 0);
-    assert(bytes_u64_byte_len(value) == UINT64_C(6));
-    Lt_o_u8 got = bytes_u64_byte_get(value, UINT64_C(1));
+    assert(bytes__u64_byte__len(value) == UINT64_C(6));
+    Lt_o_u8 got = bytes__u64_byte__get(value, UINT64_C(1));
     assert(got.tag == 1 && got.value == 'b');
-    Lt_o_u8 none = bytes_u64_byte_get(value, UINT64_MAX);
+    Lt_o_u8 none = bytes__u64_byte__get(value, UINT64_MAX);
     assert(none.tag == 0);
     return 0;
 }
@@ -580,7 +580,7 @@ int main(void) {
     const uint8_t nul_text[3] = { 'a', 0, 'b' };
     lt_utf8 s = { nul_text, 3 };
     const uint8_t template_expected[7] = { 'a', 0, 'a', 0, 'b', 'c', 0 };
-    lt_utf8 templated = text_nul_template_nul(s);
+    lt_utf8 templated = text__nul_template__nul(s);
     assert(utf8_is(templated, template_expected, sizeof template_expected));
     const uint8_t ascii_bytes[1] = { 0 };
     lt_ascii a = { ascii_bytes, 1 };
@@ -589,19 +589,19 @@ int main(void) {
     const uint32_t utf32_points[1] = { 0 };
     lt_utf32 p = { utf32_points, 1 };
     const uint8_t interp_expected[5] = { 0, '/', 0, '/', 0 };
-    lt_utf8 interp = text_nul_interpolate_texts(a, u, p);
+    lt_utf8 interp = text__nul_interpolate__texts(a, u, p);
     assert(utf8_is(interp, interp_expected, sizeof interp_expected));
-    assert(utf8_is(text_nul_display_utf8(s), nul_text, 3));
-    assert(utf8_is(text_nul_display_ascii(a), ascii_bytes, 1));
-    assert(utf8_is(text_nul_display_utf16(u), ascii_bytes, 1));
-    assert(utf8_is(text_nul_display_utf32(p), ascii_bytes, 1));
-    assert(utf8_is(text_nul_method_ascii(a), ascii_bytes, 1));
-    assert(utf8_is_lit(text_nul_display_option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
-    assert(utf8_is_lit(text_nul_display_list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
-    assert(utf8_is_lit(text_nul_display_struct(s), "Holder(value: a\0b)", sizeof "Holder(value: a\0b)" - 1));
-    assert(utf8_is_lit(text_nul_display_result(s), "Ok(a\0b)", sizeof "Ok(a\0b)" - 1));
-    assert(utf8_is_lit(text_nul_template_option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
-    assert(utf8_is_lit(text_nul_template_list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
+    assert(utf8_is(text__nul_display__utf8(s), nul_text, 3));
+    assert(utf8_is(text__nul_display__ascii(a), ascii_bytes, 1));
+    assert(utf8_is(text__nul_display__utf16(u), ascii_bytes, 1));
+    assert(utf8_is(text__nul_display__utf32(p), ascii_bytes, 1));
+    assert(utf8_is(text__nul_method__ascii(a), ascii_bytes, 1));
+    assert(utf8_is_lit(text__nul_display__option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
+    assert(utf8_is_lit(text__nul_display__list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
+    assert(utf8_is_lit(text__nul_display__struct(s), "Holder(value: a\0b)", sizeof "Holder(value: a\0b)" - 1));
+    assert(utf8_is_lit(text__nul_display__result(s), "Ok(a\0b)", sizeof "Ok(a\0b)" - 1));
+    assert(utf8_is_lit(text__nul_template__option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
+    assert(utf8_is_lit(text__nul_template__list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
     return 0;
 }
 "#,
@@ -901,7 +901,7 @@ int main(void) {
     size_t large = 0;
     for (int64_t n = 1000; n <= 4000; n *= 4) {
         lt_arena_reset();
-        Lt_c_arena_dict_build(n);
+        Lt_c__arena_dict__build(n);
         size_t used = lt_arena_peak();
         if (n == 1000) small = used; else large = used;
     }

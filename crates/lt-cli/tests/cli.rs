@@ -1956,3 +1956,67 @@ fn go_rejects_recursive_by_value_structs() {
     let ok = run_in(&dir, &["build", "-t", "go", "ok.lt", "--out", "out"]);
     assert!(ok.status.success(), "{ok:?}");
 }
+
+#[test]
+fn generic_by_value_recursion_ignores_heap_wrappers() {
+    let dir = temp_dir("rec-generic");
+    let source = r#"rec_ok :: package {
+  list { List } :: import "std"
+  Box<T> :: struct { items: List<T> }
+  export Node :: struct { children: Box<Node> }
+}
+"#;
+    std::fs::write(dir.join("rec_ok.lt"), source).unwrap();
+    for target in ["go", "c"] {
+        let output = run_in(&dir, &["build", "-t", target, "rec_ok.lt", "--out", "out"]);
+        assert!(
+            output.status.success(),
+            "{target} rejected a finite heap-wrapped type: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::write(
+        dir.join("rec_enum.lt"),
+        r#"rec_enum :: package {
+  export Wrap<T> :: enum { Wrap(T) }
+  export Node :: struct { wrap: Wrap<Node> }
+}
+"#,
+    )
+    .unwrap();
+    let go = run_in(
+        &dir,
+        &["build", "-t", "go", "rec_enum.lt", "--out", "out-go"],
+    );
+    assert!(
+        go.status.success(),
+        "Go rejected a heap Variant enum wrapper: {}",
+        String::from_utf8_lossy(&go.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_and_fmt_skip_symlink_loops() {
+    let dir = temp_dir("walk-loop");
+    let pkg = dir.join("pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("ok.lt"),
+        "pkg_ok :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(".", pkg.join("loop")).unwrap();
+    let check = run_in(&dir, &["check", "pkg"]);
+    assert!(
+        check.status.success(),
+        "symlink loop broke check: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let check = run_in(&dir, &["fmt", "--check", "pkg"]);
+    assert!(
+        check.status.success(),
+        "symlink loop broke fmt --check: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}

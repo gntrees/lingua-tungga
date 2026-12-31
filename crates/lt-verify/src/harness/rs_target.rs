@@ -1778,7 +1778,7 @@ fn render_proc(
     }
 
     out.push_str(&format!(
-        "fn ltvRun_{}(args: &[LVal]) -> (bool, bool) {{\n",
+        "fn ltvRun_{}(args: &[LVal]) -> (i64, i64, bool) {{\n",
         idx
     ));
     for (i, _) in proc.params.iter().enumerate() {
@@ -1790,15 +1790,24 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if !{} {{ return (true, false); }}\n",
+                "    if !{} {{ return (0, 0, false); }}\n",
                 syntax.clause_eval(&code)
             ));
         }
     }
+    out.push_str("    let mut req_mask: i64 = 0;\n");
+    for (k, c) in proc.requires.iter().enumerate() {
+        let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
+        out.push_str(&format!(
+            "    if {} {{ req_mask |= {}; }}\n",
+            syntax.clause_eval(&code),
+            1usize << k
+        ));
+    }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if !{} {{ return (true, false); }}\n",
+            "    if !{} {{ return (0, req_mask, false); }}\n",
             syntax.clause_eval(&code)
         ));
     }
@@ -1823,19 +1832,22 @@ fn render_proc(
         ));
     }
     if proc.ensures.is_empty() {
-        out.push_str("    (true, true)\n}\n");
+        out.push_str("    (0, req_mask, true)\n}\n");
     } else {
         let checks: Vec<String> = proc
             .ensures
             .iter()
             .map(|c| render_expr(syntax, &c.expr, &ensure_bindings, pkg))
             .collect::<Result<_, _>>()?;
-        let expr = checks
-            .iter()
-            .map(|c| syntax.clause_eval(c))
-            .collect::<Vec<_>>()
-            .join(" && ");
-        out.push_str(&format!("    ({}, true)\n}}\n", expr));
+        out.push_str("    let mut fail: i64 = 0;\n");
+        for (k, c) in checks.iter().enumerate() {
+            out.push_str(&format!(
+                "    if !{} {{ fail |= {}; }}\n",
+                syntax.clause_eval(c),
+                1usize << k
+            ));
+        }
+        out.push_str("    (fail, req_mask, true)\n}\n");
     }
 
     let descs_lit = if proc.params.is_empty() {
@@ -1851,7 +1863,7 @@ fn render_proc(
         )
     };
     out.push_str(&format!(
-        "fn ltvShrink_{}(args: &[LVal]) -> Vec<LVal> {{\n",
+        "fn ltvShrink_{}(args: &[LVal], target_mask: i64) -> Vec<LVal> {{\n",
         idx
     ));
     out.push_str("    let mut best: Vec<LVal> = args.to_vec();\n");
@@ -1862,48 +1874,50 @@ fn render_proc(
         "                let mut trial = best.clone();\n                trial[i] = cand;\n",
     );
     out.push_str(&format!(
-        "                let (ok, req) = ltvRun_{}(&trial);\n",
+        "                let (fail, _req_mask, req) = ltvRun_{}(&trial);\n",
         idx
     ));
-    out.push_str("                if req && !ok { best = trial; improved = true; break; }\n            }\n            if improved { break; }\n        }\n        if !improved { break; }\n    }\n    best\n}\n");
+    out.push_str("                if req && (fail & target_mask) != 0 { best = trial; improved = true; break; }\n            }\n            if improved { break; }\n        }\n        if !improved { break; }\n    }\n    best\n}\n");
 
     out.push_str(&format!("fn ltvObligation_{}() -> u64 {{\n", idx));
     out.push_str(&format!("    let mut rng = LtvRng::new({});\n", proc.seed));
     out.push_str(&format!("    let descs: Vec<LtvDesc> = {};\n", descs_lit));
-    out.push_str("    let mut accepted: u64 = 0;\n    let mut attempts_done: u64 = 0;\n    let mut failed = false;\n    let mut shrunk: Option<Vec<LVal>> = None;\n    let mut first: Option<Vec<LVal>> = None;\n");
+    out.push_str("    let mut accepted: u64 = 0;\n    let mut attempts_done: u64 = 0;\n    let mut first: Option<Vec<LVal>> = None;\n");
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!("    let mut req_satisfied_{k}: u64 = 0;\n"));
+    }
+    for k in 0..proc.ensures.len() {
+        out.push_str(&format!(
+            "    let mut failed_{k} = false;\n    let mut shrunk_{k}: Option<Vec<LVal>> = None;\n"
+        ));
+    }
     out.push_str(&format!("    for _attempt in 0..{}u64 {{\n", spec.attempts));
     out.push_str("        attempts_done += 1;\n        let mut args: Vec<LVal> = Vec::new();\n        for d in &descs { args.push(ltvGen(&mut rng, d)); }\n");
-    out.push_str(&format!("        let (ok, req) = ltvRun_{}(&args);\n", idx));
-    out.push_str("        if !req { continue; }\n        accepted += 1;\n        if first.is_none() { first = Some(args.clone()); }\n");
     out.push_str(&format!(
-        "        if !ok {{ failed = true; shrunk = Some(ltvShrink_{}(&args)); break; }}\n",
+        "        let (fail, req_mask, req) = ltvRun_{}(&args);\n",
         idx
     ));
-    out.push_str("    }\n");
-    out.push_str("    let mut status = \"tested\";\n    let mut reason: Option<&str> = None;\n");
-    out.push_str(&format!("    if failed && shrunk.is_some() {{ status = \"failed\"; }} else if accepted == 0 {{ status = \"failed\"; reason = Some(\"no_accepted_samples\"); }} else if accepted < {}u64 {{ status = \"unknown\"; reason = Some(\"under-sampled\"); }}\n", spec.min_accepted));
-    out.push_str(
-        "    let mut req_status = \"tested\";\n    let mut req_reason: Option<&str> = None;\n",
-    );
-    out.push_str(&format!("    if accepted == 0 {{ req_status = \"failed\"; req_reason = Some(\"no_accepted_samples\"); }} else if accepted < {}u64 {{ req_status = \"unknown\"; req_reason = Some(\"under-sampled\"); }}\n", spec.min_accepted));
-    if proc.assumption_count > 0 {
-        out.push_str("    if status == \"tested\" { status = \"assumed\"; }\n");
-        out.push_str("    if req_status == \"tested\" { req_status = \"assumed\"; }\n");
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!(
+            "        if (req_mask & {}) != 0 {{ req_satisfied_{k} += 1; }}\n",
+            1usize << k
+        ));
     }
+    out.push_str("        if !req { continue; }\n        accepted += 1;\n        if first.is_none() { first = Some(args.clone()); }\n");
+    for k in 0..proc.ensures.len() {
+        let mask = 1usize << k;
+        out.push_str(&format!(
+            "        if !failed_{k} && (fail & {mask}) != 0 {{ failed_{k} = true; shrunk_{k} = Some(ltvShrink_{idx}(&args, {mask})); }}\n"
+        ));
+    }
+    if !proc.ensures.is_empty() {
+        let all: Vec<String> = (0..proc.ensures.len())
+            .map(|k| format!("failed_{k}"))
+            .collect();
+        out.push_str(&format!("        if {} {{ break; }}\n", all.join(" && ")));
+    }
+    out.push_str("    }\n");
     out.push_str("    let mut failed_count: u64 = 0;\n");
-    let param_pairs: Vec<String> = proc
-        .params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            format!(
-                "({}, &s[{}], &{})",
-                double_quote(&p.name),
-                i,
-                rs_desc_lit(&p.node)
-            )
-        })
-        .collect();
     let first_pairs: Vec<String> = proc
         .params
         .iter()
@@ -1917,10 +1931,6 @@ fn render_proc(
             )
         })
         .collect();
-    out.push_str(&format!(
-        "    let shrunk_json = shrunk.as_ref().map(|s| ltvJsonObj(&[{}]));\n",
-        param_pairs.join(", ")
-    ));
     if proc.api {
         out.push_str(&format!(
             "    let witness_json = first.as_ref().map(|s| ltvJsonObj(&[{}]));\n",
@@ -1929,17 +1939,58 @@ fn render_proc(
     } else {
         out.push_str("    let witness_json: Option<String> = None;\n");
     }
-    for c in &proc.requires {
+    for (k, c) in proc.requires.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, \"rs\", req_status, {}, attempts_done, accepted, {}, None, witness_json.as_deref(), req_reason);\n    if req_status == \"failed\" {{ failed_count += 1; }}\n",
+            "    let mut req_status_{k} = \"tested\";\n    let mut req_reason_{k}: Option<&str> = None;\n"
+        ));
+        out.push_str(&format!(
+            "    if req_satisfied_{k} == 0 {{ req_status_{k} = \"failed\"; req_reason_{k} = Some(\"no_accepted_samples\"); }} else if req_satisfied_{k} < {}u64 {{ req_status_{k} = \"unknown\"; req_reason_{k} = Some(\"under-sampled\"); }}\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if req_status_{k} == \"tested\" {{ req_status_{k} = \"assumed\"; }}\n"
+            ));
+        }
+        out.push_str(&format!(
+            "    ltvEmitResult({}, \"rs\", req_status_{k}, {}, attempts_done, accepted, {}, None, witness_json.as_deref(), req_reason_{k});\n    if req_status_{k} == \"failed\" {{ failed_count += 1; }}\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted
         ));
     }
-    for c in &proc.ensures {
+    for (k, c) in proc.ensures.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, \"rs\", status, {}, attempts_done, accepted, {}, shrunk_json.as_deref(), witness_json.as_deref(), reason);\n    if status == \"failed\" {{ failed_count += 1; }}\n",
+            "    let mut status_{k} = \"tested\";\n    let mut reason_{k}: Option<&str> = None;\n"
+        ));
+        out.push_str(&format!(
+            "    if failed_{k} && shrunk_{k}.is_some() {{ status_{k} = \"failed\"; }} else if accepted == 0 {{ status_{k} = \"failed\"; reason_{k} = Some(\"no_accepted_samples\"); }} else if accepted < {}u64 {{ status_{k} = \"unknown\"; reason_{k} = Some(\"under-sampled\"); }}\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if status_{k} == \"tested\" {{ status_{k} = \"assumed\"; }}\n"
+            ));
+        }
+        let shrunk_pairs: Vec<String> = proc
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                format!(
+                    "({}, &s[{}], &{})",
+                    double_quote(&p.name),
+                    i,
+                    rs_desc_lit(&p.node)
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "    let shrunk_json_{k} = shrunk_{k}.as_ref().map(|s| ltvJsonObj(&[{}]));\n",
+            shrunk_pairs.join(", ")
+        ));
+        out.push_str(&format!(
+            "    ltvEmitResult({}, \"rs\", status_{k}, {}, attempts_done, accepted, {}, shrunk_json_{k}.as_deref(), witness_json.as_deref(), reason_{k});\n    if status_{k} == \"failed\" {{ failed_count += 1; }}\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted

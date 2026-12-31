@@ -264,8 +264,9 @@ fn module_has_referenced_item(module: &IrModule, body: &str) -> bool {
             .any(|e| body.contains(&type_ident(&e.name)))
 }
 
-fn package_name(module: &IrModule) -> String {
-    if let Some(rest) = module.name.strip_prefix("_deps/") {
+/// Emit-visible Rust package/module identifier for an output module name.
+pub fn package_ident(name: &str) -> String {
+    if let Some(rest) = name.strip_prefix("_deps/") {
         let encoded = rest
             .split('/')
             .map(|segment| segment.replace('_', "__"))
@@ -273,12 +274,11 @@ fn package_name(module: &IrModule) -> String {
             .join("_0_");
         return format!("__lt_dep_{encoded}");
     }
-    module
-        .name
-        .rsplit('/')
-        .next()
-        .unwrap_or(&module.name)
-        .to_string()
+    name.rsplit('/').next().unwrap_or(name).to_string()
+}
+
+fn package_name(module: &IrModule) -> String {
+    package_ident(&module.name)
 }
 
 fn package_of(program: &IrProgram, module: ModuleId) -> String {

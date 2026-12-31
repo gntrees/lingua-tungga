@@ -123,34 +123,34 @@ fn c_manifest_uses_abi_namespaced_names_with_abi_flag() {
     assert_eq!(value["abi_version"], 1, "{value}");
     let items = value["packages"][0]["items"].as_array().unwrap();
 
-    let book = item(items, "struct", "lt_abi_abi_surface_Book");
+    let book = item(items, "struct", "lt_abi_abi__surface_Book");
     assert_eq!(book["abi"], true, "{book}");
     assert_eq!(book["fields"][0]["name"], "title");
     assert_eq!(book["fields"][0]["type"], "lt_utf8");
     assert_eq!(book["fields"][1]["type"], "int64_t");
 
-    let genre = item(items, "enum", "lt_abi_abi_surface_Genre");
+    let genre = item(items, "enum", "lt_abi_abi__surface_Genre");
     assert_eq!(genre["abi"], true, "{genre}");
     assert_eq!(genre["variants"][0]["name"], "Fiction");
     assert_eq!(genre["variants"][1]["payload"][0], "int64_t");
 
-    let store = item(items, "handle", "lt_abi_abi_surface_Store");
+    let store = item(items, "handle", "lt_abi_abi__surface_Store");
     assert_eq!(store["abi"], true, "{store}");
 
-    let parse = item(items, "fn", "lt_abi_abi_surface_parse");
+    let parse = item(items, "fn", "lt_abi_abi__surface_parse");
     assert_eq!(parse["abi"], true, "{parse}");
     assert_eq!(parse["params"][0]["name"], "l_s");
     assert_eq!(parse["params"][0]["type"], "lt_utf8");
-    assert_eq!(parse["ret"], "lt_abi_o_n_abi_surface_Book");
+    assert_eq!(parse["ret"], "lt_abi_o_n_abi__surface_Book");
 
     // Non-ABI C declarations keep their native names and type spellings.
-    let label = item(items, "fn", "abi_surface_label");
+    let label = item(items, "fn", "abi__surface_label");
     assert!(
         label.get("abi").is_none(),
         "native C item must omit `abi`: {label}"
     );
-    assert_eq!(label["params"][0]["type"], "abi_surface_Book");
-    assert_eq!(label["ret"], "abi_surface_Genre");
+    assert_eq!(label["params"][0]["type"], "abi__surface_Book");
+    assert_eq!(label["ret"], "abi__surface_Genre");
 }
 
 #[test]
@@ -184,7 +184,7 @@ fn c_manifest_abi_types_match_the_emitted_abi_header() {
     let value = manifest(&entry, Some("c"));
     let items = value["packages"][0]["items"].as_array().unwrap();
 
-    let boxed = item(items, "struct", "lt_abi_abi_types_Boxed");
+    let boxed = item(items, "struct", "lt_abi_abi__types_Boxed");
     assert_eq!(boxed["abi"], true, "{boxed}");
     let fields: Vec<(&str, &str)> = boxed["fields"]
         .as_array()
@@ -200,30 +200,30 @@ fn c_manifest_abi_types_match_the_emitted_abi_header() {
     assert_eq!(
         fields,
         vec![
-            ("counter", "lt_abi_abi_types_Counter"),
-            ("maybe_counter", "lt_abi_o_h_abi_types_Counter"),
-            ("color", "lt_abi_abi_types_Color"),
-            ("pair", "lt_abi_r_h_abi_types_Counter_n_value_NumError"),
+            ("counter", "lt_abi_abi__types_Counter"),
+            ("maybe_counter", "lt_abi_o_h_abi__types_Counter"),
+            ("color", "lt_abi_abi__types_Color"),
+            ("pair", "lt_abi_r_h_abi__types_Counter_n_value_NumError"),
         ],
         "{boxed}"
     );
 
-    let with_counter = item(items, "fn", "lt_abi_abi_types_with_counter");
+    let with_counter = item(items, "fn", "lt_abi_abi__types_with__counter");
     assert_eq!(with_counter["abi"], true, "{with_counter}");
     assert_eq!(
         with_counter["params"][0]["type"],
-        "lt_abi_abi_types_Counter"
+        "lt_abi_abi__types_Counter"
     );
-    assert_eq!(with_counter["ret"], "lt_abi_o_h_abi_types_Counter");
+    assert_eq!(with_counter["ret"], "lt_abi_o_h_abi__types_Counter");
 
-    let make_state = item(items, "fn", "lt_abi_abi_types_make_state");
+    let make_state = item(items, "fn", "lt_abi_abi__types_make__state");
     assert_eq!(make_state["abi"], true, "{make_state}");
     assert_eq!(
         make_state["ret"],
-        "lt_abi_r_n_abi_types_Boxed_n_value_NumError"
+        "lt_abi_r_n_abi__types_Boxed_n_value_NumError"
     );
 
-    let keep_num_error = item(items, "fn", "lt_abi_abi_types_keep_num_error");
+    let keep_num_error = item(items, "fn", "lt_abi_abi__types_keep__num__error");
     assert_eq!(keep_num_error["abi"], true, "{keep_num_error}");
     assert_eq!(keep_num_error["params"][0]["type"], "lt_num_error");
     assert_eq!(keep_num_error["ret"], "lt_num_error");
@@ -234,14 +234,14 @@ fn c_manifest_abi_types_match_the_emitted_abi_header() {
     build(&entry, "c", &out);
     let header = std::fs::read_to_string(out.join("c/lt_abi.h")).unwrap();
     for name in [
-        "lt_abi_abi_types_Counter",
-        "lt_abi_abi_types_Boxed",
-        "lt_abi_abi_types_Color",
-        "lt_abi_o_h_abi_types_Counter",
-        "lt_abi_r_h_abi_types_Counter_n_value_NumError",
-        "lt_abi_r_n_abi_types_Boxed_n_value_NumError",
-        "lt_abi_abi_types_with_counter",
-        "lt_abi_abi_types_make_state",
+        "lt_abi_abi__types_Counter",
+        "lt_abi_abi__types_Boxed",
+        "lt_abi_abi__types_Color",
+        "lt_abi_o_h_abi__types_Counter",
+        "lt_abi_r_h_abi__types_Counter_n_value_NumError",
+        "lt_abi_r_n_abi__types_Boxed_n_value_NumError",
+        "lt_abi_abi__types_with__counter",
+        "lt_abi_abi__types_make__state",
         "lt_num_error",
     ] {
         assert!(

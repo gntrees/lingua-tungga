@@ -401,14 +401,8 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
         ),
         "{generated}"
     );
-    assert!(
-        generated.contains("lt_pred_i_le("),
-        "{generated}"
-    );
-    assert!(
-        generated.contains("lt_pred_i_ge("),
-        "{generated}"
-    );
+    assert!(generated.contains("lt_pred_i_le("), "{generated}");
+    assert!(generated.contains("lt_pred_i_ge("), "{generated}");
     assert!(
         generated.contains("check__demo_check__color(check__demo_Color l_value)"),
         "{generated}"

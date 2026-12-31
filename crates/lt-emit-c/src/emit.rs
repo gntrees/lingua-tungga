@@ -955,10 +955,11 @@ impl<'a> Ctx<'a> {
                 let mut lines = frag.prelude;
                 if self.is_unit_ty(&ty) {
                     if !frag.code.is_empty() {
-                        lines.push(format!("{pad}{};", frag.code));
+                        lines.push(format!("{pad}(void)({});", frag.code));
                     }
                     self.var_types.insert(name.clone(), Ty::Unit);
-                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    self.var_exprs
+                        .insert(name.clone(), "(uint8_t)0".to_string());
                     return lines;
                 }
                 let declared = self.declare_local(name);
@@ -981,7 +982,7 @@ impl<'a> Ctx<'a> {
                     .is_some_and(|ty| self.is_unit_ty(ty))
                 {
                     if !frag.code.is_empty() {
-                        lines.push(format!("{pad}{};", frag.code));
+                        lines.push(format!("{pad}(void)({});", frag.code));
                     }
                     return lines;
                 }
@@ -999,7 +1000,7 @@ impl<'a> Ctx<'a> {
                     let mut lines = frag.prelude;
                     if is_void_expr(value) || matches!(self.expr_ty(value), Ty::Unit) {
                         if !frag.code.is_empty() {
-                            lines.push(format!("{pad}{};", frag.code));
+                            lines.push(format!("{pad}(void)({});", frag.code));
                         }
                         lines.push(format!("{pad}return;"));
                     } else {
@@ -2064,7 +2065,8 @@ impl<'a> Ctx<'a> {
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
                 if self.is_unit_ty(&ty) {
-                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    self.var_exprs
+                        .insert(name.clone(), "(uint8_t)0".to_string());
                     self.var_types.insert(name.clone(), Ty::Unit);
                     return;
                 }
@@ -2123,7 +2125,8 @@ impl<'a> Ctx<'a> {
                         .unwrap_or_else(|| pattern_ty(pattern));
                     if self.is_unit_ty(&payload_ty) {
                         if let IrPattern::Binding { name, .. } = pattern {
-                            self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                            self.var_exprs
+                                .insert(name.clone(), "(uint8_t)0".to_string());
                             self.var_types.insert(name.clone(), Ty::Unit);
                         }
                         continue;
@@ -2525,7 +2528,7 @@ impl<'a> Ctx<'a> {
                 }
                 if self.is_unit_ty(&ret) || is_void_expr(expr) {
                     if !frag.code.is_empty() {
-                        out.push_str(&format!("    {};\n", frag.code));
+                        out.push_str(&format!("    (void)({});\n", frag.code));
                     }
                     out.push_str("    return;\n");
                 } else {

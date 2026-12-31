@@ -1295,15 +1295,24 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if not {}:\n        return (True, False)\n",
+                "    if not {}:\n        return (0, False, 0)\n",
                 syntax.clause_eval(&code)
             ));
         }
     }
+    out.push_str("    reqMask = 0\n");
+    for (k, c) in proc.requires.iter().enumerate() {
+        let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
+        out.push_str(&format!(
+            "    if {}:\n        reqMask |= {}\n",
+            syntax.clause_eval(&code),
+            1usize << k
+        ));
+    }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if not {}:\n        return (True, False)\n",
+            "    if not {}:\n        return (0, False, reqMask)\n",
             syntax.clause_eval(&code)
         ));
     }
@@ -1322,19 +1331,22 @@ fn render_proc(
         out.push_str(&format!("    outv = ltvFrom_{idx}_{rid}(res)\n"));
     }
     if proc.ensures.is_empty() {
-        out.push_str("    return (True, True)\n");
+        out.push_str("    return (0, True, reqMask)\n");
     } else {
         let checks: Vec<String> = proc
             .ensures
             .iter()
             .map(|c| render_expr(syntax, &c.expr, &ensure_bindings, pkg))
             .collect::<Result<_, _>>()?;
-        let expr = checks
-            .iter()
-            .map(|c| syntax.clause_eval(c))
-            .collect::<Vec<_>>()
-            .join(" and ");
-        out.push_str(&format!("    return ({}, True)\n", expr));
+        out.push_str("    fail = 0\n");
+        for (k, c) in checks.iter().enumerate() {
+            out.push_str(&format!(
+                "    if not {}:\n        fail |= {}\n",
+                syntax.clause_eval(c),
+                1usize << k
+            ));
+        }
+        out.push_str("    return (fail, True, reqMask)\n");
     }
 
     let descs_lit = proc
@@ -1343,7 +1355,7 @@ fn render_proc(
         .map(|p| py_desc_lit(&p.node))
         .collect::<Vec<_>>()
         .join(", ");
-    out.push_str(&format!("def ltvShrink_{}(args):\n", idx));
+    out.push_str(&format!("def ltvShrink_{}(args, target_mask):\n", idx));
     out.push_str("    best = list(args)\n");
     out.push_str(&format!("    descs = [{}]\n", descs_lit));
     out.push_str("    for _ in range(50):\n");
@@ -1353,7 +1365,7 @@ fn render_proc(
     out.push_str("                trial = list(best)\n");
     out.push_str("                trial[i] = cand\n");
     out.push_str(&format!("                r = ltvRun_{}(trial)\n", idx));
-    out.push_str("                if r[1] and not r[0]:\n");
+    out.push_str("                if r[1] and (r[0] & target_mask) != 0:\n");
     out.push_str("                    best = trial\n");
     out.push_str("                    improved = True\n");
     out.push_str("                    break\n");
@@ -1367,46 +1379,42 @@ fn render_proc(
     out.push_str("    global ltvFailedCount\n");
     out.push_str(&format!("    rng = LtvRng({})\n", proc.seed));
     out.push_str(&format!("    descs = [{}]\n", descs_lit));
-    out.push_str("    accepted = 0\n    attemptsDone = 0\n    failed = False\n    shrunk = None\n    first = None\n");
+    out.push_str("    accepted = 0\n    attemptsDone = 0\n    first = None\n");
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!("    reqSatisfied_{k} = 0\n"));
+    }
+    for k in 0..proc.ensures.len() {
+        out.push_str(&format!("    failed_{k} = False\n    shrunk_{k} = None\n"));
+    }
     out.push_str(&format!("    for _ in range({}):\n", spec.attempts));
     out.push_str("        attemptsDone += 1\n");
     out.push_str("        args = [ltvGen(rng, d) for d in descs]\n");
     out.push_str(&format!("        r = ltvRun_{}(args)\n", idx));
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!(
+            "        if (r[2] & {}) != 0:\n            reqSatisfied_{k} += 1\n",
+            1usize << k
+        ));
+    }
     out.push_str("        if not r[1]:\n            continue\n");
     out.push_str("        accepted += 1\n");
     out.push_str("        if first is None:\n            first = list(args)\n");
-    out.push_str(&format!(
-        "        if not r[0]:\n            failed = True\n            shrunk = ltvShrink_{}(args)\n            break\n",
-        idx
-    ));
-    out.push_str("    status = \"tested\"\n    reason = None\n");
-    out.push_str(&format!(
-        "    if failed and shrunk is not None:\n        status = \"failed\"\n    elif accepted == 0:\n        status = \"failed\"\n        reason = \"no_accepted_samples\"\n    elif accepted < {}:\n        status = \"unknown\"\n        reason = \"under-sampled\"\n",
-        spec.min_accepted
-    ));
-    out.push_str("    reqStatus = \"tested\"\n    reqReason = None\n");
-    out.push_str(&format!(
-        "    if accepted == 0:\n        reqStatus = \"failed\"\n        reqReason = \"no_accepted_samples\"\n    elif accepted < {}:\n        reqStatus = \"unknown\"\n        reqReason = \"under-sampled\"\n",
-        spec.min_accepted
-    ));
-    if proc.assumption_count > 0 {
-        out.push_str("    if status == \"tested\":\n        status = \"assumed\"\n");
-        out.push_str("    if reqStatus == \"tested\":\n        reqStatus = \"assumed\"\n");
+    for k in 0..proc.ensures.len() {
+        let mask = 1usize << k;
+        out.push_str(&format!(
+            "        if not failed_{k} and (r[0] & {mask}) != 0:\n            failed_{k} = True\n            shrunk_{k} = ltvShrink_{idx}(args, {mask})\n"
+        ));
+    }
+    if !proc.ensures.is_empty() {
+        let all: Vec<String> = (0..proc.ensures.len())
+            .map(|k| format!("failed_{k}"))
+            .collect();
+        out.push_str(&format!(
+            "        if {}:\n            break\n",
+            all.join(" and ")
+        ));
     }
     let param_pairs: Vec<String> = proc
-        .params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            format!(
-                "({}, shrunk[{}], {})",
-                double_quote(&p.name),
-                i,
-                py_desc_lit(&p.node)
-            )
-        })
-        .collect();
-    let first_pairs: Vec<String> = proc
         .params
         .iter()
         .enumerate()
@@ -1419,29 +1427,67 @@ fn render_proc(
             )
         })
         .collect();
-    out.push_str(&format!(
-        "    shrunkJson = ltvJsonObj([{}]) if shrunk is not None else None\n",
-        param_pairs.join(", ")
-    ));
     if proc.api {
         out.push_str(&format!(
             "    witnessJson = ltvJsonObj([{}]) if first is not None else None\n",
-            first_pairs.join(", ")
+            param_pairs.join(", ")
         ));
     } else {
         out.push_str("    witnessJson = None\n");
     }
-    for c in &proc.requires {
+    for (k, c) in proc.requires.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, \"py\", reqStatus, {}, attemptsDone, accepted, {}, None, witnessJson, reqReason)\n    if reqStatus == \"failed\":\n        ltvFailedCount += 1\n",
+            "    reqStatus_{k} = \"tested\"\n    reqReason_{k} = None\n"
+        ));
+        out.push_str(&format!(
+            "    if reqSatisfied_{k} == 0:\n        reqStatus_{k} = \"failed\"\n        reqReason_{k} = \"no_accepted_samples\"\n    elif reqSatisfied_{k} < {}:\n        reqStatus_{k} = \"unknown\"\n        reqReason_{k} = \"under-sampled\"\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if reqStatus_{k} == \"tested\":\n        reqStatus_{k} = \"assumed\"\n"
+            ));
+        }
+        out.push_str(&format!(
+            "    ltvEmitResult({}, \"py\", reqStatus_{k}, {}, attemptsDone, accepted, {}, None, witnessJson, reqReason_{k})\n    if reqStatus_{k} == \"failed\":\n        ltvFailedCount += 1\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted
         ));
     }
-    for c in &proc.ensures {
+    for (k, c) in proc.ensures.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, \"py\", status, {}, attemptsDone, accepted, {}, shrunkJson, witnessJson, reason)\n    if status == \"failed\":\n        ltvFailedCount += 1\n",
+            "    status_{k} = \"tested\"\n    reason_{k} = None\n"
+        ));
+        out.push_str(&format!(
+            "    if failed_{k} and shrunk_{k} is not None:\n        status_{k} = \"failed\"\n    elif accepted == 0:\n        status_{k} = \"failed\"\n        reason_{k} = \"no_accepted_samples\"\n    elif accepted < {}:\n        status_{k} = \"unknown\"\n        reason_{k} = \"under-sampled\"\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if status_{k} == \"tested\":\n        status_{k} = \"assumed\"\n"
+            ));
+        }
+        let shrunk_pairs: Vec<String> = proc
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                format!(
+                    "({}, shrunk_{}[{}], {})",
+                    double_quote(&p.name),
+                    k,
+                    i,
+                    py_desc_lit(&p.node)
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "    shrunkJson_{k} = ltvJsonObj([{}]) if shrunk_{k} is not None else None\n",
+            shrunk_pairs.join(", ")
+        ));
+        out.push_str(&format!(
+            "    ltvEmitResult({}, \"py\", status_{k}, {}, attemptsDone, accepted, {}, shrunkJson_{k}, witnessJson, reason_{k})\n    if status_{k} == \"failed\":\n        ltvFailedCount += 1\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted

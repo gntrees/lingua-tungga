@@ -225,7 +225,8 @@ demo :: package {
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_some__text(lt_utf8 l_s, lt_utf8 *out, lt_ctx *ctx);"),
+        header
+            .contains("lt_status lt_abi_demo_some__text(lt_utf8 l_s, lt_utf8 *out, lt_ctx *ctx);"),
         "{header}"
     );
     assert!(

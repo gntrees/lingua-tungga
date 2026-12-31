@@ -113,8 +113,11 @@ pub fn escape_component(part: &str) -> String {
     c_ident(part).replace('_', "__")
 }
 
-pub(crate) fn package_name(module: &IrModule) -> String {
-    if let Some(rest) = module.name.strip_prefix("_deps/") {
+/// Emit-visible C package name for an output module name: dependency
+/// modules use the encoded `__lt_dep_...` package, root/nested modules use
+/// their last path segment.
+pub fn package_name_of(name: &str) -> String {
+    if let Some(rest) = name.strip_prefix("_deps/") {
         let encoded = rest
             .split('/')
             .map(|segment| segment.replace('_', "__"))
@@ -122,12 +125,11 @@ pub(crate) fn package_name(module: &IrModule) -> String {
             .join("_0_");
         return format!("__lt_dep_{encoded}");
     }
-    module
-        .name
-        .rsplit('/')
-        .next()
-        .unwrap_or(&module.name)
-        .to_string()
+    name.rsplit('/').next().unwrap_or(name).to_string()
+}
+
+pub(crate) fn package_name(module: &IrModule) -> String {
+    package_name_of(&module.name)
 }
 
 pub(crate) fn package_of(program: &IrProgram, module: ModuleId) -> String {

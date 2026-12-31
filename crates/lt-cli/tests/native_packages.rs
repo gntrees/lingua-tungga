@@ -1038,3 +1038,38 @@ fn dependency_native_key_accepts_a_declared_native_package_without_import() {
     let check = run(&dir, &["check", "src/app.lt"]);
     assert!(check.status.success(), "check failed: {}", stderr(&check));
 }
+
+#[test]
+fn go_hidden_plugin_filename_cannot_overwrite_the_wrapper() {
+    let dir = temp_project("go-hidden-plugin");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\ngo = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(
+        &dir,
+        "plugin.py",
+        r#"import argparse, json, pathlib
+p = argparse.ArgumentParser()
+p.add_argument("--contract")
+p.add_argument("--out")
+args = p.parse_args()
+out = pathlib.Path(args.out)
+out.joinpath("_fs.go").write_text("package fs\n// CLOBBERED\n")
+out.joinpath("result.json").write_text(json.dumps({"protocol_version": 1, "files": ["_fs.go"]}))
+"#,
+    );
+    let build = run(&dir, &["build", "-t", "go", "src/app.lt"]);
+    assert_eq!(build.status.code(), Some(1), "{build:?}");
+    let err = stderr(&build);
+    assert!(err.contains("collides"), "{err}");
+    assert!(
+        !dir.join("out/go/gen/fs/fs.go").exists() || {
+            let text = std::fs::read_to_string(dir.join("out/go/gen/fs/fs.go")).unwrap_or_default();
+            !text.contains("CLOBBERED")
+        }
+    );
+}

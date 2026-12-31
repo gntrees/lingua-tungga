@@ -4,9 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved-for-agent
 
-- [ ] `cargo test -p lt-verify` is green before the audit starts.
-- [ ] The audit report records rounds, reviewer model, findings/severity/evidence, and resolved/declined outcomes.
-- [ ] Every accepted `blocker` and `should` has a named regression test at an **Approved seam** that fails before the fix and passes after it.
-- [ ] Fixes are grouped per unit (urgent blockers may ship first), `cargo test -p lt-verify` is green, and affected **Conformance** is checked.
+- [x] `cargo test -p lt-verify` is green before the audit starts.
+- [x] The audit report records rounds, reviewer model, findings/severity/evidence, and resolved/declined outcomes.
+- [x] Every accepted `blocker` and `should` has a named regression test at an **Approved seam** that fails before the fix and passes after it.
+- [x] Fixes are grouped per unit (urgent blockers may ship first), `cargo test -p lt-verify` is green, and affected **Conformance** is checked.

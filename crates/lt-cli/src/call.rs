@@ -179,6 +179,7 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
             || !options.arg_entries.is_empty()
             || options.json
             || options.fuel.is_some()
+            || options.target.is_some()
         {
             return Err(usage_error(
                 "`--list` only accepts an optional package name (and `--entry`/`--offline`)",

@@ -99,7 +99,7 @@ pub fn camel(name: &str) -> String {
     out
 }
 
-pub(crate) fn field_name(name: &str) -> String {
+pub fn field_name(name: &str) -> String {
     let out = camel(name);
     if matches!(
         out.as_str(),

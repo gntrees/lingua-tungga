@@ -1182,3 +1182,18 @@ fn workspace_root_and_member_subdirectory_discovery() {
         "8\n"
     );
 }
+
+#[test]
+fn list_rejects_target_flag() {
+    let dir = temp_project("list-target");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+    );
+    let output = run_in(&dir, &["call", "--list", "--target", "ts"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let err = stderr(&output);
+    assert!(err.contains("--list"), "{err}");
+}
