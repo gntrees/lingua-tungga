@@ -10,3 +10,7 @@
 - [x] Every fixed finding has a named regression test at an **Approved seam**, and no audit finding repeats a previously fixed bug.
 - [x] Direct seam suites for `lt-interp` and `lt-wasm` exist, and process docs are updated.
 - [x] `./scripts/check.sh --full` and five-target **Conformance** are green; working tree is clean and the closeout summary is recorded.
+
+Closeout: full gate green at `2ba92f6`; final combined review R1–R4 approved
+(Standards/Risk APPROVE at `2ba92f6`, Spec APPROVE at `bf30784` plus doc-only nits);
+retro held 2026-12-31 and recorded in `engineering/audit/README.md`.

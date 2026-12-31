@@ -148,6 +148,13 @@ CHANGELOG/backend-doc updates for C symbol escaping and Rust `Rc<dyn Fn>`
 function values. The reviewer default was also synced to `router/auto` per the user's
 model-policy decision.
 
+Final combined review R1–R4: Standards and Risk APPROVE at head `2ba92f6`; Spec
+APPROVE at `bf30784` with doc-only nits fixed in `e699f27`/`2ba92f6`. Retro held
+2026-12-31: suggested adding a deterministic audit-doc consistency check (cited
+test paths/names and per-unit counts), continuing to report the requested vs actual
+reviewer model on every delegated review, and keeping heavy `--full` gates serialized
+on the 2-vCPU host.
+
 ## Severity
 
 | Label | Meaning |
