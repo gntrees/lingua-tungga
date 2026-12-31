@@ -614,10 +614,9 @@ struct Lowerer<'a> {
     captures: Vec<HashMap<String, String>>,
     /// Names of capture snapshots created in this module.
     capture_snapshots: Vec<String>,
-    /// Snapshot declarations for a lambda lowered here. They run at the
-    /// lambda's creation point, so they become the enclosing statement's
-    /// prelude rather than part of the lambda body.
-    capture_stmts: Vec<IrStmt>,
+    /// Snapshot declarations per active lambda, aligned with `captures`. Each
+    /// inner list runs at that lambda's creation point.
+    capture_stmts: Vec<Vec<IrStmt>>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
     /// Identifiers the source already uses, so generated temporaries never
@@ -2491,31 +2490,37 @@ impl<'a> Lowerer<'a> {
                 return snapshot.clone();
             }
         }
-        let Some(ty) = self
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(name).cloned())
+        let Some((owner_scope, ty)) =
+            self.scopes
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, scope)| scope.get(name).map(|ty| (index, ty.clone())))
         else {
             return name.to_string();
         };
-        let source = self
-            .captures
+        let owner_lambda = self
+            .lambda_floors
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|captures| captures.get(name).cloned())
-            .unwrap_or_else(|| name.to_string());
+            .find(|(_, floor)| owner_scope >= **floor)
+            .map(|(index, _)| index);
+        let target_lambda = owner_lambda.map_or(0, |index| index + 1);
         let snapshot = self.temp("captured_value");
         self.capture_snapshots.push(snapshot.clone());
         // The snapshot is written inside the lambda when the captured binding
         // is reassigned there; the write must not leak to the outer binding.
-        self.capture_stmts.push(IrStmt::Let {
+        let stmt = IrStmt::Let {
             name: snapshot.clone(),
             ty,
             mutable: true,
-            value: IrExpr::Var(source),
-        });
-        if let Some(captures) = self.captures.last_mut() {
+            value: IrExpr::Var(name.to_string()),
+        };
+        if let Some(list) = self.capture_stmts.get_mut(target_lambda) {
+            list.push(stmt);
+        }
+        if let Some(captures) = self.captures.get_mut(target_lambda) {
             captures.insert(name.to_string(), snapshot.clone());
         }
         snapshot
@@ -2552,8 +2557,9 @@ impl<'a> Lowerer<'a> {
     /// Move this lambda's snapshots into the enclosing pending prelude: they
     /// run once when the lambda is created, never per call.
     fn flush_captures(&mut self) {
-        let captures = std::mem::take(&mut self.capture_stmts);
-        self.pending.extend(captures);
+        if let Some(captures) = self.capture_stmts.pop() {
+            self.pending.extend(captures);
+        }
     }
 
     /// Lower an expression that feeds a nested block (`if`/`for`/`while`
@@ -2943,6 +2949,7 @@ impl<'a> Lowerer<'a> {
                 self.scopes.push(HashMap::new());
                 self.lambda_floors.push(self.scopes.len() - 1);
                 self.captures.push(HashMap::new());
+                self.capture_stmts.push(Vec::new());
                 let mut ir_params = Vec::new();
                 for (param, ty) in params.iter().zip(param_tys) {
                     self.declare(&param.name, ty.clone());
@@ -4171,6 +4178,7 @@ impl<'a> Lowerer<'a> {
         // capture floor, and names it reads from outside are snapshotted.
         self.lambda_floors.push(self.scopes.len() - 1);
         self.captures.push(HashMap::new());
+        self.capture_stmts.push(Vec::new());
         let mut params = Vec::new();
         for (param, ty) in names.iter().zip(param_types) {
             self.declare(&param.name, ty.clone());

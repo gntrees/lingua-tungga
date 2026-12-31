@@ -209,3 +209,35 @@ fn while_condition_capture_prelude_runs_each_iteration() {
         f.body.stmts
     );
 }
+
+#[test]
+fn nested_lambda_capture_snapshots_are_not_emitted_after_their_uses() {
+    let ir = lower(
+        r#"nested_capture :: package {
+  export f :: (n: I64) -> I64 {
+    outer := () => {
+      a := n
+      inner := () => a
+      inner()
+    }
+    outer()
+  }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "nested_capture")
+        .expect("nested_capture module");
+    let f = module
+        .functions
+        .iter()
+        .find(|function| function.name == "f")
+        .expect("f function");
+    let debug = format!("{f:?}");
+    let first = debug.find("captured_value").expect("capture snapshot");
+    assert!(
+        debug[..first].ends_with("name: \""),
+        "snapshot was used before its declaration: {debug}"
+    );
+}
