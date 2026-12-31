@@ -109,7 +109,7 @@ stdlib packages, native packages, v5 low-level types, and `api abi`:
 
 | # | Unit | Date | Findings | Status |
 |---|---|---|---|---|
-| 1 | `lt-hir` | 2026-12-31 | 16 | 14 fixed, 2 declined with evidence (S12, S15) |
+| 1 | `lt-hir` | 2026-12-31 | 17 | 15 fixed, 2 declined with evidence (S12, S15) |
 | 2 | `lt-ir` | 2026-12-31 | 9 | all fixed |
 | 3 | `lt-interp` | 2026-12-31 | 5 | all fixed |
 | 4 | `lt-emit-go` | 2026-12-31 | 11 | all fixed |
@@ -124,20 +124,25 @@ stdlib packages, native packages, v5 low-level types, and `api abi`:
 | 13 | `lt-emit-rs` | 2026-12-31 | 13 | all fixed |
 | 14 | `lt-verify` | 2026-12-31 | 5 | all fixed |
 
-All 118 findings are recorded in [`2026-12.md`](2026-12.md): 116 fixed and two
+All 119 findings are recorded in [`2026-12.md`](2026-12.md): 117 fixed and two
 declined with evidence (`lt-hir` S12 and S15). Every accepted `blocker`/`should`
 finding left a named regression test at an **Approved seam**; the direct seam
 suites for `lt-interp` and `lt-wasm` are in place (`crates/lt-interp/tests/seam.rs`,
-`crates/lt-wasm/tests/seam.rs`), and the process docs/PR template record the
+`crates/lt-wasm/tests/seam.rs`, with `lt call --target` parity pinned by
+`crates/lt-cli/tests/interp_seam.rs`), and the process docs/PR template record the
 TDD-for-change evidence rule.
 
 Closeout (2026-12-31): `./scripts/check.sh --full` is green for the current tree
 (fmt, clippy `-D warnings`, workspace tests, ownership differential on ts/py/go/c/rs,
 C and Rust consumers, five-target conformance, and playground usage/evidence).
-Follow-up gate fixes included clippy cleanups, keyword-named std imports
-(`expect.true`/`false`), C/Go Unit function-value spelling, per-layer lambda
-capture snapshots, updated C example symbol spelling, and an exported handle in
-the playground `api/handle` fixture.
+Follow-up gate fixes and review follow-ups included clippy cleanups,
+keyword-named std imports (`expect.true`/`false`), C/Go Unit function-value
+spelling, per-layer lambda capture snapshots, the `lt-hir` method-receiver
+expectation fix (S17), public-seam package publish tests, mixed-clause
+cross-target harness coverage, `lt call --target` seam parity, updated C
+example symbol spelling, and an exported handle in the playground `api/handle`
+fixture. The reviewer default was also synced to `router/auto` per the user's
+model-policy decision.
 
 ## Severity
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** resolved-for-agent
+**Status:** resolved
 
 - [x] `cargo test -p lt-playground` is green before the audit starts.
 - [x] The audit report records rounds, reviewer model, findings/severity/evidence, and resolved/declined outcomes.

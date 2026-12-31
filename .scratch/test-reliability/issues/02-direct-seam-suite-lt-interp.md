@@ -10,3 +10,5 @@
 - [x] Parity coverage for `lt call --target` is included where the interpreter and host runners overlap.
 - [x] Tests assert observable results, do not mock internal collaborators, and fail for the right reason when behaviour changes.
 - [x] `cargo test -p lt-interp` and the relevant CLI tests pass.
+
+CLI-side `lt call --target` parity is pinned in `crates/lt-cli/tests/interp_seam.rs` (the parity seam needs the CLI binary).

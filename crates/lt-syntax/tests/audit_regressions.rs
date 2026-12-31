@@ -86,6 +86,25 @@ fn import_items_and_destructuring_aliases_reject_active_keywords() {
 }
 
 #[test]
+fn keyword_named_std_expect_imports_are_allowed() {
+    let src = r#"p :: package {
+  expect { true as check_true, false as check_false } :: import "std"
+}
+"#;
+    let out = parse(src);
+    assert!(
+        out.diagnostics.is_empty(),
+        "keyword-named std expect imports were rejected: {:#?}",
+        out.diagnostics
+    );
+    let rendered = format_file(&out.file);
+    assert!(
+        rendered.contains("expect { true as check_true, false as check_false } :: import \"std\""),
+        "import items were not formatted as source names:\n{rendered}"
+    );
+}
+
+#[test]
 fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
     let src = r#"p :: package {
   export f :: (g: (I64) -> I64, x: I64) -> Element {
