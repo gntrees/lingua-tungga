@@ -1056,10 +1056,15 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
     );
     assert!(stderr(&fuel_err).contains("fuel"), "{}", stderr(&fuel_err));
 
-    // --list still works, and --target does not make listing invoke the host.
+    // --list works and rejects --target instead of silently ignoring it.
     let listed = expect_ok(&dir, &["call", "--list", "app"]);
-    let listed_target = expect_ok(&dir, &["call", "--target", "py", "--list", "app"]);
-    assert_eq!(listed_target, listed);
+    assert!(listed.contains("package app"), "{listed}");
+    let listed_target = expect_code(&dir, &["call", "--target", "py", "--list", "app"], 2);
+    assert!(
+        stderr(&listed_target).contains("--list"),
+        "{}",
+        stderr(&listed_target)
+    );
 
     write(&dir, "src/broken.lt", "broken :: package { nope +++ }\n");
 

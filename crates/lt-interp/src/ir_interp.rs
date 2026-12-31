@@ -1797,6 +1797,7 @@ fn eval_ir_bin(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_builtin(
     ir: Option<&IrProgram>,
     rt: &mut dyn InterpRuntime,
@@ -1951,8 +1952,8 @@ fn eval_builtin(
                 let invalid_from = matches!(from, lt_hir::TextType::Ascii) && non_ascii(&s);
                 match decoded {
                     Some(text)
-                        if !invalid_from
-                            && !(matches!(to, lt_hir::TextType::Ascii) && non_ascii(&text)) =>
+                        if !(invalid_from
+                            || (matches!(to, lt_hir::TextType::Ascii) && non_ascii(&text))) =>
                     {
                         Ok(some(str_(&text)))
                     }

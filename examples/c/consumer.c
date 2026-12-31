@@ -30,7 +30,7 @@ int main(void) {
     }
 
     shop_Grid grid = { .cells = { .v = { 7, 9 } } };
-    Lt_o_i64 cell = shop_first_cell(grid);
+    Lt_o_i64 cell = shop_first__cell(grid);
     if (cell.tag != 1 || cell.value != 7) {
         fprintf(stderr, "first_cell: expected Some(7)\n");
         return 4;

@@ -1617,7 +1617,8 @@ impl<'a> Emitter<'a> {
             Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> =
                     params.iter().map(|param| self.type_ref(param)).collect();
-                format!("func({}) {}", rendered.join(", "), self.type_ref(ret))
+                let ret = self.ret_type(ret);
+                format!("func({}){}", rendered.join(", "), render_return(&ret))
             }
             Ty::Option(_) | Ty::Result(_, _) => "lt.Variant".to_string(),
             Ty::Handle(_) => "any".to_string(),

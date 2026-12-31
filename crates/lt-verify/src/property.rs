@@ -883,12 +883,9 @@ pub fn verify_contracts(
             if first_accepted.is_none() {
                 first_accepted = Some(args.clone());
             }
-            for clause_index in 0..ensures.len() {
-                if shrunk_ensures[clause_index].is_none()
-                    && r.failed_ensures.contains(&clause_index)
-                {
-                    let shrunk = shrink(rt, fn_decl, &args, pkg, clause_index);
-                    shrunk_ensures[clause_index] = Some(shrunk);
+            for (clause_index, slot) in shrunk_ensures.iter_mut().enumerate() {
+                if slot.is_none() && r.failed_ensures.contains(&clause_index) {
+                    *slot = Some(shrink(rt, fn_decl, &args, pkg, clause_index));
                 }
             }
             if !ensures.is_empty() && shrunk_ensures.iter().all(Option::is_some) {
@@ -904,8 +901,7 @@ pub fn verify_contracts(
             Json::Obj(fields)
         };
 
-        for idx in 0..requires.len() {
-            let satisfied = requires_satisfied[idx];
+        for (idx, satisfied) in requires_satisfied.iter().copied().enumerate() {
             let (req_status, req_reason) = if unsupported {
                 (
                     Status::Unknown,

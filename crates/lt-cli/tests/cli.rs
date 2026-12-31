@@ -2032,7 +2032,7 @@ fn check_and_fmt_skip_symlink_loops() {
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(
         pkg.join("ok.lt"),
-        "pkg_ok :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+        "pkg_ok :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
     )
     .unwrap();
     std::os::unix::fs::symlink(".", pkg.join("loop")).unwrap();

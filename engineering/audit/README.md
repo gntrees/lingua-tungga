@@ -102,25 +102,42 @@ relevant unit after a change to its runtime, ABI, plain `api` lowering, or
 lock/registry format: those areas are where the 2026-12 passes found bugs the
 gate did not catch.
 
-## Post-0.18.0 audit gap (reruns pending)
+## Post-0.18.0 rerun (2026-12-31, complete)
 
-After the 2026-12-22 rerun pass, import v5, explicit stdlib packages, and native
-packages/plugins landed. Those changes touched emitters, CLI, `lt-pkg`,
-`lt-hir`, and `lt-ir`, so the relevant unit audits are stale again and the audit
-backlog is open until the reruns finish:
+The 2026-12-31 rerun covered all 14 workspace crates after import v5, explicit
+stdlib packages, native packages, v5 low-level types, and `api abi`:
 
-- `lt-hir`, `lt-ir`: import v5, explicit stdlib ownership/receiver resolution,
-  native package model and metadata.
-- `lt-emit-ts`, `lt-emit-py`, `lt-emit-go`, `lt-emit-c`, `lt-emit-rs`: explicit
-  stdlib package emission, import v5 output, native-package wrappers.
-- `lt-cli`: import v5 diagnostics, native provider build/test flow, manifest.
-- `lt-pkg`: native `[native]` metadata synchronization, archive contents, and
-  lockfile coverage.
+| # | Unit | Date | Findings | Status |
+|---|---|---|---|---|
+| 1 | `lt-hir` | 2026-12-31 | 16 | 14 fixed, 2 declined with evidence (S12, S15) |
+| 2 | `lt-ir` | 2026-12-31 | 9 | all fixed |
+| 3 | `lt-interp` | 2026-12-31 | 5 | all fixed |
+| 4 | `lt-emit-go` | 2026-12-31 | 11 | all fixed |
+| 5 | `lt-emit-py` | 2026-12-31 | 12 | all fixed |
+| 6 | `lt-emit-ts` | 2026-12-31 | 9 | all fixed |
+| 7 | `lt-cli` | 2026-12-31 | 9 | all fixed |
+| 8 | `lt-pkg` | 2026-12-31 | 5 | all fixed |
+| 9 | `lt-syntax` | 2026-12-31 | 8 | all fixed |
+| 10 | `lt-playground` | 2026-12-31 | 4 | all fixed |
+| 11 | `lt-wasm` | 2026-12-31 | 3 | all fixed |
+| 12 | `lt-emit-c` | 2026-12-31 | 9 | all fixed |
+| 13 | `lt-emit-rs` | 2026-12-31 | 13 | all fixed |
+| 14 | `lt-verify` | 2026-12-31 | 5 | all fixed |
 
-`lt-syntax`, `lt-playground`, and `lt-wasm` also saw related edits; confirm that
-their 2026-12-22 audit still covers the changed code before treating those units
-as current. Do not treat the 2026-12-22 pass as a clean bill for the post-0.18.0
-tree.
+All 118 findings are recorded in [`2026-12.md`](2026-12.md): 116 fixed and two
+declined with evidence (`lt-hir` S12 and S15). Every accepted `blocker`/`should`
+finding left a named regression test at an **Approved seam**; the direct seam
+suites for `lt-interp` and `lt-wasm` are in place (`crates/lt-interp/tests/seam.rs`,
+`crates/lt-wasm/tests/seam.rs`), and the process docs/PR template record the
+TDD-for-change evidence rule.
+
+Closeout (2026-12-31): `./scripts/check.sh --full` is green for the current tree
+(fmt, clippy `-D warnings`, workspace tests, ownership differential on ts/py/go/c/rs,
+C and Rust consumers, five-target conformance, and playground usage/evidence).
+Follow-up gate fixes included clippy cleanups, keyword-named std imports
+(`expect.true`/`false`), C/Go Unit function-value spelling, per-layer lambda
+capture snapshots, updated C example symbol spelling, and an exported handle in
+the playground `api/handle` fixture.
 
 ## Severity
 

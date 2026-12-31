@@ -17,10 +17,11 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
   pilot remains the first real user and useful validation input, not a gate.
 - Target expansion is allowed by policy but not planned or selected; see
   [`engineering/target-readiness.md`](target-readiness.md).
-- Audit backlog is open after import v5, explicit stdlib packages, native
-  packages, and `api abi`: `lt-hir`, `lt-ir`, the five emitters, `lt-cli`, and
-  `lt-pkg` reruns are pending (`engineering/audit/README.md`). `lt-syntax`,
-  `lt-playground`, and `lt-wasm` also need a coverage check for related edits.
+- The post-0.18.0 test-reliability program closed on 2026-12-31: all 14
+  workspace crates have current audit reports, every accepted `blocker`/`should`
+  finding is covered by a regression test at an **Approved seam**, and the
+  `lt-interp`/`lt-wasm` direct seam suites plus the TDD-for-change evidence rules
+  are in place (`engineering/audit/README.md`).
 - Dependency management v2 (lock v2, backtracking resolver, sparse registry with
   trust hooks, workspaces) shipped in #195; multi-version per source remains
   deferred to Phase 5.
@@ -43,19 +44,15 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
 
 ## Remaining work order
 
-1. **Audit reruns.** Complete `code-audit` per stale unit in
-   [`engineering/audit/README.md`](audit/README.md), starting with `lt-hir` and
-   `lt-ir`, then emitters, `lt-cli`, and `lt-pkg`; one unit per session, fixes
-   as ordinary reviewed PRs.
-2. **Dependency management v2 Phase 5.** Multi-version per source remains an
+1. **Dependency management v2 Phase 5.** Multi-version per source remains an
    outline pending real demand.
-3. **Feature candidates (open).** Manual `equals` override (`Eq`/`Ord` are
+2. **Feature candidates (open).** Manual `equals` override (`Eq`/`Ord` are
    locked as non-overridable) and external schema codegen remain unshipped.
    With the freeze lifted, new feature proposals are allowed; stale candidates
    removed after the 0.17.2 audit already ship (`Ordering`, qualified builtin
    calls, `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the
    API surface, `api abi` in 0.19.0).
-4. **Target expansion (allowed, not planned).** Entry prerequisites and the
+3. **Target expansion (allowed, not planned).** Entry prerequisites and the
    future definition of done are in
    [`engineering/target-readiness.md`](target-readiness.md).
 

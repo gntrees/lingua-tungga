@@ -1,6 +1,6 @@
 # Test reliability and audit program
 
-Status: ready-for-agent
+Status: complete
 ADR: `docs/adr/0006-incremental-audit-and-tdd-for-change.md`
 
 ## Problem Statement

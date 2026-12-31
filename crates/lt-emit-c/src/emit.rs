@@ -2354,11 +2354,13 @@ impl<'a> Ctx<'a> {
         }
         let adaptor = self.helper_symbol("Ref", self.lambdas);
         self.lambdas += 1;
-        let ret = self.type_ref(&function.ret);
-        let def = format!(
-            "static {ret} {adaptor}({params}) {{ (void)env; return {symbol}({}); }}\n",
-            args.join(", ")
-        );
+        let ret = self.ret_type(&function.ret);
+        let body = if matches!(self.resolve(&function.ret), Ty::Unit) {
+            format!("{symbol}({});", args.join(", "))
+        } else {
+            format!("return {symbol}({});", args.join(", "))
+        };
+        let def = format!("static {ret} {adaptor}({params}) {{ (void)env; {body} }}\n");
         self.aux_protos
             .push(format!("static {ret} {adaptor}({params});"));
         self.aux_defs.push(def);

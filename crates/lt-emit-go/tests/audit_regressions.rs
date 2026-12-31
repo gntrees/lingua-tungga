@@ -163,6 +163,28 @@ fn unit_values_use_struct_and_immediate_calls_in_value_positions() {
 }
 
 #[test]
+fn unit_function_types_omit_the_return_value() {
+    let src = r#"unit_fn_ty :: package {
+  expect :: import "std"
+  ignore :: (x: I64) { }
+  export apply :: (f: (I64)) -> I64 {
+    f(0)
+    42
+  }
+  run :: test {
+    expect.eq(apply(ignore), 42)
+  }
+}"#;
+    let files = emit(&[("unit_fn_ty.lt", src)], "unit_fn_ty.lt");
+    let module = find(&files, "gen/unit_fn_ty/unit_fn_ty.go");
+    assert!(
+        module.contains("func Lt_UnitFnTyApply(f func(int64)) int64"),
+        "{module}"
+    );
+    assert!(module.contains("func ignore(x int64)"), "{module}");
+}
+
+#[test]
 fn emitted_tests_avoid_parameter_name_collision_for_t() {
     let src = r#"test_t :: package {
   expect :: import "std"

@@ -3358,8 +3358,6 @@ impl<'a> Emitter<'a> {
             } else {
                 self.expr(receiver)
             }
-        } else if kind.is_mut() || kind.borrows_receiver() {
-            self.expr(receiver)
         } else {
             self.expr(receiver)
         };

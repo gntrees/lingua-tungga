@@ -9284,15 +9284,6 @@ impl<'a> Checker<'a> {
                         return Ty::Error;
                     };
                     (first, second)
-                } else if right_lit {
-                    let Some(first) = fixed_arg(self, items[0], None, "left argument") else {
-                        return Ty::Error;
-                    };
-                    let Some(second) = fixed_arg(self, items[1], Some(&first), "right argument")
-                    else {
-                        return Ty::Error;
-                    };
-                    (first, second)
                 } else {
                     let Some(first) = fixed_arg(self, items[0], None, "left argument") else {
                         return Ty::Error;

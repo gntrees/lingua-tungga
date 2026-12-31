@@ -1045,12 +1045,12 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
             .expect("c lt_api.h");
         assert!(
-            c_api.contents.contains("Lt___lt_dep_a_0_shared_make"),
+            c_api.contents.contains("Lt_____lt__dep__a__0__shared_make"),
             "{}",
             c_api.contents
         );
         assert!(
-            c_api.contents.contains("Lt___lt_dep_b_0_shared_make"),
+            c_api.contents.contains("Lt_____lt__dep__b__0__shared_make"),
             "{}",
             c_api.contents
         );
@@ -1254,9 +1254,9 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
             .expect("c lt_api.h");
         for symbol in [
-            "Lt_a_shared_root",
-            "Lt___lt_dep_a__b_0_shared_make",
-            "Lt___lt_dep_a_0_b_0_shared_make",
+            "Lt_a__shared_root",
+            "Lt_____lt__dep__a__0__b__0__shared_make",
+            "Lt_____lt__dep__a____b__0__shared_make",
         ] {
             assert_eq!(
                 c_api.contents.matches(symbol).count(),

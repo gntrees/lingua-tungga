@@ -180,6 +180,24 @@ fn unit_equality_and_assertions_compile() {
 }
 
 #[test]
+fn unit_function_references_use_void_adaptors() {
+    let source = r#"unit_fn_ref_c :: package {
+  expect :: import "std"
+  ignore :: (x: I64) { }
+  apply :: (f: (I64)) -> I64 {
+    f(0)
+    42
+  }
+  run :: test {
+    expect.eq(apply(ignore), 42)
+  }
+}"#;
+    let ir = lower(&[("unit_fn_ref_c.lt", source)], "unit_fn_ref_c.lt");
+    let files = emit_package_with_tests(&ir);
+    compile_and_run("unit-fn-ref", &files, None);
+}
+
+#[test]
 fn unit_storage_positions_use_byte_placeholder() {
     let source = r#"unit_storage :: package {
   list { List }, expect :: import "std"

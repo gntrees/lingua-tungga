@@ -294,6 +294,18 @@ impl<'a> Parser<'a> {
         self.expect_name(ctx, NameScope::Soft)
     }
 
+    /// An imported item name: ordinary/soft names plus the keyword-named
+    /// `true`/`false` functions exported by the standard `expect` package.
+    fn expect_import_item_name(&mut self, ctx: &str) -> Option<(String, Span)> {
+        let token = self.peek().clone();
+        if matches!(token.kind, TokenKind::True | TokenKind::False) {
+            let word = token.kind.spelling();
+            self.bump();
+            return Some((word.to_string(), token.span));
+        }
+        self.expect_soft_name(ctx)
+    }
+
     /// A name in a position that already proves it is a name (after `.`, before
     /// `:`), so every keyword is acceptable.
     fn expect_any_name(&mut self, ctx: &str) -> Option<(String, Span)> {
@@ -773,7 +785,8 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
-                    let Some((first_name, _)) = self.expect_soft_name("as imported name") else {
+                    let Some((first_name, _)) = self.expect_import_item_name("as imported name")
+                    else {
                         while !self.at_eof()
                             && !self.at(&TokenKind::Comma)
                             && !self.at(&TokenKind::RBrace)

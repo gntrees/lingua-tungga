@@ -2485,11 +2485,6 @@ impl<'a> Lowerer<'a> {
         if is_local {
             return name.to_string();
         }
-        for captures in self.captures.iter().rev() {
-            if let Some(snapshot) = captures.get(name) {
-                return snapshot.clone();
-            }
-        }
         let Some((owner_scope, ty)) = self
             .scopes
             .iter()
@@ -2506,24 +2501,34 @@ impl<'a> Lowerer<'a> {
             .rev()
             .find(|(_, floor)| owner_scope >= **floor)
             .map(|(index, _)| index);
-        let target_lambda = owner_lambda.map_or(0, |index| index + 1);
-        let snapshot = self.temp("captured_value");
-        self.capture_snapshots.push(snapshot.clone());
-        // The snapshot is written inside the lambda when the captured binding
-        // is reassigned there; the write must not leak to the outer binding.
-        let stmt = IrStmt::Let {
-            name: snapshot.clone(),
-            ty,
-            mutable: true,
-            value: IrExpr::Var(name.to_string()),
-        };
-        if let Some(list) = self.capture_stmts.get_mut(target_lambda) {
-            list.push(stmt);
+        // Capture at every lambda layer from the owner's boundary down to the
+        // current lambda: each lambda takes its own value snapshot from its
+        // enclosing layer, so mutations in a nested lambda never leak back into
+        // the enclosing lambda's snapshot, and each outer invocation creates a
+        // fresh snapshot for its inner lambdas.
+        let start = owner_lambda.map_or(0, |index| index + 1);
+        let current = self.captures.len().saturating_sub(1);
+        let mut source = name.to_string();
+        for lambda_index in start..=current {
+            if let Some(snapshot) = self.captures[lambda_index].get(name).cloned() {
+                source = snapshot;
+                continue;
+            }
+            let snapshot = self.temp("captured_value");
+            self.capture_snapshots.push(snapshot.clone());
+            // The snapshot is written inside the lambda when the captured
+            // binding is reassigned there; the write must not leak out.
+            let stmt = IrStmt::Let {
+                name: snapshot.clone(),
+                ty: ty.clone(),
+                mutable: true,
+                value: IrExpr::Var(source.clone()),
+            };
+            self.capture_stmts[lambda_index].push(stmt);
+            self.captures[lambda_index].insert(name.to_string(), snapshot.clone());
+            source = snapshot;
         }
-        if let Some(captures) = self.captures.get_mut(target_lambda) {
-            captures.insert(name.to_string(), snapshot.clone());
-        }
-        snapshot
+        source
     }
 
     /// A readable local name for a generated binding. The base is used as-is
