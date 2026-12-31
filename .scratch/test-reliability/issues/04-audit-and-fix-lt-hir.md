@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] `cargo test -p lt-hir` is green before the audit starts.
 - [ ] The audit report records rounds, reviewer model, findings/severity/evidence, and resolved/declined outcomes.
