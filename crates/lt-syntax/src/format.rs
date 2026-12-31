@@ -63,6 +63,9 @@ struct Attachment {
     /// Source offset just after the closing `)` of each function or lambda
     /// parameter list, keyed by the declaration/lambda start.
     param_close: HashMap<usize, usize>,
+    /// Offset where a function header ends (the body start, or declaration end
+    /// for bodyless native procedures), keyed by the declaration start.
+    fn_header_end: HashMap<usize, usize>,
 }
 
 impl Attachment {
@@ -73,11 +76,14 @@ impl Attachment {
         let Collector {
             containers,
             param_close,
+            fn_header_end,
+            bodyless_header_ends,
             ..
         } = collector;
 
         let mut attachment = Attachment {
             param_close,
+            fn_header_end,
             ..Attachment::default()
         };
         let mut import_spans: Vec<Span> = file
@@ -138,7 +144,17 @@ impl Attachment {
                     .entry(child)
                     .or_default()
                     .push((offset, text)),
-                None => attachment.trailing.entry(end).or_default().push(text),
+                None => {
+                    if let Some(start) = bodyless_header_ends.get(&end) {
+                        attachment
+                            .before
+                            .entry(*start)
+                            .or_default()
+                            .push((offset, text));
+                    } else {
+                        attachment.trailing.entry(end).or_default().push(text);
+                    }
+                }
             }
         }
         Ok(attachment)
@@ -150,6 +166,8 @@ struct Collector<'a> {
     paren_close: Vec<Option<usize>>,
     containers: Vec<Container>,
     param_close: HashMap<usize, usize>,
+    fn_header_end: HashMap<usize, usize>,
+    bodyless_header_ends: HashMap<usize, usize>,
 }
 
 impl<'a> Collector<'a> {
@@ -172,6 +190,8 @@ impl<'a> Collector<'a> {
             paren_close,
             containers: Vec::new(),
             param_close: HashMap::new(),
+            fn_header_end: HashMap::new(),
+            bodyless_header_ends: HashMap::new(),
         }
     }
 
@@ -278,6 +298,21 @@ impl<'a> Collector<'a> {
                     PackageItem::Fn(decl) => {
                         let children: Vec<usize> =
                             decl.params.iter().map(|param| param.span.start).collect();
+                        let header_end = decl
+                            .body
+                            .as_ref()
+                            .map(|body| body.span.start)
+                            .unwrap_or(decl.span.end);
+                        self.fn_header_end.insert(decl.span.start, header_end);
+                        if decl.body.is_none() {
+                            self.bodyless_header_ends
+                                .insert(decl.span.end, decl.span.start);
+                        }
+                        self.containers.push(Container {
+                            start: decl.span.start,
+                            end: header_end,
+                            children: children.clone(),
+                        });
                         self.containers.push(Container {
                             start: decl.span.start,
                             end: decl.span.end,
@@ -1008,6 +1043,15 @@ impl Formatter<'_> {
             out.push_str(" -> ");
             out.push_str(&type_text(ret));
         }
+        let header_end = self.attachment.fn_header_end.get(&decl.span.start).copied();
+        let header_commented = header_end.is_some_and(|end| self.has_trailing(end));
+        if let Some(end) = header_end.filter(|_| header_commented) {
+            out.push('\n');
+            self.trailing(&mut out, end, indent + 1);
+            while out.ends_with('\n') {
+                out.pop();
+            }
+        }
         let has_clauses = !decl.clauses.is_empty() || decl.decreases.is_some();
         if has_clauses {
             for clause in &decl.clauses {
@@ -1031,7 +1075,12 @@ impl Formatter<'_> {
             return out;
         }
         if let Some(body) = &decl.body {
-            out.push(' ');
+            if header_commented {
+                out.push('\n');
+                out.push_str(&pad(indent));
+            } else {
+                out.push(' ');
+            }
             out.push_str(&self.block(body, indent));
         }
         out
