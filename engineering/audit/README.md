@@ -141,7 +141,7 @@ spelling, per-layer lambda capture snapshots, the `lt-hir` method-receiver
 expectation fix (S17), public-seam package publish tests, mixed-clause
 cross-target harness coverage, `lt call --target` seam parity, updated C
 example symbol spelling, an exported handle in the playground `api/handle`
-fixture, Rust match-guard prelude inlining, generic recursion depth bounds,
+fixture, Rust match-guard prelude inlining, generic recursion structural growth bounds,
 Tier 1 runtime-error failure handling, Python alias-renamed symbol allocation,
 injective C keyword-prefix escaping, playground symlink skipping, and
 CHANGELOG/backend-doc updates for C symbol escaping and Rust `Rc<dyn Fn>`
