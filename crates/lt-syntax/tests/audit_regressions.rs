@@ -1,0 +1,31 @@
+use lt_syntax::{format_file, parse, tokenize, Diagnostic, Span};
+
+fn parse_clean(src: &str) -> lt_syntax::ast::File {
+    let out = parse(src);
+    assert!(
+        out.diagnostics.is_empty(),
+        "unexpected diagnostics: {:#?}",
+        out.diagnostics
+    );
+    out.file
+}
+
+#[test]
+fn block_inside_delimiters_keeps_its_own_statement_boundaries() {
+    let src = r#"p :: package {
+  export f :: (g: (I64) -> I64, total: I64) -> I64 {
+    g((x) => {
+      total = total + x
+      -x
+    })
+    0
+  }
+}
+"#;
+    let file = parse_clean(src);
+    let rendered = format_file(&file);
+    assert!(
+        rendered.lines().any(|line| line.trim() == "-x"),
+        "second statement was swallowed:\n{rendered}"
+    );
+}
