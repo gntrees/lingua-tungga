@@ -3480,6 +3480,52 @@ enum ProfileRequest<'a> {
     },
 }
 
+struct PublishProfileContext {
+    label: String,
+    command: String,
+    root_manifest: Manifest,
+    members: Vec<(PathBuf, Manifest)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct PublishManifestSignature {
+    dependencies: BTreeMap<String, DepSpec>,
+    native: BTreeMap<NativePackageId, NativeProvider>,
+    scripts: BTreeMap<String, Script>,
+    build: BuildConfig,
+    api_boundary: BoundaryMode,
+    package: Option<PackageConfig>,
+    workspace: Option<WorkspaceConfig>,
+}
+
+fn publish_manifest_signature(manifest: &Manifest) -> PublishManifestSignature {
+    PublishManifestSignature {
+        dependencies: manifest.dependencies.clone(),
+        native: manifest.native.clone(),
+        scripts: manifest.scripts.clone(),
+        build: manifest.build.clone(),
+        api_boundary: manifest.api.boundary,
+        package: manifest.package.clone(),
+        workspace: manifest.workspace.clone(),
+    }
+}
+
+fn publish_context_signature(
+    root: &Manifest,
+    members: &[(PathBuf, Manifest)],
+) -> (
+    PublishManifestSignature,
+    Vec<(PathBuf, PublishManifestSignature)>,
+) {
+    (
+        publish_manifest_signature(root),
+        members
+            .iter()
+            .map(|(dir, manifest)| (dir.clone(), publish_manifest_signature(manifest)))
+            .collect(),
+    )
+}
+
 enum DependencyEditTarget {
     Base {
         member_index: Option<usize>,
@@ -3789,9 +3835,10 @@ impl Manager {
         }
     }
 
-    fn effective_workspace_for(
+    fn compose_for_context(
         &self,
         selected: &[String],
+        context: &ConfigContext,
     ) -> Result<
         (
             Manifest,
@@ -3811,20 +3858,105 @@ impl Manager {
         } else {
             self.root.clone()
         };
-        let context = ConfigContext::new(
-            &self.config_command,
-            selected,
-            &self.root.display().to_string(),
-            &self.config_vars,
-        );
         compose_workspace(
             &self.root_manifest,
             &root_dir,
             &root_manifest_path,
             &self.member_bases,
             selected,
-            &context,
+            context,
         )
+    }
+
+    fn effective_workspace_for(
+        &self,
+        selected: &[String],
+    ) -> Result<
+        (
+            Manifest,
+            Vec<(PathBuf, Manifest)>,
+            HashMap<String, PathBuf>,
+            HashMap<PathBuf, Manifest>,
+        ),
+        String,
+    > {
+        let context = ConfigContext::new(
+            &self.config_command,
+            selected,
+            &self.root.display().to_string(),
+            &self.config_vars,
+        );
+        self.compose_for_context(selected, &context)
+    }
+
+    fn validate_publish_profiles(&self) -> Result<Vec<PublishProfileContext>, String> {
+        let mut names: BTreeSet<String> = self
+            .root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (_, member_base) in &self.member_bases {
+            names.extend(member_base.profile_names().into_iter().map(str::to_string));
+        }
+        let mut selections: Vec<(String, Vec<String>)> =
+            vec![("base config".to_string(), Vec::new())];
+        for name in &names {
+            selections.push((format!("project profile `{name}`"), vec![name.clone()]));
+        }
+        if self.selected_profiles.len() > 1 {
+            selections.push((
+                format!("project profiles `{}`", self.selected_profiles.join(", ")),
+                self.selected_profiles.clone(),
+            ));
+        }
+        let commands = [
+            "build",
+            "test",
+            "check",
+            "run",
+            "api",
+            "verify",
+            "call",
+            "add",
+            "remove",
+            "update",
+            "vendor",
+            "publish",
+            "playground",
+            "lsp",
+            "migrate",
+        ];
+        let mut contexts = Vec::new();
+        for command in commands {
+            for (label, selected) in &selections {
+                let context = ConfigContext::new(
+                    command,
+                    selected,
+                    &self.root.display().to_string(),
+                    &self.config_vars,
+                );
+                let wrap = |error: String| {
+                    format!("cannot publish {label} for command `{command}`: {error}")
+                };
+                let first = self.compose_for_context(selected, &context).map_err(wrap)?;
+                let second = self.compose_for_context(selected, &context).map_err(wrap)?;
+                if publish_context_signature(&first.0, &first.1)
+                    != publish_context_signature(&second.0, &second.1)
+                {
+                    return Err(format!(
+                        "cannot publish {label} for command `{command}`: config evaluation is not deterministic"
+                    ));
+                }
+                contexts.push(PublishProfileContext {
+                    label: label.clone(),
+                    command: command.to_string(),
+                    root_manifest: first.0,
+                    members: first.1,
+                });
+            }
+        }
+        Ok(contexts)
     }
 
     /// Names of the profiles defined in the root manifest (excluding members).
@@ -5007,6 +5139,7 @@ impl Manager {
             return Err("`[package]` metadata is required to publish".to_string());
         };
         validate_publish_native_providers(&origin_root, &origin_manifest_path, &package_manifest)?;
+        let contexts = self.validate_publish_profiles()?;
         let config = registry::RegistryConfig::load()?;
         for (key, spec) in &package_manifest.dependencies {
             if spec.path.is_some() {
@@ -5028,6 +5161,67 @@ impl Manager {
                 .resolve(alias)
                 .map_err(|error| format!("cannot publish dependency `{key}`: {error}"))?;
         }
+        let mut out_dirs: BTreeSet<String> = BTreeSet::new();
+        if let Some(out) = &package_manifest.build.out {
+            let normalized = normalize_subdir(out);
+            if normalized != "." {
+                out_dirs.insert(normalized);
+            }
+        }
+        for context in &contexts {
+            validate_publish_effective_dependencies(
+                &context.root_manifest,
+                &config,
+                &context.label,
+                &context.command,
+            )?;
+            let effective_origin = if origin_root == self.root {
+                Some(&context.root_manifest)
+            } else {
+                context
+                    .members
+                    .iter()
+                    .find(|(dir, _)| normalize_path(dir.clone()) == origin_root)
+                    .map(|(_, manifest)| manifest)
+            };
+            if let Some(effective) = effective_origin {
+                if let Some(out) = &effective.build.out {
+                    let normalized = normalize_subdir(out);
+                    if normalized != "." {
+                        out_dirs.insert(normalized);
+                    }
+                }
+                if let Err(error) = validate_publish_native_providers(
+                    &origin_root,
+                    &origin_manifest_path,
+                    effective,
+                ) {
+                    return Err(format!(
+                        "cannot publish {} for command `{}`: {error}",
+                        context.label, context.command
+                    ));
+                }
+            }
+            for (member_dir, member_manifest) in &context.members {
+                let Some(out) = &member_manifest.build.out else {
+                    continue;
+                };
+                let normalized = normalize_subdir(out);
+                if normalized == "." {
+                    continue;
+                }
+                let relative_dir = normalize_path(member_dir.clone());
+                let Ok(relative) = relative_dir.strip_prefix(&origin_root) else {
+                    continue;
+                };
+                let out_path = if relative.as_os_str().is_empty() {
+                    normalized
+                } else {
+                    lock_path(&relative.join(normalized))
+                };
+                out_dirs.insert(out_path);
+            }
+        }
         let (registry_name, entry) = match registry {
             Some(name) => (name.to_string(), config.resolve(name)?),
             None => config.default_entry()?,
@@ -5045,11 +5239,13 @@ impl Manager {
             }
             None => None,
         };
-        let archive = build_publish_archive(
+        let out_dirs: Vec<String> = out_dirs.into_iter().collect();
+        let archive = build_publish_archive_with_out_dirs(
             &origin_root,
             &package_manifest,
             &package.name,
             &package.version,
+            &out_dirs,
         )?;
         let published = registry::publish_archive(
             &entry,
@@ -7964,24 +8160,65 @@ fn validate_publish_native_providers(
     Ok(())
 }
 
+fn validate_publish_effective_dependencies(
+    manifest: &Manifest,
+    config: &registry::RegistryConfig,
+    label: &str,
+    command: &str,
+) -> Result<(), String> {
+    for (key, spec) in &manifest.dependencies {
+        let prefix = format!("cannot publish {label} dependency `{key}` (command `{command}`)");
+        if spec.path.is_some() {
+            return Err(format!(
+                "{prefix}: path dependencies are not allowed in registry packages"
+            ));
+        }
+        if spec.git.is_some() {
+            return Err(format!(
+                "{prefix}: git dependencies are not allowed in registry packages"
+            ));
+        }
+        let Some(alias) = &spec.registry else {
+            return Err(format!("{prefix}: missing registry"));
+        };
+        config
+            .resolve(alias)
+            .map_err(|error| format!("{prefix}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn build_publish_archive(
     root: &Path,
     manifest: &Manifest,
     package: &str,
     version: &str,
 ) -> Result<Vec<u8>, String> {
+    let out_dirs: Vec<String> = manifest
+        .build
+        .out
+        .as_deref()
+        .map(normalize_subdir)
+        .filter(|out| out != ".")
+        .into_iter()
+        .collect();
+    build_publish_archive_with_out_dirs(root, manifest, package, version, &out_dirs)
+}
+
+fn build_publish_archive_with_out_dirs(
+    root: &Path,
+    _manifest: &Manifest,
+    package: &str,
+    version: &str,
+    out_dirs: &[String],
+) -> Result<Vec<u8>, String> {
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let manifest_path = root.join("lt.toml");
     let manifest_bytes = std::fs::read(&manifest_path)
         .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
     files.insert("lt.toml".to_string(), manifest_bytes);
-    let out_dir = manifest
-        .build
-        .out
-        .as_deref()
-        .map(normalize_subdir)
-        .filter(|out| out != ".");
-    collect_publish_files(root, root, out_dir.as_deref(), &mut files)?;
+    collect_publish_files(root, root, out_dirs, &mut files)?;
     let mut directories: BTreeSet<String> = BTreeSet::new();
     for path in files.keys() {
         let mut current = Path::new(path);
@@ -8072,10 +8309,16 @@ fn verify_published_archive_checksum(
     Ok(())
 }
 
+fn is_publish_out_path(relative: &str, out_dirs: &[String]) -> bool {
+    out_dirs
+        .iter()
+        .any(|out_dir| relative == out_dir || relative.starts_with(&format!("{out_dir}/")))
+}
+
 fn collect_publish_files(
     base: &Path,
     directory: &Path,
-    out_dir: Option<&str>,
+    out_dirs: &[String],
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
@@ -8100,27 +8343,31 @@ fn collect_publish_files(
             }
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if let Some(out_dir) = out_dir {
-                if relative == out_dir || relative.starts_with(&format!("{out_dir}/")) {
-                    continue;
-                }
+            if is_publish_out_path(&relative, out_dirs) {
+                continue;
             }
             if relative == "native" {
-                collect_native_files(base, &path, out_dir, files)?;
+                collect_native_files(base, &path, out_dirs, files)?;
             } else {
-                collect_publish_files(base, &path, out_dir, files)?;
+                collect_publish_files(base, &path, out_dirs, files)?;
             }
         } else if name.starts_with('.') {
             continue;
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+        } else {
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if relative == "lt.toml" {
-                continue;
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            let in_profiles_dir = Path::new(&relative).parent().is_some_and(|parent| {
+                parent
+                    .components()
+                    .any(|component| component.as_os_str() == "lt.profiles")
+            });
+            let include = extension == Some("lt") || (extension == Some("toml") && in_profiles_dir);
+            if include && relative != "lt.toml" {
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                files.insert(relative, bytes);
             }
-            let bytes =
-                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            files.insert(relative, bytes);
         }
     }
     Ok(())
@@ -8129,7 +8376,7 @@ fn collect_publish_files(
 fn collect_native_files(
     base: &Path,
     directory: &Path,
-    out_dir: Option<&str>,
+    out_dirs: &[String],
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
@@ -8157,12 +8404,10 @@ fn collect_native_files(
             }
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if let Some(out_dir) = out_dir {
-                if relative == out_dir || relative.starts_with(&format!("{out_dir}/")) {
-                    continue;
-                }
+            if is_publish_out_path(&relative, out_dirs) {
+                continue;
             }
-            collect_native_files(base, &path, out_dir, files)?;
+            collect_native_files(base, &path, out_dirs, files)?;
         } else if file_type.is_file() {
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);

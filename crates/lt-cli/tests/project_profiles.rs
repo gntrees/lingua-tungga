@@ -2245,7 +2245,6 @@ fn fmt_and_init_are_profile_agnostic_and_reject_profile_flags() {
     assert!(target.join("lt.toml").is_file());
 }
 
-
 #[test]
 fn workspace_root_config_overlay_applies_after_member_dependency_merge() {
     let dir = temp_project("workspace-overlay-final");
@@ -2700,7 +2699,6 @@ util = { path = "../deps/member-ci" }
     );
     assert!(err.contains("app/lt.toml"), "{err}");
 }
-
 
 #[test]
 fn dependency_edits_target_base_profile_layers_and_preserve_manifest_content() {
@@ -3268,7 +3266,6 @@ target = "py"
     assert!(prune.dependencies.contains_key("base"));
 }
 
-
 fn profile_fixture(body: &str) -> String {
     format!(
         r#"lt_profile :: package {{
@@ -3821,4 +3818,524 @@ fn add_and_remove_reject_lt_profile_edits_and_keep_base_editing() {
     assert_eq!(remove.status.code(), Some(0), "{}", stderr(&remove));
     let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     assert!(!manifest.contains("base = { path"), "{manifest}");
+}
+
+struct PublishRegistry {
+    base: String,
+    requests: std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PublishRegistry {
+    fn start() -> Self {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_requests = Arc::clone(&requests);
+        let thread_stop = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            while !thread_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut reader = match stream.try_clone() {
+                            Ok(clone) => BufReader::new(clone),
+                            Err(_) => continue,
+                        };
+                        let mut request_line = String::new();
+                        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        let target = request_line
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap_or("/")
+                            .to_string();
+                        let mut length = 0usize;
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0
+                                || line.trim().is_empty()
+                            {
+                                break;
+                            }
+                            if let Some((name, value)) = line.split_once(':') {
+                                if name.trim().eq_ignore_ascii_case("content-length") {
+                                    length = value.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                        let mut body = vec![0u8; length];
+                        if length > 0 && reader.read_exact(&mut body).is_err() {
+                            continue;
+                        }
+                        thread_requests.lock().unwrap().push((target, body));
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        let _ = stream.flush();
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            base: format!("http://{address}"),
+            requests,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for PublishRegistry {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn publish_archive_entries(bytes: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use std::io::Read;
+    let decoder = flate2::read::GzDecoder::new(bytes);
+    let mut archive = tar::Archive::new(decoder);
+    let mut entries = std::collections::BTreeMap::new();
+    for entry in archive.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry.path().unwrap().to_string_lossy().replace('\\', "/");
+        let mut body = Vec::new();
+        entry.read_to_end(&mut body).unwrap();
+        entries.insert(path, body);
+    }
+    entries
+}
+
+fn write_publish_config(dir: &Path, index: &str) -> PathBuf {
+    let config = dir.join("publish-registry.toml");
+    write(
+        dir,
+        "publish-registry.toml",
+        &format!("default = \"main\"\n\n[registries.main]\nindex = \"{index}\"\n"),
+    );
+    config
+}
+
+#[test]
+fn publish_validates_all_profiles_and_command_contexts_for_registry_only_dependencies() {
+    let dir = temp_project("publish-profile-deps");
+    let config = write_publish_config(&dir, "http://127.0.0.1:1");
+    let config = config.display().to_string();
+    let env = [("LT_CONFIG", config.as_str())];
+
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[package]
+name = "demo"
+version = "1.0.0"
+license = "MIT"
+
+[profiles.ci.dependencies]
+util = { path = "deps/util" }
+"#,
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("ci"), "{err}");
+    assert!(err.contains("util"), "{err}");
+    assert!(err.contains("path"), "{err}");
+
+    // An unselected profile file with a git dependency is rejected too.
+    write(
+        &dir,
+        "lt.toml",
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n",
+    );
+    write(
+        &dir,
+        "lt.profiles/gitprof.toml",
+        "[dependencies]\nutil = { git = \"https://example.com/util\", version = \"v1.0.0\" }\n",
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("gitprof"), "{err}");
+    assert!(err.contains("util"), "{err}");
+    assert!(err.contains("git"), "{err}");
+    std::fs::remove_file(dir.join("lt.profiles/gitprof.toml")).unwrap();
+
+    // A profile `.lt` branch that introduces a path dependency only for the
+    // `test` command context is still rejected when publishing.
+    write(
+        &dir,
+        "lt.profiles/ctx.lt",
+        r#"lt_profile :: package {
+  map { Map } :: import "std"
+
+  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+    deps: Map<Utf8, ConfigDependency> :: if ctx.command == "test" {
+      map.empty().insert(
+        "testdep",
+        ConfigDependency(git: None, path: Some("deps/test"), registry: None, version: None, root: None)
+      )
+    } else {
+      map.empty()
+    }
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("ctx"), "{err}");
+    assert!(err.contains("testdep"), "{err}");
+    assert!(err.contains("test"), "{err}");
+    assert!(err.contains("path"), "{err}");
+    std::fs::remove_file(dir.join("lt.profiles/ctx.lt")).unwrap();
+
+    // Root `lt.config.lt` dependencies are checked for every command context.
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    deps: Map<Utf8, ConfigDependency> :: if ctx.command == "build" {
+      map.empty().insert(
+        "cfgbad",
+        ConfigDependency(git: None, path: Some("deps/cfg"), registry: None, version: None, root: None)
+      )
+    } else {
+      map.empty()
+    }
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("base config"), "{err}");
+    assert!(err.contains("cfgbad"), "{err}");
+    assert!(err.contains("build"), "{err}");
+    assert!(err.contains("path"), "{err}");
+}
+
+#[test]
+fn publish_validates_workspace_member_profiles_and_context_errors() {
+    let dir = temp_project("publish-workspace-profile");
+    let config = write_publish_config(&dir, "http://127.0.0.1:1");
+    let config = config.display().to_string();
+    let env = [("LT_CONFIG", config.as_str())];
+    write(
+        &dir,
+        "lt.toml",
+        r#"[package]
+name = "demo"
+version = "1.0.0"
+license = "MIT"
+
+[workspace]
+members = ["member"]
+"#,
+    );
+    write(
+        &dir,
+        "member/lt.toml",
+        r#"
+[profiles.memberci.dependencies]
+util = { path = "../deps/util" }
+"#,
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("memberci"), "{err}");
+    assert!(err.contains("util"), "{err}");
+    assert!(err.contains("path"), "{err}");
+
+    // A config error that only appears under one command context for an
+    // unselected profile is wrapped with the profile, command, and file.
+    write(&dir, "member/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"[package]
+name = "demo"
+version = "1.0.0"
+license = "MIT"
+"#,
+    );
+    write(
+        &dir,
+        "lt.profiles/ctx.lt",
+        &profile_fixture(
+            r#"target: Utf8 :: if ctx.command == "test" { "ruby" } else { "ts" }
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("ctx-out"), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let output = run_in_env(&dir, &["publish", "--registry", "main"], &env);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("ctx"), "{err}");
+    assert!(err.contains("test"), "{err}");
+    assert!(err.contains("ruby"), "{err}");
+    assert!(err.contains("ctx.lt"), "{err}");
+}
+
+#[test]
+fn publish_archives_config_and_profiles_and_keeps_package_identity() {
+    let dir = temp_project("publish-archive");
+    let registry = PublishRegistry::start();
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let config_path = write_publish_config(&dir, &registry.base);
+    let config = config_path.display().to_string();
+    let env = [("LT_CONFIG", config.as_str()), ("LT_TOKEN_MAIN", "secret")];
+    let manifest_text = r#"[package]
+name = "demo"
+version = "2.3.4"
+license = "MIT"
+
+[workspace]
+members = ["member"]
+
+[build]
+out = "dist"
+
+[profile]
+default = "ci"
+
+[profiles.inline.build]
+out = "inline-out"
+"#;
+    write(&project, "lt.toml", manifest_text);
+    write(&project, "src/app.lt", APP);
+    write(
+        &project,
+        "lt.profiles/ci.toml",
+        "[build]\nout = \"ci-out\"\ntarget = \"py\"\n",
+    );
+    write(
+        &project,
+        "lt.profiles/generated.lt",
+        &profile_fixture(
+            r#"ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("gen-out"), target: Some("ts"), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    write(
+        &project,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: import "std"
+
+  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+    tag: Utf8 :: match ctx.vars["tag"] {
+      Some(value) => value
+      None => "none"
+    }
+    scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
+      "tagged",
+      ConfigScript(argv: ["sh", "-c", `printf ${tag}`], cwd: None, description: None)
+    )
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+}
+"#,
+    );
+    write(&project, "member/lt.toml", "[dependencies]\n");
+    write(
+        &project,
+        "member/lt.config.lt",
+        &config_fixture(
+            r#"ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    write(
+        &project,
+        "member/lt.profiles/memberci.toml",
+        "[build]\nout = \"member-out\"\n",
+    );
+    write(&project, "native/plugin.py", "print('native')");
+    write(&project, "native/.secret", "secret");
+    write(&project, "native/out/gen.txt", "generated");
+    write(&project, "lt.lock", "version = 3\n");
+    write(&project, "vendor/extra.lt", "extra :: package {}\n");
+    write(&project, "out/gen.lt", "gen :: package {}\n");
+    write(&project, "dist/gen.lt", "gen :: package {}\n");
+    write(&project, "ci-out/gen.lt", "gen :: package {}\n");
+    write(&project, "gen-out/gen.lt", "gen :: package {}\n");
+    write(&project, "inline-out/gen.lt", "gen :: package {}\n");
+    write(&project, "member/member-out/gen.lt", "gen :: package {}\n");
+    write(&project, ".hidden.lt", "hidden :: package {}\n");
+    write(&project, ".hidden-dir/x.lt", "hidden :: package {}\n");
+
+    let args = [
+        "publish",
+        "--registry",
+        "main",
+        "--profile",
+        "ci",
+        "--config-var",
+        "tag=blue",
+    ];
+    let first = run_in_env(&project, &args, &env);
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let second = run_in_env(&project, &args, &env);
+    assert_eq!(second.status.code(), Some(0), "{}", stderr(&second));
+
+    let requests = registry.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0].0, "/api/publish/demo/2.3.4");
+    assert_eq!(requests[1].0, "/api/publish/demo/2.3.4");
+    assert_eq!(
+        requests[0].1, requests[1].1,
+        "archive must be deterministic"
+    );
+
+    let entries = publish_archive_entries(&requests[0].1);
+    for expected in [
+        "lt.toml",
+        "lt.config.lt",
+        "lt.profiles/ci.toml",
+        "lt.profiles/generated.lt",
+        "member/lt.config.lt",
+        "member/lt.profiles/memberci.toml",
+        "src/app.lt",
+        "native/plugin.py",
+    ] {
+        assert!(
+            entries.contains_key(expected),
+            "missing {expected}: {:?}",
+            entries.keys().collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(
+        entries.get("lt.toml").map(Vec::as_slice),
+        Some(manifest_text.as_bytes())
+    );
+    for excluded in [
+        "lt.lock",
+        "vendor/extra.lt",
+        "out/gen.lt",
+        "dist/gen.lt",
+        "ci-out/gen.lt",
+        "gen-out/gen.lt",
+        "inline-out/gen.lt",
+        "member/member-out/gen.lt",
+        ".hidden.lt",
+        ".hidden-dir/x.lt",
+        "native/.secret",
+        "native/out/gen.txt",
+    ] {
+        assert!(
+            !entries.contains_key(excluded),
+            "unexpected archive entry {excluded}: {:?}",
+            entries.keys().collect::<Vec<_>>()
+        );
+    }
+
+    // Config variables reach publish validation: an invalid target produced by
+    // the selected variable is rejected.
+    write(
+        &project,
+        "lt.config.lt",
+        &config_fixture(
+            r#"target: Utf8 :: match ctx.vars["target"] {
+      Some(value) => value
+      None => "ts"
+    }
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("dist"), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let output = run_in_env(
+        &project,
+        &[
+            "publish",
+            "--registry",
+            "main",
+            "--config-var",
+            "target=ruby",
+        ],
+        &env,
+    );
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("ruby"), "{err}");
+    assert!(err.contains("lt.config.lt"), "{err}");
 }

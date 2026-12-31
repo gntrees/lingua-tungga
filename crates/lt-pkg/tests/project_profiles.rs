@@ -1030,7 +1030,6 @@ extra = { path = "../deps/member-ci" }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[test]
 fn manager_add_and_remove_edit_selected_profile_layer_and_lock_graph() {
     let dir = temp_project("manager-edit-profile");
@@ -1084,7 +1083,6 @@ fn manager_add_and_remove_edit_selected_profile_layer_and_lock_graph() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
 
 #[test]
 fn lt_profile_file_merges_through_public_manifest_api() {

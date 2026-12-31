@@ -3553,6 +3553,13 @@ fn cmd_remove(args: &[String]) -> i32 {
 }
 
 fn cmd_publish(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut registry: Option<String> = None;
     let mut attestation: Option<PathBuf> = None;
     let mut oidc = false;
@@ -3592,7 +3599,7 @@ fn cmd_publish(args: &[String]) -> i32 {
         index += 1;
     }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = new_profile_manager(&root, Mode::Update, &profiles, "publish", &config_vars);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
