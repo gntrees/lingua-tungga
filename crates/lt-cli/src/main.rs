@@ -164,10 +164,70 @@ fn read_source(path: &Path) -> Result<String, i32> {
     })
 }
 
+fn env_profile() -> Option<String> {
+    std::env::var("LT_PROFILE").ok()
+}
+
+fn extract_profile_flags(
+    args: &[String],
+    stop_at_double_dash: bool,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut profiles = Vec::new();
+    let mut rest = Vec::new();
+    let mut index = 0;
+    let mut after_double_dash = false;
+    while index < args.len() {
+        let arg = &args[index];
+        if after_double_dash {
+            rest.push(arg.clone());
+            index += 1;
+            continue;
+        }
+        if stop_at_double_dash && arg == "--" {
+            after_double_dash = true;
+            rest.push(arg.clone());
+            index += 1;
+            continue;
+        }
+        if arg == "--profile" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                return Err("`--profile` needs a project profile name".to_string());
+            };
+            profiles.push(value.clone());
+            index += 1;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--profile=") {
+            if value.is_empty() {
+                return Err("`--profile` needs a project profile name".to_string());
+            }
+            profiles.push(value.to_string());
+            index += 1;
+            continue;
+        }
+        rest.push(arg.clone());
+        index += 1;
+    }
+    Ok((profiles, rest))
+}
+
+fn new_profile_manager(root: &Path, mode: Mode, profiles: &[String]) -> Manager {
+    let env = env_profile();
+    Manager::new_with_profile_args(root, mode, profiles, env.as_deref())
+}
+
 fn cmd_check(inputs: &[String]) -> i32 {
+    let (profiles, inputs) = match extract_profile_flags(inputs, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut offline = false;
     let mut filtered: Vec<String> = Vec::new();
-    for input in inputs {
+    for input in &inputs {
         if input == "--offline" {
             offline = true;
         } else if input.starts_with('-') {
@@ -191,7 +251,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
     let paths = resolve_entries(&paths);
 
     let root = project_root(&paths);
-    let mut manager = Manager::new(&root, Mode::Locked);
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
@@ -217,8 +277,16 @@ fn cmd_check(inputs: &[String]) -> i32 {
 }
 
 fn cmd_run(args: &[String]) -> i32 {
+    let (profiles, args) = match extract_profile_flags(args, true) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let args = &args[..];
     if args.is_empty() || (args.len() == 1 && args[0] == "--list") {
-        let (_, manifest) = match resolve_run_manifest() {
+        let (_, manifest) = match resolve_run_manifest(&profiles) {
             Ok(resolved) => resolved,
             Err((code, error)) => {
                 eprintln!("lt: {error}");
@@ -252,7 +320,7 @@ fn cmd_run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    let (manifest_dir, manifest) = match resolve_run_manifest() {
+    let (manifest_dir, manifest) = match resolve_run_manifest(&profiles) {
         Ok(resolved) => resolved,
         Err((code, error)) => {
             eprintln!("lt: {error}");
@@ -298,14 +366,16 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
-fn resolve_run_manifest() -> Result<(PathBuf, Manifest), (i32, String)> {
+fn resolve_run_manifest(profiles: &[String]) -> Result<(PathBuf, Manifest), (i32, String)> {
     let cwd = std::env::current_dir()
         .map_err(|error| (1, format!("cannot determine current directory: {error}")))?;
     let mut directory = cwd.clone();
     loop {
         let candidate = directory.join("lt.toml");
         if candidate.is_file() {
-            let manifest = Manifest::load(&candidate).map_err(|error| (1, error))?;
+            let env = env_profile();
+            let manifest = Manifest::load_with_profile_args(&candidate, profiles, env.as_deref())
+                .map_err(|error| (1, error))?;
             return Ok((directory, manifest));
         }
         if !directory.pop() {
@@ -799,7 +869,17 @@ fn prepare(
     offline: bool,
     ownership: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    prepare_ex(entries, mode, offline, ownership, true)
+    prepare_with_profiles(entries, mode, offline, ownership, &[])
+}
+
+fn prepare_with_profiles(
+    entries: &[PathBuf],
+    mode: Mode,
+    offline: bool,
+    ownership: bool,
+    profiles: &[String],
+) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
+    prepare_ex_with_profiles(entries, mode, offline, ownership, true, profiles)
 }
 
 fn prepare_ex(
@@ -809,6 +889,17 @@ fn prepare_ex(
     ownership: bool,
     save_lock: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
+    prepare_ex_with_profiles(entries, mode, offline, ownership, save_lock, &[])
+}
+
+fn prepare_ex_with_profiles(
+    entries: &[PathBuf],
+    mode: Mode,
+    offline: bool,
+    ownership: bool,
+    save_lock: bool,
+    profiles: &[String],
+) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     let entries = resolve_entries(entries);
     let root = project_root(&entries);
     // Output names mirror the entry tree, not the manifest root: a project at
@@ -816,7 +907,7 @@ fn prepare_ex(
     // `src/src/app.ts`.
     let entry_root = common_root(&entries);
 
-    let mut manager = Manager::new(&root, mode);
+    let mut manager = new_profile_manager(&root, mode, profiles);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
@@ -960,7 +1051,14 @@ fn cmd_ir(args: &[String]) -> i32 {
 }
 
 fn cmd_test(args: &[String]) -> i32 {
-    let mut target = "ts".to_string();
+    let (profiles, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut target: Option<String> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut run = false;
     let mut usage = false;
@@ -974,7 +1072,7 @@ fn cmd_test(args: &[String]) -> i32 {
             "-t" | "--target" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => target = value.clone(),
+                    Some(value) => target = Some(value.clone()),
                     None => {
                         eprintln!("lt: `-t` needs a target name");
                         return 2;
@@ -1004,18 +1102,30 @@ fn cmd_test(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
-        return 2;
+    if let Some(target) = &target {
+        if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+            eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
+            return 2;
+        }
     }
     if entries.is_empty() {
         eprintln!("lt: `test` needs at least one entry file");
         return 2;
     }
 
-    let (checked, mut ir, mut manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
-        Ok(prepared) => prepared,
-        Err(code) => return code,
+    let (checked, mut ir, mut manager) =
+        match prepare_with_profiles(&entries, Mode::Locked, offline, ownership, &profiles) {
+            Ok(prepared) => prepared,
+            Err(code) => return code,
+        };
+    let target = match target {
+        Some(target) => target,
+        None => manager
+            .manifest
+            .build
+            .target
+            .clone()
+            .unwrap_or_else(|| "ts".to_string()),
     };
 
     if let Some(error) = target_validation(&target, &ir) {
@@ -1314,7 +1424,14 @@ fn is_package_name(name: &str) -> bool {
 }
 
 fn cmd_build(args: &[String]) -> i32 {
-    let mut target = "ts".to_string();
+    let (profiles, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut target: Option<String> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut entry: Option<PathBuf> = None;
     let mut offline = false;
@@ -1326,7 +1443,7 @@ fn cmd_build(args: &[String]) -> i32 {
             "-t" | "--target" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => target = value.clone(),
+                    Some(value) => target = Some(value.clone()),
                     None => {
                         eprintln!("lt: `-t` needs a target name");
                         return 2;
@@ -1360,9 +1477,11 @@ fn cmd_build(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
-        return 2;
+    if let Some(target) = &target {
+        if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+            eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
+            return 2;
+        }
     }
 
     let Some(entry) = entry else {
@@ -1370,9 +1489,19 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, mut ir, mut manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
-        Ok(prepared) => prepared,
-        Err(code) => return code,
+    let (checked, mut ir, mut manager) =
+        match prepare_with_profiles(&[entry], Mode::Locked, offline, ownership, &profiles) {
+            Ok(prepared) => prepared,
+            Err(code) => return code,
+        };
+    let target = match target {
+        Some(target) => target,
+        None => manager
+            .manifest
+            .build
+            .target
+            .clone()
+            .unwrap_or_else(|| "ts".to_string()),
     };
 
     if let Some(error) = target_validation(&target, &ir) {

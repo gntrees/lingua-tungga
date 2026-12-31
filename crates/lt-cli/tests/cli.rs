@@ -1634,7 +1634,7 @@ fn migrate_only_rewrites_and_counts_changed_files() {
         "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
     )
     .unwrap();
-    let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[notes]\nkeep = true\n";
+    let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[api]\nboundary = \"trap\"\n";
     std::fs::write(dir.join("lt.toml"), manifest_text).unwrap();
     let app = src.join("app.lt");
     std::fs::write(

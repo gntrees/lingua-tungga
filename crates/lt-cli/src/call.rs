@@ -224,7 +224,7 @@ fn resolve_entries(options: &CallOptions) -> Result<Vec<PathBuf>, i32> {
     if !options.entries.is_empty() {
         return Ok(options.entries.clone());
     }
-    let (manifest_dir, manifest) = match resolve_run_manifest() {
+    let (manifest_dir, manifest) = match resolve_run_manifest(&[]) {
         Ok(resolved) => resolved,
         Err((code, error)) => {
             eprintln!("lt: {error}");
