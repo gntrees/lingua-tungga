@@ -4713,6 +4713,37 @@ fn migrate_member_file_rejects_conflicting_root_workspace_dependency() {
 }
 
 #[test]
+fn migrate_nested_foreign_manifest_rejects_conflicting_dependency() {
+    let dir = temp_project("migrate-foreign-manifest-conflict");
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"app\"]\n");
+    write(&dir, "a_root.lt", APP);
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(&dir, "app/src/app.lt", APP);
+    write(
+        &dir,
+        "fixtures/proj/lt.toml",
+        "[dependencies]\nblog = { git = \"https://github.com/acme/blog\", version = \"v1.0.0\" }\n",
+    );
+    write(
+        &dir,
+        "fixtures/proj/src/post.lt",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+    );
+    let foreign_before = std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap();
+    let output = run_in(&dir, &["migrate", "--write", "."]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    assert!(
+        stderr(&output).contains("already pinned"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap(),
+        foreign_before
+    );
+}
+
+#[test]
 fn migrate_member_file_uses_root_profile_dependency_without_folding_it_into_member_base() {
     let dir = temp_project("migrate-root-profile-dep");
     write(

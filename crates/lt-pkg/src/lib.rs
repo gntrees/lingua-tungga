@@ -3922,6 +3922,16 @@ impl Manager {
         self.manifest_error.as_deref()
     }
 
+    /// Workspace-composed effective manifest when `manifest_root` is the
+    /// workspace root or a declared member; `None` for a nested/foreign
+    /// manifest that is not part of the workspace.
+    pub fn workspace_manifest_for_dir(&self, manifest_root: &Path) -> Option<Manifest> {
+        let dir = absolute_path(manifest_root);
+        self.manifests
+            .contains_key(&dir)
+            .then(|| self.manifest.clone())
+    }
+
     /// Names of every profile defined in the workspace (root and members).
     pub fn workspace_profile_names(&self) -> Vec<String> {
         let mut names: BTreeSet<String> = self

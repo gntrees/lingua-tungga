@@ -4072,7 +4072,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
-    let mut effective_manifest = workspace_manager.manifest.clone();
+    let mut effective_cache: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
     let mut base_manifests: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
     let mut base_before: BTreeMap<PathBuf, BTreeMap<String, lt_pkg::DepSpec>> = BTreeMap::new();
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
@@ -4107,8 +4107,45 @@ fn cmd_migrate(args: &[String]) -> i32 {
             base_before.insert(owning.clone(), base_doc.dependencies.clone());
             base_manifests.insert(owning.clone(), base_doc);
         }
-        let before = effective_manifest.dependencies.clone();
-        match migrate_file(path, split, &mut effective_manifest) {
+        if !effective_cache.contains_key(&owning) {
+            let effective =
+                if let Some(manifest) = workspace_manager.workspace_manifest_for_dir(&owning) {
+                    manifest
+                } else {
+                    let base_doc = base_manifests.get(&owning).expect("base manifest exists");
+                    let selected_here: Vec<String> = selected
+                        .iter()
+                        .filter(|name| base_doc.profile_names().contains(&name.as_str()))
+                        .cloned()
+                        .collect();
+                    let owning_abs = if owning.is_absolute() {
+                        owning.clone()
+                    } else {
+                        std::env::current_dir()
+                            .unwrap_or_else(|_| PathBuf::from("."))
+                            .join(&owning)
+                    };
+                    let context = lt_pkg::ConfigContext::new(
+                        "migrate",
+                        &selected,
+                        &owning_abs.display().to_string(),
+                        &config_vars,
+                    );
+                    match base_doc.effective_with_profiles_and_context(&selected_here, &context) {
+                        Ok(manifest) => manifest,
+                        Err(error) => {
+                            eprintln!("lt: {error}");
+                            return 1;
+                        }
+                    }
+                };
+            effective_cache.insert(owning.clone(), effective);
+        }
+        let manifest_for_file = effective_cache
+            .get_mut(&owning)
+            .expect("effective manifest");
+        let before = manifest_for_file.dependencies.clone();
+        match migrate_file(path, split, manifest_for_file) {
             Ok(result) => {
                 if result.remove_original {
                     removals.push(path.clone());
@@ -4120,7 +4157,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
                 return 1;
             }
         }
-        let added: Vec<(String, lt_pkg::DepSpec)> = effective_manifest
+        let added: Vec<(String, lt_pkg::DepSpec)> = manifest_for_file
             .dependencies
             .iter()
             .filter(|(key, _)| !before.contains_key(*key))
