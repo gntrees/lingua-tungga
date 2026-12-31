@@ -6,7 +6,7 @@
 
 - **C symbol component escaping.** C generated symbols now escape underscores
   in package and item components by doubling them (`foo_bar` → `foo__bar`,
-  `pkg` + `foo_bar` → `pkg__foo__bar`), making joins injective against names
+  `pkg` + `foo_bar` → `pkg_foo__bar`), making joins injective against names
   like `pkg_foo` + `bar` and keyword-prefix colliding identifiers. Update C
   consumers that link generated `api` symbols whose package or item names
   contain underscores.
