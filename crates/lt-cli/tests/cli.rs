@@ -2049,6 +2049,68 @@ fn changing_argument_generic_recursion_reports_target_error_without_overflow() {
         assert!(stderr.contains("recursive non-`api`"), "{target}: {stderr}");
         assert!(!stderr.contains("stack overflow"), "{target}: {stderr}");
     }
+
+    std::fs::write(
+        dir.join("rec_exp.lt"),
+        "rec_exp :: package {\n  export Wrap2<A, B> :: struct {\n    a: A\n    b: B\n  }\n  export Loop<T> :: struct {\n    next: Loop<Wrap2<T, T>>\n  }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "rec_exp.lt",
+                "--out",
+                &format!("out-exp-{target}"),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("recursive non-`api`"), "{target}: {stderr}");
+        assert!(
+            !stderr.contains("stack overflow") && !stderr.contains("memory allocation"),
+            "{target}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn deep_acyclic_by_value_chain_is_not_rejected_as_recursive() {
+    let dir = temp_dir("deep-acyclic");
+    let mut source = String::from("deep_chain :: package {\n");
+    for index in 1..=70 {
+        if index == 70 {
+            source.push_str(&format!("  export S{index} :: struct {{ value: I64 }}\n"));
+        } else {
+            source.push_str(&format!(
+                "  export S{index} :: struct {{ next: S{} }}\n",
+                index + 1
+            ));
+        }
+    }
+    source.push_str("}\n");
+    std::fs::write(dir.join("deep_chain.lt"), source).unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "deep_chain.lt",
+                "--out",
+                &format!("out-{target}"),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target} rejected acyclic 70-type chain: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[cfg(unix)]

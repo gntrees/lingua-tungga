@@ -587,12 +587,41 @@ fn by_value_recursion_error(ir: &IrProgram, go: bool) -> Option<lt_hir::TypeName
     None
 }
 
+struct ByValueFrame {
+    key: String,
+    name: lt_hir::TypeName,
+    arg_size: usize,
+}
+
+fn by_value_ty_size(ty: &Ty) -> usize {
+    match ty {
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Option(inner)
+        | Ty::Dict(inner)
+        | Ty::Array(inner, _) => 1usize.saturating_add(by_value_ty_size(inner)),
+        Ty::Map(key, value) | Ty::Result(key, value) => 1usize
+            .saturating_add(by_value_ty_size(key))
+            .saturating_add(by_value_ty_size(value)),
+        Ty::Named(_, args) => args
+            .iter()
+            .fold(1usize, |sum, arg| sum.saturating_add(by_value_ty_size(arg))),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => params
+            .iter()
+            .fold(1usize, |sum, param| {
+                sum.saturating_add(by_value_ty_size(param))
+            })
+            .saturating_add(by_value_ty_size(ret)),
+        _ => 1,
+    }
+}
+
 fn by_value_named_hits(
     name: &lt_hir::TypeName,
     args: &[Ty],
     defs: &HashMap<lt_hir::TypeName, ByValueDef>,
     go: bool,
-    stack: &mut Vec<String>,
+    stack: &mut Vec<ByValueFrame>,
     visited: &mut std::collections::HashSet<String>,
 ) -> bool {
     let Some(def) = defs.get(name) else {
@@ -602,19 +631,32 @@ fn by_value_named_hits(
         return false;
     }
     let key = format!("{name:?}|{args:?}");
-    if stack.contains(&key) {
-        return true;
-    }
-    // Non-regular recursive generics grow their substituted type arguments
-    // forever (`K<T> { Next(K<List<T>>) }`); bound expansion so target
-    // validation reports a normal error instead of overflowing the stack.
-    if stack.len() >= 64 {
+    if stack.iter().any(|frame| frame.key == key) {
         return true;
     }
     if visited.contains(&key) {
         return false;
     }
-    stack.push(key.clone());
+    let arg_size = args
+        .iter()
+        .fold(0usize, |sum, arg| sum.saturating_add(by_value_ty_size(arg)));
+    // A recursive nominal type whose substituted arguments strictly grow
+    // (e.g. `K<T> { Next(K<List<T>>) }` or `Loop<T> { next:
+    // Loop<Wrap2<T, T>> }`) can never terminate and would otherwise expand
+    // exponentially/forever. Acyclic nested instantiations such as
+    // `Pair<Pair<I64>>` only shrink their argument size.
+    if arg_size > 4096
+        || stack
+            .iter()
+            .any(|frame| frame.name == *name && arg_size > frame.arg_size)
+    {
+        return true;
+    }
+    stack.push(ByValueFrame {
+        key: key.clone(),
+        name: name.clone(),
+        arg_size,
+    });
     let subst: HashMap<String, Ty> = def
         .generics
         .iter()
@@ -652,7 +694,7 @@ fn by_value_ty_hits(
     ty: &Ty,
     defs: &HashMap<lt_hir::TypeName, ByValueDef>,
     go: bool,
-    stack: &mut Vec<String>,
+    stack: &mut Vec<ByValueFrame>,
     visited: &mut std::collections::HashSet<String>,
 ) -> bool {
     match ty {

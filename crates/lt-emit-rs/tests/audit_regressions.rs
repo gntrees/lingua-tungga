@@ -327,7 +327,7 @@ fn match_guard_prelude_does_not_move_non_copy_variables() {
   export api f :: (xs: List<I64>) -> U64 {
     n := 0
     match Some(xs.len()) {
-      Some(len) if (() => n >= 0)() && len == 2 => xs.len()
+      Some(len) if (() => n >= 0)() && xs.len() == len => xs.len()
       _ => xs.len()
     }
   }
