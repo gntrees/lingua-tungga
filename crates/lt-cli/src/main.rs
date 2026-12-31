@@ -1350,8 +1350,8 @@ fn api_c_mangle_with(ty: &Ty, program: &lt_hir::Program, abi: bool) -> String {
                 let pkg = api_package(program, name.module);
                 format!(
                     "h_{}_{}",
-                    lt_emit_c::c_ident(&pkg),
-                    lt_emit_c::c_ident(&name.name)
+                    lt_emit_c::escape_component(&pkg),
+                    lt_emit_c::escape_component(&name.name)
                 )
             } else {
                 format!("h_{}_{}", name.module, name.name)

@@ -221,15 +221,15 @@ demo :: package {
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_checked_add(int64_t l_a, int64_t l_b, int64_t *out_ok, lt_num_error *out_err);"),
+        header.contains("lt_status lt_abi_demo_checked__add(int64_t l_a, int64_t l_b, int64_t *out_ok, lt_num_error *out_err);"),
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_some_text(lt_utf8 l_s, lt_utf8 *out, lt_ctx *ctx);"),
+        header.contains("lt_status lt_abi_demo_some__text(lt_utf8 l_s, lt_utf8 *out, lt_ctx *ctx);"),
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_none_text(lt_utf8 *out, lt_ctx *ctx);"),
+        header.contains("lt_status lt_abi_demo_none__text(lt_utf8 *out, lt_ctx *ctx);"),
         "{header}"
     );
     assert!(
@@ -238,32 +238,32 @@ demo :: package {
     );
     assert!(
         header.contains(
-            "lt_status lt_abi_demo_some_handle(lt_abi_demo_Counter l_h, lt_abi_demo_Counter *out);"
+            "lt_status lt_abi_demo_some__handle(lt_abi_demo_Counter l_h, lt_abi_demo_Counter *out);"
         ),
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_none_handle(lt_abi_demo_Counter *out);"),
+        header.contains("lt_status lt_abi_demo_none__handle(lt_abi_demo_Counter *out);"),
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_color_code(lt_abi_demo_Color l_c, int64_t *out);"),
+        header.contains("lt_status lt_abi_demo_color__code(lt_abi_demo_Color l_c, int64_t *out);"),
         "{header}"
     );
     assert!(
         header.contains(
-            "lt_status lt_abi_demo_apply_cb(lt_abi_demo_Callback l_c, int64_t l_x, int64_t *out);"
+            "lt_status lt_abi_demo_apply__cb(lt_abi_demo_Callback l_c, int64_t l_x, int64_t *out);"
         ),
         "{header}"
     );
     assert!(
         header.contains(
-            "lt_status lt_abi_demo_call_opt(lt_abi_o_fp_i64_i64 l_f, int64_t l_x, int64_t *out);"
+            "lt_status lt_abi_demo_call__opt(lt_abi_o_fp_i64_i64 l_f, int64_t l_x, int64_t *out);"
         ),
         "{header}"
     );
     assert!(
-        header.contains("lt_status lt_abi_demo_price_echo(lt_abi_demo_Price l_p, lt_abi_demo_Price *out, lt_ctx *ctx);"),
+        header.contains("lt_status lt_abi_demo_price__echo(lt_abi_demo_Price l_p, lt_abi_demo_Price *out, lt_ctx *ctx);"),
         "{header}"
     );
 

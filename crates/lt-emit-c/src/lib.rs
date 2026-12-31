@@ -102,9 +102,15 @@ pub fn c_ident(name: &str) -> String {
             | "false"
             | "NULL"
     ) {
-        out.push('_');
+        out = format!("_lt_kw_{out}");
     }
     out
+}
+
+/// Escape underscores in one symbol component so joining components with a
+/// single `_` stays injective (`foo` + `bar_baz` vs `foo_bar` + `baz`).
+pub fn escape_component(part: &str) -> String {
+    c_ident(part).replace('_', "__")
 }
 
 pub(crate) fn package_name(module: &IrModule) -> String {
@@ -135,17 +141,25 @@ pub(crate) fn package_of(program: &IrProgram, module: ModuleId) -> String {
 
 pub fn named_base(package: &str, name: &str, is_api: bool) -> String {
     if is_api {
-        format!("{}_{}", c_ident(package), c_ident(name))
+        format!("{}_{}", escape_component(package), escape_component(name))
     } else {
-        format!("Lt_{}_{}", c_ident(package), c_ident(name))
+        format!(
+            "Lt_{}_{}",
+            escape_component(package),
+            escape_component(name)
+        )
     }
 }
 
 pub fn function_base(package: &str, name: &str, is_api: bool) -> String {
     if is_api {
-        format!("{}_{}", c_ident(package), c_ident(name))
+        format!("{}_{}", escape_component(package), escape_component(name))
     } else {
-        format!("Lt_{}_{}", c_ident(package), c_ident(name))
+        format!(
+            "Lt_{}_{}",
+            escape_component(package),
+            escape_component(name)
+        )
     }
 }
 
@@ -662,7 +676,7 @@ impl<'a> Ctx<'a> {
             Ty::Bool => "bool".to_string(),
             Ty::Text(kind) => c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
-            Ty::Unit => "void".to_string(),
+            Ty::Unit => "uint8_t".to_string(),
             Ty::List(_) => "lt_list".to_string(),
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),
@@ -742,6 +756,16 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Function/lambda/closure return type: `Unit` stays `void`, unlike the
+    /// uint8_t storage placeholder used for Unit fields, params and payloads.
+    pub(crate) fn ret_type(&mut self, ty: &Ty) -> String {
+        if matches!(self.resolve(ty), Ty::Unit) {
+            "void".to_string()
+        } else {
+            self.type_ref(ty)
+        }
+    }
+
     pub(crate) fn node_name(&self, ty: &Ty) -> Option<String> {
         let key = self.type_key(ty);
         self.node_index
@@ -784,7 +808,11 @@ impl<'a> Ctx<'a> {
             Ty::Handle(name) => {
                 if self.abi_mode {
                     let package = package_of(self.program, name.module);
-                    format!("h_{}_{}", c_ident(&package), c_ident(&name.name))
+                    format!(
+                        "h_{}_{}",
+                        escape_component(&package),
+                        escape_component(&name.name)
+                    )
                 } else {
                     format!("h_{}_{}", name.module, name.name)
                 }
@@ -841,7 +869,11 @@ impl<'a> Ctx<'a> {
             }
             Ty::Named(name, args) => {
                 let package = package_of(self.program, name.module);
-                let mut out = format!("n_{}_{}", c_ident(&package), c_ident(&name.name));
+                let mut out = format!(
+                    "n_{}_{}",
+                    escape_component(&package),
+                    escape_component(&name.name)
+                );
                 for arg in args {
                     out.push('_');
                     out.push_str(&self.mangle(arg));
@@ -1480,6 +1512,12 @@ pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
 /// The function name a generated static helper defines.
 fn def_name(def: &str) -> Option<String> {
     let first = def.lines().next()?;
+    if let Some(rest) = first.strip_prefix("struct ") {
+        return rest
+            .split(|ch: char| ch.is_whitespace() || ch == '{')
+            .find(|part| !part.is_empty())
+            .map(str::to_string);
+    }
     let open = first.find('(')?;
     first[..open]
         .split(|ch: char| ch.is_whitespace() || ch == '*')
@@ -1547,6 +1585,9 @@ pub fn emit_usage_with_sources(
 ) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
+    let package_body_len = ctx.body.len();
+    let package_aux_defs = ctx.aux_defs.len();
+    let package_aux_protos = ctx.aux_protos.len();
 
     let mut usage_files = Vec::new();
     for module in &program.modules {
@@ -1637,6 +1678,9 @@ pub fn emit_usage_with_sources(
         });
     }
 
+    ctx.body.truncate(package_body_len);
+    ctx.aux_defs.truncate(package_aux_defs);
+    ctx.aux_protos.truncate(package_aux_protos);
     let mut files = ctx.package_files_with_sources(extra_sources);
     files.extend(usage_files);
     files
