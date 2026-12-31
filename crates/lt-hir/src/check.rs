@@ -7866,7 +7866,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let _ = field_span;
-                let receiver_ty = self.check_expr(base, expected);
+                let receiver_ty = self.check_expr(base, None);
                 // A function-typed field is called like a function value:
                 // `handler.run(x)`, not as a receiver method.
                 if let Ty::Named(type_name, type_args) = self.resolve_deep(&receiver_ty) {

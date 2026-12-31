@@ -296,12 +296,7 @@ fn host_call_parity_and_host_only_types() {
             "Ok(4)\n",
             "{\"ok\":\"4\"}\n",
         ),
-        (
-            "app.res_err",
-            "{}",
-            "Err(nope)\n",
-            "{\"err\":\"nope\"}\n",
-        ),
+        ("app.res_err", "{}", "Err(nope)\n", "{\"err\":\"nope\"}\n"),
         ("app.none_fn", "{}", "None\n", "null\n"),
         ("app.hidden", r#"{"x": 9}"#, "9\n", "\"9\"\n"),
         ("app.ANSWER", "{}", "42\n", "\"42\"\n"),

@@ -278,3 +278,14 @@ helper :: () -> I64 { B }"#,
     );
     assert_ok(&[("indirect.lt", indirect.as_str())], "indirect.lt");
 }
+
+#[test]
+fn lambda_method_call_receiver_is_not_unified_with_lambda_result() {
+    let source = pkg(
+        "lambda_method",
+        r#"list { List } :: import "std"
+utf8 :: import "std"
+export sorted :: (xs: List<Utf8>) -> List<Utf8> { xs.sort_by((s) => s.len()) }"#,
+    );
+    assert_ok(&[("lambda_method.lt", source.as_str())], "lambda_method.lt");
+}
