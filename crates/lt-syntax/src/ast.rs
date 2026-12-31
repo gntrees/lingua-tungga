@@ -20,7 +20,10 @@ pub struct ImportDecl {
     pub alias: Option<String>,
     /// `{ Price, format as fmt }`; empty means the package is bound as a qualifier.
     pub items: Vec<ImportItem>,
-    /// Dependency key after `:: import "key"`; `None` for a package in the same
+    /// Whether this declaration was written with the v6 `use` keyword rather
+    /// than the transitional `import` spelling.
+    pub is_use: bool,
+    /// Dependency key after `:: use "key"`; `None` for a package in the same
     /// dependency.
     pub from: Option<String>,
     /// Legacy v3 path specifier (`./wallet/money`), kept only so `lt migrate`

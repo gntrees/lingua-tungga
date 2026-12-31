@@ -732,6 +732,7 @@ impl<'a> Lexer<'a> {
             "while" => TokenKind::While,
             "match" => TokenKind::Match,
             "import" => TokenKind::Import,
+            "use" => TokenKind::Use,
             "true" => TokenKind::True,
             "false" => TokenKind::False,
             "None" => TokenKind::NoneKw,

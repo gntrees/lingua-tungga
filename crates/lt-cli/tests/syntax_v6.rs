@@ -109,4 +109,52 @@ fn rhs_contract_modifier_errors_are_reported() {
     }
 }
 
+#[test]
+fn use_declarations_bind_packages_and_keep_from_an_identifier() {
+    let dir = temp_dir("use");
+    std::fs::write(
+        dir.join("util.lt"),
+        "util :: package {\n  export twice :: (x: I64) -> I64 { x }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "app :: package {\n  util { twice } :: use\n\n  Range :: struct { from: I64 }\n\n  from :: (r: Range) -> I64 { r.from }\n\n  answer :: () -> I64 { twice(from(Range(from: 21))) }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin()).arg("check").arg(&dir).output().unwrap();
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn fmt_renders_use_declarations_canonically() {
+    let dir = temp_dir("use-fmt");
+    let file = dir.join("main.lt");
+    std::fs::write(
+        &file,
+        "m :: package {\n  util { twice } :: use \"dep\"\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let formatted = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        formatted,
+        "m :: package {\n  util { twice } :: use \"dep\"\n}\n"
+    );
+    let check = Command::new(bin())
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
+
 

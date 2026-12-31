@@ -636,8 +636,8 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
 
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
     assert!(!app.trim_start().starts_with("import"), "{app}");
-    assert!(app.contains("util { twice } :: import"), "{app}");
-    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
+    assert!(app.contains("util { twice } :: use"), "{app}");
+    assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
 
     let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     assert!(
@@ -694,7 +694,7 @@ fn migrate_rewrites_v3_dependency_path_imports() {
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
 
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
-    assert!(app.contains("post { Post } :: import \"acme\""), "{app}");
+    assert!(app.contains("post { Post } :: use \"acme\""), "{app}");
     assert!(!app.contains("acme/blog/post"), "{app}");
 }
 
@@ -1113,7 +1113,7 @@ fn migrate_keeps_multi_package_files_by_default() {
     assert!(!multi.trim_start().starts_with("import"), "{multi}");
     let alpha = multi.find("alpha :: package {").unwrap();
     let beta = multi.find("beta :: package {").unwrap();
-    let import = multi.find("util { twice } :: import").unwrap();
+    let import = multi.find("util { twice } :: use").unwrap();
     assert!(alpha < import && import < beta, "{multi}");
 }
 
@@ -1661,7 +1661,7 @@ fn migrate_only_rewrites_and_counts_changed_files() {
         "the unchanged manifest must not be rewritten"
     );
     let migrated = std::fs::read_to_string(&app).unwrap();
-    assert!(migrated.contains("util { twice } :: import"), "{migrated}");
+    assert!(migrated.contains("util { twice } :: use"), "{migrated}");
 
     let output = Command::new(bin())
         .current_dir(&dir)
@@ -1857,15 +1857,15 @@ fn migrate_renders_v5_source_first_imports_with_exports_aliases_and_dependency_k
 
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
     assert!(
-        app.contains("util as u { twice as doubled } :: import"),
+        app.contains("util as u { twice as doubled } :: use"),
         "{app}"
     );
     assert!(
-        app.contains("money { export Price as P } :: import"),
+        app.contains("money { export Price as P } :: use"),
         "{app}"
     );
-    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
-    assert!(!app.contains(":: import from"), "{app}");
+    assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
+    assert!(!app.contains(":: use from"), "{app}");
     assert!(!app.contains("P :: Price"), "{app}");
 }
 

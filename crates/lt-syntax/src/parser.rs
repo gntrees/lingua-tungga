@@ -399,12 +399,15 @@ impl<'a> Parser<'a> {
         while !self.at_eof() {
             let before = self.pos;
             if self.at(&TokenKind::Import)
+                || self.at(&TokenKind::Use)
                 || (self.at(&TokenKind::Export)
-                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
+                    && matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use))
             {
-                self.error_here(
-                    "imports must be declared inside a package, before the first non-import item",
-                );
+                self.error_here(if self.at(&TokenKind::Use) {
+                    "use declarations must be declared inside a package, before the first non-use item"
+                } else {
+                    "imports must be declared inside a package, before the first non-import item"
+                });
                 self.skip_line();
             } else if self.at(&TokenKind::Export) || self.at(&TokenKind::Api) {
                 self.error_here(
@@ -649,7 +652,7 @@ impl<'a> Parser<'a> {
             Some(TokenKind::ColonColon) | Some(TokenKind::ColonEq)
         ) && matches!(
             self.tokens.get(index + 1).map(|t| &t.kind),
-            Some(TokenKind::Import)
+            Some(TokenKind::Import | TokenKind::Use)
         )
     }
 
@@ -683,7 +686,7 @@ impl<'a> Parser<'a> {
     fn star_import_follows(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Star)
             && matches!(self.peek_at(1).kind, TokenKind::ColonColon)
-            && matches!(self.peek_at(2).kind, TokenKind::Import)
+            && matches!(self.peek_at(2).kind, TokenKind::Import | TokenKind::Use)
     }
 
     fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
@@ -896,13 +899,21 @@ impl<'a> Parser<'a> {
             self.skip_line();
             return Vec::new();
         }
-        if self
-            .expect(TokenKind::Import, "in an import declaration")
-            .is_none()
-        {
-            self.skip_line();
-            return Vec::new();
-        }
+        let is_use = match self.peek().kind {
+            TokenKind::Use => {
+                self.bump();
+                true
+            }
+            TokenKind::Import => {
+                self.bump();
+                false
+            }
+            _ => {
+                self.error_here("expected `use` in a use declaration");
+                self.skip_line();
+                return Vec::new();
+            }
+        };
 
         let import_line = self.last_end_line;
         let mut from = None;
@@ -985,6 +996,7 @@ impl<'a> Parser<'a> {
                 package,
                 alias,
                 items,
+                is_use,
                 from: from.clone(),
                 path: String::new(),
                 group,
@@ -1086,16 +1098,21 @@ impl<'a> Parser<'a> {
 
             let before = self.pos;
             if self.at(&TokenKind::Import)
+                || self.at(&TokenKind::Use)
                 || (self.at(&TokenKind::Export)
-                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
+                    && matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use))
             {
                 if self.at(&TokenKind::Export) {
                     self.error_here(
-                        "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `pkg { export Item } :: import`",
+                        "`export` no longer prefixes a use declaration; mark each re-exposed item inside the exposure block",
+                    );
+                } else if self.at(&TokenKind::Use) {
+                    self.error_here(
+                        "use declarations are inside the package: write `source as local :: use` or `source { items } :: use`; use groups are removed",
                     );
                 } else {
                     self.error_here(
-                        "imports are declarations inside the package: write `source as local :: import` or `source { items } :: import`; import groups are removed",
+                        "imports are declarations inside the package: write `source as local :: use` or `source { items } :: use`; import groups are removed",
                     );
                 }
                 self.skip_line();
@@ -1157,7 +1174,7 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.at(&TokenKind::ColonEq) {
-            let next_is_import = same_kind(&self.peek_at(1).kind, &TokenKind::Import);
+            let next_is_import = matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use);
             self.error_here(if next_is_import {
                 "`:=` is not allowed on imports; write `::`"
             } else {
@@ -1663,11 +1680,13 @@ impl<'a> Parser<'a> {
                 span: Span::new(start, self.last_end),
             }));
         }
-        if self.at(&TokenKind::Import) {
+        if self.at(&TokenKind::Import) || self.at(&TokenKind::Use) {
             self.error_here(if is_abi {
                 "`abi` does not apply to imports: an `abi` marker applies only to declarations"
             } else if api_explicit {
                 "`api` does not apply to imports: a facade package cannot re-export contract items"
+            } else if self.at(&TokenKind::Use) {
+                "use declarations must appear before the first non-use item in a package"
             } else {
                 "imports must appear before the first non-import item in a package"
             });

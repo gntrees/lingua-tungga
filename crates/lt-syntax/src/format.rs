@@ -839,7 +839,11 @@ impl Formatter<'_> {
             .map(|spec| self.import_spec_text(spec))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(" :: import");
+        if declaration.first().is_some_and(|decl| decl.is_use) {
+            out.push_str(" :: use");
+        } else {
+            out.push_str(" :: import");
+        }
         if let Some(from) = declaration.first().and_then(|decl| decl.from.as_ref()) {
             out.push_str(" \"");
             out.push_str(&escape_string(from));

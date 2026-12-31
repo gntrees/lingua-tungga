@@ -28,6 +28,7 @@ pub enum TokenKind {
     While,
     Match,
     Import,
+    Use,
     True,
     False,
     NoneKw,
@@ -132,6 +133,7 @@ impl TokenKind {
             TokenKind::While => "while",
             TokenKind::Match => "match",
             TokenKind::Import => "import",
+            TokenKind::Use => "use",
             TokenKind::True => "true",
             TokenKind::False => "false",
             TokenKind::NoneKw => "None",
@@ -198,6 +200,7 @@ impl TokenKind {
                 | TokenKind::While
                 | TokenKind::Match
                 | TokenKind::Import
+                | TokenKind::Use
                 | TokenKind::True
                 | TokenKind::False
                 | TokenKind::NoneKw

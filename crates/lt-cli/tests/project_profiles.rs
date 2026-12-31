@@ -2186,7 +2186,7 @@ blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
     let with = run_in(&dir, &["migrate", "--profile", "ci", "--write", "src"]);
     assert_eq!(with.status.code(), Some(0), "{}", stderr(&with));
     let app = std::fs::read_to_string(dir.join("src/app.lt")).unwrap();
-    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
+    assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         manifest_before,
@@ -4619,7 +4619,7 @@ blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
     let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before
@@ -4675,7 +4675,7 @@ fn migrate_member_file_reuses_root_workspace_dependency_without_duplicating() {
     let output = run_in(&dir, &["migrate", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before
@@ -4766,7 +4766,7 @@ fn migrate_nested_foreign_manifest_adds_reused_version_to_owning_manifest() {
     let output = run_in(&dir, &["migrate", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("fixtures/proj/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     let foreign = std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap();
     assert!(
         foreign.contains("blog = { git = \"https://github.com/acme/blog\", version = \"v1.2.0\" }"),
@@ -4831,7 +4831,7 @@ fn migrate_member_file_uses_root_profile_dependency_without_folding_it_into_memb
     let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before

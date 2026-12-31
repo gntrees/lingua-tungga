@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Same-dependency and keyed `use` declarations work with existing source-first, alias, comma, item-list, and dependency-resolution behavior.
-- [ ] Item lists bind local names and reject unknown/private items, duplicates, wildcards, empty lists, and unused bindings as before.
-- [ ] `use` is an active keyword; `from` remains usable as an ordinary identifier in fields, parameters, `.from`, bindings, and calls.
-- [ ] `lt migrate` (existing v3 path/URL migration) emits v6 `use` syntax.
-- [ ] `lt fmt` renders `use` declarations canonically and is idempotent.
-- [ ] CLI end-to-end tests cover `use` behavior, unused/visibility diagnostics, `from` identifier preservation, and migration output.
+- [x] Same-dependency and keyed `use` declarations work with existing source-first, alias, comma, item-list, and dependency-resolution behavior.
+- [x] Item lists bind local names and reject unknown/private items, duplicates, wildcards, empty lists, and unused bindings as before.
+- [x] `use` is an active keyword; `from` remains usable as an ordinary identifier in fields, parameters, `.from`, bindings, and calls.
+- [x] `lt migrate` (existing v3 path/URL migration) emits v6 `use` syntax.
+- [x] `lt fmt` renders `use` declarations canonically and is idempotent.
+- [x] CLI end-to-end tests cover `use` behavior, unused/visibility diagnostics, `from` identifier preservation, and migration output.

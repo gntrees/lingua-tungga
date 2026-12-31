@@ -4677,7 +4677,7 @@ fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) 
         out.push_str(&items.join(", "));
         out.push_str(" }");
     }
-    out.push_str(" :: import");
+    out.push_str(" :: use");
     if let Some(dependency) = dependency {
         out.push_str(" \"");
         out.push_str(dependency);
@@ -4903,6 +4903,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                         package: entry.package,
                         alias: entry.alias,
                         items: export_items(entry.items, is_export),
+                        is_use: false,
                         from: entry.from,
                         path: entry.path,
                         group: Some(0),
@@ -4920,6 +4921,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                 package: entry.package,
                 alias: entry.alias,
                 items: export_items(entry.items, is_export),
+                is_use: false,
                 from: entry.from,
                 path: entry.path,
                 group: None,
