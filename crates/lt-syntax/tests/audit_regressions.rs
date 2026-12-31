@@ -39,38 +39,25 @@ fn procedures_with_clauses_and_no_return_type_are_recognized() {
   ghost :: spec (x: I64) requires x >= 0 { x >= 0 }
 }
 "#;
-    let file = parse_clean(src);
-    let package = &file.packages[0];
-    let functions: Vec<&lt_syntax::ast::FnDecl> = package
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            lt_syntax::ast::PackageItem::Fn(decl) => Some(decl),
-            _ => None,
-        })
-        .collect();
+    let rendered = format_file(&parse_clean(src));
     assert!(
-        functions
-            .iter()
-            .any(|decl| decl.name == "f" && !decl.clauses.is_empty()),
-        "f did not parse as a procedure with clauses: {functions:#?}"
+        rendered.contains("export f :: (x: I64)\n    requires x >= 0\n  {\n    x\n  }"),
+        "f was not formatted as a procedure with clauses:\n{rendered}"
     );
     assert!(
-        functions
-            .iter()
-            .any(|decl| decl.name == "ghost" && decl.ghost),
-        "ghost helper did not parse as a spec function: {functions:#?}"
+        rendered.contains("ghost :: spec (x: I64)\n    requires x >= 0\n  {\n    x >= 0\n  }"),
+        "ghost helper was not formatted as a spec procedure:\n{rendered}"
     );
 }
 
 #[test]
 fn refine_declaration_allows_where_on_a_following_line() {
     let src = "p :: package {\n  Month :: refine U8\n    where self >= 1\n}\n";
-    let file = parse_clean(src);
-    let is_refine = file.packages[0].items.iter().any(
-        |item| matches!(item, lt_syntax::ast::PackageItem::Refine(decl) if decl.name == "Month"),
+    let rendered = format_file(&parse_clean(src));
+    assert!(
+        rendered.contains("Month :: refine U8 where self >= 1"),
+        "Month did not parse as a refine declaration:\n{rendered}"
     );
-    assert!(is_refine, "expected Month to parse as a refine declaration");
 }
 
 #[test]
@@ -107,8 +94,11 @@ fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
   }
 }
 "#;
-    let file = parse_clean(src);
-    assert!(!file.packages[0].items.is_empty());
+    let rendered = format_file(&parse_clean(src));
+    assert!(
+        rendered.contains("    g(1)\n    <A value={x} label={`}`} />"),
+        "JSX attributes with comments/template braces were not parsed:\n{rendered}"
+    );
 }
 
 #[test]

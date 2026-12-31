@@ -668,7 +668,6 @@ impl<'a> Ctx<'a> {
                         let left = self.predicate_operand(left, kind);
                         let right = self.predicate_operand(right, kind);
                         let signed = kind.signed();
-                        let prefix = if signed { "i" } else { "u" };
                         match op {
                             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                                 let code = match (op, signed) {
@@ -726,7 +725,6 @@ impl<'a> Ctx<'a> {
                             | BinOp::Le
                             | BinOp::Gt
                             | BinOp::Ge => {
-                                let _ = prefix;
                                 return Ok(PredCode {
                                     code: self.predicate_compare(*op, &left, &right, kind),
                                     kind: PredKind::Plain,

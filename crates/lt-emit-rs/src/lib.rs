@@ -2606,7 +2606,7 @@ impl<'a> Emitter<'a> {
                 let value = self.expr(value);
                 self.vars.insert(name.clone(), ty.clone());
                 let keyword = if *mutable { "let mut" } else { "let" };
-                if self.wraps_capture(name, ty) {
+                if self.wraps_capture(name) {
                     format!(
                         "        {keyword} {}: std::rc::Rc<std::cell::RefCell<{}>> = std::rc::Rc::new(std::cell::RefCell::new({value}));\n",
                         ident(name),
@@ -4225,7 +4225,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Whether this `let` declares a capture snapshot that must be wrapped.
-    fn wraps_capture(&self, name: &str, _ty: &Ty) -> bool {
+    fn wraps_capture(&self, name: &str) -> bool {
         self.wrapped
             .get(&self.current)
             .is_some_and(|names| names.contains(name))

@@ -263,6 +263,35 @@ fn missing_lock_entry_is_an_error() {
 }
 
 #[test]
+fn locked_git_alias_does_not_reuse_another_edges_package() {
+    let repo = git_project("locked-edge-dep");
+    let url = file_url(&repo);
+    let root = temp_project("locked-edge-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\ndep = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&root.join("app.lt"), "app :: package {}\n");
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    write(
+        &root.join("lt.toml"),
+        &format!(
+            "[dependencies]\ndep = {{ git = \"{url}\", version = \"^1.0\" }}\nalias = {{ git = \"{url}\", version = \"^1.0\" }}\n"
+        ),
+    );
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let error = locked.resolve(&root, "alias").unwrap_err();
+    assert!(error.contains("not locked"), "{error}");
+    assert!(error.contains("lt update"), "{error}");
+    let resolved = locked.resolve(&root, "dep").unwrap();
+    assert!(resolved.root.join("util.lt").is_file());
+}
+
+#[test]
 fn vendor_allows_offline_resolution() {
     let repo = git_project("vendor");
     let url = file_url(&repo);
