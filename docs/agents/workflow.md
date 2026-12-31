@@ -60,9 +60,9 @@ dispute after two replies, or the end of the round budget, needs the user.
 
 Reviewer work (`code-review` and `code-audit`) is **provider-agnostic**: use the
 configured reviewer provider with a cheap model. Current default
-(2026-12-22): provider **`openkodo`**, model
-**`openkodo/deepseek-v4.1-flash-1214`**. Record the actual provider and model in
-each PR or audit report.
+(2026-12-31): model **`router/auto`** (DeepSeek Flash Auto — fails over
+opencode-go → openkodo). Record the requested model and the actual provider model
+reported in each PR or audit report.
 
 - Use the cheapest flash/fast model on the configured provider that can do the
   review. Never use `-free` models, contributor/alpha variants, or flagship
