@@ -929,15 +929,16 @@ impl Formatter<'_> {
         if decl.is_export {
             head.push_str("export ");
         }
+        head.push_str(&decl.name);
+        head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             head.push_str("api ");
         }
         if decl.is_abi {
             head.push_str("abi ");
         }
-        head.push_str(&decl.name);
-        head.push_str(&generics_text(&decl.generics));
-        head.push_str(" :: struct");
+        head.push_str("struct");
 
         let inner = indent + 1;
         let mut body = String::new();
@@ -969,20 +970,18 @@ impl Formatter<'_> {
         if decl.is_export {
             head.push_str("export ");
         }
-        head.push_str("api ");
-        if decl.is_abi {
-            head.push_str("abi ");
-        }
         head.push_str(&decl.name);
         head.push_str(" ::");
+        let contract = if decl.is_abi { "api abi " } else { "api " };
         if self.has_trailing(decl.span.end) {
             let mut out = format!("{head}\n");
             self.trailing(&mut out, decl.span.end, indent + 1);
             out.push_str(&pad(indent + 1));
+            out.push_str(contract);
             out.push_str("handle");
             out
         } else {
-            format!("{head} handle")
+            format!("{head} {contract}handle")
         }
     }
 
@@ -991,6 +990,9 @@ impl Formatter<'_> {
         if decl.is_export {
             out.push_str("export ");
         }
+        out.push_str(&decl.name);
+        out.push_str(&generics_text(&decl.generics));
+        out.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             out.push_str("api");
             if decl.is_abi {
@@ -1002,9 +1004,6 @@ impl Formatter<'_> {
             }
             out.push(' ');
         }
-        out.push_str(&decl.name);
-        out.push_str(&generics_text(&decl.generics));
-        out.push_str(" :: ");
         if decl.ghost {
             out.push_str("spec ");
         }
@@ -1112,12 +1111,13 @@ impl Formatter<'_> {
         if decl.is_export {
             out.push_str("export ");
         }
+        out.push_str(&decl.name);
+        out.push_str(&generics_text(&decl.generics));
+        out.push_str(" :: ");
         if decl.is_api {
             out.push_str("api ");
         }
-        out.push_str(&decl.name);
-        out.push_str(&generics_text(&decl.generics));
-        out.push_str(" :: refine ");
+        out.push_str("refine ");
         out.push_str(&type_text(&decl.base));
         out.push_str(" where ");
         out.push_str(&self.expr(&decl.predicate, indent));
@@ -1129,11 +1129,12 @@ impl Formatter<'_> {
         if decl.is_export {
             out.push_str("export ");
         }
+        out.push_str(&decl.name);
+        out.push_str(" :: ");
         if decl.is_api {
             out.push_str("api ");
         }
-        out.push_str(&decl.name);
-        out.push_str(" :: verify.model {\n");
+        out.push_str("verify.model {\n");
         let inner = indent + 1;
         let field = |out: &mut String, name: &str, value: String| {
             out.push_str(&pad(inner));
@@ -1161,15 +1162,16 @@ impl Formatter<'_> {
         if decl.is_export {
             head.push_str("export ");
         }
+        head.push_str(&decl.name);
+        head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             head.push_str("api ");
         }
         if decl.is_abi {
             head.push_str("abi ");
         }
-        head.push_str(&decl.name);
-        head.push_str(&generics_text(&decl.generics));
-        head.push_str(" :: enum");
+        head.push_str("enum");
 
         let inner = indent + 1;
         let mut body = String::new();

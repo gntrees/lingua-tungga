@@ -25,7 +25,7 @@ fn assert_stable(src: &str) -> String {
 
 const GHOST_SOURCE: &str = "\
 ghost :: package {
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  export clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo && out <= hi
     ensures out == x || out == lo || out == hi
@@ -46,12 +46,12 @@ ghost :: package {
     n
   }
 
-  export api Range :: struct {
+  export Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
 
-  export api Role :: enum {
+  export Role :: api enum {
     Admin
     Guest
   } invariant true
@@ -180,7 +180,7 @@ fn ghost_forms_format_canonically() {
     let once = assert_stable(GHOST_SOURCE);
     assert_eq!(once, GHOST_SOURCE);
     assert!(once.contains(
-        "  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64\n    requires lo <= hi\n"
+        "  export clamp :: api (x: I64, lo: I64, hi: I64) -> I64\n    requires lo <= hi\n"
     ));
     assert!(once.contains("  helper :: spec (n: I64) -> I64\n"));
     assert!(once.contains("  } invariant lo <= hi\n"));

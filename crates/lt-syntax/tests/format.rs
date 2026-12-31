@@ -465,11 +465,11 @@ fn formats_export_before_api() {
     let src = "a :: package {\nexport api f :: (x: I64) -> I64 { x }\napi S :: struct {\n  n: I64\n}\n}\n";
     let expected = "\
 a :: package {
-  export api f :: (x: I64) -> I64 {
+  export f :: api (x: I64) -> I64 {
     x
   }
 
-  api S :: struct {
+  S :: api struct {
     n: I64
   }
 }
@@ -682,7 +682,7 @@ shop :: package {
 ";
     let expected = "\
 shop :: package {
-  export api Store :: handle
+  export Store :: api handle
 
   LOOKUP: Map<Utf8, I64> :: map.empty()
 
@@ -711,9 +711,9 @@ fn formats_handle_declarations_and_handle_bindings() {
     let src = "\nshop :: package {\n  export api Store :: handle\n  api Internal :: handle\n  x :: handle\n  export y :: handle\n}\n";
     let expected = "\
 shop :: package {
-  export api Store :: handle
+  export Store :: api handle
 
-  api Internal :: handle
+  Internal :: api handle
 
   x :: handle
 
@@ -930,9 +930,9 @@ a :: package {
 fn comments_in_handle_declarations_are_preserved() {
     let src = "\
 shop :: package {
-  export api Store ::
+  export Store ::
     // why
-    handle
+    api handle
 }
 ";
     let once = fmt_comments(src);
@@ -1061,17 +1061,17 @@ fs :: native {
 fn formats_abi_marker_canonically_and_idempotently() {
     let src = "\
 a :: package {
-  export api abi S :: struct {
+  export S :: api abi struct {
     n: I64
   }
 
-  api abi E :: enum {
+  E :: api abi enum {
     A
   }
 
-  export api abi H :: handle
+  export H :: api abi handle
 
-  api abi f :: (x: I64) -> I64 {
+  f :: api abi (x: I64) -> I64 {
     x
   }
 }
@@ -1089,7 +1089,7 @@ fn abi_formatting_never_prints_a_boundary_mode() {
         .any(|d| d.message.contains("cannot be combined with `abi`")));
     let formatted = lt_syntax::format_file(&out.file);
     assert!(
-        formatted.contains("export api abi f ::"),
+        formatted.contains("export f :: api abi"),
         "expected canonical abi header, got:\n{formatted}"
     );
     assert!(!formatted.contains("convert"), "{formatted}");

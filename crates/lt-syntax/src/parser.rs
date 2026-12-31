@@ -1175,6 +1175,127 @@ impl<'a> Parser<'a> {
         );
     }
 
+    fn parse_rhs_contract_modifiers(
+        &mut self,
+        is_api: &mut bool,
+        api_explicit: &mut bool,
+        is_abi: &mut bool,
+        abi_span: &mut Option<Span>,
+        boundary: &mut Option<ApiBoundary>,
+        boundary_span: &mut Option<Span>,
+    ) {
+        let mut saw_modifier = false;
+        loop {
+            if self.at(&TokenKind::Api) {
+                let token = self.peek().clone();
+                if *is_api {
+                    self.error_here("`api` must be written once: write `Name :: api …`");
+                } else if *is_abi {
+                    self.error_here("`api` comes before `abi`: write `Name :: api abi …`");
+                }
+                self.bump();
+                *is_api = true;
+                *api_explicit = true;
+                saw_modifier = true;
+                if self.at(&TokenKind::LParen)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(self.peek_at(2).kind, TokenKind::RParen)
+                {
+                    self.bump();
+                    if let Some((mode, span)) = self.expect_ident("as boundary mode") {
+                        *boundary = Some(match mode.as_str() {
+                            "convert" => ApiBoundary::Convert,
+                            "trap" => ApiBoundary::Trap,
+                            other => {
+                                let (line, col) = self.position(span.start);
+                                self.error(
+                                    format!(
+                                        "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                                    ),
+                                    span,
+                                    line,
+                                    col,
+                                );
+                                ApiBoundary::Convert
+                            }
+                        });
+                    } else {
+                        while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                            self.bump();
+                        }
+                    }
+                    if self.expect(TokenKind::RParen, "to close api boundary mode").is_some() {
+                        if boundary.is_some() {
+                            *boundary_span = Some(Span::new(token.span.start, self.last_end));
+                        }
+                    }
+                }
+                continue;
+            }
+            if self.at(&TokenKind::Abi) {
+                let token = self.peek().clone();
+                if *is_abi {
+                    self.error_here(
+                        "`abi` must be written once, after `api`: write `Name :: api abi …`",
+                    );
+                } else if abi_span.is_none() {
+                    *abi_span = Some(token.span);
+                }
+                self.bump();
+                *is_abi = true;
+                saw_modifier = true;
+                if self.at(&TokenKind::LParen)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(self.peek_at(2).kind, TokenKind::RParen)
+                {
+                    let mode_start = self.peek().span.start;
+                    self.bump();
+                    while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                        self.bump();
+                    }
+                    if self.expect(TokenKind::RParen, "to close `abi` mode").is_some() {
+                        let span = Span::new(mode_start, self.last_end);
+                        let (line, col) = self.position(span.start);
+                        self.error(
+                            "`abi` procedures are always strict and take no boundary mode",
+                            span,
+                            line,
+                            col,
+                        );
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if saw_modifier {
+            if *is_abi && !*is_api {
+                let span = abi_span.unwrap_or_else(|| self.peek().span);
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`abi` requires `api`: write `Name :: api abi …`",
+                    span,
+                    line,
+                    col,
+                );
+                *is_api = true;
+            }
+            if *is_abi && boundary.is_some() {
+                if let Some(span) = *boundary_span {
+                    let (line, col) = self.position(span.start);
+                    self.error(
+                        "`api(convert)`/`api(trap)` cannot be combined with `abi`: `abi` procedures are always strict",
+                        span,
+                        line,
+                        col,
+                    );
+                }
+                *boundary = None;
+                *boundary_span = None;
+            }
+        }
+    }
+
     fn parse_package_item(&mut self, is_native: bool) -> Option<PackageItem> {
         let start = self.peek().span.start;
         // canonical order only: `[export] [api] abi`
@@ -1326,16 +1447,16 @@ impl<'a> Parser<'a> {
                     "generics are only allowed on struct, enum, and procedure declarations",
                 );
             }
-            if is_abi {
-                self.error_here(
-                    "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
-                );
-            } else if api_explicit {
-                self.error_here(
-                    "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
-                );
-            }
             let value = if is_native {
+                if is_abi {
+                    self.error_here(
+                        "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                } else if api_explicit {
+                    self.error_here(
+                        "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                }
                 if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
                     let mutable_op = self.at(&TokenKind::ColonEq);
                     if mutable_op {
@@ -1360,6 +1481,23 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 self.expect_package_def_op();
+                self.parse_rhs_contract_modifiers(
+                    &mut is_api,
+                    &mut api_explicit,
+                    &mut is_abi,
+                    &mut abi_span,
+                    &mut boundary,
+                    &mut boundary_span,
+                );
+                if is_abi {
+                    self.error_here(
+                        "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                } else if api_explicit {
+                    self.error_here(
+                        "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                }
                 Some(self.parse_expr()?)
             };
             return Some(PackageItem::Binding(BindingDecl {
@@ -1372,6 +1510,14 @@ impl<'a> Parser<'a> {
         }
 
         self.expect_package_def_op();
+        self.parse_rhs_contract_modifiers(
+            &mut is_api,
+            &mut api_explicit,
+            &mut is_abi,
+            &mut abi_span,
+            &mut boundary,
+            &mut boundary_span,
+        );
 
         if self.refine_follows() {
             if is_abi {
