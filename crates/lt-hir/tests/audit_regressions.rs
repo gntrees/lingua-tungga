@@ -99,3 +99,21 @@ fn aliased_import_reference_points_at_source_name() {
         "source name offset must resolve to the imported declaration"
     );
 }
+
+#[test]
+fn destructuring_rejects_a_mismatched_written_struct_path() {
+    let source = pkg(
+        "destr",
+        r#"export Point :: struct { x: I64 }
+export Other :: struct { y: I64 }
+export f :: (p: Point) -> I64 {
+  Other { x } :: p
+  x
+}"#,
+    );
+    assert_has(
+        &[("destr.lt", source.as_str())],
+        "destr.lt",
+        "does not name the matched struct `Point`",
+    );
+}

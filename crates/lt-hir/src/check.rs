@@ -5661,6 +5661,7 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             let decl = decl.clone();
+                            self.check_struct_pattern_path(path, type_name, *span);
                             let subst: Subst = decl
                                 .generics
                                 .iter()
