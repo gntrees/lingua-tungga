@@ -13,6 +13,7 @@ pub enum TokenKind {
     // Keywords
     Package,
     Export,
+    Expose,
     Api,
     Abi,
     Struct,
@@ -118,6 +119,7 @@ impl TokenKind {
             TokenKind::Int | TokenKind::Decimal => "",
             TokenKind::Package => "package",
             TokenKind::Export => "export",
+            TokenKind::Expose => "expose",
             TokenKind::Api => "api",
             TokenKind::Abi => "abi",
             TokenKind::Struct => "struct",
@@ -185,6 +187,7 @@ impl TokenKind {
             self,
             TokenKind::Package
                 | TokenKind::Export
+                | TokenKind::Expose
                 | TokenKind::Api
                 | TokenKind::Abi
                 | TokenKind::Struct

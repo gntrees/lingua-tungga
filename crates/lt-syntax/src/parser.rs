@@ -409,6 +409,11 @@ impl<'a> Parser<'a> {
                     "imports must be declared inside a package, before the first non-import item"
                 });
                 self.skip_line();
+            } else if self.at(&TokenKind::Expose) {
+                self.error_here(
+                    "`expose` clauses must be declared inside a package, after its items",
+                );
+                self.skip_line();
             } else if self.at(&TokenKind::Export) || self.at(&TokenKind::Api) {
                 self.error_here(
                     "package declarations take no `export` or `api` modifiers; write `name :: package { ... }`",
@@ -1052,6 +1057,246 @@ impl<'a> Parser<'a> {
 
     // --------------------------------------------------------- packages
 
+    fn parse_expose_clause(&mut self) -> Option<ExposureDecl> {
+        let start = self.peek().span.start;
+        let token_start = self.pos;
+        self.bump(); // `expose`
+        if !self.at(&TokenKind::LBrace) {
+            self.error_here("expected `{` after `expose`");
+            self.skip_line();
+            return None;
+        }
+        self.bump(); // `{`
+        let mut items = Vec::new();
+        loop {
+            if self.at(&TokenKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                self.error_here("unexpected end of file in an exposure list");
+                break;
+            }
+            if self.at(&TokenKind::Star) {
+                let token = self.bump();
+                self.error(
+                    "wildcard exposure is not supported; name each exposed item explicitly"
+                        .to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+                continue;
+            }
+            let item_start = self.peek().span.start;
+            let Some((name, name_span)) = self.expect_soft_name("as an exposed name") else {
+                while !self.at_eof()
+                    && !self.at(&TokenKind::Comma)
+                    && !self.at(&TokenKind::RBrace)
+                {
+                    self.bump();
+                }
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+                continue;
+            };
+            let mut item_end = name_span.end;
+            if self.at_contextual("as") {
+                self.error_here(
+                    "aliases are not allowed in exposure lists; alias the binding at `use` instead",
+                );
+                self.bump();
+                if let Some((_, alias_span)) = self.expect_soft_name("as an alias") {
+                    item_end = alias_span.end;
+                }
+            }
+            items.push(ExposureItem {
+                name,
+                span: Span::new(item_start, item_end),
+            });
+            if self.eat(&TokenKind::Comma).is_some() {
+                if self.at(&TokenKind::RBrace) {
+                    break;
+                }
+                continue;
+            }
+            if !self.at(&TokenKind::RBrace) {
+                self.error_here("expected `,` or `}` in an exposure list");
+                while !self.at_eof()
+                    && !self.at(&TokenKind::Comma)
+                    && !self.at(&TokenKind::RBrace)
+                {
+                    self.bump();
+                }
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "to close the exposure list")?;
+        if items.is_empty() {
+            self.error(
+                "an empty exposure list does nothing; remove the clause or name at least one item"
+                    .to_string(),
+                Span::new(start, close.span.end),
+                self.peek().line,
+                self.peek().col,
+            );
+        }
+        self.reject_exposure_interior_comments(token_start, self.pos);
+        Some(ExposureDecl {
+            items,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    fn reject_exposure_interior_comments(&mut self, token_start: usize, token_end: usize) {
+        if token_end <= token_start + 1 || token_end > self.tokens.len() {
+            return;
+        }
+        for index in token_start..token_end - 1 {
+            let gap_start = self.tokens[index].span.end;
+            let gap_end = self.tokens[index + 1].span.start;
+            if gap_start >= gap_end || gap_end > self.src.len() {
+                continue;
+            }
+            let gap = &self.src[gap_start..gap_end];
+            if let Some(rel) = gap.find(|c: char| !c.is_whitespace()) {
+                let at = gap_start + rel;
+                let (line, col) = self.position(at);
+                self.error(
+                    "comments are not allowed inside an exposure clause; put the comment on its own line before the clause"
+                        .to_string(),
+                    Span::new(at, gap_end),
+                    line,
+                    col,
+                );
+                break;
+            }
+        }
+    }
+
+    fn apply_exposures(
+        &mut self,
+        imports: &mut [ImportDecl],
+        items: &mut [PackageItem],
+        exposures: &[ExposureDecl],
+    ) {
+        if exposures.is_empty() {
+            return;
+        }
+        let has_inline = items.iter().any(|item| match item {
+            PackageItem::Struct(decl) => decl.is_export,
+            PackageItem::Enum(decl) => decl.is_export,
+            PackageItem::Handle(decl) => decl.is_export,
+            PackageItem::Fn(decl) => decl.is_export,
+            PackageItem::Binding(decl) => decl.is_export,
+            PackageItem::Refine(decl) => decl.is_export,
+            PackageItem::VerifyModel(decl) => decl.is_export,
+            PackageItem::Test(_) => false,
+        }) || imports
+            .iter()
+            .any(|import| import.items.iter().any(|item| item.is_export));
+        if has_inline {
+            let span = exposures[0].span;
+            let (line, col) = self.position(span.start);
+            self.error(
+                "cannot mix inline `export` with an `expose` block; move all exposed names into the exposure block"
+                    .to_string(),
+                span,
+                line,
+                col,
+            );
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for exposure in exposures {
+            for exposed in &exposure.items {
+                if seen.contains(&exposed.name) {
+                    let (line, col) = self.position(exposed.span.start);
+                    self.error(
+                        format!("`{}` is exposed more than once", exposed.name),
+                        exposed.span,
+                        line,
+                        col,
+                    );
+                } else {
+                    seen.push(exposed.name.clone());
+                }
+            }
+        }
+        for exposure in exposures {
+            for exposed in &exposure.items {
+                let mut found = false;
+                for item in items.iter_mut() {
+                    match item {
+                        PackageItem::Struct(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Enum(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Handle(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Fn(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Binding(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Refine(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::VerifyModel(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Test(decl) if decl.name == exposed.name => {
+                            found = true;
+                            let (line, col) = self.position(exposed.span.start);
+                            self.error(
+                                "tests cannot be exposed; tests stay package-private".to_string(),
+                                exposed.span,
+                                line,
+                                col,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                for import in imports.iter_mut() {
+                    for import_item in &mut import.items {
+                        if import_item.binding() == exposed.name {
+                            import_item.is_export = true;
+                            found = true;
+                        }
+                    }
+                }
+                if !found {
+                    let (line, col) = self.position(exposed.span.start);
+                    self.error(
+                        format!(
+                            "`{}` is not a local declaration or imported binding in this package",
+                            exposed.name
+                        ),
+                        exposed.span,
+                        line,
+                        col,
+                    );
+                }
+            }
+        }
+    }
+
     fn parse_package(&mut self) -> Option<PackageDecl> {
         let start = self.peek().span.start;
         let (name, _) = self.expect_soft_name("as package name")?;
@@ -1084,6 +1329,9 @@ impl<'a> Parser<'a> {
 
         let mut imports = Vec::new();
         let mut items = Vec::new();
+        let mut exposures = Vec::new();
+        let mut saw_exposure = false;
+        let mut exposure_order_reported = false;
         let mut last_import_line: Option<u32> = None;
         let mut imports_closed = false;
         loop {
@@ -1097,6 +1345,21 @@ impl<'a> Parser<'a> {
             }
 
             let before = self.pos;
+            if self.at(&TokenKind::Expose) {
+                if let Some(exposure) = self.parse_expose_clause() {
+                    exposures.push(exposure);
+                }
+                saw_exposure = true;
+                imports_closed = true;
+                if self.pos == before {
+                    self.bump();
+                }
+                continue;
+            }
+            if saw_exposure && !exposure_order_reported {
+                exposure_order_reported = true;
+                self.error_here("expose clauses must appear after all other package items");
+            }
             if self.at(&TokenKind::Import)
                 || self.at(&TokenKind::Use)
                 || (self.at(&TokenKind::Export)
@@ -1158,11 +1421,13 @@ impl<'a> Parser<'a> {
             }
         }
 
+        self.apply_exposures(&mut imports, &mut items, &exposures);
         Some(PackageDecl {
             name,
             kind,
             imports,
             items,
+            exposures,
             span: Span::new(start, self.last_end),
         })
     }

@@ -258,6 +258,7 @@ impl<'a> Collector<'a> {
                 .map(|import| import.span.start)
                 .collect();
             children.extend(package.items.iter().map(|item| item.span().start));
+            children.extend(package.exposures.iter().map(|exposure| exposure.span.start));
             children.sort_unstable();
             self.containers.push(Container {
                 start: package.span.start,
@@ -784,7 +785,7 @@ impl Formatter<'_> {
 
         if !file.imports.is_empty() {
             let imports: Vec<&ImportDecl> = file.imports.iter().collect();
-            self.import_block(&mut out, &imports, 0);
+            self.import_block(&mut out, &imports, 0, true);
         }
         if !file.imports.is_empty() && !file.packages.is_empty() {
             out.push('\n');
@@ -815,7 +816,13 @@ impl Formatter<'_> {
     /// declaration stays on one line with its specs sorted by source package.
     /// Each blank-line separated subgroup is sorted by dependency/path/package,
     /// so the output is stable and independent of how the author ordered imports.
-    fn import_block(&self, out: &mut String, imports: &[&ImportDecl], indent: usize) {
+    fn import_block(
+        &self,
+        out: &mut String,
+        imports: &[&ImportDecl],
+        indent: usize,
+        show_export: bool,
+    ) {
         let declarations = ImportBlocks::declarations(imports);
         for (index, subgroup) in ImportBlocks::subgroups(declarations).iter().enumerate() {
             if index > 0 {
@@ -825,18 +832,18 @@ impl Formatter<'_> {
                 let first = declaration[0];
                 self.comments(out, first.span.start, indent);
                 out.push_str(&pad(indent));
-                out.push_str(&self.import_line_text(declaration));
+                out.push_str(&self.import_line_text(declaration, show_export));
                 out.push('\n');
             }
         }
     }
 
-    fn import_line_text(&self, declaration: &[&ImportDecl]) -> String {
+    fn import_line_text(&self, declaration: &[&ImportDecl], show_export: bool) -> String {
         let mut specs: Vec<&ImportDecl> = declaration.to_vec();
         specs.sort_by(|a, b| a.package.cmp(&b.package));
         let mut out = specs
             .iter()
-            .map(|spec| self.import_spec_text(spec))
+            .map(|spec| self.import_spec_text(spec, show_export))
             .collect::<Vec<_>>()
             .join(", ");
         if declaration.first().is_some_and(|decl| decl.is_use) {
@@ -852,7 +859,7 @@ impl Formatter<'_> {
         out
     }
 
-    fn import_spec_text(&self, import: &ImportDecl) -> String {
+    fn import_spec_text(&self, import: &ImportDecl, show_export: bool) -> String {
         let mut out = String::new();
         out.push_str(&import.package);
         if let Some(alias) = &import.alias {
@@ -867,7 +874,7 @@ impl Formatter<'_> {
                 .iter()
                 .map(|item| {
                     let mut rendered = String::new();
-                    if item.is_export {
+                    if item.is_export && show_export {
                         rendered.push_str("export ");
                     }
                     rendered.push_str(&item.name);
@@ -890,10 +897,11 @@ impl Formatter<'_> {
     fn package_text(&self, package: &PackageDecl) -> String {
         let head = format!("{} :: {}", package.name, package.kind.keyword());
 
+        let show_inline_export = package.exposures.is_empty();
         let mut body = String::new();
         if !package.imports.is_empty() {
             let imports: Vec<&ImportDecl> = package.imports.iter().collect();
-            self.import_block(&mut body, &imports, 1);
+            self.import_block(&mut body, &imports, 1, show_inline_export);
         }
         if !package.imports.is_empty() && !package.items.is_empty() {
             body.push('\n');
@@ -904,8 +912,22 @@ impl Formatter<'_> {
             }
             self.comments(&mut body, item.span().start, 1);
             body.push_str(&pad(1));
-            body.push_str(&self.package_item_text(item, 1));
+            body.push_str(&self.package_item_text(item, 1, show_inline_export));
             body.push('\n');
+        }
+        if !package.exposures.is_empty() {
+            if !package.imports.is_empty() || !package.items.is_empty() {
+                body.push('\n');
+            }
+            for (index, exposure) in package.exposures.iter().enumerate() {
+                if index > 0 {
+                    body.push('\n');
+                }
+                self.comments(&mut body, exposure.span.start, 1);
+                body.push_str(&pad(1));
+                body.push_str(&self.exposure_text(exposure, 1));
+                body.push('\n');
+            }
         }
         self.trailing(&mut body, package.span.end, 1);
 
@@ -915,22 +937,44 @@ impl Formatter<'_> {
         format!("{head} {{\n{body}}}")
     }
 
-    fn package_item_text(&self, item: &PackageItem, indent: usize) -> String {
+    fn package_item_text(&self, item: &PackageItem, indent: usize, show_export: bool) -> String {
         match item {
-            PackageItem::Struct(decl) => self.struct_text(decl, indent),
-            PackageItem::Enum(decl) => self.enum_text(decl, indent),
-            PackageItem::Handle(decl) => self.handle_text(decl, indent),
-            PackageItem::Fn(decl) => self.fn_text(decl, indent),
-            PackageItem::Binding(decl) => self.binding_text(decl, indent),
+            PackageItem::Struct(decl) => self.struct_text(decl, indent, show_export),
+            PackageItem::Enum(decl) => self.enum_text(decl, indent, show_export),
+            PackageItem::Handle(decl) => self.handle_text(decl, indent, show_export),
+            PackageItem::Fn(decl) => self.fn_text(decl, indent, show_export),
+            PackageItem::Binding(decl) => self.binding_text(decl, indent, show_export),
             PackageItem::Test(decl) => self.test_text(decl, indent),
-            PackageItem::Refine(decl) => self.refine_text(decl, indent),
-            PackageItem::VerifyModel(decl) => self.model_text(decl, indent),
+            PackageItem::Refine(decl) => self.refine_text(decl, indent, show_export),
+            PackageItem::VerifyModel(decl) => self.model_text(decl, indent, show_export),
         }
     }
 
-    fn struct_text(&self, decl: &StructDecl, indent: usize) -> String {
+    fn exposure_text(&self, exposure: &ExposureDecl, indent: usize) -> String {
+        let mut names: Vec<&str> = exposure
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        names.sort_unstable();
+        let single = format!("expose {{ {} }}", names.join(", "));
+        if fits_at(indent, &single) {
+            return single;
+        }
+        let mut out = String::from("expose {\n");
+        for name in names {
+            out.push_str(&pad(indent + 1));
+            out.push_str(name);
+            out.push_str(",\n");
+        }
+        out.push_str(&pad(indent));
+        out.push('}');
+        out
+    }
+
+    fn struct_text(&self, decl: &StructDecl, indent: usize, show_export: bool) -> String {
         let mut head = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             head.push_str("export ");
         }
         head.push_str(&decl.name);
@@ -969,9 +1013,9 @@ impl Formatter<'_> {
         out
     }
 
-    fn handle_text(&self, decl: &HandleDecl, indent: usize) -> String {
+    fn handle_text(&self, decl: &HandleDecl, indent: usize, show_export: bool) -> String {
         let mut head = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             head.push_str("export ");
         }
         head.push_str(&decl.name);
@@ -989,9 +1033,9 @@ impl Formatter<'_> {
         }
     }
 
-    fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
+    fn fn_text(&self, decl: &FnDecl, indent: usize, show_export: bool) -> String {
         let mut out = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             out.push_str("export ");
         }
         out.push_str(&decl.name);
@@ -1089,9 +1133,9 @@ impl Formatter<'_> {
         out
     }
 
-    fn binding_text(&self, decl: &BindingDecl, indent: usize) -> String {
+    fn binding_text(&self, decl: &BindingDecl, indent: usize, show_export: bool) -> String {
         let mut out = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             out.push_str("export ");
         }
         out.push_str(&decl.name);
@@ -1110,9 +1154,9 @@ impl Formatter<'_> {
         format!("{} :: test {}", decl.name, self.block(&decl.body, indent))
     }
 
-    fn refine_text(&self, decl: &RefineDecl, indent: usize) -> String {
+    fn refine_text(&self, decl: &RefineDecl, indent: usize, show_export: bool) -> String {
         let mut out = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             out.push_str("export ");
         }
         out.push_str(&decl.name);
@@ -1128,9 +1172,9 @@ impl Formatter<'_> {
         out
     }
 
-    fn model_text(&self, decl: &ModelDecl, indent: usize) -> String {
+    fn model_text(&self, decl: &ModelDecl, indent: usize, show_export: bool) -> String {
         let mut out = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             out.push_str("export ");
         }
         out.push_str(&decl.name);
@@ -1161,9 +1205,9 @@ impl Formatter<'_> {
         out
     }
 
-    fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
+    fn enum_text(&self, decl: &EnumDecl, indent: usize, show_export: bool) -> String {
         let mut head = String::new();
-        if decl.is_export {
+        if decl.is_export && show_export {
             head.push_str("export ");
         }
         head.push_str(&decl.name);

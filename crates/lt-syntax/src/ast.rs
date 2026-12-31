@@ -93,6 +93,21 @@ pub struct PackageDecl {
     /// v4: imports scoped to this package.
     pub imports: Vec<ImportDecl>,
     pub items: Vec<PackageItem>,
+    /// Trailing `expose { ... }` clauses in source order.
+    pub exposures: Vec<ExposureDecl>,
+    pub span: Span,
+}
+
+/// `expose { Name, ... }` at the end of a **Package**.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExposureDecl {
+    pub items: Vec<ExposureItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExposureItem {
+    pub name: String,
     pub span: Span,
 }
 

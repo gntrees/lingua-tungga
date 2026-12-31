@@ -4851,6 +4851,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                     kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
+                    exposures: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
                 });
                 index = close + 1;
@@ -4870,6 +4871,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                     kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
+                    exposures: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
                 });
                 index = close + 1;

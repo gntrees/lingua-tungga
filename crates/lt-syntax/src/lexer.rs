@@ -717,6 +717,7 @@ impl<'a> Lexer<'a> {
         let kind = match text {
             "package" => TokenKind::Package,
             "export" => TokenKind::Export,
+            "expose" => TokenKind::Expose,
             "api" => TokenKind::Api,
             "abi" => TokenKind::Abi,
             "struct" => TokenKind::Struct,
