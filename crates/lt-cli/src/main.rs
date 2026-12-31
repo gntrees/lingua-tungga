@@ -4087,7 +4087,15 @@ fn cmd_migrate(args: &[String]) -> i32 {
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut removals: Vec<PathBuf> = Vec::new();
     for path in &paths {
-        let owning = normalize(project_root(std::slice::from_ref(path)));
+        let mut owning = normalize(project_root(std::slice::from_ref(path)));
+        let owning_manifest = if owning == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            owning.join("lt.toml")
+        };
+        if !owning_manifest.is_file() {
+            owning = local_dir.clone();
+        }
         if !base_manifests.contains_key(&owning) {
             let manifest_file = if owning == Path::new(".") {
                 PathBuf::from("lt.toml")
