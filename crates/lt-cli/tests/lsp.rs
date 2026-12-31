@@ -7,8 +7,13 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 
 fn lsp(messages: &[Value]) -> Vec<Value> {
+    lsp_with_args(&[], messages)
+}
+
+fn lsp_with_args(args: &[&str], messages: &[Value]) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_lt"))
         .arg("lsp")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1938,4 +1943,91 @@ fn renaming_a_local_does_not_rewrite_unrelated_aliased_imports() {
             .all(|edit| edit["range"]["start"]["line"].as_u64() != Some(import_line)),
         "local rename rewrote the aliased import: {changes}"
     );
+}
+
+#[test]
+fn lsp_uses_profile_from_startup_args_or_initialization_options() {
+    let dir = temp_dir("profiles");
+    std::fs::write(
+        dir.join("lt.toml"),
+        r#"
+[dependencies]
+dep = { path = "dep_a" }
+
+[profiles.a.dependencies]
+dep = { path = "dep_a" }
+
+[profiles.b.dependencies]
+dep = { path = "dep_b" }
+"#,
+    )
+    .unwrap();
+    for (name, export) in [("dep_a", "a_only"), ("dep_b", "b_only")] {
+        let dep = dir.join(name);
+        std::fs::create_dir_all(&dep).unwrap();
+        std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
+        std::fs::write(
+            dep.join("util.lt"),
+            format!("util :: package {{\n  export {export} :: () -> I64 {{ 1 }}\n}}\n"),
+        )
+        .unwrap();
+    }
+    let text = "app :: package {\n  util { a_only } :: import \"dep\"\n  export use :: () -> I64 { a_only() }\n}\n";
+    let app = dir.join("app.lt");
+    std::fs::write(&app, text).unwrap();
+    let uri = file_uri(&app);
+
+    let session = |args: &[&str], init_options: Option<Value>| -> Vec<Value> {
+        let mut initialize = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"processId": null, "rootUri": null, "capabilities": {}}
+        });
+        if let Some(options) = init_options {
+            initialize["params"]["initializationOptions"] = options;
+        }
+        lsp_with_args(
+            args,
+            &[
+                initialize,
+                json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+                json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+                    "textDocument": {
+                        "uri": uri, "languageId": "lingua-tungga", "version": 1, "text": text
+                    }
+                }}),
+                json!({"jsonrpc": "2.0", "method": "exit"}),
+            ],
+        )
+    };
+
+    let from_init_a = session(&[], Some(json!({"profile": "a"})));
+    assert!(
+        diagnostics(&from_init_a).is_empty(),
+        "profile a from initializationOptions should resolve dep_a: {:?}",
+        diagnostics(&from_init_a)
+    );
+
+    let from_init_b = session(&[], Some(json!({"profiles": ["b"]})));
+    let init_b_diags = diagnostics(&from_init_b);
+    assert!(
+        !init_b_diags.is_empty(),
+        "profile b must analyze against dep_b"
+    );
+    let joined = serde_json::to_string(&init_b_diags).unwrap();
+    assert!(joined.contains("a_only"), "{joined}");
+
+    let from_arg_a = session(&["--profile", "a"], None);
+    assert!(
+        diagnostics(&from_arg_a).is_empty(),
+        "startup --profile a should resolve dep_a: {:?}",
+        diagnostics(&from_arg_a)
+    );
+
+    let from_arg_b = session(&["--profile", "b"], None);
+    assert!(
+        !diagnostics(&from_arg_b).is_empty(),
+        "startup --profile b must analyze against dep_b"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

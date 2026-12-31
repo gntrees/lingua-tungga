@@ -1244,7 +1244,6 @@ z_good = "c"
     );
 }
 
-
 const CONFIG_VALID_SKELETON: &str = r#"lt_config :: package {
   map { Map } :: import "std"
 
@@ -1610,4 +1609,638 @@ fn lt_config_evaluation_is_deterministic_for_identical_context() {
     assert_eq!(stdout(&list_one), stdout(&list_two));
     assert!(stdout(&list_one).contains("hello"));
     assert!(!stdout(&list_one).contains("unused"));
+}
+
+#[test]
+fn check_validates_all_profiles_and_config_even_when_not_selected() {
+    let dir = temp_project("check-all-profile-schema");
+    write(&dir, "app.lt", APP);
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[scripts]
+keep = ["sh", "-c", "true"]
+
+[profiles.broken]
+remove = ["scripts.missing"]
+"#,
+    );
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("broken"), "{err}");
+    assert!(err.contains("missing"), "{err}");
+
+    // The root lt.config.lt is evaluated for every profile, so an invalid
+    // value produced only by an unselected profile is still rejected.
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[profiles.broken]
+"#,
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"target: Utf8 :: if ctx.profile == "broken" { "ruby" } else { "ts" }
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("out"), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(
+        err.contains("unknown target") && err.contains("ruby"),
+        "{err}"
+    );
+}
+
+#[test]
+fn check_validates_member_manifest_profiles() {
+    let dir = temp_project("check-member-profile");
+    write(&dir, "app.lt", APP);
+    write(&dir, "lt.toml", "[workspace]\nmembers = [\"member\"]\n");
+    write(
+        &dir,
+        "member/lt.toml",
+        r#"
+[scripts]
+keep = ["sh", "-c", "true"]
+
+[profiles.broken]
+remove = ["scripts.missing"]
+"#,
+    );
+    let output = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("broken"), "{err}");
+    assert!(err.contains("missing"), "{err}");
+}
+
+#[test]
+fn check_all_profiles_checks_base_and_each_defined_profile() {
+    let dir = temp_project("check-all-profiles-source");
+    write_dependency(&dir, "dep_base", "  export value :: () -> I64 { 1 }\n");
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  export value :: () -> I64 { 2 }\n  export only_a :: () -> I64 { 2 }\n",
+    );
+    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 3 }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "dep_base" }
+
+[profiles.a.dependencies]
+util = { path = "dep_a" }
+
+[profiles.b.dependencies]
+util = { path = "dep_b" }
+"#,
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+    write(
+        &dir,
+        "only_a.lt",
+        "only_a :: package {\n  util { only_a } :: import \"util\"\n  export answer :: () -> I64 { only_a() }\n}\n",
+    );
+    let update = run_in(&dir, &["update", "--all"]);
+    assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
+
+    let base = run_in(&dir, &["check", "app.lt"]);
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+
+    let all = run_in(&dir, &["check", "--all-profiles", "app.lt"]);
+    assert_eq!(all.status.code(), Some(0), "{}", stderr(&all));
+
+    let only = run_in(&dir, &["check", "--profile", "a", "only_a.lt"]);
+    assert_eq!(only.status.code(), Some(0), "{}", stderr(&only));
+
+    let all_only = run_in(&dir, &["check", "--all-profiles", "only_a.lt"]);
+    assert_eq!(all_only.status.code(), Some(1), "{:?}", all_only);
+    let err = stderr(&all_only);
+    assert!(err.contains("only_a"), "{err}");
+}
+
+const PROFILE_NATIVE_FS: &str = "fs :: native {\n  export echo :: (text: Utf8) -> Utf8\n}\n";
+const PROFILE_NATIVE_APP: &str = "app :: package {\n  fs { echo } :: import\n  export answer :: (name: Utf8) -> Utf8 { echo(name) }\n}\n";
+const PROFILE_NATIVE_SUITE: &str = "suite :: package {\n  expect :: import \"std\"\n  fs { echo } :: import\n  sample :: test {\n    expect.eq(echo(\"hi\"), \"hi\")\n  }\n}\n";
+
+fn profile_native_plugin() -> String {
+    format!(
+        r#"import json, pathlib, sys
+args = sys.argv[1:]
+tag = args[0] if args and not args[0].startswith("--") else "base"
+contract = json.loads(pathlib.Path(args[args.index("--contract") + 1]).read_text())
+out = pathlib.Path(args[args.index("--out") + 1])
+pathlib.Path("provider-" + tag).write_text(tag)
+target = contract["target"]
+fn = contract["functions"][0]
+impl = fn["impl_name"]
+if target == "py":
+    arg = fn["params"][0]["target_type"]
+    ret = fn["ret"]["target_type"]
+    (out / "fs_impl.py").write_text(f"def {{impl}}(text: {{arg}}) -> {{ret}}:\n    return text\n")
+    files = ["fs_impl.py"]
+elif target == "ts":
+    (out / "fs_impl.ts").write_text(
+        f"export function {{impl}}(text: string): string {{{{ return text; }}}}\n"
+    )
+    files = ["fs_impl.ts"]
+else:
+    raise SystemExit(f"unsupported target {{target}}")
+(out / "result.json").write_text(json.dumps({{"protocol_version": 1, "files": files}}))
+"#
+    )
+}
+
+#[test]
+fn build_and_test_use_profile_native_providers_and_target() {
+    let dir = temp_project("profile-native");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+
+[build]
+out = "base-out"
+target = "ts"
+
+[native."fs"]
+ts = ["python3", "plugin.py", "base"]
+
+[profiles.ci.build]
+out = "ci-out"
+target = "py"
+
+[profiles.ci.native."fs"]
+py = ["python3", "plugin.py", "ci"]
+"#,
+    );
+    write(&dir, "plugin.py", &profile_native_plugin());
+    write(&dir, "fs.lt", PROFILE_NATIVE_FS);
+    write(&dir, "app.lt", PROFILE_NATIVE_APP);
+    write(&dir, "suite.lt", PROFILE_NATIVE_SUITE);
+
+    let build = run_in(&dir, &["build", "--profile", "ci", "app.lt"]);
+    assert_eq!(build.status.code(), Some(0), "{}", stderr(&build));
+    assert!(dir.join("ci-out/py/gen/fs.py").is_file());
+    assert!(dir.join("provider-ci").is_file());
+
+    let _ = std::fs::remove_file(dir.join("provider-ci"));
+    let test = run_in(&dir, &["test", "--profile", "ci", "suite.lt"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    assert!(dir.join("ci-out/py/tests/test_suite.py").is_file());
+    assert!(dir.join("provider-ci").is_file());
+
+    let _ = std::fs::remove_file(dir.join("provider-base"));
+    let base = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+    assert!(dir.join("base-out/ts/src/fs.ts").is_file());
+    assert!(dir.join("provider-base").is_file());
+}
+
+#[test]
+fn build_and_test_follow_profile_api_boundary() {
+    let dir = temp_project("profile-boundary");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[api]
+boundary = "convert"
+
+[build]
+out = "base-out"
+
+[profiles.strict.api]
+boundary = "trap"
+[profiles.strict.build]
+out = "strict-out"
+"#,
+    );
+    let source = r#"boundary_app :: package {
+  expect :: import "std"
+  export api echo_ascii :: (a: Ascii) -> Ascii { a }
+  smoke :: test { expect.eq(1, 1) }
+}
+"#;
+    write(&dir, "app.lt", source);
+
+    let base = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+    let base_ts = std::fs::read_to_string(dir.join("base-out/ts/src/boundary_app.ts")).unwrap();
+    assert!(base_ts.contains("\"convert\""), "{base_ts}");
+
+    let strict = run_in(&dir, &["build", "--profile", "strict", "app.lt"]);
+    assert_eq!(strict.status.code(), Some(0), "{}", stderr(&strict));
+    let strict_ts = std::fs::read_to_string(dir.join("strict-out/ts/src/boundary_app.ts")).unwrap();
+    assert!(strict_ts.contains("\"trap\""), "{strict_ts}");
+
+    let test = run_in(&dir, &["test", "--profile", "strict", "app.lt"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    let test_ts = std::fs::read_to_string(dir.join("strict-out/ts/src/boundary_app.ts"))
+        .or_else(|_| std::fs::read_to_string(dir.join("strict-out/ts/tests/boundary_app.test.ts")))
+        .unwrap();
+    assert!(
+        test_ts.contains("\"trap\""),
+        "test emission must use profile boundary: {test_ts}"
+    );
+}
+
+#[test]
+fn call_uses_selected_profile_dependencies_and_target() {
+    let dir = temp_project("call-profile");
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  export value :: () -> I64 { 11 }\n  export only_a :: () -> I64 { 11 }\n",
+    );
+    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 22 }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+dep = { path = "dep_a" }
+
+[profiles.a.dependencies]
+dep = { path = "dep_a" }
+
+[profiles.b.dependencies]
+dep = { path = "dep_b" }
+"#,
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { value } :: import \"dep\"\n  export answer :: () -> I64 { value() }\n}\n",
+    );
+
+    let a = run_in(&dir, &["call", "--profile", "a", "dep::util.value"]);
+    assert_eq!(a.status.code(), Some(0), "{}", stderr(&a));
+    assert_eq!(stdout(&a).trim(), "11");
+
+    let b_env = run_in_env(
+        &dir,
+        &["call", "--target", "py", "dep::util.value"],
+        &[("LT_PROFILE", "b")],
+    );
+    assert_eq!(b_env.status.code(), Some(0), "{}", stderr(&b_env));
+    assert_eq!(stdout(&b_env).trim(), "22");
+
+    let list = run_in(&dir, &["call", "--list", "--profile", "b"]);
+    assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
+    assert!(stdout(&list).contains("dep::util"));
+
+    let unknown = run_in(&dir, &["call", "--profile", "missing", "dep::util.value"]);
+    assert_eq!(unknown.status.code(), Some(1), "{:?}", unknown);
+    assert!(
+        stderr(&unknown).contains("unknown project profile"),
+        "{}",
+        stderr(&unknown)
+    );
+}
+
+#[test]
+fn api_uses_profile_dependencies_and_target_while_explicit_flag_wins() {
+    let dir = temp_project("api-profile");
+    write_dependency(&dir, "dep_a", "  export only_a :: () -> I64 { 11 }\n");
+    write_dependency(&dir, "dep_b", "  export only_b :: () -> I64 { 22 }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+dep = { path = "dep_a" }
+
+[profiles.a.build]
+target = "py"
+[profiles.a.dependencies]
+dep = { path = "dep_a" }
+
+[profiles.b.dependencies]
+dep = { path = "dep_b" }
+"#,
+    );
+    write(
+        &dir,
+        "app.lt",
+        "app :: package {\n  util { only_a } :: import \"dep\"\n  export api answer :: () -> I64 { only_a() }\n}\n",
+    );
+
+    let a = run_in(&dir, &["api", "--profile", "a", "app.lt"]);
+    assert_eq!(a.status.code(), Some(0), "{}", stderr(&a));
+    let value: serde_json::Value = serde_json::from_slice(&a.stdout).unwrap();
+    assert_eq!(value["target"], "py", "{value}");
+
+    let explicit = run_in(&dir, &["api", "--profile", "a", "--target", "ts", "app.lt"]);
+    assert_eq!(explicit.status.code(), Some(0), "{}", stderr(&explicit));
+    let value: serde_json::Value = serde_json::from_slice(&explicit.stdout).unwrap();
+    assert_eq!(value["target"], "ts", "{value}");
+
+    let b = run_in(&dir, &["api", "--profile", "b", "app.lt"]);
+    assert_eq!(b.status.code(), Some(1), "{:?}", b);
+    assert!(
+        stderr(&b).contains("only_a") || stderr(&b).contains("not exported"),
+        "{}",
+        stderr(&b)
+    );
+}
+
+#[test]
+fn verify_uses_profile_dependencies_and_default_target() {
+    let dir = temp_project("verify-profile");
+    write_dependency(&dir, "dep_a", "  export id :: (x: I64) -> I64 { x }\n");
+    write_dependency(&dir, "dep_b", "  export other :: (x: I64) -> I64 { x }\n");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+dep = { path = "dep_a" }
+
+[profiles.a.build]
+target = "py"
+[profiles.a.dependencies]
+dep = { path = "dep_a" }
+
+[profiles.b.dependencies]
+dep = { path = "dep_b" }
+"#,
+    );
+    write(
+        &dir,
+        "app.lt",
+        r#"app :: package {
+  util { id } :: import "dep"
+  export api identity :: (x: I64) -> I64
+    ensures out == x
+  {
+    id(x)
+  }
+}
+"#,
+    );
+    let a = run_in(
+        &dir,
+        &[
+            "verify",
+            "--profile",
+            "a",
+            "--level",
+            "contracts",
+            "--seeds",
+            "10",
+            "--json",
+            "app.lt",
+        ],
+    );
+    assert_eq!(a.status.code(), Some(0), "{}", stderr(&a));
+    let value: serde_json::Value = serde_json::from_slice(&a.stdout).unwrap();
+    assert_eq!(value["targets"][0], "py", "{value}");
+
+    let b = run_in(
+        &dir,
+        &["verify", "--profile", "b", "--level", "contracts", "app.lt"],
+    );
+    assert_eq!(b.status.code(), Some(2), "{:?}", b);
+    assert!(
+        stderr(&b).contains("id") || stderr(&b).contains("not exported"),
+        "{}",
+        stderr(&b)
+    );
+}
+
+fn write_playground_fixture(root: &Path) {
+    write(
+        root,
+        "features.toml",
+        r##"
+[[feature]]
+id = "demo/run"
+group = "basic"
+title = "Demo"
+spec = "#1"
+
+[[feature]]
+id = "demo/diag"
+group = "debugging"
+title = "Diagnostics"
+spec = "#2"
+"##,
+    );
+    write(
+        root,
+        "curriculum.toml",
+        r#"
+[[chapter]]
+id = "start"
+title = "Start"
+cases = ["demo/ok", "diag/bad"]
+"#,
+    );
+    write(
+        root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n  expect :: import \"std\"\n  export id :: (n: I64) -> I64 { n }\n  smoke :: test { expect.eq(id(1), 1) }\n}\n",
+    );
+    write(
+        root,
+        "cases/demo/ok.toml",
+        "title = \"OK\"\nfeature = \"demo/run\"\n",
+    );
+    write(
+        root,
+        "diagnostics/bad.lt",
+        "bad :: package {\n  export A :: struct { field: Missing }\n}\n",
+    );
+    write(
+        root,
+        "diagnostics/bad.toml",
+        "title = \"Bad\"\nfeature = \"demo/diag\"\nexpect = \"unknown type\"\n",
+    );
+}
+
+#[test]
+fn playground_accepts_profiles_and_uses_effective_config_context() {
+    let dir = temp_project("playground-profile");
+    let corpus = dir.join("corpus");
+    write_playground_fixture(&corpus);
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "base-out"
+[profiles.ci]
+"#,
+    );
+    write(
+        &dir,
+        "lt.config.lt",
+        &config_fixture(
+            r#"target: Utf8 :: if ctx.command == "playground" && ctx.profile == "ci" { "ruby" } else { "ts" }
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some("out"), target: Some(target), packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )"#,
+        ),
+    );
+    let out = dir.join("out/corpus.json");
+    let ok = run_in(
+        &dir,
+        &[
+            "playground",
+            "--root",
+            corpus.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--allow-stale",
+        ],
+    );
+    assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+    assert!(out.is_file());
+
+    let bad = run_in(
+        &dir,
+        &[
+            "playground",
+            "--profile",
+            "ci",
+            "--root",
+            corpus.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--allow-stale",
+        ],
+    );
+    assert_eq!(bad.status.code(), Some(1), "{:?}", bad);
+    assert!(stderr(&bad).contains("unknown target"), "{}", stderr(&bad));
+
+    let unknown = run_in(
+        &dir,
+        &[
+            "playground",
+            "--profile",
+            "missing",
+            "--root",
+            corpus.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--allow-stale",
+        ],
+    );
+    assert_eq!(unknown.status.code(), Some(1), "{:?}", unknown);
+    assert!(
+        stderr(&unknown).contains("unknown project profile"),
+        "{}",
+        stderr(&unknown)
+    );
+}
+
+#[test]
+fn migrate_follows_selected_manifest_profile() {
+    let dir = temp_project("migrate-profile");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+blog = { git = "https://github.com/acme/blog", version = "v1.0.0" }
+
+[profiles.ci.dependencies]
+blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
+"#,
+    );
+    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n";
+    write(&dir, "src/app.lt", legacy);
+    let manifest_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+
+    let without = run_in(&dir, &["migrate", "src"]);
+    assert_eq!(without.status.code(), Some(1), "{:?}", without);
+    assert!(
+        stderr(&without).contains("already pinned"),
+        "{}",
+        stderr(&without)
+    );
+
+    let with = run_in(&dir, &["migrate", "--profile", "ci", "--write", "src"]);
+    assert_eq!(with.status.code(), Some(0), "{}", stderr(&with));
+    let app = std::fs::read_to_string(dir.join("src/app.lt")).unwrap();
+    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        manifest_before,
+        "migrate must not fold profile config into the base manifest"
+    );
+
+    let unknown = run_in(&dir, &["migrate", "--profile", "missing", "src"]);
+    assert_eq!(unknown.status.code(), Some(1), "{:?}", unknown);
+    assert!(
+        stderr(&unknown).contains("unknown project profile"),
+        "{}",
+        stderr(&unknown)
+    );
+}
+
+#[test]
+fn fmt_and_init_are_profile_agnostic_and_reject_profile_flags() {
+    let dir = temp_project("fmt-init-profile");
+    let source = dir.join("app.lt");
+    std::fs::write(&source, "app :: package{}\n").unwrap();
+    let original = std::fs::read(&source).unwrap();
+
+    let fmt_profile = run_in(&dir, &["fmt", "--profile", "ci", "app.lt"]);
+    assert_eq!(fmt_profile.status.code(), Some(2), "{:?}", fmt_profile);
+    assert!(
+        stderr(&fmt_profile).contains("--profile"),
+        "{}",
+        stderr(&fmt_profile)
+    );
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+
+    let fmt_env = run_in_env(&dir, &["fmt", "app.lt"], &[("LT_PROFILE", "ci")]);
+    assert_eq!(fmt_env.status.code(), Some(0), "{}", stderr(&fmt_env));
+
+    let target = dir.join("fresh");
+    let init_profile = run_in(&dir, &["init", "--profile", "ci", target.to_str().unwrap()]);
+    assert_eq!(init_profile.status.code(), Some(2), "{:?}", init_profile);
+    assert!(
+        stderr(&init_profile).contains("--profile"),
+        "{}",
+        stderr(&init_profile)
+    );
+    assert!(!target.exists());
+
+    let init_env = run_in_env(
+        &dir,
+        &["init", "--name", "fresh", target.to_str().unwrap()],
+        &[("LT_PROFILE", "ci")],
+    );
+    assert_eq!(init_env.status.code(), Some(0), "{}", stderr(&init_env));
+    assert!(target.join("lt.toml").is_file());
 }

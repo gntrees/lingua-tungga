@@ -823,7 +823,6 @@ fn build_package_mapping_validation_and_entry_resolution() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[test]
 fn pure_lt_config_overlay_merges_through_public_manifest_api() {
     let dir = temp_project("config-overlay-api");

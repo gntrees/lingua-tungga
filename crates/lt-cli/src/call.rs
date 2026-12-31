@@ -2,7 +2,7 @@
 //! shared interpreter backend (default) or a host-language runner
 //! (`--target <t>`).
 
-use crate::{prepare_ex, resolve_run_manifest};
+use crate::resolve_run_manifest;
 use lt_hir::{CheckOutput, Ty};
 use lt_interp::{CallError, CallErrorKind, CallFrame, Json, NativeKind};
 use lt_ir::{IrBinding, IrFn, IrModule, IrProgram, RunnerTarget};
@@ -24,6 +24,8 @@ struct CallOptions {
     target: Option<String>,
     keep: bool,
     positionals: Vec<String>,
+    profiles: Vec<String>,
+    config_vars: std::collections::BTreeMap<String, String>,
 }
 
 enum ResolvedItem {
@@ -70,7 +72,11 @@ fn take_value(
         .ok_or_else(|| usage_error(format!("`{flag}` needs a value")))
 }
 
-fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
+fn parse_options(
+    args: &[String],
+    profiles: Vec<String>,
+    config_vars: std::collections::BTreeMap<String, String>,
+) -> Result<CallOptions, i32> {
     let mut options = CallOptions {
         selector: None,
         args_json: None,
@@ -83,6 +89,8 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
         target: None,
         keep: false,
         positionals: Vec::new(),
+        profiles,
+        config_vars,
     };
     let mut index = 0usize;
     while index < args.len() {
@@ -207,7 +215,11 @@ fn parse_options(args: &[String]) -> Result<CallOptions, i32> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let options = match parse_options(args) {
+    let (profiles, config_vars, args) = match crate::extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => return usage_error(error),
+    };
+    let options = match parse_options(&args, profiles, config_vars) {
         Ok(options) => options,
         Err(code) => return code,
     };
@@ -225,7 +237,7 @@ fn resolve_entries(options: &CallOptions) -> Result<Vec<PathBuf>, i32> {
         return Ok(options.entries.clone());
     }
     let (manifest_dir, manifest, _) =
-        match resolve_run_manifest(&[], "call", &std::collections::BTreeMap::new()) {
+        match resolve_run_manifest(&options.profiles, "call", &options.config_vars) {
             Ok(resolved) => resolved,
             Err((code, error)) => {
                 eprintln!("lt: {error}");
@@ -901,11 +913,19 @@ fn run_call(options: &CallOptions) -> i32 {
         Ok(entries) => entries,
         Err(code) => return code,
     };
-    let (checked, ir, _manager) =
-        match prepare_ex(&entries, lt_pkg::Mode::Locked, options.offline, true, false) {
-            Ok(prepared) => prepared,
-            Err(code) => return code,
-        };
+    let (checked, ir, _manager) = match crate::prepare_ex_with_profiles(
+        &entries,
+        lt_pkg::Mode::Locked,
+        options.offline,
+        true,
+        false,
+        &options.profiles,
+        "call",
+        &options.config_vars,
+    ) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
     let resolved = match resolve_selector(&checked, &ir, selector) {
         Ok(resolved) => resolved,
         Err(error) => {
@@ -1411,11 +1431,19 @@ fn run_host_call(options: &CallOptions) -> i32 {
         Ok(entries) => entries,
         Err(code) => return code,
     };
-    let (checked, mut ir, mut manager) =
-        match prepare_ex(&entries, lt_pkg::Mode::Locked, options.offline, true, false) {
-            Ok(prepared) => prepared,
-            Err(code) => return code,
-        };
+    let (checked, mut ir, mut manager) = match crate::prepare_ex_with_profiles(
+        &entries,
+        lt_pkg::Mode::Locked,
+        options.offline,
+        true,
+        false,
+        &options.profiles,
+        "call",
+        &options.config_vars,
+    ) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
     if let Some(error) = crate::target_validation(target, &ir) {
         eprintln!("lt: {error}");
         return 1;
@@ -1546,11 +1574,19 @@ fn run_list(options: &CallOptions) -> i32 {
         Ok(entries) => entries,
         Err(code) => return code,
     };
-    let (checked, ir, _manager) =
-        match prepare_ex(&entries, lt_pkg::Mode::Locked, options.offline, true, false) {
-            Ok(prepared) => prepared,
-            Err(code) => return code,
-        };
+    let (checked, ir, _manager) = match crate::prepare_ex_with_profiles(
+        &entries,
+        lt_pkg::Mode::Locked,
+        options.offline,
+        true,
+        false,
+        &options.profiles,
+        "call",
+        &options.config_vars,
+    ) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
     let mut modules: Vec<(String, usize)> = Vec::new();
     for (module_id, module) in checked.program.modules.iter().enumerate() {
         if module.is_stdlib || module.path == Path::new(lt_hir::PRELUDE_PATH) {

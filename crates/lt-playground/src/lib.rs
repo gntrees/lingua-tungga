@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use lt_hir::{check_entries, MapLoader, ModuleId, Program, Ty};
-use lt_ir::lower_program;
+use lt_ir::lower_program_with_boundary;
 use lt_ir::usage_block;
 use lt_ir::{IrBlock, IrElse, IrExpr, IrLambdaBody, IrPattern, IrStmt, VariantRef};
 use serde::de::DeserializeOwned;
@@ -114,6 +114,20 @@ pub struct Options {
     pub allow_stale: bool,
 }
 
+/// Effective project configuration applied while analysing playground cases.
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub api_boundary: lt_hir::BoundaryMode,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            api_boundary: lt_hir::BoundaryMode::Convert,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Summary {
     pub cases: usize,
@@ -152,6 +166,10 @@ struct UsageFile {
 }
 
 pub fn generate(options: &Options) -> Result<Summary, String> {
+    generate_with_config(options, &Config::default())
+}
+
+pub fn generate_with_config(options: &Options, config: &Config) -> Result<Summary, String> {
     let features_path = options.root.join("features.toml");
     let feature_text = std::fs::read_to_string(&features_path)
         .map_err(|error| format!("{}: {error}", features_path.display()))?;
@@ -189,6 +207,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         &mut cases,
         &mut seen_cases,
         &mut visited_dirs,
+        config,
     )?;
     // `scripts/playground.sh` records every non-underscore `.lt` under `cases/`
     // whatever its sidecar `kind`, so freshness must use that same set.
@@ -200,6 +219,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         &mut cases,
         &mut seen_cases,
         &mut visited_dirs,
+        config,
     )?;
     cases.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -427,6 +447,7 @@ fn load_dir(
     cases: &mut Vec<Case>,
     seen: &mut BTreeMap<String, PathBuf>,
     visited: &mut BTreeSet<PathBuf>,
+    config: &Config,
 ) -> Result<(), String> {
     if !dir.is_dir() {
         return Ok(());
@@ -461,6 +482,7 @@ fn load_dir(
                 cases,
                 seen,
                 visited,
+                config,
             )?;
             continue;
         }
@@ -485,12 +507,18 @@ fn load_dir(
                 display(&path)
             ));
         }
-        cases.push(build_case(&path, &stem, &id, kind)?);
+        cases.push(build_case(&path, &stem, &id, kind, config)?);
     }
     Ok(())
 }
 
-fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, String> {
+fn build_case(
+    path: &Path,
+    stem: &str,
+    id: &str,
+    kind: &str,
+    config: &Config,
+) -> Result<Case, String> {
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let meta_path = path.with_extension("toml");
@@ -586,10 +614,11 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             .map(|file| file.diagnostic.message.clone())
             .collect();
         if checked.is_ok() {
-            let (_, lower_diagnostics) = lower_program(
+            let (_, lower_diagnostics) = lower_program_with_boundary(
                 &checked.program,
                 &checked.types,
                 module_names(&checked.program, stem),
+                config.api_boundary,
             );
             messages.extend(
                 lower_diagnostics
@@ -644,10 +673,11 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
                 id
             ));
         }
-        let (ir, lower_diagnostics) = lower_program(
+        let (ir, lower_diagnostics) = lower_program_with_boundary(
             &checked.program,
             &checked.types,
             module_names(&checked.program, stem),
+            config.api_boundary,
         );
         if !lower_diagnostics.is_empty() {
             let messages: Vec<String> = lower_diagnostics

@@ -3081,6 +3081,24 @@ impl Manager {
         )
     }
 
+    /// Construct a manager with an explicit profile selection (including the
+    /// empty base selection), command name, and config variables.
+    pub fn new_with_profiles_and_config(
+        project_root: &Path,
+        mode: Mode,
+        profiles: &[String],
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Explicit(profiles),
+            command,
+            config_vars,
+        )
+    }
+
     fn new_with_request(
         project_root: &Path,
         mode: Mode,
@@ -3357,6 +3375,51 @@ impl Manager {
             manifests.insert(member_dir.clone(), member_manifest.clone());
         }
         Ok((effective, members, dep_origin, manifests))
+    }
+
+    /// Names of the profiles defined in the root manifest (excluding members).
+    pub fn root_profile_names(&self) -> Vec<String> {
+        self.root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Validate schema/values for the base config and every defined profile in
+    /// the root and workspace member manifests, including pure-LT config
+    /// overlay evaluation. This does not resolve dependencies or check source.
+    pub fn validate_all_profiles(&self) -> Result<(), String> {
+        self.effective_workspace_for(&[])?;
+        for name in self.root_manifest.profile_names() {
+            self.effective_workspace_for(&[name.to_string()])?;
+        }
+        for (member_dir, member_base) in &self.member_bases {
+            let member_root = member_dir.display().to_string();
+            let base_selected: Vec<String> = Vec::new();
+            let base_context = ConfigContext::new(
+                &self.config_command,
+                &base_selected,
+                &member_root,
+                &self.config_vars,
+            );
+            member_base
+                .effective_with_profiles_and_context(&base_selected, &base_context)
+                .map_err(|error| format!("{}/lt.toml: {error}", member_dir.display()))?;
+            for name in member_base.profile_names() {
+                let selected = vec![name.to_string()];
+                let context = ConfigContext::new(
+                    &self.config_command,
+                    &selected,
+                    &member_root,
+                    &self.config_vars,
+                );
+                member_base
+                    .effective_with_profiles_and_context(&selected, &context)
+                    .map_err(|error| format!("{}/lt.toml: {error}", member_dir.display()))?;
+            }
+        }
+        Ok(())
     }
 
     fn apply_selected_profiles(&mut self, selected: &[String]) -> Result<(), String> {
