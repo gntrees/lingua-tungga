@@ -10770,10 +10770,12 @@ impl<'a> Checker<'a> {
             .replace(self.scopes.len().saturating_sub(1));
         let previous_in = self.in_lambda;
         self.in_lambda = true;
+        let previous_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let body_ty = match body {
             ast::LambdaBody::Expr(expr) => self.check_expr(expr, Some(&ret)),
             ast::LambdaBody::Block(block) => self.check_block(block, Some(&ret)),
         };
+        self.loop_depth = previous_loop_depth;
         self.in_lambda = previous_in;
         self.lambda_floor = previous_floor;
         self.ret = previous_ret;
@@ -10818,10 +10820,12 @@ impl<'a> Checker<'a> {
         // enclosing function and either passed wrongly or named the wrong type.
         let ret = self.fresh();
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
+        let previous_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let body_ty = match body {
             LambdaBody::Expr(expr) => self.check_expr(expr, None),
             LambdaBody::Block(block) => self.check_block(block, None),
         };
+        self.loop_depth = previous_loop_depth;
         self.ret = previous_ret;
         self.in_lambda = previous;
         // Record the body type when it does not unify: recording the unbound

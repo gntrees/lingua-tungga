@@ -117,3 +117,32 @@ export f :: (p: Point) -> I64 {
         "does not name the matched struct `Point`",
     );
 }
+
+#[test]
+fn loop_control_inside_lambdas_is_rejected() {
+    let source = pkg(
+        "lambda_loop",
+        r#"list { List } :: import "std"
+export f :: (xs: List<I64>) -> I64 {
+  for x in xs {
+    (() => { break })()
+  }
+  0
+}
+export g :: (xs: List<I64>) -> I64 {
+  for x in xs {
+    ys :: xs.map((y) => { continue })
+  }
+  0
+}"#,
+    );
+    let messages = check(&[("lambda_loop.lt", source.as_str())], "lambda_loop.lt");
+    assert!(
+        messages.iter().any(|m| m.contains("`break` is only valid inside a loop")),
+        "expected break diagnostic, got {messages:#?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("`continue` is only valid inside a loop")),
+        "expected continue diagnostic, got {messages:#?}"
+    );
+}
