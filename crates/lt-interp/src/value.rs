@@ -420,34 +420,47 @@ fn set_remove(items: &mut Vec<Val>, value: &Val, ir: Option<&lt_ir::IrProgram>) 
     }
 }
 
+/// Render a value using the language's structural `Display` format.
 pub fn pretty(v: &Val) -> String {
     match v {
         Val::Int(v) => v.to_string(),
-        Val::Fixed { value, .. } => value.to_string(),
+        Val::Fixed { value, .. } => value.to_string_radix10(),
         Val::Bool(b) => b.to_string(),
-        Val::Str(s) => quote(s),
+        Val::Str(s) => s.clone(),
         Val::Unit => "()".to_string(),
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(pretty).collect();
-            format!("[{}]", parts.join(", "))
+            format!("List({})", parts.join(", "))
         }
-        Val::Map(entries) | Val::Dict(entries) => {
+        Val::Map(entries) => {
             let parts: Vec<String> = entries
                 .iter()
                 .map(|(k, v)| format!("{}: {}", pretty(k), pretty(v)))
                 .collect();
-            format!("[{}]", parts.join(", "))
+            format!("Map({})", parts.join(", "))
+        }
+        Val::Dict(entries) => {
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|(k, v)| format!("{}: {}", pretty(k), pretty(v)))
+                .collect();
+            format!("Dict({})", parts.join(", "))
         }
         Val::Set(items) => {
             let parts: Vec<String> = items.iter().map(pretty).collect();
-            format!("{{{}}}", parts.join(", "))
+            format!("Set({})", parts.join(", "))
         }
         Val::Struct { ty, fields } => {
-            let parts: Vec<String> = fields
-                .iter()
-                .map(|(k, x)| format!("{}: {}", k, pretty(x)))
-                .collect();
-            format!("{}({})", display_ty_name(ty), parts.join(", "))
+            let name = display_ty_name(ty);
+            if fields.is_empty() {
+                name.to_string()
+            } else {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(k, x)| format!("{}: {}", k, pretty(x)))
+                    .collect();
+                format!("{}({})", name, parts.join(", "))
+            }
         }
         Val::Variant {
             ty,
@@ -455,7 +468,14 @@ pub fn pretty(v: &Val) -> String {
             payload,
         } => {
             let shown_ty = display_ty_name(ty);
-            if payload.is_empty() {
+            if shown_ty == "Option" || shown_ty == "Result" {
+                let parts: Vec<String> = payload.iter().map(pretty).collect();
+                if payload.is_empty() {
+                    variant.clone()
+                } else {
+                    format!("{}({})", variant, parts.join(", "))
+                }
+            } else if payload.is_empty() {
                 format!("{}.{}", shown_ty, variant)
             } else {
                 let parts: Vec<String> = payload.iter().map(pretty).collect();
