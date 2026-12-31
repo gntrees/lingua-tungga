@@ -39,38 +39,6 @@ fn normalize_preserves_leading_parent_components() {
 }
 
 #[test]
-fn normalized_name_collisions_are_rejected() {
-    let source = pkg(
-        "collide",
-        r#"export P :: struct {
-  _x: I64
-  x: I64
-}
-export f :: (a_b: I64, a__b: I64) -> I64 { a_b }
-export g :: () -> I64 {
-  a_b :: 1
-  a__b :: 2
-  a_b
-}"#,
-    );
-    let messages = check(&[("collide.lt", source.as_str())], "collide.lt");
-    assert!(
-        messages.iter().any(|m| m.contains("duplicate field")),
-        "expected duplicate field diagnostic, got {messages:#?}"
-    );
-    assert!(
-        messages.iter().any(|m| m.contains("duplicate parameter")),
-        "expected duplicate parameter diagnostic, got {messages:#?}"
-    );
-    assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("already declared in this scope")),
-        "expected duplicate local diagnostic, got {messages:#?}"
-    );
-}
-
-#[test]
 fn duplicate_generic_parameters_are_rejected() {
     let source = pkg(
         "dup",

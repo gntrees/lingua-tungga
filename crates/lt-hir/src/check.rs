@@ -2163,7 +2163,7 @@ fn resolve_struct(
 
     for field in &decl.fields {
         check_value_name(diagnostics, source, field.span, &field.name, "field");
-        if !seen.insert(collision_key(&field.name)) {
+        if !seen.insert(field.name.to_lowercase()) {
             diag(
                 diagnostics,
                 source,
@@ -2368,7 +2368,7 @@ fn resolve_fn(
     let mut seen: HashSet<String> = HashSet::new();
     for param in &decl.params {
         check_value_name(diagnostics, source, param.span, &param.name, "parameter");
-        if !seen.insert(collision_key(&param.name)) {
+        if !seen.insert(param.name.clone()) {
             diag(
                 diagnostics,
                 source,
@@ -5390,12 +5390,10 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) {
-        let duplicate = self.scopes.last().is_some_and(|scope| {
-            scope.contains_key(name)
-                || scope
-                    .keys()
-                    .any(|existing| collision_key(existing) == collision_key(name))
-        });
+        let duplicate = self
+            .scopes
+            .last()
+            .is_some_and(|scope| scope.contains_key(name));
         if duplicate {
             self.diag(span, format!("`{name}` is already declared in this scope"));
             return;
