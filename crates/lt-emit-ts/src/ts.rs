@@ -54,6 +54,8 @@ const RESERVED: &[&str] = &[
     "protected",
     "public",
     "constructor",
+    "eval",
+    "arguments",
 ];
 
 /// Convert a `snake_case` source name to `camelCase`, keeping the mapping
@@ -95,6 +97,18 @@ pub fn camel(name: &str) -> String {
         out.push('$');
     }
     out
+}
+
+pub(crate) fn field_name(name: &str) -> String {
+    let out = camel(name);
+    if matches!(
+        out.as_str(),
+        "toString" | "__lt_eq" | "__lt_cmp" | "__lt_to_string"
+    ) {
+        format!("{out}$")
+    } else {
+        out
+    }
 }
 
 fn quote(value: &str) -> String {
@@ -231,6 +245,7 @@ pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> 
         usage_mode: false,
         visibility: Visibility::Package,
         vars: std::collections::HashMap::new(),
+        var_scopes: Vec::new(),
     };
     emitter.type_ref(ty)
 }
@@ -272,6 +287,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibilit
         usage_mode: false,
         visibility,
         vars: std::collections::HashMap::new(),
+        var_scopes: Vec::new(),
     };
     emitter.reserve_module_names();
 
@@ -356,6 +372,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         usage_mode: false,
         visibility: Visibility::Test,
         vars: std::collections::HashMap::new(),
+        var_scopes: Vec::new(),
     };
     emitter.reserve_module_names();
 
@@ -420,6 +437,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         usage_mode: true,
         visibility: Visibility::Test,
         vars: std::collections::HashMap::new(),
+        var_scopes: Vec::new(),
     };
 
     // Every test block runs in order inside `main`; source bindings stay
@@ -601,6 +619,7 @@ struct Emitter<'a> {
     /// Static type of each local, so a usage example prints the way the target
     /// language does.
     vars: std::collections::HashMap<String, Ty>,
+    var_scopes: Vec<std::collections::HashMap<String, Ty>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -654,6 +673,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn push_scope(&mut self) {
+        self.var_scopes.push(self.vars.clone());
         self.scopes.push(std::collections::BTreeMap::new());
         self.taken.push(std::collections::BTreeSet::new());
     }
@@ -661,6 +681,9 @@ impl<'a> Emitter<'a> {
     fn pop_scope(&mut self) {
         self.scopes.pop();
         self.taken.pop();
+        if let Some(vars) = self.var_scopes.pop() {
+            self.vars = vars;
+        }
     }
 
     /// Bind a source name in the innermost scope. A name already bound there
@@ -845,6 +868,9 @@ impl<'a> Emitter<'a> {
             names.push(self.type_target(id, &handle.name));
         }
         names.push(NATIVE_IMPL_ALIAS.to_string());
+        for id in 0..self.program.modules.len() {
+            names.push(format!("m{id}"));
+        }
         self.reserved.extend(names);
     }
 
@@ -920,13 +946,144 @@ impl<'a> Emitter<'a> {
     }
 
     fn disp_code(&self, ty: Option<&Ty>, code: &str) -> String {
+        if let Some(ty) = ty {
+            if self.ty_needs_display_desc(ty) {
+                let mut seen = std::collections::HashSet::new();
+                let desc = self.display_descriptor(ty, &mut seen);
+                return format!("lt.dispDesc({code}, {desc})");
+            }
+        }
         match ty {
             Some(Ty::DecimalFixed { scale, .. }) => {
                 format!("lt.decimalFixedDisp({code}, {scale})")
             }
             Some(Ty::JsonNumber) => format!("lt.jsonNumberDisplay({code})"),
-            Some(ty) if self.has_to_string(ty) => format!("String({code})"),
+            Some(ty) if self.has_to_string(ty) => format!("lt.strOf({code})"),
             _ => format!("lt.disp({code})"),
+        }
+    }
+
+    fn ty_needs_display_desc(&self, ty: &Ty) -> bool {
+        fn has_special(ty: &Ty) -> bool {
+            match ty {
+                Ty::DecimalFixed { .. } | Ty::JsonNumber => true,
+                Ty::List(inner)
+                | Ty::Set(inner)
+                | Ty::Option(inner)
+                | Ty::Dict(inner)
+                | Ty::Array(inner, _) => has_special(inner),
+                Ty::Map(key, value) | Ty::Result(key, value) => {
+                    has_special(key) || has_special(value)
+                }
+                Ty::Named(_, args) => args.iter().any(has_special),
+                _ => false,
+            }
+        }
+        match ty {
+            Ty::List(_)
+            | Ty::Set(_)
+            | Ty::Option(_)
+            | Ty::Result(_, _)
+            | Ty::Map(_, _)
+            | Ty::Dict(_)
+            | Ty::Array(_, _)
+            | Ty::Named(_, _) => has_special(ty),
+            _ => false,
+        }
+    }
+
+    fn display_descriptor(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<TypeName>,
+    ) -> String {
+        match ty {
+            Ty::DecimalFixed { scale, .. } => format!("[\"decimal_fixed\", {scale}]"),
+            Ty::JsonNumber => "[\"json_number\"]".to_string(),
+            Ty::List(inner) => format!("[\"list\", {}]", self.display_descriptor(inner, seen)),
+            Ty::Array(inner, _) => format!("[\"array\", {}]", self.display_descriptor(inner, seen)),
+            Ty::Set(inner) => format!("[\"set\", {}]", self.display_descriptor(inner, seen)),
+            Ty::Option(inner) => format!("[\"option\", {}]", self.display_descriptor(inner, seen)),
+            Ty::Result(ok, err) => format!(
+                "[\"result\", {}, {}]",
+                self.display_descriptor(ok, seen),
+                self.display_descriptor(err, seen)
+            ),
+            Ty::Map(key, value) => format!(
+                "[\"map\", {}, {}]",
+                self.display_descriptor(key, seen),
+                self.display_descriptor(value, seen)
+            ),
+            Ty::Dict(value) => format!("[\"dict\", {}]", self.display_descriptor(value, seen)),
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return "[\"auto\"]".to_string();
+                }
+                let desc = if let Some(module) =
+                    self.program.modules.iter().find(|m| m.id == name.module)
+                {
+                    if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = strukt
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let fields: Vec<String> = strukt
+                            .fields
+                            .iter()
+                            .map(|field| {
+                                format!(
+                                    "[{}, {}, {}]",
+                                    quote(&field_name(&field.name)),
+                                    quote(&field.name),
+                                    self.display_descriptor(&substitute(&field.ty, &subst), seen)
+                                )
+                            })
+                            .collect();
+                        format!(
+                            "[\"struct\", {}, [{}]]",
+                            quote(&strukt.name),
+                            fields.join(", ")
+                        )
+                    } else if let Some(enumeration) =
+                        module.enums.iter().find(|e| e.name == name.name)
+                    {
+                        let subst: std::collections::HashMap<String, Ty> = enumeration
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let variants: Vec<String> = enumeration
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                let payloads: Vec<String> = variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| {
+                                        self.display_descriptor(&substitute(payload, &subst), seen)
+                                    })
+                                    .collect();
+                                format!("{}: [{}]", quote(&variant.name), payloads.join(", "))
+                            })
+                            .collect();
+                        format!(
+                            "[\"enum\", {}, {{{}}}]",
+                            quote(&enumeration.name),
+                            variants.join(", ")
+                        )
+                    } else {
+                        "[\"auto\"]".to_string()
+                    }
+                } else {
+                    "[\"auto\"]".to_string()
+                };
+                seen.remove(name);
+                desc
+            }
+            _ => "[\"auto\"]".to_string(),
         }
     }
 
@@ -963,7 +1120,7 @@ impl<'a> Emitter<'a> {
             Ty::JsonNumber => "lt.JsonNumber".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str | Ty::Text(_) => "string".to_string(),
-            Ty::Bytes => "Uint8Array".to_string(),
+            Ty::Bytes => "lt.Bytes".to_string(),
             // Unit is the "no value" type; `void` is the TypeScript spelling
             // that both declarations and function values agree on.
             Ty::Unit => "void".to_string(),
@@ -971,13 +1128,13 @@ impl<'a> Emitter<'a> {
             Ty::Array(inner, dims) => {
                 let mut text = self.type_ref(inner);
                 for _ in dims {
-                    text = format!("ReadonlyArray<{text}>");
+                    text = format!("lt.RoArray<{text}>");
                 }
                 text
             }
             Ty::Set(inner) => {
                 if self.native_key(inner) {
-                    format!("Set<{}>", self.type_ref(inner))
+                    format!("lt.NativeSet<{}>", self.type_ref(inner))
                 } else {
                     format!("lt.LSet<{}>", self.type_ref(inner))
                 }
@@ -990,12 +1147,12 @@ impl<'a> Emitter<'a> {
                 let key_ref = self.type_ref(key);
                 let value_ref = self.type_ref(value);
                 if self.native_key(key) {
-                    format!("Map<{key_ref}, {value_ref}>")
+                    format!("lt.NativeMap<{key_ref}, {value_ref}>")
                 } else {
                     format!("lt.LMap<{key_ref}, {value_ref}>")
                 }
             }
-            Ty::Dict(value) => format!("Map<string, {}>", self.type_ref(value)),
+            Ty::Dict(value) => format!("lt.NativeMap<string, {}>", self.type_ref(value)),
             Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> = params
                     .iter()
@@ -1396,9 +1553,9 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .map(|field| {
                             let field_ty = substitute(&field.ty, &subst);
-                            let access = format!("{binding}.{}", camel(&field.name));
+                            let access = format!("{binding}.{}", field_name(&field.name));
                             let copied = self.boundary_copy_value_in(&field_ty, &access, seen);
-                            format!("{}: {copied}", camel(&field.name))
+                            format!("{}: {copied}", field_name(&field.name))
                         })
                         .collect();
                     let class_ref = self.struct_ref(name.module, &name.name);
@@ -1721,7 +1878,7 @@ impl<'a> Emitter<'a> {
         for field in &class.fields {
             out.push_str(&format!(
                 "  readonly {}: {};\n",
-                camel(&field.name),
+                field_name(&field.name),
                 self.type_ref(&field.ty)
             ));
         }
@@ -1730,14 +1887,14 @@ impl<'a> Emitter<'a> {
             let fields: Vec<String> = class
                 .fields
                 .iter()
-                .map(|field| format!("{}: {}", camel(&field.name), self.type_ref(&field.ty)))
+                .map(|field| format!("{}: {}", field_name(&field.name), self.type_ref(&field.ty)))
                 .collect();
             out.push_str(&format!(
                 "\n  constructor(fields: {{ {} }}) {{\n",
                 fields.join("; ")
             ));
             for field in &class.fields {
-                let name = camel(&field.name);
+                let name = field_name(&field.name);
                 out.push_str(&format!("    this.{name} = fields.{name};\n"));
             }
             out.push_str("  }\n");
@@ -1769,7 +1926,7 @@ impl<'a> Emitter<'a> {
                 .fields
                 .iter()
                 .map(|field| {
-                    let name = camel(&field.name);
+                    let name = field_name(&field.name);
                     let cast = if class.generics.is_empty() {
                         target.clone()
                     } else {
@@ -1801,7 +1958,7 @@ impl<'a> Emitter<'a> {
         ));
         out.push_str(&format!("    const peer = other as {cast};\n"));
         for field in &class.fields {
-            let name = camel(&field.name);
+            let name = field_name(&field.name);
             out.push_str(&format!(
                 "    const {}Result = lt.cmp(this.{name}, peer.{name});\n",
                 name
@@ -1837,7 +1994,7 @@ impl<'a> Emitter<'a> {
                 .fields
                 .iter()
                 .map(|field| {
-                    let access = format!("this.{}", camel(&field.name));
+                    let access = format!("this.{}", field_name(&field.name));
                     let shown = self.disp_code(Some(&field.ty), &access);
                     format!("{}: ${{{shown}}}", field.name)
                 })
@@ -2102,7 +2259,7 @@ impl<'a> Emitter<'a> {
                         lines.push(format!("{pad}const {obj} = {target};"));
                         for field in &decl.fields {
                             let field_ty = substitute(&field.ty, &subst);
-                            let lvalue = format!("({obj} as any).{}", camel(&field.name));
+                            let lvalue = format!("({obj} as any).{}", field_name(&field.name));
                             self.emit_boundary(&mut body, &field_ty, &lvalue, mode, level, stack);
                         }
                         lines.extend(body);
@@ -2182,7 +2339,7 @@ impl<'a> Emitter<'a> {
             }
             IrPredicate::Field { base, name, .. } => {
                 let base = self.check_predicate_code(base, vars)?;
-                Ok(format!("{base}.{}", camel(name)))
+                Ok(format!("{base}.{}", field_name(name)))
             }
             IrPredicate::Variant {
                 module,
@@ -2272,7 +2429,7 @@ impl<'a> Emitter<'a> {
         let mut fields = Vec::new();
         for field in &strukt.fields {
             let ty = self.type_ref(&field.ty);
-            let local = camel(&field.name);
+            let local = field_name(&field.name);
             params.push(format!("{local}: {ty}"));
             fields.push((field.name.clone(), local));
         }
@@ -2286,7 +2443,7 @@ impl<'a> Emitter<'a> {
         } else {
             let rendered: Vec<String> = fields
                 .iter()
-                .map(|(_, local)| format!("{}: {local}", local))
+                .map(|(source, local)| format!("{}: {local}", field_name(source)))
                 .collect();
             format!("new {class_ref}({{ {} }})", rendered.join(", "))
         };
@@ -2892,7 +3049,7 @@ impl<'a> Emitter<'a> {
                 for (name, _, pattern) in fields.iter().rev() {
                     inner = self.pattern_block(
                         pattern,
-                        &format!("{value}.{}", camel(name)),
+                        &format!("{value}.{}", field_name(name)),
                         level,
                         pattern_names,
                         inner,
@@ -3052,11 +3209,12 @@ impl<'a> Emitter<'a> {
                 let right_frag = self.expr(right, level);
                 prelude_lines.extend(right_frag.prelude);
                 let ordering = self.type_target(*prelude, "Ordering");
+                let module = self.module_qualifier(*prelude);
                 Frag {
                     prelude: prelude_lines,
                     code: format!(
-                        "lt.ordering(lt.cmp({}, {}), m{}.{ordering})",
-                        left_frag.code, right_frag.code, prelude
+                        "lt.ordering(lt.cmp({}, {}), {module}.{ordering})",
+                        left_frag.code, right_frag.code
                     ),
                 }
             }
@@ -3123,11 +3281,8 @@ impl<'a> Emitter<'a> {
                 let code = if *parse {
                     self.use_module(*prelude);
                     let value = self.type_target(*prelude, "Value");
-                    format!(
-                        "lt.jsonParse({}, m{}.{value})",
-                        rendered.join(", "),
-                        prelude
-                    )
+                    let module = self.module_qualifier(*prelude);
+                    format!("lt.jsonParse({}, {module}.{value})", rendered.join(", "))
                 } else if *pretty {
                     format!("lt.jsonPretty({}, {})", rendered[0], rendered[1])
                 } else {
@@ -3161,7 +3316,7 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::EmptyCollection { ty } => {
                 let code = match ty {
-                    Ty::Bytes => "new Uint8Array()".to_string(),
+                    Ty::Bytes => "lt.bytesEmpty()".to_string(),
                     Ty::List(_) => "lt.list<unknown>([])".to_string(),
                     Ty::Dict(_) => "lt.dictEmpty()".to_string(),
                     Ty::Map(key, value) => {
@@ -3190,7 +3345,7 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::Field { base, name, ty: _ } => {
                 let frag = self.expr(base, level);
-                let code = format!("{}.{}", frag.code, camel(name));
+                let code = format!("{}.{}", frag.code, field_name(name));
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -3202,7 +3357,7 @@ impl<'a> Emitter<'a> {
                 ty: _,
             } => {
                 let frag = self.expr(base, level);
-                let code = format!("{}.{}", frag.code, camel(name));
+                let code = format!("{}.{}", frag.code, field_name(name));
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -3221,7 +3376,7 @@ impl<'a> Emitter<'a> {
                     .map(|(name, value)| {
                         let frag = self.expr(value, level);
                         prelude.extend(frag.prelude);
-                        format!("{}: {}", camel(name), frag.code)
+                        format!("{}: {}", field_name(name), frag.code)
                     })
                     .collect();
                 Frag {
@@ -3349,7 +3504,7 @@ impl<'a> Emitter<'a> {
                 let ty = self.expr_ty(value);
                 let code = match ty.as_ref() {
                     Some(ty) if self.has_to_string(ty) => {
-                        format!("console.log(String({}))", frag.code)
+                        format!("lt.consoleLog(lt.strOf({}))", frag.code)
                     }
                     _ => format!("lt.print({})", self.disp_code(ty.as_ref(), &frag.code)),
                 };
@@ -3875,11 +4030,11 @@ impl<'a> Emitter<'a> {
                 format!("lt.decimalDivRound({recv}, {})", args.join(", "))
             }
             Builtin::DecimalFixedFromInt { scale, width, .. } => format!(
-                "lt.decimalFixedFromInt(BigInt({recv}), {scale}, {})",
+                "lt.decimalFixedFromInt(lt.bigIntOf({recv}), {scale}, {})",
                 width.bits()
             ),
             Builtin::DecimalFixedFromJsonNumber { scale, width } => format!(
-                "lt.decimalFixedParse(String({recv}), {scale}, {})",
+                "lt.decimalFixedParse(lt.strOf({recv}), {scale}, {})",
                 width.bits()
             ),
             Builtin::DecimalFixedAdd { width, .. } => format!(
@@ -3990,19 +4145,19 @@ impl<'a> Emitter<'a> {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
+                let module = self.module_qualifier(prelude);
                 format!(
-                    "lt.listEnumerate({recv}, (index, value) => new m{}.{pair}({{ first: index, second: value }}))",
-                    prelude
+                    "lt.listEnumerate({recv}, (index, value) => new {module}.{pair}({{ first: index, second: value }}))"
                 )
             }
             Builtin::ListZip => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
+                let module = self.module_qualifier(prelude);
                 format!(
-                    "lt.listZip({recv}, {}, (first, second) => new m{}.{pair}({{ first: first, second: second }}))",
-                    args.join(", "),
-                    prelude
+                    "lt.listZip({recv}, {}, (first, second) => new {module}.{pair}({{ first: first, second: second }}))",
+                    args.join(", ")
                 )
             }
             Builtin::MapEntries | Builtin::DictEntries => {
@@ -4014,9 +4169,9 @@ impl<'a> Emitter<'a> {
                 } else {
                     "lt.dictEntries"
                 };
+                let module = self.module_qualifier(prelude);
                 format!(
-                    "{call}({recv}, (key, value) => new m{}.{pair}({{ first: key, second: value }}))",
-                    prelude
+                    "{call}({recv}, (key, value) => new {module}.{pair}({{ first: key, second: value }}))"
                 )
             }
             Builtin::ListReverse => format!("lt.listReverse({recv})"),

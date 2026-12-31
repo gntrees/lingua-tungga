@@ -77,7 +77,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.json_number || d.json || prelude_referenced {
         selected.insert("json_number");
     }
-    if d.list || d.json || d.map || d.dict || d.set || d.text || prelude_referenced {
+    if d.list || d.array || d.json || d.map || d.dict || d.set || d.text || prelude_referenced {
         selected.insert("list");
     }
     if d.set {

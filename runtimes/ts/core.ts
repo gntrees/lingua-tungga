@@ -6,6 +6,25 @@ import { None } from "./option";
 
 export type Unit = null;
 
+// Host globals routed through the runtime so user declarations named `String`,
+// `Map`, `Set`, `BigInt`, etc. cannot shadow generated helpers.
+export type Bytes = Uint8Array;
+export type RoArray<T> = ReadonlyArray<T>;
+export type NativeMap<K, V> = Map<K, V>;
+export type NativeSet<T> = Set<T>;
+
+export function strOf(value: unknown): string {
+  return String(value);
+}
+
+export function bigIntOf(value: string | number | bigint): bigint {
+  return BigInt(value);
+}
+
+export function consoleLog(value: string): void {
+  console.log(value);
+}
+
 export interface Displayable {
   readonly __lt_meta: VariantMeta;
 }
@@ -171,6 +190,85 @@ export function disp(value: unknown): string {
     return object.toString();
   }
   return JSON.stringify(value);
+}
+
+function decimalFixedDispInline(value: bigint, scale: number): string {
+  const negative = value < 0n;
+  const digits = (negative ? -value : value).toString();
+  if (scale === 0) return negative ? `-${digits}` : digits;
+  const padded = digits.length <= scale ? digits.padStart(scale + 1, "0") : digits;
+  const split = padded.length - scale;
+  return `${negative ? "-" : ""}${padded.slice(0, split)}.${padded.slice(split)}`;
+}
+
+/**
+ * Descriptor-aware display for values whose runtime shape alone loses a
+ * nested static type (notably Decimal<S, W> coefficients inside containers).
+ */
+export function dispDesc(value: unknown, desc: any[]): string {
+  if (desc[0] === "auto") return disp(value);
+  if (value === null || value === undefined) return "None";
+  switch (desc[0]) {
+    case "decimal_fixed":
+      return decimalFixedDispInline(value as bigint, desc[1]);
+    case "json_number":
+      return strOf(value);
+    case "option":
+      return (value as any).tag === "none"
+        ? "None"
+        : `Some(${dispDesc((value as any).values[0], desc[1])})`;
+    case "result":
+      return (value as any).tag === "ok"
+        ? `Ok(${dispDesc((value as any).values[0], desc[1])})`
+        : `Err(${dispDesc((value as any).values[0], desc[2])})`;
+    case "list":
+    case "array": {
+      const items = value as unknown[];
+      const label = desc[0] === "list" ? "List" : "Array";
+      return `${label}(${items.map((item) => dispDesc(item, desc[1])).join(", ")})`;
+    }
+    case "set": {
+      const items = sortedSetValues(value as Set<unknown>);
+      return `Set(${items.map((item) => dispDesc(item, desc[1])).join(", ")})`;
+    }
+    case "dict": {
+      const entries = [...(value as Map<unknown, unknown>).entries()];
+      return `Dict(${entries
+        .map(([key, item]) => `${dispDesc(key, ["auto"])}: ${dispDesc(item, desc[1])}`)
+        .join(", ")})`;
+    }
+    case "map": {
+      const entries = sortedMapEntries(value as Map<unknown, unknown>);
+      return `Map(${entries
+        .map(
+          ([key, item]) =>
+            `${dispDesc(key, desc[1])}: ${dispDesc(item, desc[2])}`,
+        )
+        .join(", ")})`;
+    }
+    case "struct": {
+      const name = desc[1] as string;
+      const fields = desc[2] as [string, string, any[]][];
+      const object = value as any;
+      return `${name}(${fields
+        .map(([prop, label, fieldDesc]) => `${label}: ${dispDesc(object[prop], fieldDesc)}`)
+        .join(", ")})`;
+    }
+    case "enum": {
+      const name = desc[1] as string;
+      const variants = desc[2] as Record<string, any[][]>;
+      const object = value as any;
+      const tag = object.tag as string;
+      const payloads = (object.values ?? []) as unknown[];
+      const descs = variants[tag] ?? [];
+      if (payloads.length === 0) return `${name}.${tag}`;
+      return `${name}.${tag}(${payloads
+        .map((item, index) => dispDesc(item, descs[index] ?? ["auto"]))
+        .join(", ")})`;
+    }
+    default:
+      return disp(value);
+  }
 }
 
 export function eq(a: unknown, b: unknown): boolean {

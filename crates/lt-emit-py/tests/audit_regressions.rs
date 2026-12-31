@@ -77,7 +77,10 @@ fn keyword_and_trailing_underscore_members_are_distinct() {
 }"#;
     let files = emit(&[("names_py.lt", src)], "names_py.lt");
     let module = find(&files, "gen/names_py.py");
-    assert!(module.contains("def f(class_: int, class__: int)"), "{module}");
+    assert!(
+        module.contains("def f(class_: int, class__: int)"),
+        "{module}"
+    );
     assert!(module.contains("class_: int"), "{module}");
     assert!(module.contains("class__: int"), "{module}");
     assert!(module.contains("class_="), "{module}");
@@ -189,7 +192,11 @@ fn usage_imports_typing_names_for_generic_lambdas() {
         .into_iter()
         .find(|file| file.path == Path::new("usage/usage_py.py"))
         .expect("usage file");
-    assert!(usage.contents.contains("from typing import Any, Callable"), "{}", usage.contents);
+    assert!(
+        usage.contents.contains("from typing import Any, Callable"),
+        "{}",
+        usage.contents
+    );
 }
 
 #[test]
@@ -222,7 +229,10 @@ fn contract_module_does_not_collide_with_root_package_named_contract() {
     let contract_helper = find(&files, "lt_runtime/contract.py");
     assert!(contract_helper.contains("with_desc"), "{contract_helper}");
     let user_module = find(&files, "gen/contract.py");
-    assert!(user_module.contains("def _lt_contract_answer("), "{user_module}");
+    assert!(
+        user_module.contains("def _lt_contract_answer("),
+        "{user_module}"
+    );
 }
 
 #[test]

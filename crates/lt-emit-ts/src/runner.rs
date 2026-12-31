@@ -301,7 +301,9 @@ impl<'a> RunnerCodegen<'a> {
                 }
                 let key = (name.module, name.name.clone());
                 if !visiting.insert(key.clone()) {
-                    return Ok(());
+                    return Err(format!(
+                        "recursive type `{name}` is not compatible with `lt call`"
+                    ));
                 }
                 let result = if let Ok((decl, subst)) = self.lookup_struct(name, args) {
                     let mut outcome = Ok(());
@@ -673,7 +675,7 @@ impl<'a> RunnerCodegen<'a> {
                         let fn_ref = self.dec_ref(&field_ty)?;
                         field_specs.push((
                             field.name.clone(),
-                            crate::ts::camel(&field.name),
+                            crate::ts::field_name(&field.name),
                             fn_ref,
                         ));
                     }
@@ -1096,7 +1098,7 @@ impl<'a> RunnerCodegen<'a> {
                         let fn_ref = self.enc_ref(&field_ty)?;
                         field_specs.push((
                             field.name.clone(),
-                            crate::ts::camel(&field.name),
+                            crate::ts::field_name(&field.name),
                             fn_ref,
                         ));
                     }

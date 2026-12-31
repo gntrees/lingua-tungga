@@ -356,7 +356,7 @@ f :: (x: I64) -> Utf8 {
     let module = find(&files, "src/a.ts");
     // A value with a native spelling prints through `String`; the runtime
     // `disp` is still what the generated `__lt_to_string` methods call.
-    assert!(module.contains("return String(x);"), "{module}");
+    assert!(module.contains("return lt.strOf(x);"), "{module}");
 }
 
 const GENERIC_ENUM: &str = r#"

@@ -344,7 +344,12 @@ fn walk_expr_blocks(expr: &IrExpr, on_block: &mut dyn FnMut(&IrBlock)) {
                 walk_expr_blocks(value, on_block);
             }
         }
-        IrExpr::OrdCmp { left, right, .. } | IrExpr::Bin { lhs: left, rhs: right, .. } => {
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
             walk_expr_blocks(left, on_block);
             walk_expr_blocks(right, on_block);
         }
@@ -439,7 +444,9 @@ fn declared_names(block: &IrBlock, out: &mut Vec<String>) {
                 walk_expr_blocks(value, &mut |inner| declared_names(inner, out));
             }
             IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
-            IrStmt::For { var, iter, body, .. } => {
+            IrStmt::For {
+                var, iter, body, ..
+            } => {
                 out.push(var.clone());
                 walk_expr_blocks(iter, &mut |inner| declared_names(inner, out));
                 declared_names(body, out);
@@ -1774,8 +1781,17 @@ impl<'a> Emitter<'a> {
         }
         let keys: Vec<String> = args.iter().map(py_type_key).collect();
         let mut code = code;
-        if let Some(module) = self.program.modules.iter().find(|m| m.id == type_name.module) {
-            if module.structs.iter().any(|decl| decl.name == type_name.name) {
+        if let Some(module) = self
+            .program
+            .modules
+            .iter()
+            .find(|m| m.id == type_name.module)
+        {
+            if module
+                .structs
+                .iter()
+                .any(|decl| decl.name == type_name.name)
+            {
                 let descs = self.struct_field_descs(type_name.module, &type_name.name, args);
                 if !descs.is_empty() {
                     let helper = if self.usage_mode {
@@ -2163,7 +2179,9 @@ impl<'a> Emitter<'a> {
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
-                    lines.push(format!("{pad}for {idx} in builtins.range(builtins.len({target})):"));
+                    lines.push(format!(
+                        "{pad}for {idx} in builtins.range(builtins.len({target})):"
+                    ));
                     lines.push(format!("{pad}    {item} = {target}[{idx}]"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {target}[{idx}] = {item}"));
@@ -2182,7 +2200,9 @@ impl<'a> Emitter<'a> {
                 self.emit_boundary(&mut body, &elem_ty, &item, mode, level + 1, stack);
                 if !body.is_empty() {
                     lines.push(format!("{pad}{tmp} = builtins.list({target})"));
-                    lines.push(format!("{pad}for {idx} in builtins.range(builtins.len({tmp})):"));
+                    lines.push(format!(
+                        "{pad}for {idx} in builtins.range(builtins.len({tmp})):"
+                    ));
                     lines.push(format!("{pad}    {item} = {tmp}[{idx}]"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {tmp}[{idx}] = {item}"));
@@ -2230,7 +2250,9 @@ impl<'a> Emitter<'a> {
                         lines.push(format!("{pad}for {k}, {v} in {target}.entries:"));
                         lines.extend(body);
                         lines.push(format!("{pad}    {tmp}.append(({k}, {v}))"));
-                        lines.push(format!("{pad}{tmp} = builtins.type({target}).create({tmp})"));
+                        lines.push(format!(
+                            "{pad}{tmp} = builtins.type({target}).create({tmp})"
+                        ));
                     }
                     lines.push(format!("{pad}{target} = {tmp}"));
                 }
@@ -3683,7 +3705,9 @@ impl<'a> Emitter<'a> {
                 // `print` itself calls `str`, so a value with a native spelling
                 // goes in as is; a bool must still render as `true`/`false`.
                 let code = match self.expr_ty(value) {
-                    Some(Ty::Bool) => format!("builtins.print(\"true\" if {} else \"false\")", frag.code),
+                    Some(Ty::Bool) => {
+                        format!("builtins.print(\"true\" if {} else \"false\")", frag.code)
+                    }
                     Some(
                         Ty::Int
                         | Ty::Fixed(_)
