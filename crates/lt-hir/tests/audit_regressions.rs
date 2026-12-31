@@ -177,3 +177,22 @@ export h :: () -> Utf8 { models.ORIGIN.to_string() }"#,
         "app.lt",
     );
 }
+
+#[test]
+fn spec_context_accepts_checked_arithmetic_operands() {
+    let source = pkg(
+        "specarith",
+        r#"export Small :: refine U8 where self + 1 > 0
+export api Range :: struct { lo: I64 } invariant lo + 1 > 0
+export f :: (x: I64) -> I64
+  requires x + 1 > 0
+  decreases x + 1
+{ x }
+export g :: () -> I64 {
+  x := 0
+  while x < 10 invariant x + 1 > 0 decreases x + 1 { break }
+  x
+}"#,
+    );
+    assert_ok(&[("specarith.lt", source.as_str())], "specarith.lt");
+}

@@ -4590,7 +4590,14 @@ fn annotate_new_diags(checker: &mut Checker, before: usize, context: &str) {
 }
 
 fn is_int_like_type(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Fixed(_))
+    match ty {
+        Ty::Int | Ty::Fixed(_) => true,
+        Ty::Result(ok, err) => {
+            is_int_like_type(ok)
+                && matches!(err.as_ref(), Ty::Named(name, _) if name.name == "NumError")
+        }
+        _ => false,
+    }
 }
 
 fn absorb_check_result(
@@ -4957,6 +4964,21 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some((base, wrapped))
+    }
+
+    /// In ghost/spec contexts, checked arithmetic is lowered as a predicate
+    /// over the unwrapped result. Keep ordinary code strict.
+    fn unwrap_spec_result(&mut self, ty: Ty) -> Ty {
+        let resolved = self.resolve_deep(&ty);
+        if self.in_spec {
+            if let Ty::Result(ok, err) = resolved.clone() {
+                let err = self.resolve_deep(&err);
+                if err.is_error() || err == self.num_error_ty() {
+                    return self.resolve_deep(&ok);
+                }
+            }
+        }
+        resolved
     }
 
     /// Strip a `Result<T, NumError>` to `T` when selecting a literal's target.
@@ -6409,8 +6431,8 @@ impl<'a> Checker<'a> {
             }
             BinOp::Eq | BinOp::Ne => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.resolve_deep(&left_raw);
-                let right = self.resolve_deep(&right_raw);
+                let left = self.unwrap_spec_result(left_raw);
+                let right = self.unwrap_spec_result(right_raw);
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
@@ -6449,8 +6471,8 @@ impl<'a> Checker<'a> {
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.resolve_deep(&left_raw);
-                let right = self.resolve_deep(&right_raw);
+                let left = self.unwrap_spec_result(left_raw);
+                let right = self.unwrap_spec_result(right_raw);
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
