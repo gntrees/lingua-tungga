@@ -1084,7 +1084,16 @@ fn check_reserved_generics(
     span: Span,
     generics: &[String],
 ) {
+    let mut seen = HashSet::new();
     for generic in generics {
+        if !seen.insert(generic) {
+            diag(
+                diagnostics,
+                source,
+                span,
+                format!("duplicate type parameter `{generic}`"),
+            );
+        }
         if is_reserved_builtin_type_name(generic) {
             diag(
                 diagnostics,

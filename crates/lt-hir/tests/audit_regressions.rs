@@ -37,3 +37,12 @@ fn normalize_preserves_leading_parent_components() {
     assert_eq!(normalize(PathBuf::from("../../a")), Path::new("../../a"));
     assert_eq!(normalize(PathBuf::from("../..")), Path::new("../.."));
 }
+
+#[test]
+fn duplicate_generic_parameters_are_rejected() {
+    let source = pkg(
+        "dup",
+        "export Box<T, T> :: struct { v: T }\nexport f<T, T> :: (x: T) -> T { x }",
+    );
+    assert_has(&[("dup.lt", source.as_str())], "dup.lt", "duplicate type parameter");
+}
