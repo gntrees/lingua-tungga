@@ -1108,10 +1108,11 @@ impl<'a> RunnerCodegen<'a> {
                 let key = self.fresh("key");
                 let value = self.fresh("value");
                 let entry_path = self.fresh("p");
-                let key_enc = self.enc_call(key_ty, &key, &format!("{entry_path} + \"[0]\""))?;
-                let value_enc =
-                    self.enc_call(value_ty, &value, &format!("{entry_path} + \"[1]\""))?;
                 if native_key(key_ty) {
+                    let key_enc =
+                        self.enc_call(key_ty, &key, &format!("{entry_path} + \"[0]\""))?;
+                    let value_enc =
+                        self.enc_call(value_ty, &value, &format!("{entry_path} + \"[1]\""))?;
                     let keys = self.fresh("keys");
                     lines.push(format!("{keys} := make([]{key_ref}, 0, len(v))"));
                     lines.push(format!("for {key} := range v {{"));
@@ -1130,6 +1131,16 @@ impl<'a> RunnerCodegen<'a> {
                     lines.push("}".into());
                     lines.push(format!("return {out}"));
                 } else {
+                    let key_enc = self.enc_call(
+                        key_ty,
+                        &format!("{key}.Key"),
+                        &format!("{entry_path} + \"[0]\""),
+                    )?;
+                    let value_enc = self.enc_call(
+                        value_ty,
+                        &format!("{key}.Value"),
+                        &format!("{entry_path} + \"[1]\""),
+                    )?;
                     let entries = self.fresh("entries");
                     let ei = self.fresh("ei");
                     let ej = self.fresh("ej");
@@ -1144,7 +1155,6 @@ impl<'a> RunnerCodegen<'a> {
                     lines.push(format!(
                         "{entry_path} := fmt.Sprintf(\"%s[%d]\", p, {index})"
                     ));
-                    lines.push(format!("{value} := {key}.Value"));
                     lines.push(format!(
                         "{out}[{index}] = []__jval{{{key_enc}, {value_enc}}}"
                     ));

@@ -1934,3 +1934,25 @@ fn check_rejects_old_v4_import_from_syntax() {
     assert!(stderr.contains("from"), "{stderr}");
     assert!(stderr.contains("import"), "{stderr}");
 }
+
+#[test]
+fn go_rejects_recursive_by_value_structs() {
+    let dir = temp_dir("go-rec");
+    std::fs::write(
+        dir.join("rec.lt"),
+        "rec :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "go", "rec.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+
+    std::fs::write(
+        dir.join("ok.lt"),
+        "ok_rec :: package {\n  export Node :: struct {\n    next: Option<Node>\n  }\n}\n",
+    )
+    .unwrap();
+    let ok = run_in(&dir, &["build", "-t", "go", "ok.lt", "--out", "out"]);
+    assert!(ok.status.success(), "{ok:?}");
+}

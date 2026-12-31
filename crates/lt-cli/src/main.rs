@@ -438,6 +438,9 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
 
 /// Checks every target needs before emitting code.
 pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+    if target == "go" {
+        return go_by_value_recursion_error(ir);
+    }
     if target != "c" && target != "rs" {
         return None;
     }
@@ -531,6 +534,62 @@ pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> 
         }
     }
     None
+}
+
+fn go_by_value_recursion_error(ir: &IrProgram) -> Option<String> {
+    let mut structs = std::collections::HashSet::new();
+    for module in &ir.modules {
+        for strukt in &module.structs {
+            structs.insert(lt_hir::TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            });
+        }
+    }
+    let mut by_value: HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>> = HashMap::new();
+    for module in &ir.modules {
+        for strukt in &module.structs {
+            let key = lt_hir::TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            };
+            let mut edges = Vec::new();
+            for field in &strukt.fields {
+                collect_go_by_value(&field.ty, &structs, &mut edges);
+            }
+            by_value.insert(key, edges);
+        }
+    }
+    let mut state: HashMap<lt_hir::TypeName, u8> = HashMap::new();
+    let mut path = Vec::new();
+    for name in by_value.keys() {
+        if visit_by_value(name, &by_value, &mut state, &mut path) {
+            return Some(format!(
+                "target `go` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
+                name.name
+            ));
+        }
+    }
+    None
+}
+
+fn collect_go_by_value(
+    ty: &Ty,
+    structs: &std::collections::HashSet<lt_hir::TypeName>,
+    out: &mut Vec<lt_hir::TypeName>,
+) {
+    match ty {
+        Ty::Named(name, args) => {
+            if structs.contains(name) && !out.contains(name) {
+                out.push(name.clone());
+            }
+            for arg in args {
+                collect_go_by_value(arg, structs, out);
+            }
+        }
+        Ty::Array(inner, _) => collect_go_by_value(inner, structs, out),
+        _ => {}
+    }
 }
 
 fn collect_by_value(ty: &Ty, out: &mut Vec<lt_hir::TypeName>) {

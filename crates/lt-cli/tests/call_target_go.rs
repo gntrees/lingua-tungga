@@ -1054,3 +1054,30 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
         "6\n"
     );
 }
+
+#[test]
+fn go_runner_encodes_composite_map_keys() {
+    let dir = temp_project("map-key");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  map { Map } :: import "std"
+  export Key :: struct { n: I64 }
+  export map_echo :: (m: Map<Key, I64>) -> Map<Key, I64> { m }
+}"#,
+    );
+    let output = run_in(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "go",
+            "app.map_echo",
+            "--args",
+            r#"{"m": [[{"n": 1}, 2]]}"#,
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+}
