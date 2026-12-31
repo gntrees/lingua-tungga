@@ -77,27 +77,27 @@ fn temp_dir(tag: &str) -> PathBuf {
 const USER: &str = r#"
 user :: package {
 
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
 }
 
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Utf8 {
+greet :: (u: User) -> Utf8 {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export older :: (u: User) -> Result<I64, NumError> {
+older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Utf8 {
+label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -105,10 +105,11 @@ export label :: (u: User) -> Utf8 {
   }
 }
 
-export anonymous :: () -> User {
+anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Guest)
 }
 
+  expose { Role, User, anonymous, greet, label, older }
 }
 "#;
 
@@ -175,27 +176,28 @@ fn imports_between_modules_are_relative() {
 
 const VALIDATOR: &str = r#"
 validator :: package {
-  user { User } :: import
-  list { List } :: import "std"
+  user { User } :: use
+  list { List } :: use "std"
 
-export check :: (u: User) -> Result<User, Utf8> {
+check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export describe :: (u: User) -> Utf8 {
+describe :: (u: User) -> Utf8 {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export all :: (users: List<User>) -> List<Result<User, Utf8>> {
+all :: (users: List<User>) -> List<Result<User, Utf8>> {
   users.map((u) => check(u))
 }
 
+  expose { all, check, describe }
 }
 "#;
 
@@ -234,12 +236,14 @@ fn option_and_result_use_runtime_tags() {
 fn unguarded_simple_result_match_emits_compact_if_else() {
     let source = r#"
 compact :: package {
-  export unwrap_or :: (r: Result<I64, NumError>) -> I64 {
+  unwrap_or :: (r: Result<I64, NumError>) -> I64 {
     match r {
       Ok(value) => value
       Err(_) => 0
     }
   }
+
+  expose { unwrap_or }
 }
 "#;
     let files = emit(&[("compact.lt", source)], "compact.lt");
@@ -263,13 +267,15 @@ compact :: package {
 fn guarded_match_keeps_the_matched_flag_path() {
     let source = r#"
 guarded :: package {
-  export classify :: (o: Option<I64>) -> I64 {
+  classify :: (o: Option<I64>) -> I64 {
     match o {
       Some(n) if n > 0 => n
       Some(_) => 0
       None => -1
     }
   }
+
+  expose { classify }
 }
 "#;
     let files = emit(&[("guarded.lt", source)], "guarded.lt");
@@ -308,7 +314,7 @@ go :: (x: Option<I64>) -> Option<I64> {
 fn errors_and_lists_render() {
     let src = r#"
 main :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
 total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
@@ -344,7 +350,7 @@ fn emission_is_deterministic() {
 fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
-  display { to_string } :: import "std"
+  display { to_string } :: use "std"
 
 f :: (x: I64) -> Utf8 {
   x.to_string()
@@ -362,7 +368,7 @@ f :: (x: I64) -> Utf8 {
 const GENERIC_ENUM: &str = r#"
 a :: package {
 
-export MaybeBox<T> :: enum {
+MaybeBox<T> :: enum {
   Empty
   Value(T)
 }
@@ -378,6 +384,7 @@ unwrap :: (value: MaybeBox<I64>) -> I64 {
   }
 }
 
+  expose { MaybeBox }
 }
 "#;
 
@@ -388,11 +395,13 @@ fn empty_collection_types_settle_before_emission() {
     // print `unknown` here.
     let source = r#"
 infer :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export build :: () -> Map<Utf8, I64> {
+  build :: () -> Map<Utf8, I64> {
     map.empty().insert("a", 1)
   }
+
+  expose { build }
 }
 "#;
     let files = emit(&[("infer.lt", source)], "infer.lt");
@@ -422,18 +431,20 @@ fn a_guard_lambda_snapshot_is_declared_inside_the_guard_after_scrutinee() {
     // the scrutinee and before the guard test, not in the next arm's body.
     let source = r#"
 guard :: package {
-  export Tagged :: enum {
+  Tagged :: enum {
     Labeled(Utf8)
     Plain
   }
 
-  export pick :: (k: I64, t: Tagged) -> Utf8 {
+  pick :: (k: I64, t: Tagged) -> Utf8 {
     match t {
       Tagged.Labeled(label) if ((_x: I64) => k)(0) == k => label
       Tagged.Labeled(other) => other
       Tagged.Plain => "plain"
     }
   }
+
+  expose { Tagged, pick }
 }
 "#;
     let files = emit(&[("guard.lt", source)], "guard.lt");
@@ -466,26 +477,28 @@ unit :: package {
     y :: x
   }
 
-  export apply :: (f: (I64)) -> I64 {
+  apply :: (f: (I64)) -> I64 {
     f(1)
     0
   }
 
-  export by_ref :: () -> I64 {
+  by_ref :: () -> I64 {
     apply(tick)
   }
 
-  export by_lambda :: () -> I64 {
+  by_lambda :: () -> I64 {
     f :: (x: I64) => tick(x)
     f(1)
     0
   }
 
-  export by_block :: () -> I64 {
+  by_block :: () -> I64 {
     f :: (x: I64) => { tick(x) }
     f(1)
     0
   }
+
+  expose { apply, by_block, by_lambda, by_ref }
 }
 "#;
     let files = emit(&[("unit.lt", source)], "unit.lt");
@@ -504,12 +517,12 @@ fn distinct_spellings_stay_distinct() {
     // underscores or case under the HIR collision rule.
     let source = r#"
 names :: package {
-  export Record :: struct {
+  Record :: struct {
     foo: I64
     foo_: I64
   }
 
-  export pick :: (_foo: I64, __foo: I64) -> I64 {
+  pick :: (_foo: I64, __foo: I64) -> I64 {
     if _foo == __foo { _foo } else { __foo }
   }
 
@@ -519,11 +532,13 @@ names :: package {
 
   BONUS: I64 :: 2
 
-  export tails :: () -> I64 {
+  tails :: () -> I64 {
     a_1 :: 1
     a1 :: 2
     if a_1 == a1 { count() } else { BONUS }
   }
+
+  expose { Record, pick, tails }
 }
 "#;
     let files = emit(&[("names.lt", source)], "names.lt");
@@ -543,7 +558,7 @@ names :: package {
 fn build_hides_private_declarations_and_test_output_exports_them() {
     let source = r#"
 priv :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   Point :: struct {
     x: I64
@@ -559,13 +574,15 @@ priv :: package {
 
   SECRET: I64 :: 2
 
-  export total :: (p: Point, k: Kind) -> I64 {
+  total :: (p: Point, k: Kind) -> I64 {
     if helper() < SECRET { p.x } else { 0 }
   }
 
   total_2 :: test {
     expect.eq(total(Point(x: 1), Kind.A), 1)
   }
+
+  expose { total }
 }
 "#;
     let build = emit(&[("priv.lt", source)], "priv.lt");
@@ -601,12 +618,14 @@ fn a_local_named_lt_does_not_shadow_the_runtime() {
     // S6: `lt` is the runtime import, so a parameter of that name is escaped.
     let source = r#"
 shadow :: package {
-  export f :: (lt: I64) -> I64 {
+  f :: (lt: I64) -> I64 {
     match lt + 1 {
       Ok(value) => value
       Err(_) => lt
     }
   }
+
+  expose { f }
 }
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
@@ -623,10 +642,12 @@ fn a_let_may_shadow_a_parameter() {
     // S18: TypeScript rejects a `const` that repeats a parameter's name.
     let source = r#"
 shadow :: package {
-  export f :: (x: I64) -> I64 {
+  f :: (x: I64) -> I64 {
     x :: x
     x
   }
+
+  expose { f }
 }
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
@@ -641,7 +662,7 @@ fn globals_are_reached_through_the_runtime() {
     // so generated code goes through the runtime instead.
     let source = r#"
 globals :: package {
-  array { len } :: import "std"
+  array { len } :: use "std"
 
   BigInt :: struct {
     x: I64
@@ -651,16 +672,18 @@ globals :: package {
     x: I64
   }
 
-  export size :: (xs: I64[3]) -> U64 {
+  size :: (xs: I64[3]) -> U64 {
     xs.len()
   }
 
-  export pick :: (o: Option<I64>) -> I64 {
+  pick :: (o: Option<I64>) -> I64 {
     match o {
       Some(n) => n
       None => 0
     }
   }
+
+  expose { pick, size }
 }
 "#;
     let files = emit(&[("globals.lt", source)], "globals.lt");
@@ -681,13 +704,15 @@ fn an_empty_enum_is_never() {
     // S12: an enum with no variants would emit an empty union.
     let source = r#"
 empty :: package {
-  export Nothing :: enum {
+  Nothing :: enum {
   }
 
-  export count :: (value: Nothing) -> I64 {
+  count :: (value: Nothing) -> I64 {
     match value {
     }
   }
+
+  expose { Nothing, count }
 }
 "#;
     let files = emit(&[("empty.lt", source)], "empty.lt");
@@ -708,13 +733,15 @@ fn ordering_operators_use_the_runtime() {
     // and keeps `NaN` unordered.
     let source = r#"
 cmp :: package {
-  export before :: (a: Utf8, b: Utf8) -> Bool {
+  before :: (a: Utf8, b: Utf8) -> Bool {
     a < b
   }
 
-  export after :: (a: Utf8, b: Utf8) -> Bool {
+  after :: (a: Utf8, b: Utf8) -> Bool {
     a >= b
   }
+
+  expose { after, before }
 }
 "#;
     let files = emit(&[("cmp.lt", source)], "cmp.lt");
@@ -824,7 +851,7 @@ fn runtime_helpers_cover_the_audit_edges() {
     let files = emit(
         &[(
             "a.lt",
-            "a :: package {\n  utf8 :: import \"std\"\nexport size :: (s: Utf8) -> U64 { utf8.len(s) }\n}\n",
+            "a :: package {\n  utf8 :: use \"std\"\nsize :: (s: Utf8) -> U64 { utf8.len(s) }\n\n  expose { size }\n}\n",
         )],
         "a.lt",
     );
@@ -856,7 +883,7 @@ shadow :: package {
     B
   }
 
-  export f :: (e: E) -> I64 {
+  f :: (e: E) -> I64 {
     match e {
       E.A(x) => {
         x :: x
@@ -865,6 +892,8 @@ shadow :: package {
       E.B => 0
     }
   }
+
+  expose { f }
 }
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
@@ -881,7 +910,7 @@ fn generated_temps_do_not_collide_with_source_names() {
     // scrutinee takes `matchValue_2`. Suffixes restart in the next function.
     let source = r#"
 temps :: package {
-  export f :: (o: Option<I64>) -> I64 {
+  f :: (o: Option<I64>) -> I64 {
     __match1: I64 :: 9
     y :: match o {
       Some(n) => n
@@ -890,13 +919,15 @@ temps :: package {
     __match1
   }
 
-  export g :: (p: Option<I64>) -> I64 {
+  g :: (p: Option<I64>) -> I64 {
     match_value: I64 :: 9
     match p {
       Some(n) => n
       None => match_value
     }
   }
+
+  expose { f, g }
 }
 "#;
     let files = emit(&[("temps.lt", source)], "temps.lt");
@@ -916,27 +947,31 @@ temps :: package {
 fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
     let lib = r#"
 money :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export MAX_AMOUNT: I64 :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
   LIMIT: I64 :: 42
 
-  export read :: () -> I64 {
+  read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 
   reads_binding :: test {
     expect.eq(MAX_AMOUNT + LIMIT, 1_000_042)
   }
+
+  expose { MAX_AMOUNT, read }
 }
 "#;
     let app = r#"
 app :: package {
-  money :: import
+  money :: use
 
-  export total :: () -> I64 {
+  total :: () -> I64 {
     money.MAX_AMOUNT
   }
+
+  expose { total }
 }
 "#;
     let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt");
@@ -976,10 +1011,12 @@ keywords :: package {
     let
   }
 
-  export run :: () -> I64 {
+  run :: () -> I64 {
     s :: S(let: 1, class: 2, static: 3, self: 4)
     if class(1) == s.class { class(1) } else { s.class }
   }
+
+  expose { run }
 }
 "#;
     let files = emit(&[("keywords.lt", src)], "keywords.lt");
@@ -1252,7 +1289,7 @@ guard_shadow :: package {
     Other
   }
 
-  export pick :: (k: Kind) -> I64 {
+  pick :: (k: Kind) -> I64 {
     match k {
       Kind.Value(x) if x > 0 => {
         x :: x
@@ -1261,6 +1298,8 @@ guard_shadow :: package {
       _ => 0
     }
   }
+
+  expose { pick }
 }
 "#;
     let files = emit(&[("guard_shadow.lt", source)], "guard_shadow.lt");
@@ -1275,7 +1314,7 @@ guard_shadow :: package {
 fn usage_match_bindings_use_the_declared_collision_free_name() {
     let source = r#"
 usage :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   Kind :: enum {
     Value(I64)
@@ -1306,8 +1345,10 @@ usage :: package {
 fn private_handles_stay_module_local_in_package_builds() {
     let source = r#"
 handles :: package {
-  export api Store :: handle
-  api Internal :: handle
+  Store :: api handle
+  Internal :: api handle
+
+  expose { Store }
 }
 "#;
     let files = emit(&[("handles.lt", source)], "handles.lt");
@@ -1350,14 +1391,16 @@ brands :: package {
 fn generated_temps_do_not_shadow_module_api_functions() {
     let source = r#"
 api_names :: package {
-  export api match_value :: (v: I64) -> I64 { v }
+  match_value :: api (v: I64) -> I64 { v }
 
-  export pick :: (o: Option<I64>) -> I64 {
+  pick :: (o: Option<I64>) -> I64 {
     match o {
       Some(n) => match_value(n)
       None => 0
     }
   }
+
+  expose { match_value, pick }
 }
 "#;
     let files = emit(&[("api_names.lt", source)], "api_names.lt");
@@ -1374,9 +1417,11 @@ api_names :: package {
 fn module_binding_preludes_share_one_generated_set() {
     let source = r#"
 preludes :: package {
-  export FLAG: Bool :: true
-  export FIRST: I64 :: if FLAG { 1 } else { 2 }
-  export SECOND: I64 :: if FLAG { 3 } else { 4 }
+  FLAG: Bool :: true
+  FIRST: I64 :: if FLAG { 1 } else { 2 }
+  SECOND: I64 :: if FLAG { 3 } else { 4 }
+
+  expose { FIRST, FLAG, SECOND }
 }
 "#;
     let files = emit(&[("preludes.lt", source)], "preludes.lt");
@@ -1393,12 +1438,14 @@ preludes :: package {
 fn a_direct_match_arm_is_block_scoped_for_shadowing() {
     let source = r#"
 shadow_match :: package {
-  export shadow :: (c: Option<I64>) -> Option<I64> {
+  shadow :: (c: Option<I64>) -> Option<I64> {
     other: Option<I64> := Some(1)
     match c {
       other => other
     }
   }
+
+  expose { shadow }
 }
 "#;
     let files = emit(&[("shadow_match.lt", source)], "shadow_match.lt");
@@ -1414,13 +1461,15 @@ shadow_match :: package {
 fn nested_patterns_keep_the_matched_flag() {
     let source = r#"
 nested :: package {
-  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+  unwrap :: (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 1
       None => -1
     }
   }
+
+  expose { unwrap }
 }
 "#;
     let files = emit(&[("nested.lt", source)], "nested.lt");
@@ -1434,19 +1483,21 @@ nested :: package {
 fn an_irrefutable_arm_drops_later_arms() {
     let source = r#"
 catch_all :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
     Blue
   }
 
-  export pick :: (c: Color) -> I64 {
+  pick :: (c: Color) -> I64 {
     match c {
       Color.Red => 1
       other => 2
       Color.Blue => 3
     }
   }
+
+  expose { Color, pick }
 }
 "#;
     let files = emit(&[("catch_all.lt", source)], "catch_all.lt");
@@ -1460,19 +1511,21 @@ catch_all :: package {
 fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
     let src = r#"
 main :: package {
-  list { List }, map { Map } :: import "std"
+  list { List }, map { Map } :: use "std"
 
   SEED: List<I64> :: [1, 2]
 
-  export push_one :: (xs: List<I64>, value: I64) -> List<I64> {
+  push_one :: (xs: List<I64>, value: I64) -> List<I64> {
     xs.push(value)
   }
 
-  export insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
+  insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
     m.insert(key, value)
   }
 
-  export api api_seed :: () -> List<I64> { SEED }
+  api_seed :: api () -> List<I64> { SEED }
+
+  expose { api_seed, insert_one, push_one }
 }
 "#;
     let files = emit(&[("main.lt", src)], "main.lt");
@@ -1490,8 +1543,10 @@ main :: package {
 
 const NATIVE_FS: &str = r#"
 fs :: native {
-  export MAX_PATH: I64
-  export read :: (path: Utf8) -> Utf8
+  MAX_PATH: I64
+  read :: (path: Utf8) -> Utf8
+
+  expose { MAX_PATH, read }
 }
 "#;
 
@@ -1540,16 +1595,20 @@ fn native_skeleton_omits_impl_import_but_keeps_wrappers() {
 fn native_contract_type_uses_cross_module_aliases() {
     let dep = r#"
 dep :: package {
-  export Thing :: struct {
+  Thing :: struct {
     x: I64
   }
+
+  expose { Thing }
 }
 "#;
     let fs = r#"
 fs :: native {
-  dep { Thing } :: import
+  dep { Thing } :: use
 
-  export use_thing :: (t: Thing) -> I64
+  use_thing :: (t: Thing) -> I64
+
+  expose { use_thing }
 }
 "#;
     let ir = lower(&[("dep.lt", dep), ("fs.lt", fs)], "fs.lt");
@@ -1580,28 +1639,29 @@ fs :: native {
 const RUNTIME_CHECKS: &str = r#"
 check_demo :: package {
 
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export api Small :: struct {
+Small :: api struct {
   n: U8
 } invariant self.n > 0 && n < 10
 
-export api Signed :: struct {
+Signed :: api struct {
   n: I64
 } invariant n >= 0
 
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
 
 Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
 
+  expose { Color, Month, Range, Signed, Small }
 }
 "#;
 

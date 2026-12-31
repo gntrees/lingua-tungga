@@ -27,14 +27,16 @@ fn lower(files: &[(&str, &str)], entry: &str) -> lt_ir::IrProgram {
 #[test]
 fn lowers_native_metadata_and_dummy_impl_bodies() {
     let source = r#"fs :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (file: File, path: Utf8) -> Utf8
-  export close :: (file: File)
+  read :: (file: File, path: Utf8) -> Utf8
+  close :: (file: File)
+
+  expose { File, MAX_PATH, close, read }
 }
 "#;
     let ir = lower(&[("fs.lt", source)], "fs.lt");
@@ -93,10 +95,12 @@ fn lowers_native_metadata_and_dummy_impl_bodies() {
 #[test]
 fn normal_packages_are_not_marked_native() {
     let source = r#"plain :: package {
-  export N: I64 :: 2
-  export twice :: (x: I64) -> I64 {
+  N: I64 :: 2
+  twice :: (x: I64) -> I64 {
     x
   }
+
+  expose { N, twice }
 }
 "#;
     let ir = lower(&[("plain.lt", source)], "plain.lt");
@@ -137,8 +141,10 @@ fn native_impl_symbol_names_are_deterministic_and_unique() {
     );
 
     let source = r#"fs :: native {
-  export MAX_PATH: I64
-  export read :: (path: Utf8) -> Utf8
+  MAX_PATH: I64
+  read :: (path: Utf8) -> Utf8
+
+  expose { MAX_PATH, read }
 }
 "#;
     let ir = lower(&[("fs.lt", source)], "fs.lt");

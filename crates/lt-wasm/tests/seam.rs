@@ -8,7 +8,7 @@ fn compile_json(files: Value, entry: &str) -> Value {
 #[test]
 fn public_compile_boundary_reports_success_and_all_target_outputs() {
     let files = serde_json::json!({
-        "main.lt": "main :: package {\n  export answer :: () -> I64 { 42 }\n}\n"
+        "main.lt": "main :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n"
     });
     let response = compile_json(files, "main.lt");
 
@@ -25,7 +25,7 @@ fn public_compile_boundary_reports_success_and_all_target_outputs() {
 #[test]
 fn public_compile_boundary_returns_positioned_diagnostics() {
     let files = serde_json::json!({
-        "main.lt": "broken :: package {\n  export f :: () -> I64 {\n    \"text\"\n  }\n}\n"
+        "main.lt": "broken :: package {\n  f :: () -> I64 {\n    \"text\"\n  }\n\n  expose { f }\n}\n"
     });
     let response = compile_json(files, "main.lt");
 
@@ -56,7 +56,7 @@ fn public_compile_boundary_rejects_malformed_input_without_panicking() {
 #[test]
 fn prelude_output_name_avoids_a_user_value_package() {
     let files = serde_json::json!({
-        "main.lt": "value :: package {\n  expect, json { Value } :: import \"std\"\n  export f :: () -> I64 { 1 }\n  t :: test { expect.eq(json.stringify(Value.Int(1)), \"1\") }\n}\n"
+        "main.lt": "value :: package {\n  expect, json { Value } :: use \"std\"\n  f :: () -> I64 { 1 }\n  t :: test { expect.eq(json.stringify(Value.Int(1)), \"1\") }\n\n  expose { f }\n}\n"
     });
     let response = compile_json(files, "main.lt");
     assert_eq!(response["ok"], true, "response: {response}");
@@ -86,8 +86,8 @@ fn prelude_output_name_avoids_a_user_value_package() {
 #[test]
 fn duplicate_normalized_request_paths_are_rejected() {
     let files = serde_json::json!({
-        "./main.lt": "p :: package { export f :: () -> I64 { 1 } }\n",
-        "main.lt": "q :: package { export g :: () -> I64 { \"bad\" } }\n"
+        "./main.lt": "p :: package { f :: () -> I64 { 1 }\n  expose { f }\n}\n",
+        "main.lt": "q :: package { g :: () -> I64 { \"bad\" }\n  expose { g }\n}\n"
     });
     let response = compile_json(files, "./main.lt");
     assert_eq!(response["ok"], false, "response: {response}");
@@ -101,8 +101,8 @@ fn duplicate_normalized_request_paths_are_rejected() {
 fn manifest_lookup_does_not_escape_the_virtual_root() {
     for entry in ["/main.lt", "../main.lt"] {
         let files = serde_json::json!({
-            "/main.lt": "p :: package { export f :: () -> I64 { 1 } }\n",
-            "../main.lt": "q :: package { export g :: () -> I64 { 1 } }\n",
+            "/main.lt": "p :: package { f :: () -> I64 { 1 }\n  expose { f }\n}\n",
+            "../main.lt": "q :: package { g :: () -> I64 { 1 }\n  expose { g }\n}\n",
             "lt.toml": "[build]\nout = \"dist\"\n"
         });
         let response = compile_json(files, entry);

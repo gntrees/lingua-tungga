@@ -1,5 +1,5 @@
 audit_rs_unicode_trim :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
   unicode_trim_indent :: test {
     expect.eq("  a\n\u{3000}\n  b".trim_indent(), "a\n\nb")

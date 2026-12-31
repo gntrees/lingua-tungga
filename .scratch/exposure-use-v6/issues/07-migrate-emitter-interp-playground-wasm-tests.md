@@ -4,10 +4,10 @@
 
 **Blocked by:** 01 — RHS contract modifiers; 02 — Use declarations; 03 — Public Exposure block; 04 — Qualified Exposure and re-exposure
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] TypeScript, Python, Go, C, and Rust emitter test sources use v6 syntax and preserve expected emitted behavior.
-- [ ] Interpreter and IR test sources use v6 syntax and preserve runtime results.
-- [ ] Playground corpus and wasm/browser-facing test sources use v6 syntax.
-- [ ] Rust conformance test sources use v6 syntax and remain equivalent to the main conformance corpus.
-- [ ] Affected crate test suites and five-target conformance pass.
+- [x] TypeScript, Python, Go, C, and Rust emitter test sources use v6 syntax and preserve expected emitted behavior.
+- [x] Interpreter and IR test sources use v6 syntax and preserve runtime results.
+- [x] Playground corpus and wasm/browser-facing test sources use v6 syntax.
+- [x] Rust conformance test sources use v6 syntax and remain equivalent to the main conformance corpus.
+- [x] Affected crate test suites and five-target conformance pass.

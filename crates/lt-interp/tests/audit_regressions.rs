@@ -74,10 +74,12 @@ fn display_matches_target_structural_format() {
         &[(
             "display_format.lt",
             r#"display_format :: package {
-  display :: import "std"
-  export show_list :: () -> Utf8 { display.to_string([3, 1, 2]) }
-  export show_dict :: () -> Utf8 { display.to_string(["b": 2, "a": 1]) }
-  export show_opt :: () -> Utf8 { `${Some(7)}` }
+  display :: use "std"
+  show_list :: () -> Utf8 { display.to_string([3, 1, 2]) }
+  show_dict :: () -> Utf8 { display.to_string(["b": 2, "a": 1]) }
+  show_opt :: () -> Utf8 { `${Some(7)}` }
+
+  expose { show_dict, show_list, show_opt }
 }"#,
         )],
         "display_format.lt",
@@ -101,13 +103,15 @@ fn to_string_override_wins_in_display_and_templates() {
         &[(
             "display_override.lt",
             r#"display_override :: package {
-  display :: import "std"
-  export Price :: struct { cents: I64 }
-  export to_string :: (p: Price) -> Utf8 { "5 cents" }
-  export make :: () -> Price { Price(cents: 5) }
-  export show :: (p: Price) -> Utf8 { display.to_string(p) }
-  export interpolate :: (p: Price) -> Utf8 { `${p}` }
-  export nested :: (p: Price) -> Utf8 { `${[p]}` }
+  display :: use "std"
+  Price :: struct { cents: I64 }
+  to_string :: (p: Price) -> Utf8 { "5 cents" }
+  make :: () -> Price { Price(cents: 5) }
+  show :: (p: Price) -> Utf8 { display.to_string(p) }
+  interpolate :: (p: Price) -> Utf8 { `${p}` }
+  nested :: (p: Price) -> Utf8 { `${[p]}` }
+
+  expose { Price, interpolate, make, nested, show, to_string }
 }"#,
         )],
         "display_override.lt",
@@ -132,9 +136,11 @@ fn fixed_array_len_and_get_are_supported() {
         &[(
             "array_interp.lt",
             r#"array_interp :: package {
-  array :: import "std"
-  export len2 :: (xs: U8[2]) -> U64 { array.len(xs) }
-  export first :: (xs: U8[2]) -> Option<U8> { xs[0] }
+  array :: use "std"
+  len2 :: (xs: U8[2]) -> U64 { array.len(xs) }
+  first :: (xs: U8[2]) -> Option<U8> { xs[0] }
+
+  expose { first, len2 }
 }"#,
         )],
         "array_interp.lt",
@@ -156,15 +162,17 @@ fn utf16_length_and_get_use_code_units() {
         &[(
             "utf16_interp.lt",
             r#"utf16_interp :: package {
-  utf16 :: import "std"
-  export units_len :: () -> Option<U64> {
+  utf16 :: use "std"
+  units_len :: () -> Option<U64> {
     u: Utf16 :: "A😀".to_utf16()?
     Some(utf16.len(u))
   }
-  export unit_at_one :: () -> Option<U16> {
+  unit_at_one :: () -> Option<U16> {
     u: Utf16 :: "A😀".to_utf16()?
     utf16.get(u, 1)
   }
+
+  expose { unit_at_one, units_len }
 }"#,
         )],
         "utf16_interp.lt",

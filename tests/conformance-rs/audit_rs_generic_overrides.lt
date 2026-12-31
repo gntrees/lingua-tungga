@@ -1,5 +1,5 @@
 generic_struct_override :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   Holder<T> :: struct {
     value: T
@@ -9,8 +9,8 @@ generic_struct_override :: package {
     `holder:${h.value}`
   }
 
-  export text :: (h: Holder<I64>) -> Utf8 { `${h}` }
-  export direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
+  text :: (h: Holder<I64>) -> Utf8 { `${h}` }
+  direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
 
   generic_struct_display_override :: test {
     h :: Holder(value: 7)
@@ -18,10 +18,12 @@ generic_struct_override :: package {
     expect.eq(direct(h), "holder:7")
     expect.eq(`${h}`, "holder:7")
   }
+
+  expose { direct, text }
 }
 
 generic_enum_override :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   Maybe<T> :: enum {
     Empty
@@ -35,17 +37,19 @@ generic_enum_override :: package {
     }
   }
 
-  export text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
+  text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
 
   generic_enum_display_override :: test {
     expect.eq(text_enum(Maybe.One(3)), "one:3")
     expect.eq(text_enum(Maybe.Empty), "empty")
     expect.eq(`${Maybe.One(4)}`, "one:4")
   }
+
+  expose { text_enum }
 }
 
 override_display_bounds :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   PairBox<T> :: struct {
     a: T
@@ -55,27 +59,29 @@ override_display_bounds :: package {
     if p.a == p.a { "eq" } else { "no" }
   }
 
-  export show_pair<T> :: (p: PairBox<T>) -> Utf8 {
+  show_pair<T> :: (p: PairBox<T>) -> Utf8 {
     `${p}`
   }
 
   override_display_bounds_check :: test {
     expect.eq(show_pair(PairBox(a: 7)), "eq")
   }
+
+  expose { show_pair }
 }
 
 generic_callee_return_inference :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   sorted_from<T> :: (items: List<T>) -> List<T> {
     items.sort()
   }
 
-  export wrap_sorted<T> :: (items: List<T>) -> List<T> {
+  wrap_sorted<T> :: (items: List<T>) -> List<T> {
     sorted_from(items)
   }
 
-  export sort_literal :: () -> List<I64> {
+  sort_literal :: () -> List<I64> {
     sorted_from([3, 1, 2])
   }
 
@@ -83,4 +89,6 @@ generic_callee_return_inference :: package {
     expect.eq(wrap_sorted([2, 1]), [1, 2])
     expect.eq(sort_literal(), [1, 2, 3])
   }
+
+  expose { sort_literal, wrap_sorted }
 }

@@ -39,9 +39,11 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 #[test]
 fn non_native_set_boundary_uses_lset_create() {
     let src = r#"set_boundary :: package {
-  set { Set } :: import "std"
-  export api Wrap :: struct { value: Utf8 }
-  export api keep :: (s: Set<Wrap>) -> Set<Wrap> { s }
+  set { Set } :: use "std"
+  Wrap :: api struct { value: Utf8 }
+  keep :: api (s: Set<Wrap>) -> Set<Wrap> { s }
+
+  expose { Wrap, keep }
 }"#;
     let files = emit(&[("set_boundary.lt", src)], "set_boundary.lt");
     let module = find(&files, "gen/set_boundary.py");
@@ -53,11 +55,13 @@ fn non_native_set_boundary_uses_lset_create() {
 #[test]
 fn nested_let_does_not_leak_vars_type_into_outer_display() {
     let src = r#"vars_scope :: package {
-  export f :: (flag: Bool) -> Utf8 {
+  f :: (flag: Bool) -> Utf8 {
     x: I64 :: 1
     if flag { x: Bool :: false }
     `${x}`
   }
+
+  expose { f }
 }"#;
     let files = emit(&[("vars_scope.lt", src)], "vars_scope.lt");
     let module = find(&files, "gen/vars_scope.py");
@@ -68,12 +72,14 @@ fn nested_let_does_not_leak_vars_type_into_outer_display() {
 #[test]
 fn keyword_and_trailing_underscore_members_are_distinct() {
     let src = r#"names_py :: package {
-  export S :: struct {
+  S :: struct {
     class: I64
     class_: I64
   }
-  export api f :: (class: I64, class_: I64) -> I64 { class }
-  export make :: () -> S { S(class: 1, class_: 2) }
+  f :: api (class: I64, class_: I64) -> I64 { class }
+  make :: () -> S { S(class: 1, class_: 2) }
+
+  expose { S, f, make }
 }"#;
     let files = emit(&[("names_py.lt", src)], "names_py.lt");
     let module = find(&files, "gen/names_py.py");
@@ -90,7 +96,7 @@ fn keyword_and_trailing_underscore_members_are_distinct() {
 #[test]
 fn conditional_assignment_in_lambda_gets_nonlocal() {
     let src = r#"nonlocal_py :: package {
-  export f :: (flag: Bool) -> I64 {
+  f :: (flag: Bool) -> I64 {
     n := 0
     m := () => {
       if flag { n = 1 }
@@ -98,6 +104,8 @@ fn conditional_assignment_in_lambda_gets_nonlocal() {
     }
     m()
   }
+
+  expose { f }
 }"#;
     let files = emit(&[("nonlocal_py.lt", src)], "nonlocal_py.lt");
     let module = find(&files, "gen/nonlocal_py.py");
@@ -107,12 +115,14 @@ fn conditional_assignment_in_lambda_gets_nonlocal() {
 #[test]
 fn generic_return_metadata_attaches_concrete_descriptors() {
     let src = r#"metadata_py :: package {
-  export Wrap<T> :: struct { value: T }
-  export mk<T> :: (x: T) -> Wrap<T> { Wrap(value: x) }
-  export show :: (d: Decimal<2, I64>) -> Utf8 {
+  Wrap<T> :: struct { value: T }
+  mk<T> :: (x: T) -> Wrap<T> { Wrap(value: x) }
+  show :: (d: Decimal<2, I64>) -> Utf8 {
     w :: mk(d)
     `${w}`
   }
+
+  expose { Wrap, mk, show }
 }"#;
     let files = emit(&[("metadata_py.lt", src)], "metadata_py.lt");
     let module = find(&files, "gen/metadata_py.py");
@@ -127,10 +137,12 @@ fn generic_return_metadata_attaches_concrete_descriptors() {
 #[test]
 fn pair_builtins_attach_pair_descriptors() {
     let src = r#"pair_meta :: package {
-  list { List } :: import "std"
-  export f :: (d: Decimal<2, I64>) -> U64 {
+  list { List } :: use "std"
+  f :: (d: Decimal<2, I64>) -> U64 {
     [d].enumerate().len()
   }
+
+  expose { f }
 }"#;
     let files = emit(&[("pair_meta.lt", src)], "pair_meta.lt");
     let module = find(&files, "gen/pair_meta.py");
@@ -145,15 +157,17 @@ fn pair_builtins_attach_pair_descriptors() {
 #[test]
 fn runtime_and_module_import_aliases_are_not_shadowed() {
     let src = r#"aliases_py :: package {
-  export api _lt :: (x: I64) -> I64 { x }
-  export f :: () -> I64 {
+  _lt :: api (x: I64) -> I64 { x }
+  f :: () -> I64 {
     _lt: I64 :: 1
     _lt
   }
-  export g :: () -> I64 {
+  g :: () -> I64 {
     m1: I64 :: 2
     m1
   }
+
+  expose { _lt, f, g }
 }"#;
     let files = emit(&[("aliases_py.lt", src)], "aliases_py.lt");
     let module = find(&files, "gen/aliases_py.py");
@@ -166,8 +180,10 @@ fn runtime_and_module_import_aliases_are_not_shadowed() {
 #[test]
 fn generated_builtins_are_qualified_when_names_shadow_them() {
     let src = r#"builtins_py :: package {
-  export api f :: (str: I64, len: I64) -> Utf8 { `${str}` }
-  export api g :: (xs: U8[2]) -> U8[2] { xs }
+  f :: api (str: I64, len: I64) -> Utf8 { `${str}` }
+  g :: api (xs: U8[2]) -> U8[2] { xs }
+
+  expose { f, g }
 }"#;
     let files = emit(&[("builtins_py.lt", src)], "builtins_py.lt");
     let module = find(&files, "gen/builtins_py.py");
@@ -180,12 +196,14 @@ fn generated_builtins_are_qualified_when_names_shadow_them() {
 #[test]
 fn usage_imports_typing_names_for_generic_lambdas() {
     let src = r#"usage_py :: package {
-  expect, list { List } :: import "std"
-  export Wrap<T> :: struct { value: T }
+  expect, list { List } :: use "std"
+  Wrap<T> :: struct { value: T }
   t :: test {
     xs: List<I64> :: [1, 2]
     expect.eq(xs.len(), 2)
   }
+
+  expose { Wrap }
 }"#;
     let ir = lower(&[("usage_py.lt", src)], "usage_py.lt");
     let usage = emit_usage(&ir)
@@ -202,7 +220,7 @@ fn usage_imports_typing_names_for_generic_lambdas() {
 #[test]
 fn usage_uses_module_aliases_for_prelude_values() {
     let src = r#"usage_prelude :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
   t :: test {
     xs: List<I64> :: [1, 2]
     expect.eq(xs.enumerate().len(), 2)
@@ -220,9 +238,11 @@ fn usage_uses_module_aliases_for_prelude_values() {
 #[test]
 fn contract_module_does_not_collide_with_root_package_named_contract() {
     let src = r#"contract :: package {
-  expect :: import "std"
-  export answer :: () -> I64 { 42 }
+  expect :: use "std"
+  answer :: () -> I64 { 42 }
   t :: test { expect.eq(answer(), 42) }
+
+  expose { answer }
 }"#;
     let ir = lower(&[("contract.lt", src)], "contract.lt");
     let files = emit_package(&ir);
@@ -254,10 +274,12 @@ fn utf8_trim_indent_matches_mixed_indentation_runtime() {
 #[test]
 fn api_symbols_colliding_with_import_aliases_do_not_overwrite_each_other() {
     let src = r#"aliases_collide_py :: package {
-  export api m1 :: () -> I64 { 1 }
-  export api m1_2 :: () -> I64 { 2 }
-  export api _lt :: () -> I64 { 3 }
-  export api _lt_2 :: () -> I64 { 4 }
+  m1 :: api () -> I64 { 1 }
+  m1_2 :: api () -> I64 { 2 }
+  _lt :: api () -> I64 { 3 }
+  _lt_2 :: api () -> I64 { 4 }
+
+  expose { _lt, _lt_2, m1, m1_2 }
 }"#;
     let files = emit(&[("aliases_collide_py.lt", src)], "aliases_collide_py.lt");
     let module = find(&files, "gen/aliases_collide_py.py");

@@ -81,8 +81,10 @@ fn compile_rust(tag: &str, files: &[EmittedFile]) {
 #[test]
 fn predicate_negative_minimum_literals_render_without_overflow() {
     let source = r#"bounds_rs :: package {
-  export I8Min :: refine I8 where self >= -128
-  export I64Min :: refine I64 where self >= -9223372036854775808
+  I8Min :: refine I8 where self >= -128
+  I64Min :: refine I64 where self >= -9223372036854775808
+
+  expose { I8Min, I64Min }
 }"#;
     let ir = lower(&[("bounds_rs.lt", source)], "bounds_rs.lt");
     let files = emit_package(&ir);
@@ -95,14 +97,14 @@ fn predicate_negative_minimum_literals_render_without_overflow() {
 #[test]
 fn function_values_are_cloneable_rc_and_can_be_reassigned_in_captures() {
     let source = r#"fnv_rs :: package {
-  export apply :: (f: (I64) -> I64, x: I64) -> I64 { f(x) }
+  apply :: (f: (I64) -> I64, x: I64) -> I64 { f(x) }
 
-  export twice :: () -> Result<I64, NumError> {
+  twice :: () -> Result<I64, NumError> {
     g :: (x: I64) => x
     apply(g, 1) + apply(g, 2)
   }
 
-  export reassigned :: () -> I64 {
+  reassigned :: () -> I64 {
     f: (I64) -> I64 := (x: I64) => x
     change :: () => {
       f = (x: I64) => x
@@ -110,6 +112,8 @@ fn function_values_are_cloneable_rc_and_can_be_reassigned_in_captures() {
     change()
     f(1)
   }
+
+  expose { apply, reassigned, twice }
 }"#;
     let ir = lower(&[("fnv_rs.lt", source)], "fnv_rs.lt");
     let files = emit_package(&ir);
@@ -126,7 +130,7 @@ fn block_loop_and_match_bindings_restore_outer_variable_types() {
     let source = r#"scope_rs :: package {
   Choice :: enum { Num(I64) Text(Utf8) }
 
-  export shadow :: (flag: Bool, choice: Choice) -> Result<I64, NumError> {
+  shadow :: (flag: Bool, choice: Choice) -> Result<I64, NumError> {
     x: I64 :: 1
     if flag {
       x: Utf8 :: "shadow"
@@ -141,6 +145,8 @@ fn block_loop_and_match_bindings_restore_outer_variable_types() {
     }
     x + 1
   }
+
+  expose { shadow }
 }"#;
     let ir = lower(&[("scope_rs.lt", source)], "scope_rs.lt");
     let files = emit_package(&ir);
@@ -159,7 +165,7 @@ fn generic_enum_pattern_payloads_are_substituted() {
   Point :: struct { x: I64 y: I64 }
   E<T> :: enum { Wrap(T) Empty }
 
-  export take :: (e: E<Choice>) -> Result<I64, NumError> {
+  take :: (e: E<Choice>) -> Result<I64, NumError> {
     match e {
       E.Wrap(Choice.Num(v)) => v + 1
       E.Wrap(Choice.Text(_)) => Ok(0)
@@ -167,12 +173,14 @@ fn generic_enum_pattern_payloads_are_substituted() {
     }
   }
 
-  export take_point :: (e: E<Point>) -> Result<I64, NumError> {
+  take_point :: (e: E<Point>) -> Result<I64, NumError> {
     match e {
       E.Wrap(Point { x, y }) => x + y
       E.Empty => Ok(0)
     }
   }
+
+  expose { take, take_point }
 }"#;
     let ir = lower(&[("generic_pat_rs.lt", source)], "generic_pat_rs.lt");
     let files = emit_package(&ir);
@@ -188,9 +196,9 @@ fn generic_enum_pattern_payloads_are_substituted() {
 #[test]
 fn wrapped_capture_borrow_only_builtin_borrows_without_moving() {
     let source = r#"capture_builtin_rs :: package {
-  list { List }, option :: import "std"
+  list { List }, option :: use "std"
 
-  export run :: () -> I64 {
+  run :: () -> I64 {
     xs: List<I64> := [1, 2, 3]
     read :: () => {
       xs = xs.push(4)
@@ -198,6 +206,8 @@ fn wrapped_capture_borrow_only_builtin_borrows_without_moving() {
     }
     read()
   }
+
+  expose { run }
 }"#;
     let ir = lower(
         &[("capture_builtin_rs.lt", source)],
@@ -215,14 +225,16 @@ fn wrapped_capture_borrow_only_builtin_borrows_without_moving() {
 #[test]
 fn array_get_borrows_receiver_instead_of_moving_it() {
     let source = r#"array_rs :: package {
-  option :: import "std"
+  option :: use "std"
 
-  export read_twice :: () -> Result<I64, NumError> {
+  read_twice :: () -> Result<I64, NumError> {
     xs: I64[3] :: [1, 2, 3]
     a :: option.unwrap_or(xs[0], 0)
     b :: option.unwrap_or(xs[1], 0)
     a + b
   }
+
+  expose { read_twice }
 }"#;
     let ir = lower(&[("array_rs.lt", source)], "array_rs.lt");
     let files = emit_package(&ir);
@@ -255,18 +267,22 @@ impl DependencyResolver for FakeDependencies {
 #[test]
 fn usage_imports_generated_check_constructors_and_dependency_modules() {
     let dep = r#"dep_usage_rs :: package {
-  export make :: () -> I64 { 5 }
+  make :: () -> I64 { 5 }
+
+  expose { make }
 }"#;
     let main = r#"main_usage_rs :: package {
-  expect :: import "std"
-  dep_usage_rs as deps { make } :: import "acme"
+  expect :: use "std"
+  dep_usage_rs as deps { make } :: use "acme"
 
-  export Small :: refine I64 where self > 0
+  Small :: refine I64 where self > 0
 
   checks :: test {
     expect.eq(make(), 5)
     expect.eq(check_small(2), Some(2))
   }
+
+  expose { Small }
 }"#;
     let mut loader = MapLoader::new();
     loader.add("acme/dep_usage_rs.lt", dep);
@@ -297,7 +313,7 @@ fn usage_imports_generated_check_constructors_and_dependency_modules() {
 #[test]
 fn lambda_expression_has_function_type_even_when_body_is_unit() {
     let source = r#"lambda_ty_rs :: package {
-  export run :: () -> I64 {
+  run :: () -> I64 {
     f :: if true {
       () => {
       }
@@ -308,6 +324,8 @@ fn lambda_expression_has_function_type_even_when_body_is_unit() {
     f()
     1
   }
+
+  expose { run }
 }"#;
     let ir = lower(&[("lambda_ty_rs.lt", source)], "lambda_ty_rs.lt");
     let files = emit_package(&ir);
@@ -322,15 +340,17 @@ fn lambda_expression_has_function_type_even_when_body_is_unit() {
 #[test]
 fn match_guard_prelude_does_not_move_non_copy_variables() {
     let source = r#"guard_move_rs :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export api f :: (xs: List<I64>) -> U64 {
+  f :: api (xs: List<I64>) -> U64 {
     n := 0
     match Some(xs.len()) {
       Some(len) if (() => n >= 0)() && xs.len() == len => xs.len()
       _ => xs.len()
     }
   }
+
+  expose { f }
 }"#;
     let ir = lower(&[("guard_move_rs.lt", source)], "guard_move_rs.lt");
     let files = emit_package(&ir);
@@ -347,9 +367,11 @@ fn special_names_and_type_named_self_are_escaped_injectively() {
     crate: I64
   }
 
-  export read :: (v: Self) -> Result<I64, NumError> {
+  read :: (v: Self) -> Result<I64, NumError> {
     v.self + v.self_
   }
+
+  expose { read }
 }"#;
     let ir = lower(&[("names_rs.lt", source)], "names_rs.lt");
     let files = emit_package(&ir);
@@ -365,7 +387,9 @@ fn special_names_and_type_named_self_are_escaped_injectively() {
 #[test]
 fn package_named_lt_does_not_collide_with_runtime_module() {
     let source = r#"lt :: package {
-  export value :: () -> I64 { 7 }
+  value :: () -> I64 { 7 }
+
+  expose { value }
 }"#;
     let ir = lower(&[("lt.lt", source)], "lt.lt");
     let files = emit_package(&ir);
@@ -378,7 +402,7 @@ fn package_named_lt_does_not_collide_with_runtime_module() {
 #[test]
 fn runner_rejects_changing_argument_recursive_generics() {
     let source = r#"p :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
   K<T> :: enum {
     Marker(List<U8>)
@@ -386,7 +410,9 @@ fn runner_rejects_changing_argument_recursive_generics() {
     Next(K<List<T>>)
   }
 
-  export show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+  show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+
+  expose { show_k }
 }"#;
     let ir = lower(&[("p.lt", source)], "p.lt");
     let module = ir.modules.iter().find(|m| m.name == "p").expect("module");

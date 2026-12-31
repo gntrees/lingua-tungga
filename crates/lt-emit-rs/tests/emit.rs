@@ -53,12 +53,14 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 fn upper_snake_bindings_keep_uppercase() {
     let src = r#"
 money :: package {
-  export MAX_AMOUNT: I64 :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
   LIMIT: I64 :: 42
 
-  export read :: () -> I64 {
+  read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
+
+  expose { MAX_AMOUNT, read }
 }
 "#;
     let files = emit(&[("money.lt", src)], "money.lt");
@@ -90,10 +92,12 @@ keywords :: package {
 
   fn :: (mut: I64) -> I64 { mut }
 
-  export run :: (let: I64, self: I64) -> I64 {
+  run :: (let: I64, self: I64) -> I64 {
     let :: if let == self { let } else { self }
     S(let: let, self: self, static: let).let
   }
+
+  expose { run }
 }
 "#;
     let files = emit(&[("keywords.lt", src)], "keywords.lt");
@@ -122,9 +126,11 @@ p :: package {
     Empty
   }
 
-  export to_string :: (e: E<I64>) -> Utf8 { "one" }
+  to_string :: (e: E<I64>) -> Utf8 { "one" }
 
-  export label :: (e: E<I64>) -> Utf8 { `${e}` }
+  label :: (e: E<I64>) -> Utf8 { `${e}` }
+
+  expose { label, to_string }
 }
 "#;
     let files = emit(&[("p.lt", src)], "p.lt");
@@ -143,7 +149,9 @@ generic_override :: package {
 
   to_string<T> :: (b: Boxed<T>) -> Utf8 { `v=${b.value}` }
 
-  export label :: (b: Boxed<I64>) -> Utf8 { `${b}` }
+  label :: (b: Boxed<I64>) -> Utf8 { `${b}` }
+
+  expose { label }
 }
 "#;
     let files = emit(&[("generic_override.lt", src)], "generic_override.lt");
@@ -167,7 +175,9 @@ fn generic_display_override_on_non_generic_type_is_rejected() {
 p :: package {
   Point :: struct { x: I64 }
 
-  export to_string<T> :: (p: Point) -> Utf8 { "point" }
+  to_string<T> :: (p: Point) -> Utf8 { "point" }
+
+  expose { to_string }
 }
 "#;
     let mut loader = MapLoader::new();
@@ -188,7 +198,7 @@ p :: package {
 fn recursive_generic_enum_with_changing_args_terminates_emission() {
     let src = r#"
 p :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
   K<T> :: enum {
     Marker(List<U8>)
@@ -196,7 +206,9 @@ p :: package {
     Next(K<List<T>>)
   }
 
-  export show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+  show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+
+  expose { show_k }
 }
 "#;
     let files = emit(&[("p.lt", src)], "p.lt");
@@ -208,16 +220,18 @@ p :: package {
 fn generated_helpers_do_not_shadow_module_functions() {
     let src = r#"
 list_collision :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
   list_value :: () -> U64 { 7 }
-  export append_seven :: (xs: List<I64>) -> List<I64> {
+  append_seven :: (xs: List<I64>) -> List<I64> {
     xs.push(7)
   }
 
-  export read_value :: () -> U64 {
+  read_value :: () -> U64 {
     list_value()
   }
+
+  expose { append_seven, read_value }
 }
 "#;
     let files = emit(&[("list_collision.lt", src)], "list_collision.lt");
@@ -234,7 +248,7 @@ list_collision :: package {
 fn a_source_local_named_captured_value_is_not_wrapped() {
     let src = r#"
 captured_local :: package {
-  export run :: () -> I64 {
+  run :: () -> I64 {
     inner :: () => {
       captured_value: I64 := 1
       captured_value = 2
@@ -242,6 +256,8 @@ captured_local :: package {
     }
     inner()
   }
+
+  expose { run }
 }
 "#;
     let files = emit(&[("captured_local.lt", src)], "captured_local.lt");
@@ -257,9 +273,9 @@ captured_local :: package {
 fn usage_matches_are_compact() {
     let src = r#"
 compact :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api pick :: (o: Option<I64>) -> Result<I64, NumError> {
+  pick :: api (o: Option<I64>) -> Result<I64, NumError> {
     Ok(match o {
       Some(value) => value
       None => 0
@@ -269,6 +285,8 @@ compact :: package {
   checks :: test {
     expect.eq(pick(Some(3)), 3)
   }
+
+  expose { pick }
 }
 "#;
     let files = usage_files(&[("compact.lt", src)], "compact.lt");
@@ -286,14 +304,16 @@ compact :: package {
 
 const NATIVE_FS: &str = r#"
 fs :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (file: File, path: Utf8) -> Utf8
-  export close :: (file: File)
+  read :: (file: File, path: Utf8) -> Utf8
+  close :: (file: File)
+
+  expose { File, MAX_PATH, close, read }
 }
 "#;
 
@@ -369,27 +389,29 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
 const RUNTIME_CHECKS: &str = r#"
 check_demo :: package {
 
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export api Small :: struct {
+Small :: api struct {
   n: U8
 } invariant self.n > 0 && n < 10
 
-export api Signed :: struct {
+Signed :: api struct {
   n: I64
 } invariant n >= 0
 
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
 
 Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+expose { Color, Month, Range, Signed, Small }
 
 }
 "#;

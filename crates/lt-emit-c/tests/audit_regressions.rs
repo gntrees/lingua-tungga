@@ -113,13 +113,13 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 #[test]
 fn nested_shadowing_restores_outer_types_and_loop_bindings() {
     let source = r#"shadow_c :: package {
-  expect :: import "std"
-  export api sign_after :: (flag: Bool, x: I8) -> Bool {
+  expect :: use "std"
+  sign_after :: api (flag: Bool, x: I8) -> Bool {
     if flag { x: U8 :: 1
       if x > 0 { } }
     x < 0
   }
-  export api loop_shadow :: () -> I64 {
+  loop_shadow :: api () -> I64 {
     x: I64 :: 1
     for x in [2, 3] { }
     x
@@ -129,6 +129,8 @@ fn nested_shadowing_restores_outer_types_and_loop_bindings() {
     expect.eq(sign_after(false, -1), true)
     expect.eq(loop_shadow(), 1)
   }
+
+  expose { loop_shadow, sign_after }
 }"#;
     let ir = lower(&[("shadow_c.lt", source)], "shadow_c.lt");
     let files = emit_package_with_tests(&ir);
@@ -138,7 +140,9 @@ fn nested_shadowing_restores_outer_types_and_loop_bindings() {
 #[test]
 fn predicate_arithmetic_is_checked_at_fixed_width() {
     let source = r#"pred_c :: package {
-  export Small :: refine U8 where self + 200 <= 255
+  Small :: refine U8 where self + 200 <= 255
+
+  expose { Small }
 }"#;
     let ir = lower(&[("pred_c.lt", source)], "pred_c.lt");
     let files = emit_package(&ir);
@@ -164,15 +168,17 @@ fn predicate_arithmetic_is_checked_at_fixed_width() {
 #[test]
 fn unit_equality_and_assertions_compile() {
     let source = r#"unit_c :: package {
-  expect :: import "std"
-  export api side :: () { }
-  export api same :: () -> Bool { side() == side() }
-  export api different :: () -> Bool { side() != side() }
+  expect :: use "std"
+  side :: api () { }
+  same :: api () -> Bool { side() == side() }
+  different :: api () -> Bool { side() != side() }
   t :: test {
     expect.eq(side(), side())
     expect.true(same())
     expect.false(different())
   }
+
+  expose { different, same, side }
 }"#;
     let ir = lower(&[("unit_c.lt", source)], "unit_c.lt");
     let files = emit_package_with_tests(&ir);
@@ -182,7 +188,7 @@ fn unit_equality_and_assertions_compile() {
 #[test]
 fn unit_function_references_use_void_adaptors() {
     let source = r#"unit_fn_ref_c :: package {
-  expect :: import "std"
+  expect :: use "std"
   ignore :: (x: I64) { }
   apply :: (f: (I64)) -> I64 {
     f(0)
@@ -191,6 +197,8 @@ fn unit_function_references_use_void_adaptors() {
   run :: test {
     expect.eq(apply(ignore), 42)
   }
+
+  expose { apply }
 }"#;
     let ir = lower(&[("unit_fn_ref_c.lt", source)], "unit_fn_ref_c.lt");
     let files = emit_package_with_tests(&ir);
@@ -200,18 +208,20 @@ fn unit_function_references_use_void_adaptors() {
 #[test]
 fn keyword_escape_prefix_does_not_collide_with_user_identifiers() {
     let source = r#"keyword_prefix_c :: package {
-  expect :: import "std"
-  export S :: struct {
+  expect :: use "std"
+  S :: struct {
     static: I64
     _lt_kw_static: I64
   }
-  export api check :: () -> Bool {
+  check :: api () -> Bool {
     s :: S(static: 1, _lt_kw_static: 2)
     s.static == 1 && s._lt_kw_static == 2
   }
   run :: test {
     expect.true(check())
   }
+
+  expose { S, check }
 }"#;
     let ir = lower(&[("keyword_prefix_c.lt", source)], "keyword_prefix_c.lt");
     let files = emit_package_with_tests(&ir);
@@ -223,10 +233,10 @@ fn keyword_escape_prefix_does_not_collide_with_user_identifiers() {
 #[test]
 fn unit_storage_positions_use_byte_placeholder() {
     let source = r#"unit_storage :: package {
-  list { List }, expect :: import "std"
-  export api helper :: () { }
-  export id<T> :: (x: T) -> T { x }
-  export Wrap<T> :: struct { value: T }
+  list { List }, expect :: use "std"
+  helper :: api () { }
+  id<T> :: (x: T) -> T { x }
+  Wrap<T> :: struct { value: T }
   t :: test {
     id(helper())
     w :: Wrap(value: helper())
@@ -234,6 +244,8 @@ fn unit_storage_positions_use_byte_placeholder() {
     expect.eq(w.value, helper())
     expect.eq(xs.len(), 1)
   }
+
+  expose { Wrap, helper, id }
 }"#;
     let ir = lower(&[("unit_storage.lt", source)], "unit_storage.lt");
     let files = emit_package_with_tests(&ir);
@@ -246,13 +258,15 @@ fn unit_storage_positions_use_byte_placeholder() {
 #[test]
 fn map_contains_key_accepts_non_lvalue_receiver() {
     let source = r#"map_receiver :: package {
-  map { Map } :: import "std"
-  expect :: import "std"
-  export get_map :: () -> Map<Utf8, I64> { map.empty().insert("a", 1) }
-  export api has_a :: () -> Bool { get_map().contains_key("a") }
+  map { Map } :: use "std"
+  expect :: use "std"
+  get_map :: () -> Map<Utf8, I64> { map.empty().insert("a", 1) }
+  has_a :: api () -> Bool { get_map().contains_key("a") }
   t :: test {
     expect.eq(has_a(), true)
   }
+
+  expose { get_map, has_a }
 }"#;
     let ir = lower(&[("map_receiver.lt", source)], "map_receiver.lt");
     let files = emit_package_with_tests(&ir);
@@ -270,17 +284,23 @@ fn package_and_item_components_join_injectively() {
         lt_emit_c::named_base("foo_bar", "baz", true)
     );
     let first = r#"foo :: package {
-  export bar_baz :: (n: I64) -> I64 { n }
+  bar_baz :: (n: I64) -> I64 { n }
+
+  expose { bar_baz }
 }
 "#;
     let second = r#"foo_bar :: package {
-  export baz :: (n: I64) -> I64 { n }
+  baz :: (n: I64) -> I64 { n }
+
+  expose { baz }
 }
 "#;
     let main = r#"main_collision :: package {
-  foo { bar_baz as one } :: import
-  foo_bar { baz as two } :: import
-  export both :: () -> Bool { one(1) == 1 || two(2) == 2 }
+  foo { bar_baz as one } :: use
+  foo_bar { baz as two } :: use
+  both :: () -> Bool { one(1) == 1 || two(2) == 2 }
+
+  expose { both }
 }
 "#;
     let ir = lower(
@@ -296,12 +316,14 @@ fn package_and_item_components_join_injectively() {
 #[test]
 fn usage_includes_captured_lambda_env_structs() {
     let source = r#"usage_lambda :: package {
-  list { List }, expect :: import "std"
-  export api base_value :: () -> I64 { 1 }
+  list { List }, expect :: use "std"
+  base_value :: api () -> I64 { 1 }
   t :: test {
     base :: base_value()
     expect.true([1, 2].any((x) => x == base))
   }
+
+  expose { base_value }
 }"#;
     let ir = lower(&[("usage_lambda.lt", source)], "usage_lambda.lt");
     let files = emit_usage_without_tests(&ir);
@@ -320,17 +342,19 @@ fn usage_includes_captured_lambda_env_structs() {
 #[test]
 fn keyword_escape_keeps_keyword_and_trailing_underscore_distinct() {
     let source = r#"keywords_c :: package {
-  expect :: import "std"
-  export S :: struct {
+  expect :: use "std"
+  S :: struct {
     static: I64
     static_: I64
   }
-  export api both :: (static: I64, static_: I64) -> Bool {
+  both :: api (static: I64, static_: I64) -> Bool {
     S(static: static, static_: static_).static == 1 && S(static: static, static_: static_).static_ == 2
   }
   t :: test {
     expect.true(both(1, 2))
   }
+
+  expose { S, both }
 }"#;
     let ir = lower(&[("keywords_c.lt", source)], "keywords_c.lt");
     let files = emit_package_with_tests(&ir);
