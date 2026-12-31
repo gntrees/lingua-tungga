@@ -146,3 +146,15 @@ export g :: (xs: List<I64>) -> I64 {
         "expected continue diagnostic, got {messages:#?}"
     );
 }
+
+#[test]
+fn builtin_lambda_block_return_uses_the_lambda_result() {
+    let source = pkg(
+        "lambda_return",
+        r#"list { List } :: import "std"
+export f :: (xs: List<I64>) -> List<Result<I64, NumError>> {
+  xs.map((x) => { return x + 1 })
+}"#,
+    );
+    assert_ok(&[("lambda_return.lt", source.as_str())], "lambda_return.lt");
+}

@@ -10822,8 +10822,8 @@ impl<'a> Checker<'a> {
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
         let previous_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
         let body_ty = match body {
-            LambdaBody::Expr(expr) => self.check_expr(expr, None),
-            LambdaBody::Block(block) => self.check_block(block, None),
+            LambdaBody::Expr(expr) => self.check_expr(expr, Some(&ret)),
+            LambdaBody::Block(block) => self.check_block(block, Some(&ret)),
         };
         self.loop_depth = previous_loop_depth;
         self.ret = previous_ret;
