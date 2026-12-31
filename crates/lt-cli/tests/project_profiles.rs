@@ -4626,3 +4626,119 @@ blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
         member_before
     );
 }
+
+#[test]
+fn migrate_fails_on_invalid_config_overlay_without_writing() {
+    let dir = temp_project("migrate-invalid-config");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "lt.config.lt",
+        "lt_config :: package {\n  helper :: import\n}\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+    );
+    let before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    let output = run_in(&dir, &["migrate", "--write", "src"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(err.contains("lt.config.lt"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn migrate_member_file_reuses_root_workspace_dependency_without_duplicating() {
+    let dir = temp_project("migrate-root-dep");
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\nblog = { git = \"https://github.com/acme/blog\", version = \"v1.2.0\" }\n",
+    );
+    write(&dir, "a_root.lt", APP);
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/src/post.lt",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+    );
+    let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
+    let output = run_in(&dir, &["migrate", "--write", "."]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
+    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        root_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/lt.toml")).unwrap(),
+        member_before
+    );
+}
+
+#[test]
+fn migrate_member_file_rejects_conflicting_root_workspace_dependency() {
+    let dir = temp_project("migrate-root-dep-conflict");
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\nblog = { git = \"https://github.com/acme/blog\", version = \"v1.0.0\" }\n",
+    );
+    write(&dir, "a_root.lt", APP);
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/src/post.lt",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+    );
+    let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
+    let output = run_in(&dir, &["migrate", "--write", "."]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        root_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/lt.toml")).unwrap(),
+        member_before
+    );
+}
+
+#[test]
+fn migrate_member_file_uses_root_profile_dependency_without_folding_it_into_member_base() {
+    let dir = temp_project("migrate-root-profile-dep");
+    write(
+        &dir,
+        "lt.toml",
+        "[workspace]\nmembers = [\"app\"]\n\n[profiles.ci.dependencies]\nblog = { git = \"https://github.com/acme/blog\", version = \"v1.2.0\" }\n",
+    );
+    write(&dir, "a_root.lt", APP);
+    write(&dir, "app/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "app/src/post.lt",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+    );
+    let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
+    let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
+    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        root_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("app/lt.toml")).unwrap(),
+        member_before
+    );
+}

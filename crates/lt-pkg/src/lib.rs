@@ -3417,6 +3417,8 @@ pub struct Manager {
     pub offline: bool,
     pub fetched: Vec<String>,
     pub load_error: Option<String>,
+    /// Manifest/workspace composition error, independent of lock errors.
+    manifest_error: Option<String>,
     /// Lock read/version errors are fatal for commands other than `update --all`.
     lock_load_error: Option<String>,
     pub warnings: Vec<String>,
@@ -3758,6 +3760,7 @@ impl Manager {
         // Update commands are the repair path for an unreadable/old lock, so
         // they start from an empty lock instead of refusing to run. `add`,
         // `remove`, and `update <key>` still check `lock_load_error` below.
+        let manifest_error_value = manifest_error.clone();
         let load_error = if mode == Mode::Update {
             manifest_error
         } else {
@@ -3775,6 +3778,7 @@ impl Manager {
             offline: false,
             fetched: Vec::new(),
             load_error,
+            manifest_error: manifest_error_value,
             lock_load_error,
             warnings: Vec::new(),
             origin_root,
@@ -3913,11 +3917,9 @@ impl Manager {
             .collect()
     }
 
-    /// Effective manifest for a workspace root or member directory, if it is
-    /// part of this manager's discovered workspace.
-    pub fn effective_manifest_for_dir(&self, manifest_root: &Path) -> Option<Manifest> {
-        let dir = absolute_path(manifest_root);
-        self.manifests.get(&dir).cloned()
+    /// Manifest/workspace composition error, independent of lock errors.
+    pub fn manifest_error(&self) -> Option<&str> {
+        self.manifest_error.as_deref()
     }
 
     /// Names of every profile defined in the workspace (root and members).
