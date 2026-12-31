@@ -399,6 +399,43 @@ impl<'a> Lexer<'a> {
                                             return false;
                                         }
                                     }
+                                    '`' => {
+                                        let mut template_closed = false;
+                                        while let Some((_, inner)) = chars.next() {
+                                            if inner == '\\' {
+                                                chars.next();
+                                            } else if inner == '`' {
+                                                template_closed = true;
+                                                break;
+                                            }
+                                        }
+                                        if !template_closed {
+                                            return false;
+                                        }
+                                    }
+                                    '/' if matches!(chars.peek(), Some(&(_, '/'))) => {
+                                        chars.next();
+                                        for (_, inner) in chars.by_ref() {
+                                            if inner == '\n' {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    '/' if matches!(chars.peek(), Some(&(_, '*'))) => {
+                                        chars.next();
+                                        let mut previous = '\0';
+                                        let mut comment_closed = false;
+                                        for (_, inner) in chars.by_ref() {
+                                            if previous == '*' && inner == '/' {
+                                                comment_closed = true;
+                                                break;
+                                            }
+                                            previous = inner;
+                                        }
+                                        if !comment_closed {
+                                            return false;
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }

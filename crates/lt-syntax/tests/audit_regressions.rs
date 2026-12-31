@@ -91,3 +91,16 @@ fn import_items_and_destructuring_aliases_reject_active_keywords() {
         destructure.diagnostics
     );
 }
+
+#[test]
+fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
+    let src = r#"p :: package {
+  export f :: (g: (I64) -> I64, x: I64) -> Element {
+    g(1)
+    <A value={x /* } */} label={`}`} />
+  }
+}
+"#;
+    let file = parse_clean(src);
+    assert!(!file.packages[0].items.is_empty());
+}
