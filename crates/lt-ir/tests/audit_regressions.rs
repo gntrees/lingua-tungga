@@ -68,8 +68,14 @@ fn bindings_ordered_after_callee_binding_in_call_value() {
         .iter()
         .map(|binding| binding.name.as_str())
         .collect();
-    let f = names.iter().position(|name| *name == "F").expect("F binding");
-    let a = names.iter().position(|name| *name == "A").expect("A binding");
+    let f = names
+        .iter()
+        .position(|name| *name == "F")
+        .expect("F binding");
+    let a = names
+        .iter()
+        .position(|name| *name == "A")
+        .expect("A binding");
     assert!(f < a, "expected F before A, got {names:?}");
 }
 
@@ -239,5 +245,41 @@ fn nested_lambda_capture_snapshots_are_not_emitted_after_their_uses() {
     assert!(
         debug[..first].ends_with("name: \""),
         "snapshot was used before its declaration: {debug}"
+    );
+}
+
+#[test]
+fn match_guard_capture_prelude_is_not_hoisted_before_scrutinee() {
+    let ir = lower(
+        r#"guard_capture :: package {
+  export f :: () -> I64 {
+    n := 0
+    match (if true {
+      n = 1
+      Some(0)
+    } else {
+      None
+    }) {
+      Some(_) if (() => n > 0)() => 1
+      _ => 0
+    }
+  }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "guard_capture")
+        .expect("guard_capture module");
+    let f = module
+        .functions
+        .iter()
+        .find(|function| function.name == "f")
+        .expect("f function");
+    assert_eq!(
+        f.body.stmts.len(),
+        2,
+        "guard snapshot was hoisted before the scrutinee: {:#?}",
+        f.body.stmts
     );
 }

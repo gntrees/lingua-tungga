@@ -2490,12 +2490,12 @@ impl<'a> Lowerer<'a> {
                 return snapshot.clone();
             }
         }
-        let Some((owner_scope, ty)) =
-            self.scopes
-                .iter()
-                .enumerate()
-                .rev()
-                .find_map(|(index, scope)| scope.get(name).map(|ty| (index, ty.clone())))
+        let Some((owner_scope, ty)) = self
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, scope)| scope.get(name).map(|ty| (index, ty.clone())))
         else {
             return name.to_string();
         };
@@ -4260,7 +4260,6 @@ impl<'a> Lowerer<'a> {
         let result_ty = self.ty_of(whole);
 
         let mut lowered = Vec::new();
-        let mut hoisted = Vec::new();
         for arm in arms {
             // An or-pattern is expanded into one arm per alternative, sharing the
             // body: the checker already proved every alternative binds the same
@@ -4289,7 +4288,26 @@ impl<'a> Lowerer<'a> {
             // created inside an arm.
             let base = self.pending.len();
             let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
-            hoisted.extend(self.pending.drain(base..));
+            let guard_prelude: Vec<IrStmt> = self.pending.drain(base..).collect();
+            let guard = match (guard, guard_prelude.is_empty()) {
+                (Some(guard), false) => {
+                    let mut stmts = guard_prelude;
+                    stmts.push(IrStmt::Return(Some(guard)));
+                    Some(IrExpr::CallValue {
+                        callee: Box::new(IrExpr::Lambda {
+                            params: Vec::new(),
+                            ret: Ty::Bool,
+                            body: IrLambdaBody::Block(IrBlock {
+                                stmts,
+                                ty: Ty::Unit,
+                            }),
+                        }),
+                        args: Vec::new(),
+                        ty: Ty::Bool,
+                    })
+                }
+                (guard, _) => guard,
+            };
             let body = match &arm.body {
                 MatchBody::Expr(expr) => {
                     let base = self.pending.len();
@@ -4313,7 +4331,6 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.pending.extend(scrutinee_prelude);
-        self.pending.extend(hoisted);
 
         IrExpr::Match {
             scrutinee: Box::new(scrutinee_ir),
@@ -4322,27 +4339,27 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
-    let mut out = Vec::new();
-    fn collect(pattern: &IrPattern, out: &mut Vec<(String, Ty)>) {
-        match pattern {
-            IrPattern::Binding { name, ty } => out.push((name.clone(), ty.clone())),
-            IrPattern::Struct { fields, .. } => {
-                for (_, _, field) in fields {
-                    collect(field, out);
+    fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
+        let mut out = Vec::new();
+        fn collect(pattern: &IrPattern, out: &mut Vec<(String, Ty)>) {
+            match pattern {
+                IrPattern::Binding { name, ty } => out.push((name.clone(), ty.clone())),
+                IrPattern::Struct { fields, .. } => {
+                    for (_, _, field) in fields {
+                        collect(field, out);
+                    }
                 }
-            }
-            IrPattern::Variant { args, .. } => {
-                for arg in args {
-                    collect(arg, out);
+                IrPattern::Variant { args, .. } => {
+                    for arg in args {
+                        collect(arg, out);
+                    }
                 }
+                IrPattern::Wildcard => {}
             }
-            IrPattern::Wildcard => {}
         }
+        collect(pattern, &mut out);
+        out
     }
-    collect(pattern, &mut out);
-    out
-}
 
     fn pattern(
         &mut self,
@@ -4680,4 +4697,3 @@ fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
         }
     }
 }
-
