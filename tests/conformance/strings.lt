@@ -1,5 +1,5 @@
 strings :: package {
-  expect, list, utf8 :: import "std"
+  expect, list, utf8 :: use "std"
 
   split_and_join_round_trip :: test {
     expect.eq("a,b,c".split(","), ["a", "b", "c"])

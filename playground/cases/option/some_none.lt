@@ -1,19 +1,19 @@
 some_none :: package {
-  expect, option :: import "std"
+  expect, option :: use "std"
 
-  export api one :: () -> Option<I64> {
+  one :: api () -> Option<I64> {
     Some(1)
   }
 
-  export api nothing :: () -> Option<I64> {
+  nothing :: api () -> Option<I64> {
     None
   }
 
-  export api one_is_some :: () -> Bool {
+  one_is_some :: api () -> Bool {
     one().is_some()
   }
 
-  export api nothing_is_none :: () -> Bool {
+  nothing_is_none :: api () -> Bool {
     nothing().is_none()
   }
 
@@ -32,4 +32,6 @@ some_none :: package {
   is_none :: test {
     expect.true(nothing_is_none())
   }
+
+  expose { nothing, nothing_is_none, one, one_is_some }
 }

@@ -1,16 +1,16 @@
 tagged :: package {
-  display, expect, list { List } :: import "std"
+  display, expect, list { List } :: use "std"
 
-  export SqlArg :: enum {
+  SqlArg :: enum {
     I(I64)
     S(Utf8)
   }
 
-  export Query :: struct {
+  Query :: struct {
     text: Utf8
   }
 
-  export compose :: (parts: List<Utf8>, values: List<SqlArg>) -> Query {
+  compose :: (parts: List<Utf8>, values: List<SqlArg>) -> Query {
     rendered :: values.map(
       (value) => (match value {
         SqlArg.I(n) => `i${n}`
@@ -40,4 +40,6 @@ tagged :: package {
   to_string_works_on_nominal_values :: test {
     expect.eq(SqlArg.I(7).to_string(), "SqlArg.I(7)")
   }
+
+  expose { Query, SqlArg, compose }
 }

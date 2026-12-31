@@ -1,5 +1,7 @@
 units :: package {
-  export api Price :: struct {
+  Price :: api struct {
     amount: I64
   }
+
+  expose { Price }
 }

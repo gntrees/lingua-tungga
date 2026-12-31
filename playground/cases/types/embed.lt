@@ -1,21 +1,21 @@
 embed_widen :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Base :: struct {
+  Base :: api struct {
     name: Utf8
     size: I64
   }
 
-  export api Derived :: struct {
+  Derived :: api struct {
     embed base: Base
     extra: Utf8
   }
 
-  export api describe :: (b: Base) -> Utf8 {
+  describe :: api (b: Base) -> Utf8 {
     `${b.name}:${b.size}`
   }
 
-  export api widen :: (d: Derived) -> Base {
+  widen :: api (d: Derived) -> Base {
     d
   }
 
@@ -26,4 +26,6 @@ embed_widen :: package {
     expect.eq(d.base.size, 3)
     expect.eq(d.extra, "x")
   }
+
+  expose { Base, Derived, describe, widen }
 }

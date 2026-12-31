@@ -6,15 +6,15 @@
 // alias (`lt`)
 // - a `match` binding that is never used (Go rejects unused locals)
 emitter_edges :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Shape :: enum {
+  Shape :: enum {
     Circle(I64)
     Square(I64)
     Named(Utf8, I64)
   }
 
-  export area :: (shape: Shape) -> Result<I64, NumError> {
+  area :: (shape: Shape) -> Result<I64, NumError> {
     match shape {
       Shape.Circle(r) => r * r * 3
       Shape.Square(side) => side * side
@@ -22,7 +22,7 @@ emitter_edges :: package {
     }
   }
 
-  export describe :: (shape: Shape) -> Utf8 {
+  describe :: (shape: Shape) -> Utf8 {
     match shape {
       Shape.Circle(r) => {
         text :: if r > 10 {
@@ -44,15 +44,15 @@ emitter_edges :: package {
     }
   }
 
-  export int :: () -> I64 {
+  int :: () -> I64 {
     1
   }
 
-  export str :: () -> Utf8 {
+  str :: () -> Utf8 {
     "s"
   }
 
-  export lt :: () -> Bool {
+  lt :: () -> Bool {
     true
   }
 
@@ -80,4 +80,6 @@ emitter_edges :: package {
   unused_match_binding :: test {
     expect.eq(unused_binding(Shape.Circle(1)), "circle")
   }
+
+  expose { Shape, area, describe, int, lt, str }
 }

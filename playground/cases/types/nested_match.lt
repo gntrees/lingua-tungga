@@ -1,7 +1,7 @@
 nested_match_case :: package {
-  expect, json { Value } :: import "std"
+  expect, json { Value } :: use "std"
 
-  export api unwrap_nested :: (x: Option<Option<I64>>) -> I64 {
+  unwrap_nested :: api (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 0
@@ -9,7 +9,7 @@ nested_match_case :: package {
     }
   }
 
-  export api kind :: (text: Utf8) -> Utf8 {
+  kind :: api (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(Value.Int(n)) => `int ${n}`
       Ok(Value.Str(s)) => `str ${s}`
@@ -26,4 +26,6 @@ nested_match_case :: package {
     expect.eq(kind(`"x"`), "str x")
     expect.eq(kind("true"), "other")
   }
+
+  expose { kind, unwrap_nested }
 }

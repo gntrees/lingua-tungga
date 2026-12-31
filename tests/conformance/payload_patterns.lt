@@ -1,50 +1,50 @@
 // Pattern shapes the emitters used to break on: a named catch-all arm and a
 // struct payload read from an enum variant.
 payload_patterns :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
-  export Shape :: enum {
+  Shape :: enum {
     At(Point)
     Nowhere
   }
 
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
   }
 
-  export Kind :: enum {
+  Kind :: enum {
     K1
     K2
   }
 
-  export Holder :: struct {
+  Holder :: struct {
     kind: Kind
   }
 
-  export HolderWithCount :: struct {
+  HolderWithCount :: struct {
     kind: Kind
     n: I64
   }
 
-  export Flags :: struct {
+  Flags :: struct {
     left: Kind
     right: Kind
   }
 
-  export counted :: (h: HolderWithCount) -> Result<I64, NumError> {
+  counted :: (h: HolderWithCount) -> Result<I64, NumError> {
     match h {
       HolderWithCount { kind: Kind.K1, n } => Ok(n)
       HolderWithCount { kind: Kind.K2, n } => n + 10
     }
   }
 
-  export flags_of :: (f: Flags) -> I64 {
+  flags_of :: (f: Flags) -> I64 {
     match f {
       Flags { left: Kind.K1, right: Kind.K2 } => 1
       Flags { left: Kind.K2, right: Kind.K1 } => 2
@@ -52,28 +52,28 @@ payload_patterns :: package {
     }
   }
 
-  export kind_of :: (h: Holder) -> I64 {
+  kind_of :: (h: Holder) -> I64 {
     match h {
       Holder { kind: Kind.K1 } => 1
       Holder { kind: Kind.K2 } => 2
     }
   }
 
-  export hue :: (c: Color) -> I64 {
+  hue :: (c: Color) -> I64 {
     match c {
       Red => 1
       other => 2
     }
   }
 
-  export point_x :: (s: Shape) -> I64 {
+  point_x :: (s: Shape) -> I64 {
     match s {
       At(Point { x }) => x
       Nowhere => 0
     }
   }
 
-  export wildcard :: (c: Color) -> I64 {
+  wildcard :: (c: Color) -> I64 {
     match c {
       Red => 1
       _ => 2
@@ -109,5 +109,21 @@ payload_patterns :: package {
   struct_payload :: test {
     expect.eq(point_x(Shape.At(Point(x: 4, y: 5))), 4)
     expect.eq(point_x(Shape.Nowhere), 0)
+  }
+
+  expose {
+    Color,
+    Flags,
+    Holder,
+    HolderWithCount,
+    Kind,
+    Point,
+    Shape,
+    counted,
+    flags_of,
+    hue,
+    kind_of,
+    point_x,
+    wildcard,
   }
 }

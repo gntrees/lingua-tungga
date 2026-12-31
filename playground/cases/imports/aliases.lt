@@ -1,8 +1,8 @@
 aliases :: package {
-  money as cash { Price as P, label as format } :: import
-  expect :: import "std"
+  money as cash { Price as P, label as format } :: use
+  expect :: use "std"
 
-  export api tag :: (amount: I64) -> Utf8 {
+  tag :: api (amount: I64) -> Utf8 {
     price: P :: cash.Price(amount: amount)
     format(price)
   }
@@ -11,4 +11,6 @@ aliases :: package {
     expect.eq(tag(12), "Rp12")
     expect.eq(cash.Price(amount: 7).amount, 7)
   }
+
+  expose { tag }
 }

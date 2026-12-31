@@ -1,7 +1,7 @@
 generic_enums :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export MaybeBox<T> :: enum {
+  MaybeBox<T> :: enum {
     Empty
     Value(T)
   }
@@ -31,4 +31,6 @@ generic_enums :: package {
     expect.eq(describe_int(MaybeBox.Value(7)), "value:7")
     expect.eq(describe_str(MaybeBox.Value("bo")), "value:bo")
   }
+
+  expose { MaybeBox }
 }

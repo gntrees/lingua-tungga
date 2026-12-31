@@ -1,28 +1,28 @@
 catalog :: package {
-  book { Book } :: import
-  list { List } :: import "std"
+  book { Book } :: use
+  list { List } :: use "std"
 
-  export Catalog :: struct {
+  Catalog :: struct {
     books: List<Book>
   }
 
-  export empty :: () -> Catalog {
+  empty :: () -> Catalog {
     Catalog(books: [])
   }
 
-  export add :: (c: Catalog, book: Book) -> Catalog {
+  add :: (c: Catalog, book: Book) -> Catalog {
     Catalog(books: c.books.push(book))
   }
 
-  export size :: (c: Catalog) -> U64 {
+  size :: (c: Catalog) -> U64 {
     c.books.len()
   }
 
-  export find_by_author :: (c: Catalog, author: Utf8) -> List<Book> {
+  find_by_author :: (c: Catalog, author: Utf8) -> List<Book> {
     c.books.filter((book) => book.author == author)
   }
 
-  export newest :: (c: Catalog) -> Option<Book> {
+  newest :: (c: Catalog) -> Option<Book> {
     best: Option<Book> := None
     for book in c.books {
       best = match best {
@@ -36,4 +36,6 @@ catalog :: package {
     }
     best
   }
+
+  expose { Catalog, add, empty, find_by_author, newest, size }
 }

@@ -1,13 +1,13 @@
 short_circuit :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api and_skips :: () -> Result<Bool, NumError> {
+  and_skips :: api () -> Result<Bool, NumError> {
     zero :: 0
     result :: false && ((1 / zero)? == 0)
     Ok(result)
   }
 
-  export api or_skips :: () -> Result<Bool, NumError> {
+  or_skips :: api () -> Result<Bool, NumError> {
     zero :: 0
     result :: true || ((1 / zero)? == 0)
     Ok(result)
@@ -20,4 +20,6 @@ short_circuit :: package {
   or_skips_right :: test {
     expect.eq(or_skips(), true)
   }
+
+  expose { and_skips, or_skips }
 }

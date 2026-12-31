@@ -1,7 +1,7 @@
 named_arguments :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
@@ -11,4 +11,6 @@ named_arguments :: package {
     expect.eq(p.x, 1)
     expect.eq(p.y, 2)
   }
+
+  expose { Point }
 }

@@ -1,5 +1,5 @@
 list_fold :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   sum :: (xs: List<I64>) -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
@@ -10,11 +10,11 @@ list_fold :: package {
     xs.fold("", (acc, x) => `${acc}${x}`)
   }
 
-  export api sum_of :: (a: I64, b: I64, c: I64) -> Result<I64, NumError> {
+  sum_of :: api (a: I64, b: I64, c: I64) -> Result<I64, NumError> {
     sum([a, b, c])
   }
 
-  export api joined :: (first: Utf8, second: Utf8) -> Utf8 {
+  joined :: api (first: Utf8, second: Utf8) -> Utf8 {
     concat([first, second])
   }
 
@@ -25,4 +25,6 @@ list_fold :: package {
   builds_string :: test {
     expect.eq(joined("a", "b"), "ab")
   }
+
+  expose { joined, sum_of }
 }

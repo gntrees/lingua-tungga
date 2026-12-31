@@ -1,21 +1,21 @@
 api_struct :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  api Price :: struct {
+  Price :: api struct {
     amount: I64
     currency: Utf8
   }
 
-  api Mode :: enum {
+  Mode :: api enum {
     Exact
     Up(I64)
   }
 
-  export api format :: (p: Price) -> Utf8 {
+  format :: api (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
 
-  export api bump :: (p: Price, step: I64) -> Price {
+  bump :: api (p: Price, step: I64) -> Price {
     amount :: match p.amount + step {
       Ok(value) => value
       Err(_) => p.amount
@@ -23,7 +23,7 @@ api_struct :: package {
     Price(amount: amount, currency: p.currency)
   }
 
-  export api rank :: (r: Mode) -> I64 {
+  rank :: api (r: Mode) -> I64 {
     match r {
       Mode.Exact => 0
       Mode.Up(n) => n
@@ -37,4 +37,6 @@ api_struct :: package {
     expect.eq(rank(Mode.Up(2)), 2)
     expect.eq(rank(Mode.Exact), 0)
   }
+
+  expose { bump, format, rank }
 }

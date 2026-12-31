@@ -1,14 +1,14 @@
 json_pretty :: package {
-  expect, json :: import "std"
+  expect, json :: use "std"
 
-  export api pretty :: (text: Utf8, indent: U64) -> Utf8 {
+  pretty :: api (text: Utf8, indent: U64) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.pretty(value, indent)
       Err(message) => message
     }
   }
 
-  export api compact :: (text: Utf8) -> Utf8 {
+  compact :: api (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => message
@@ -22,4 +22,6 @@ json_pretty :: package {
   pretty_output_uses_the_requested_indent :: test {
     expect.eq(pretty(`{"a":1,"b":[2,true]}`, 2), "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    true\n  ]\n}")
   }
+
+  expose { compact, pretty }
 }

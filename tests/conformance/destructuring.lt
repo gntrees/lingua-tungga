@@ -1,22 +1,22 @@
 destructuring_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
-  export sum :: (p: Point) -> Result<I64, NumError> {
+  sum :: (p: Point) -> Result<I64, NumError> {
     Point { x, y } :: p
     x + y
   }
 
-  export renamed :: (p: Point) -> Result<I64, NumError> {
+  renamed :: (p: Point) -> Result<I64, NumError> {
     Point { x as horizontal, y } :: p
     horizontal - y
   }
 
-  export from_call :: () -> Result<I64, NumError> {
+  from_call :: () -> Result<I64, NumError> {
     Point { x, y } :: Point(x: 1, y: 2)
     x + y
   }
@@ -26,4 +26,6 @@ destructuring_case :: package {
     expect.eq(renamed(Point(x: 5, y: 2)), 3)
     expect.eq(from_call(), 3)
   }
+
+  expose { Point, from_call, renamed, sum }
 }

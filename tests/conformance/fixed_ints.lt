@@ -1,5 +1,5 @@
 fixed_ints :: package {
-  bytes, display, expect, option :: import "std"
+  bytes, display, expect, option :: use "std"
 
   uint_ranges_and_checked_arithmetic :: test {
     a: U8 :: 250

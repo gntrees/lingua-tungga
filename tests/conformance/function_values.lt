@@ -1,18 +1,18 @@
 // A named function used as a value, not called at the reference site.
 function_values :: package {
-  function_values_extra { bump } :: import
-  expect :: import "std"
+  function_values_extra { bump } :: use
+  expect :: use "std"
 
-  export Flag :: enum {
+  Flag :: enum {
     On(Utf8)
     Off
   }
 
-  export apply<T> :: (f: (T) -> Result<T, NumError>, x: T) -> Result<T, NumError> {
+  apply<T> :: (f: (T) -> Result<T, NumError>, x: T) -> Result<T, NumError> {
     f(x)
   }
 
-  export inc :: (v: I64) -> Result<I64, NumError> {
+  inc :: (v: I64) -> Result<I64, NumError> {
     v + 1
   }
 
@@ -20,11 +20,11 @@ function_values :: package {
     v + 5
   }
 
-  export label :: (v: I64) -> Utf8 {
+  label :: (v: I64) -> Utf8 {
     `fn ${v}`
   }
 
-  export guarded :: (t: Flag) -> Utf8 {
+  guarded :: (t: Flag) -> Utf8 {
     match t {
       Flag.On(label) if label == "x" => label
       Flag.On(other) => other
@@ -50,4 +50,6 @@ function_values :: package {
   imported_function_as_an_argument :: test {
     expect.eq(apply(bump, 1), 3)
   }
+
+  expose { Flag, apply, guarded, inc, label }
 }

@@ -1,6 +1,6 @@
 contract_methods :: package {
-  list { List }, utf8 :: import "std"
-  export api sample :: (xs: List<I64>, s: Utf8) -> I64
+  list { List }, utf8 :: use "std"
+  sample :: api (xs: List<I64>, s: Utf8) -> I64
     requires xs.len() <= 5
     requires s.len() <= 5
     ensures true
@@ -18,7 +18,7 @@ contract_methods :: package {
     y
   }
 
-  export api blocks :: (x: I64) -> I64
+  blocks :: api (x: I64) -> I64
     requires x >= -100
     ensures out == (if x >= 0 {
       y :: x
@@ -30,7 +30,7 @@ contract_methods :: package {
     if x >= 0 { x } else { x }
   }
 
-  export api match_block :: (o: Option<I64>) -> I64
+  match_block :: api (o: Option<I64>) -> I64
     requires (match o {
       Some(v) => v >= -100
       None => true
@@ -49,13 +49,13 @@ contract_methods :: package {
     }
   }
 
-  export api helpers :: (x: I64) -> I64
+  helpers :: api (x: I64) -> I64
     requires x >= -100
     ensures out == add_spec(x)
     ensures out == helper(x)
   { x }
 
-  export api text_methods :: (s: Utf8) -> Bool
+  text_methods :: api (s: Utf8) -> Bool
     requires s.len() <= 5
     ensures s.trim().lower() == s.trim().lower()
     ensures s.chars().len() == s.len()
@@ -69,7 +69,7 @@ contract_methods :: package {
     ensures ("abc".upper() == "ABC")
   { true }
 
-  export api list_methods :: (xs: List<I64>) -> Bool
+  list_methods :: api (xs: List<I64>) -> Bool
     requires xs.len() <= 5
     ensures xs.map((v) => v).len() == xs.len()
     ensures xs.filter((v) => v >= -1000).len() == xs.len()
@@ -83,8 +83,10 @@ contract_methods :: package {
     ensures (["aa", "b"].sort_by((s) => s.len()).len() == 2)
   { true }
 
-  export api bad_methods :: (xs: List<I64>) -> I64
+  bad_methods :: api (xs: List<I64>) -> I64
     requires xs.len() >= 1
     ensures xs.map((v) => v).len() == 99
   { 0 }
+
+  expose { bad_methods, blocks, helpers, list_methods, match_block, sample, text_methods }
 }

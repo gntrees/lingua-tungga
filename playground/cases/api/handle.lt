@@ -1,16 +1,16 @@
 handle_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Catalog :: handle
+  Catalog :: api handle
 
-  export api present :: (c: Option<Catalog>) -> Bool {
+  present :: api (c: Option<Catalog>) -> Bool {
     match c {
       None => false
       Some(_) => true
     }
   }
 
-  export api or_else :: (a: Option<Catalog>, b: Option<Catalog>) -> Option<Catalog> {
+  or_else :: api (a: Option<Catalog>, b: Option<Catalog>) -> Option<Catalog> {
     match a {
       Some(_) => a
       None => b
@@ -27,4 +27,6 @@ handle_case :: package {
       Some(_) => expect.true(false)
     }
   }
+
+  expose { Catalog, or_else, present }
 }

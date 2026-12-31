@@ -1,15 +1,15 @@
 trim :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
-  export api tidy :: (text: Utf8) -> Utf8 {
+  tidy :: api (text: Utf8) -> Utf8 {
     text.trim()
   }
 
-  export api shouted :: (text: Utf8) -> Utf8 {
+  shouted :: api (text: Utf8) -> Utf8 {
     text.upper()
   }
 
-  export api whispered :: (text: Utf8) -> Utf8 {
+  whispered :: api (text: Utf8) -> Utf8 {
     text.lower()
   }
 
@@ -21,4 +21,6 @@ trim :: package {
     expect.eq(whispered("Hi"), "hi")
     expect.eq(shouted("hi"), "HI")
   }
+
+  expose { shouted, tidy, whispered }
 }

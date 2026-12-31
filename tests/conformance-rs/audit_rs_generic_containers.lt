@@ -67,5 +67,15 @@ generic_container_impl_bounds_rs :: package {
     expect.eq(equal_holder(h, h), true)
   }
 
-  expose { compare_holder, equal_holder, map_compare, map_equals, map_from_entries, set_compare, show_holder, show_map, show_set }
+  expose {
+    compare_holder,
+    equal_holder,
+    map_compare,
+    map_equals,
+    map_from_entries,
+    set_compare,
+    show_holder,
+    show_map,
+    show_set,
+  }
 }

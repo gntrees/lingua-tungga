@@ -1,10 +1,12 @@
 missing_field :: package {
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
-  export f :: () -> Point {
+  f :: () -> Point {
     Point(x: 1)
   }
+
+  expose { Point, f }
 }

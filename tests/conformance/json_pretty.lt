@@ -1,7 +1,7 @@
 json_pretty :: package {
-  expect, json :: import "std"
+  expect, json :: use "std"
 
-  export pretty :: (text: Utf8, indent: U64) -> Utf8 {
+  pretty :: (text: Utf8, indent: U64) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.pretty(value, indent)
       Err(message) => message
@@ -13,4 +13,6 @@ json_pretty :: package {
     expect.eq(pretty("[]", 2), "[]")
     expect.eq(pretty(`{"a": 1}`, 0), "{\n\"a\": 1\n}")
   }
+
+  expose { pretty }
 }

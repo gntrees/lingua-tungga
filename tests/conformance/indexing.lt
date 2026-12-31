@@ -1,15 +1,15 @@
 indexing :: package {
-  dict { Dict }, expect, list { List }, map { Map } :: import "std"
+  dict { Dict }, expect, list { List }, map { Map } :: use "std"
 
-  export first :: (xs: List<I64>) -> Option<I64> {
+  first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
   }
 
-  export by_key :: (prices: Dict<I64>, name: Utf8) -> Option<I64> {
+  by_key :: (prices: Dict<I64>, name: Utf8) -> Option<I64> {
     prices[name]
   }
 
-  export lookup :: (table: Map<Utf8, I64>, key: Utf8) -> Option<I64> {
+  lookup :: (table: Map<Utf8, I64>, key: Utf8) -> Option<I64> {
     table[key]
   }
 
@@ -35,4 +35,6 @@ indexing :: package {
     expect.eq(xs[1], Some(2))
     expect.eq(next.len(), 1)
   }
+
+  expose { by_key, first, lookup }
 }

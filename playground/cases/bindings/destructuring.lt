@@ -1,5 +1,5 @@
 destructuring_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   Point :: struct {
     x: I64
@@ -15,13 +15,13 @@ destructuring_case :: package {
     label: Utf8
   }
 
-  export api sum_coords :: (horizontal: I64, vertical: I64) -> Result<I64, NumError> {
+  sum_coords :: api (horizontal: I64, vertical: I64) -> Result<I64, NumError> {
     p :: Point(x: horizontal, y: vertical)
     Point { x, y as py } :: p
     x + py
   }
 
-  export api nested_label :: (amount: I64) -> Utf8 {
+  nested_label :: api (amount: I64) -> Utf8 {
     outer :: Outer(inner: Inner(value: amount), label: "box")
     Outer { inner, label } :: outer
     Inner { value } :: inner
@@ -32,4 +32,6 @@ destructuring_case :: package {
     expect.eq(sum_coords(3, 4), 7)
     expect.eq(nested_label(5), "box:5")
   }
+
+  expose { nested_label, sum_coords }
 }

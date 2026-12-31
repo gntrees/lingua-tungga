@@ -1,7 +1,7 @@
 loops_case :: package {
-  dict { Dict }, expect, list { List } :: import "std"
+  dict { Dict }, expect, list { List } :: use "std"
 
-  export api newest_first :: (version: Utf8) -> Utf8 {
+  newest_first :: api (version: Utf8) -> Utf8 {
     "v"
   }
 
@@ -19,11 +19,11 @@ loops_case :: package {
     Ok(total)
   }
 
-  export api stopped_sum :: () -> Result<I64, NumError> {
+  stopped_sum :: api () -> Result<I64, NumError> {
     sum_until([1, -2, 3, 200, 4])
   }
 
-  export api keys_of :: (second: Utf8, first: Utf8) -> Utf8 {
+  keys_of :: api (second: Utf8, first: Utf8) -> Utf8 {
     d: Dict<I64> :: ["b": 2, "a": 1]
     keys := ""
     for k in d {
@@ -40,4 +40,6 @@ loops_case :: package {
     expect.eq(keys_of("y", "x"), "bayx")
     expect.eq(newest_first("x"), "v")
   }
+
+  expose { keys_of, newest_first, stopped_sum }
 }

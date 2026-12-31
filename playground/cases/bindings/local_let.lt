@@ -1,7 +1,7 @@
 local_let :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api count_up :: (limit: I64) -> Result<I64, NumError> {
+  count_up :: api (limit: I64) -> Result<I64, NumError> {
     total := 0
     index := 0
     while index < limit {
@@ -11,7 +11,7 @@ local_let :: package {
     Ok(total)
   }
 
-  export api doubled :: (n: I64) -> Result<I64, NumError> {
+  doubled :: api (n: I64) -> Result<I64, NumError> {
     result :: n * 2
     result
   }
@@ -23,4 +23,6 @@ local_let :: package {
   reads_immutable_locals :: test {
     expect.eq(doubled(3), 6)
   }
+
+  expose { count_up, doubled }
 }

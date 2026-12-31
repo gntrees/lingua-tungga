@@ -1,5 +1,5 @@
 split :: package {
-  expect, list { List }, utf8 :: import "std"
+  expect, list { List }, utf8 :: use "std"
 
   csv :: (line: Utf8) -> List<Utf8> {
     line.split(",")
@@ -9,11 +9,11 @@ split :: package {
     xs.join("-")
   }
 
-  export api field_count :: (line: Utf8) -> U64 {
+  field_count :: api (line: Utf8) -> U64 {
     csv(line).len()
   }
 
-  export api joined_pair :: (first: Utf8, second: Utf8) -> Utf8 {
+  joined_pair :: api (first: Utf8, second: Utf8) -> Utf8 {
     joined([first, second])
   }
 
@@ -24,4 +24,6 @@ split :: package {
   joins :: test {
     expect.eq(joined_pair("a", "b"), "a-b")
   }
+
+  expose { field_count, joined_pair }
 }

@@ -1,5 +1,7 @@
 function_in_struct :: package {
-  export Handler :: struct {
+  Handler :: struct {
     run: (I64) -> I64
   }
+
+  expose { Handler }
 }

@@ -1,22 +1,22 @@
 // Receiver functions: sugar, generics bound from the receiver, and generics
 // bound from a later argument.
 receivers :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Couple<A, B> :: struct {
+  Couple<A, B> :: struct {
     first: A
     second: B
   }
 
-  export swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
+  swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
     Couple(first: p.second, second: p.first)
   }
 
-  export with_value<X, Y> :: (p: Couple<X, X>, other: Y) -> Y {
+  with_value<X, Y> :: (p: Couple<X, X>, other: Y) -> Y {
     other
   }
 
-  export label :: (p: Couple<I64, Utf8>) -> Utf8 {
+  label :: (p: Couple<I64, Utf8>) -> Utf8 {
     flipped :: p.swap()
     `flipped ${flipped.first} ${flipped.second}`
   }
@@ -29,4 +29,6 @@ receivers :: package {
     p :: Couple(first: 1, second: 2)
     expect.eq(p.with_value(7), 7)
   }
+
+  expose { Couple, label, swap, with_value }
 }

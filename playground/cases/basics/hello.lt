@@ -1,11 +1,13 @@
 hello :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api greeting :: (name: Utf8) -> Utf8 {
+  greeting :: api (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
   greets_by_name :: test {
     expect.eq(greeting("world"), "Hello, world!")
   }
+
+  expose { greeting }
 }

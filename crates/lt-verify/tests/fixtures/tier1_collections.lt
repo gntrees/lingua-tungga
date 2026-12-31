@@ -1,36 +1,36 @@
 collections :: package {
-  dict { Dict }, list { List }, map { Map, Entry }, set { Set } :: import "std"
-  export api Grade :: enum {
+  dict { Dict }, list { List }, map { Map, Entry }, set { Set } :: use "std"
+  Grade :: api enum {
     Low
     Mid
     High
   }
 
-  export api Key :: struct {
+  Key :: api struct {
     z: I64
     a: I64
   }
 
-  export Small :: refine I64 where self >= 0
+  Small :: refine I64 where self >= 0
 
-  export api combo :: (m: Map<Grade, U8>, d: Dict<Bool>, s: Set<Key>) -> I64
+  combo :: api (m: Map<Grade, U8>, d: Dict<Bool>, s: Set<Key>) -> I64
     requires true
     ensures out == 0
   { 0 }
 
-  export api echo_map :: (m: Map<Grade, I64>) -> Map<Grade, I64>
+  echo_map :: api (m: Map<Grade, I64>) -> Map<Grade, I64>
     ensures out == m
   { m }
 
-  export api echo_dict :: (d: Dict<I64>) -> Dict<I64>
+  echo_dict :: api (d: Dict<I64>) -> Dict<I64>
     ensures out == d
   { d }
 
-  export api echo_set :: (s: Set<Grade>) -> Set<Grade>
+  echo_set :: api (s: Set<Grade>) -> Set<Grade>
     ensures out == s
   { s }
 
-  export api nested :: (m: Map<I64, List<U8>>, d: Dict<Set<I64>>, s: Set<Key>) -> I64
+  nested :: api (m: Map<I64, List<U8>>, d: Dict<Set<I64>>, s: Set<Key>) -> I64
     requires true
     ensures out == 0
   { 0 }
@@ -41,7 +41,7 @@ collections :: package {
     ensures out == 0
   { 0 }
 
-  export api map_order :: () -> List<Grade>
+  map_order :: api () -> List<Grade>
     ensures out == [Grade.Low, Grade.Mid, Grade.High]
   {
     m: Map<Grade, I64> := map.from([
@@ -52,14 +52,14 @@ collections :: package {
     m.keys()
   }
 
-  export api dict_order :: () -> List<Utf8>
+  dict_order :: api () -> List<Utf8>
     ensures out == ["b", "a", "c"]
   {
     d: Dict<I64> := ["b": 2, "a": 1, "c": 3]
     d.keys()
   }
 
-  export api set_order :: () -> List<Grade>
+  set_order :: api () -> List<Grade>
     ensures out == [Grade.Low, Grade.Mid, Grade.High]
   {
     s: Set<Grade> := set.empty()
@@ -71,7 +71,7 @@ collections :: package {
     out
   }
 
-  export api key_order :: () -> List<I64>
+  key_order :: api () -> List<I64>
     ensures out == [9, 10]
   {
     s: Set<Key> := set.empty()
@@ -88,7 +88,7 @@ collections :: package {
     out
   }
 
-  export api contract_ops :: (m: Map<Utf8, I64>, d: Dict<I64>, s: Set<Utf8>) -> Bool
+  contract_ops :: api (m: Map<Utf8, I64>, d: Dict<I64>, s: Set<Utf8>) -> Bool
     requires true
     ensures out == out
     ensures m.len() == m.keys().len()
@@ -101,4 +101,20 @@ collections :: package {
     ensures ["a": 1, "b": 2].len() == 2
     ensures ["a": 1]["a"] == Some(1)
   { true }
+
+  expose {
+    Grade,
+    Key,
+    Small,
+    combo,
+    contract_ops,
+    dict_order,
+    echo_dict,
+    echo_map,
+    echo_set,
+    key_order,
+    map_order,
+    nested,
+    set_order,
+  }
 }

@@ -1,15 +1,15 @@
 option_predicates :: package {
-  expect, option :: import "std"
+  expect, option :: use "std"
 
-  export api present :: (value: Option<I64>) -> Bool {
+  present :: api (value: Option<I64>) -> Bool {
     value.is_some()
   }
 
-  export api absent :: (value: Option<I64>) -> Bool {
+  absent :: api (value: Option<I64>) -> Bool {
     value.is_none()
   }
 
-  export api doubled :: (value: Option<I64>) -> Option<I64> {
+  doubled :: api (value: Option<I64>) -> Option<I64> {
     value.map((x) =>
       match x * 2 {
         Ok(double) => double
@@ -34,4 +34,6 @@ option_predicates :: package {
     expect.eq(doubled(Some(4)), Some(8))
     expect.true(absent(doubled(None)))
   }
+
+  expose { absent, doubled, present }
 }

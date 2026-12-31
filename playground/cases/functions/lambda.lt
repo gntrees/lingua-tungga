@@ -1,5 +1,5 @@
 lambda_case :: package {
-  expect, list { List }, utf8 :: import "std"
+  expect, list { List }, utf8 :: use "std"
 
   doubled :: (xs: List<I64>) -> List<I64> {
     xs.map((x) => match x * 2 {
@@ -12,12 +12,12 @@ lambda_case :: package {
     words.filter((word) => word.len() > 2)
   }
 
-  export api doubled_sum :: (a: I64, b: I64) -> Result<I64, NumError> {
+  doubled_sum :: api (a: I64, b: I64) -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
     doubled([a, b]).fold(start, (total, x) => total + x)
   }
 
-  export api long_word_count :: (first: Utf8, second: Utf8, third: Utf8) -> U64 {
+  long_word_count :: api (first: Utf8, second: Utf8, third: Utf8) -> U64 {
     long_words([first, second, third]).len()
   }
 
@@ -28,4 +28,6 @@ lambda_case :: package {
   filter_takes_a_lambda :: test {
     expect.eq(long_word_count("ok", "long", "tiny"), 2)
   }
+
+  expose { doubled_sum, long_word_count }
 }

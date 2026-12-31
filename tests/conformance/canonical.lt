@@ -1,7 +1,7 @@
 canonical :: package {
-  array, dict { Dict }, display, expect, json { Value }, list { List }, map { Map, Entry }, option, ord, result, set, utf8 :: import "std"
+  array, dict { Dict }, display, expect, json { Value }, list { List }, map { Map, Entry }, option, ord, result, set, utf8 :: use "std"
 
-  export demo :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8) -> Utf8 {
+  demo :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8) -> Utf8 {
     ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
     n :: utf8.len(s).to_I64()
     v :: option.unwrap_or(map.get(m, "a"), 0)
@@ -49,7 +49,7 @@ canonical :: package {
     expect.eq(utf8.len("e\u{301}"), 2)
   }
 
-  export max_int :: () -> I64 {
+  max_int :: () -> I64 {
     9223372036854775807
   }
 
@@ -64,7 +64,7 @@ canonical :: package {
     expect.eq(option.unwrap_or(missing, "fallback"), "fallback")
   }
 
-  export Signal :: enum {
+  Signal :: enum {
     Go
     Stop
   }
@@ -98,4 +98,6 @@ canonical :: package {
       true,
     )
   }
+
+  expose { Signal, demo, max_int }
 }

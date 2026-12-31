@@ -1,49 +1,49 @@
 struct_embed :: package {
-  display, expect, list { List }, utf8 :: import "std"
+  display, expect, list { List }, utf8 :: use "std"
 
-  export ColumnInfo :: struct {
+  ColumnInfo :: struct {
     name: Utf8
     sql_type: Utf8
   }
 
-  export IntColumn :: struct {
+  IntColumn :: struct {
     name: Utf8
     sql_type: Utf8
   }
 
-  export StrColumn :: struct {
+  StrColumn :: struct {
     name: Utf8
     sql_type: Utf8
   }
 
-  export TableInfo :: struct {
+  TableInfo :: struct {
     name: Utf8
     schema: Option<Utf8>
     alias: Option<Utf8>
     columns: List<ColumnInfo>
   }
 
-  export UsersTable :: struct {
+  UsersTable :: struct {
     embed table_info: TableInfo
     id: IntColumn
     name: StrColumn
     columns: StrColumn
   }
 
-  export Select :: struct {
+  Select :: struct {
     sql: Utf8
   }
 
-  export select_all :: () -> Select {
+  select_all :: () -> Select {
     Select(sql: "")
   }
 
-  export from :: (s: Select, t: TableInfo) -> Select {
+  from :: (s: Select, t: TableInfo) -> Select {
     names :: t.columns.map((c) => c.name).join(",")
     Select(sql: `${s.sql}SELECT ${names} FROM ${t.name}`)
   }
 
-  export as_table :: (u: UsersTable) -> TableInfo {
+  as_table :: (u: UsersTable) -> TableInfo {
     u
   }
 
@@ -95,5 +95,17 @@ struct_embed :: package {
     expect.eq(info.name, "users")
     expect.eq(all[0], Some(users.table_info))
     expect.eq(as_table(users).name, "users")
+  }
+
+  expose {
+    ColumnInfo,
+    IntColumn,
+    Select,
+    StrColumn,
+    TableInfo,
+    UsersTable,
+    as_table,
+    from,
+    select_all,
   }
 }

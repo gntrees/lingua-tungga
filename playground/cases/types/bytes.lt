@@ -1,42 +1,42 @@
 types_bytes_case :: package {
-  bytes, display, expect, option :: import "std"
+  bytes, display, expect, option :: use "std"
 
-  export api encoded_len :: (text: Utf8) -> U64 {
+  encoded_len :: api (text: Utf8) -> U64 {
     data :: bytes.from_utf8(text)
     bytes.len(data)
   }
 
-  export api byte_at :: (text: Utf8, index: U64) -> Option<U8> {
+  byte_at :: api (text: Utf8, index: U64) -> Option<U8> {
     bytes.get(bytes.from_utf8(text), index)
   }
 
-  export api roundtrip :: (text: Utf8) -> Utf8 {
+  roundtrip :: api (text: Utf8) -> Utf8 {
     match bytes.to_utf8(bytes.from_utf8(text)) {
       Some(value) => value
       None => "invalid"
     }
   }
 
-  export api sliced_text :: (text: Utf8, start: U64, end: U64) -> Utf8 {
+  sliced_text :: api (text: Utf8, start: U64, end: U64) -> Utf8 {
     data :: bytes.slice(bytes.from_utf8(text), start, end)
     option.unwrap_or(bytes.to_utf8(data), "invalid")
   }
 
-  export api take_two_bytes :: (text: Utf8) -> Bytes {
+  take_two_bytes :: api (text: Utf8) -> Bytes {
     bytes.slice(bytes.from_utf8(text), 0, 2)
   }
 
-  export api bytes_text :: (text: Utf8) -> Utf8 {
+  bytes_text :: api (text: Utf8) -> Utf8 {
     display.to_string(bytes.from_utf8(text))
   }
 
-  export api prefix_join :: (left: Utf8, right: Utf8) -> Utf8 {
+  prefix_join :: api (left: Utf8, right: Utf8) -> Utf8 {
     head :: take_two_bytes(left)
     tail :: bytes.from_utf8(right)
     option.unwrap_or(bytes.to_utf8(bytes.concat(head, tail)), "invalid")
   }
 
-  export api same_bytes :: (left: Utf8, right: Utf8) -> Bool {
+  same_bytes :: api (left: Utf8, right: Utf8) -> Bool {
     bytes.from_utf8(left) == bytes.from_utf8(right)
   }
 
@@ -58,5 +58,16 @@ types_bytes_case :: package {
     expect.true(same_bytes("x", "x"))
     expect.false(same_bytes("x", "y"))
     expect.eq(display.to_string(take_two_bytes("abc")), "Bytes(97, 98)")
+  }
+
+  expose {
+    byte_at,
+    bytes_text,
+    encoded_len,
+    prefix_join,
+    roundtrip,
+    same_bytes,
+    sliced_text,
+    take_two_bytes,
   }
 }

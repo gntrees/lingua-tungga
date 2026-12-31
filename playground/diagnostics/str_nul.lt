@@ -1,5 +1,7 @@
 str_nul :: package {
-  export legacy :: () -> Str {
+  legacy :: () -> Str {
     "a\u{0}b"
   }
+
+  expose { legacy }
 }

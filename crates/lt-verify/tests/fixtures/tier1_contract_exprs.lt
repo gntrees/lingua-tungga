@@ -1,21 +1,21 @@
 contract_exprs :: package {
-  ascii, map { Entry } :: import "std"
-  export api ContractPair :: struct {
+  ascii, map { Entry } :: use "std"
+  ContractPair :: api struct {
     x: I64
     y: I64
   }
 
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Rgb(U8, U8)
   }
 
-  export api sample :: (o: Option<I64>, r: Result<I64, NumError>, p: ContractPair, c: Color, s: Ascii) -> I64
+  sample :: api (o: Option<I64>, r: Result<I64, NumError>, p: ContractPair, c: Color, s: Ascii) -> I64
     requires true
     ensures out == 0
   { 0 }
 
-  export api map_from_contract :: () -> Bool
+  map_from_contract :: api () -> Bool
     requires true
     ensures map.from([Entry(key: 2, value: "b"), Entry(key: 1, value: "a")]) == map.from([Entry(key: 1, value: "a"), Entry(key: 2, value: "b")])
     ensures map.from([Entry(key: 1, value: "a")]).get(1) == Some("a")
@@ -23,14 +23,14 @@ contract_exprs :: package {
     ensures map.from([Entry(key: 1, value: "a")]).len() == 1
   { true }
 
-  export api struct_contract :: (x: I64, y: I64) -> Bool
+  struct_contract :: api (x: I64, y: I64) -> Bool
     requires true
     ensures ContractPair(y: y, x: x) == ContractPair(x: x, y: y)
     ensures ContractPair(x: x, y: y).x == x
     ensures ContractPair(x: x, y: y).y == y
   { true }
 
-  export api match_contract :: (o: Option<I64>, p: ContractPair, c: Color) -> Bool
+  match_contract :: api (o: Option<I64>, p: ContractPair, c: Color) -> Bool
     requires true
     ensures (match o {
       Some(v) if v > 0 => v > 0
@@ -52,7 +52,7 @@ contract_exprs :: package {
     })
   { true }
 
-  export api match_guard_value :: (o: Option<I64>) -> I64
+  match_guard_value :: api (o: Option<I64>) -> I64
     requires true
     ensures out == (match o {
       Some(v) if v > 0 => 1
@@ -67,7 +67,7 @@ contract_exprs :: package {
     }
   }
 
-  export api try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  try_result :: api (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires (r? >= -1000)
     ensures (match r {
       Ok(_) => out? == r?
@@ -75,18 +75,18 @@ contract_exprs :: package {
     })
   { r }
 
-  export api try_option :: (o: Option<I64>) -> Option<I64>
+  try_option :: api (o: Option<I64>) -> Option<I64>
     requires o? >= -1000
     ensures out == o
   { o }
 
-  export api ascii_contract :: (s: Ascii) -> Ascii
+  ascii_contract :: api (s: Ascii) -> Ascii
     requires s.len() <= 5
     ensures out == s
     ensures s.get(0) == s.get(0)
   { s }
 
-  export api ascii_nul :: () -> Option<Ascii>
+  ascii_nul :: api () -> Option<Ascii>
     requires true
     ensures (match out {
       Some(a) => a.len() == 3 && a.get(1) == Some(0)
@@ -94,5 +94,19 @@ contract_exprs :: package {
     })
   {
     Some("a\u{0}b".to_ascii()?)
+  }
+
+  expose {
+    Color,
+    ContractPair,
+    ascii_contract,
+    ascii_nul,
+    map_from_contract,
+    match_contract,
+    match_guard_value,
+    sample,
+    struct_contract,
+    try_option,
+    try_result,
   }
 }

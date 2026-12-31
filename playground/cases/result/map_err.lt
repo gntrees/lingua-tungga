@@ -1,11 +1,11 @@
 map_err :: package {
-  expect, result :: import "std"
+  expect, result :: use "std"
 
-  export api bumped :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
+  bumped :: api (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.map((x) => result.unwrap_or(x + 1, x))
   }
 
-  export api annotated :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
+  annotated :: api (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.map_err((message) => `oops: ${message}`)
   }
 
@@ -16,4 +16,6 @@ map_err :: package {
   maps_err :: test {
     expect.eq(annotated(Err("bad")), Err("oops: bad"))
   }
+
+  expose { annotated, bumped }
 }

@@ -1,8 +1,10 @@
 conformance :: package {
-  export api sample :: (x: I64, n: U8, flag: Bool, text: Utf8) -> I64
+  sample :: api (x: I64, n: U8, flag: Bool, text: Utf8) -> I64
     requires n <= 10
     ensures out == x || out == 0
   {
     if flag { x } else { 0 }
   }
+
+  expose { sample }
 }

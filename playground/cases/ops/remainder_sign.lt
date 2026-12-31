@@ -1,7 +1,7 @@
 remainder_sign :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api rem :: (a: I64, b: I64) -> Result<I64, NumError> {
+  rem :: api (a: I64, b: I64) -> Result<I64, NumError> {
     a % b
   }
 
@@ -12,4 +12,6 @@ remainder_sign :: package {
   positive_dividend :: test {
     expect.eq(rem(7, 2), 1)
   }
+
+  expose { rem }
 }

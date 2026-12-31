@@ -1,14 +1,14 @@
 reexport_case :: package {
-  facade { Price } :: import
-  money :: import
-  expect :: import "std"
+  facade { Price } :: use
+  money :: use
+  expect :: use "std"
 
-  export api describe :: (amount: I64) -> Utf8 {
+  describe :: api (amount: I64) -> Utf8 {
     price: Price :: Price(amount: amount)
     money.label(price)
   }
 
-  export api doubled :: (amount: I64) -> Utf8 {
+  doubled :: api (amount: I64) -> Utf8 {
     scaled :: match amount * 2 {
       Ok(value) => value
       Err(_) => amount
@@ -21,4 +21,6 @@ reexport_case :: package {
     expect.eq(describe(120), "Rp120")
     expect.eq(doubled(5), "Rp10")
   }
+
+  expose { describe, doubled }
 }

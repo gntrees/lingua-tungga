@@ -1,15 +1,15 @@
 arithmetic :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api add :: (first: I64, second: I64) -> Result<I64, NumError> {
+  add :: api (first: I64, second: I64) -> Result<I64, NumError> {
     first + second
   }
 
-  export api total :: (first: I64, second: I64) -> Result<I64, NumError> {
+  total :: api (first: I64, second: I64) -> Result<I64, NumError> {
     first + second * 2
   }
 
-  export api subtract :: (first: I64, second: I64) -> Result<I64, NumError> {
+  subtract :: api (first: I64, second: I64) -> Result<I64, NumError> {
     first - second
   }
 
@@ -21,4 +21,6 @@ arithmetic :: package {
   multiplies_before_it_adds :: test {
     expect.eq(total(1, 2), 5)
   }
+
+  expose { add, subtract, total }
 }

@@ -1,29 +1,29 @@
 shop :: package {
-  api Book :: struct {
+  Book :: api struct {
     title: Utf8
     pages: I64
   }
 
-  api Grid :: struct {
+  Grid :: api struct {
     cells: I64[2]
   }
 
-  api Genre :: enum {
+  Genre :: api enum {
     Fiction
     Reference(I64)
   }
 
-  api Handler :: struct {
+  Handler :: api struct {
     tag: I64
     run: (I64, I64) -> I64
     maybe: Option<(I64) -> I64>
   }
 
-  api call_handler :: (h: Handler, x: I64) -> I64 {
+  call_handler :: api (h: Handler, x: I64) -> I64 {
     h.run(h.tag, x)
   }
 
-  api make_handler :: (tag: I64, f: (I64, I64) -> I64) -> Handler {
+  make_handler :: api (tag: I64, f: (I64, I64) -> I64) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
@@ -31,30 +31,32 @@ shop :: package {
     f(f(x))
   }
 
-  api apply_twice :: (f: (I64) -> I64, x: I64) -> I64 {
+  apply_twice :: api (f: (I64) -> I64, x: I64) -> I64 {
     twice(f, x)
   }
 
-  export api parse :: (s: Utf8) -> Option<Book> {
+  parse :: api (s: Utf8) -> Option<Book> {
     None
   }
 
-  api first_cell :: (g: Grid) -> Option<I64> {
+  first_cell :: api (g: Grid) -> Option<I64> {
     g.cells[0]
   }
 
-  api label :: (b: Book) -> Genre {
+  label :: api (b: Book) -> Genre {
     Genre.Fiction
   }
 
-  api genre_rank :: (g: Genre) -> I64 {
+  genre_rank :: api (g: Genre) -> I64 {
     match g {
       Genre.Fiction => 0
       Genre.Reference(n) => n
     }
   }
 
-  export internal_helper :: () -> I64 {
+  internal_helper :: () -> I64 {
     1
   }
+
+  expose { internal_helper, parse }
 }

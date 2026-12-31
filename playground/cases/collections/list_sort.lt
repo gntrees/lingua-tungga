@@ -1,5 +1,5 @@
 list_sort :: package {
-  expect, list { List }, option :: import "std"
+  expect, list { List }, option :: use "std"
 
   sorted :: (xs: List<I64>) -> List<I64> {
     xs.sort()
@@ -9,11 +9,11 @@ list_sort :: package {
     xs.reverse()
   }
 
-  export api smallest :: (a: I64, b: I64, c: I64) -> I64 {
+  smallest :: api (a: I64, b: I64, c: I64) -> I64 {
     option.unwrap_or(sorted([a, b, c])[0], 0)
   }
 
-  export api last_of :: (a: I64, b: I64, c: I64) -> I64 {
+  last_of :: api (a: I64, b: I64, c: I64) -> I64 {
     option.unwrap_or(reversed([a, b, c])[0], 0)
   }
 
@@ -24,4 +24,6 @@ list_sort :: package {
   reverses :: test {
     expect.eq(last_of(1, 2, 3), 3)
   }
+
+  expose { last_of, smallest }
 }

@@ -1,7 +1,7 @@
 while_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api count_to :: (limit: I64) -> Result<I64, NumError> {
+  count_to :: api (limit: I64) -> Result<I64, NumError> {
     index := 0
     total := 0
     while index < limit {
@@ -15,7 +15,7 @@ while_case :: package {
     n > 0
   }
 
-  export api steps_until_zero :: (start: I64) -> Result<I64, NumError> {
+  steps_until_zero :: api (start: I64) -> Result<I64, NumError> {
     n := start
     steps := 0
     while positive(n) {
@@ -25,7 +25,7 @@ while_case :: package {
     Ok(steps)
   }
 
-  export api first_square_over :: (limit: I64) -> Result<I64, NumError> {
+  first_square_over :: api (limit: I64) -> Result<I64, NumError> {
     n := 0
     while n < 100 {
       square :: (n * n)?
@@ -50,4 +50,6 @@ while_case :: package {
   break_leaves_the_while :: test {
     expect.eq(first_square_over(10), 4)
   }
+
+  expose { count_to, first_square_over, steps_until_zero }
 }

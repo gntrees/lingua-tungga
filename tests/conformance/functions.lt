@@ -1,11 +1,11 @@
 functions_case :: package {
-  expect, list { List }, utf8 :: import "std"
+  expect, list { List }, utf8 :: use "std"
 
   apply :: (f: (I64) -> Result<I64, NumError>, x: I64) -> Result<I64, NumError> {
     f(x)
   }
 
-  export double_all :: (xs: List<I64>) -> List<Result<I64, NumError>> {
+  double_all :: (xs: List<I64>) -> List<Result<I64, NumError>> {
     twice :: (n: I64) => n * 2
     apply(twice, 3)
     xs.map((n) => n * 2)
@@ -18,7 +18,7 @@ functions_case :: package {
     }
   }
 
-  export parse_sum :: (a: Utf8, b: Utf8) -> Result<I64, Utf8> {
+  parse_sum :: (a: Utf8, b: Utf8) -> Result<I64, Utf8> {
     one :: (text: Utf8) => {
       value :: parse_value(text)?
       Ok(value)
@@ -35,7 +35,7 @@ functions_case :: package {
     }
   }
 
-  export composed :: () -> Result<I64, NumError> {
+  composed :: () -> Result<I64, NumError> {
     ((n: I64) => n + 1)(41)
   }
 
@@ -46,4 +46,6 @@ functions_case :: package {
     expect.eq(parse_sum("1", "2"), Ok(3))
     expect.eq(parse_sum("x", "2"), Err("invalid int"))
   }
+
+  expose { composed, double_all, parse_sum }
 }

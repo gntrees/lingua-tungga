@@ -1,11 +1,11 @@
 str_and_set :: package {
-  expect, set { Set } :: import "std"
+  expect, set { Set } :: use "std"
 
-  export first_char :: (s: Utf8) -> Option<Utf8> {
+  first_char :: (s: Utf8) -> Option<Utf8> {
     s[0]
   }
 
-  export count_set :: (xs: Set<I64>) -> Result<I64, NumError> {
+  count_set :: (xs: Set<I64>) -> Result<I64, NumError> {
     n: I64 := 0
     for x in xs {
       n = (n + 1)?
@@ -28,4 +28,6 @@ str_and_set :: package {
     expect.eq(count_set(xs), 3)
     expect.eq(order, "123")
   }
+
+  expose { count_set, first_char }
 }

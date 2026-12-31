@@ -1,5 +1,5 @@
 list_pairs :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   indexed :: (xs: List<Utf8>) -> List<Utf8> {
     xs.enumerate().map((pair) => `${pair.first}=${pair.second}`)
@@ -17,19 +17,19 @@ list_pairs :: package {
     left.zip(right).len()
   }
 
-  export api labelled :: (first: Utf8, second: Utf8) -> Utf8 {
+  labelled :: api (first: Utf8, second: Utf8) -> Utf8 {
     indexed([first, second]).join("|")
   }
 
-  export api zip_length :: (a: I64, b: I64, c: I64, d: I64) -> U64 {
+  zip_length :: api (a: I64, b: I64, c: I64, d: I64) -> U64 {
     zip_len([a, b, c], [d, d])
   }
 
-  export api zipped_text :: (name: Utf8, value: I64) -> Utf8 {
+  zipped_text :: api (name: Utf8, value: I64) -> Utf8 {
     zipped([name], [value]).join("|")
   }
 
-  export api zipped_ints_text :: (value: I64, name: Utf8) -> Utf8 {
+  zipped_ints_text :: api (value: I64, name: Utf8) -> Utf8 {
     zipped_ints([value], [name]).join("|")
   }
 
@@ -42,4 +42,6 @@ list_pairs :: package {
     expect.eq(zipped_text("a", 1), "a#1")
     expect.eq(zipped_ints_text(1, "x"), "1:x")
   }
+
+  expose { labelled, zip_length, zipped_ints_text, zipped_text }
 }

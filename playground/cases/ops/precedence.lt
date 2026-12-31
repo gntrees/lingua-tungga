@@ -1,11 +1,11 @@
 precedence :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api no_parens :: () -> Result<I64, NumError> {
+  no_parens :: api () -> Result<I64, NumError> {
     1 + 2 * 3
   }
 
-  export api with_parens :: () -> Result<I64, NumError> {
+  with_parens :: api () -> Result<I64, NumError> {
     (1 + 2) * 3
   }
 
@@ -16,4 +16,6 @@ precedence :: package {
   parentheses :: test {
     expect.eq(with_parens(), 9)
   }
+
+  expose { no_parens, with_parens }
 }

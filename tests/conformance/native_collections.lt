@@ -1,7 +1,7 @@
 native_collections :: package {
-  array, dict { Dict }, expect, list { List }, map { Map }, ord { Ordering }, set { Set } :: import "std"
+  array, dict { Dict }, expect, list { List }, map { Map }, ord { Ordering }, set { Set } :: use "std"
 
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
@@ -85,4 +85,6 @@ native_collections :: package {
     expect.eq(ord.cmp(updated, map.empty().insert(1, "A").insert(3, "c")), Ordering.Equal)
     expect.eq(ord.cmp(updated, map.empty().insert(1, "A").insert(4, "x")), Ordering.Less)
   }
+
+  expose { Point }
 }

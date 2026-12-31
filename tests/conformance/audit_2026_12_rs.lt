@@ -1,12 +1,12 @@
 audit_2026_12_rs :: package {
-  bytes, decimal { Rounding }, dict { Dict }, display, expect, list { List }, map { Map }, set { Set } :: import "std"
+  bytes, decimal { Rounding }, dict { Dict }, display, expect, list { List }, map { Map }, set { Set } :: use "std"
 
   // Fixed-scale division with a negative denominator rounds by sign.
-  export div_round_negative :: () -> Result<Decimal<2>, NumError> {
+  div_round_negative :: () -> Result<Decimal<2>, NumError> {
     decimal.div_round(1.00, -3.00, Rounding.HalfEven)
   }
 
-  export div_round_negative_floor :: () -> Result<Decimal<2>, NumError> {
+  div_round_negative_floor :: () -> Result<Decimal<2>, NumError> {
     decimal.div_round(1.00, -3.00, Rounding.Floor)
   }
 
@@ -33,7 +33,7 @@ audit_2026_12_rs :: package {
     a: T
   }
 
-  export get_twice<T> :: (xs: List<T>) -> List<T> {
+  get_twice<T> :: (xs: List<T>) -> List<T> {
     first: Option<T> :: list.get(xs, 0)
     second: Option<T> :: list.get(xs, 1)
     match first {
@@ -45,15 +45,15 @@ audit_2026_12_rs :: package {
     }
   }
 
-  export same_a<T> :: (x: PairBox<T>, y: PairBox<T>) -> Bool {
+  same_a<T> :: (x: PairBox<T>, y: PairBox<T>) -> Bool {
     x.a == y.a
   }
 
-  export sort_any<T> :: (xs: List<T>) -> List<T> {
+  sort_any<T> :: (xs: List<T>) -> List<T> {
     xs.sort()
   }
 
-  export show_generic<T> :: (x: T) -> Utf8 {
+  show_generic<T> :: (x: T) -> Utf8 {
     `${x}`
   }
 
@@ -65,7 +65,7 @@ audit_2026_12_rs :: package {
     need_text(x)
   }
 
-  export snapshot_generic<T> :: (x: T) -> T {
+  snapshot_generic<T> :: (x: T) -> T {
     current: T := x
     update :: (y: T) => {
       current = y
@@ -89,32 +89,44 @@ audit_2026_12_rs :: package {
     expect.eq(snapshot_generic(7), 7)
     expect.eq(snapshot_generic("ok"), "ok")
   }
+
+  expose {
+    div_round_negative,
+    div_round_negative_floor,
+    get_twice,
+    same_a,
+    show_generic,
+    snapshot_generic,
+    sort_any,
+  }
 }
 
 nine_arg_boundary :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api nine_callback :: (f: (I64, I64, I64, I64, I64, I64, I64, I64, I64) -> I64, x: I64) -> I64 {
+  nine_callback :: api (f: (I64, I64, I64, I64, I64, I64, I64, I64, I64) -> I64, x: I64) -> I64 {
     f(x, 1, 2, 3, 4, 5, 6, 7, 8)
   }
 
   nine_arg_callback_compiles :: test {
     expect.eq(true, true)
   }
+
+  expose { nine_callback }
 }
 
 host_names :: package {
-  expect, list, map, ord, set :: import "std"
+  expect, list, map, ord, set :: use "std"
 
-  export String :: struct { text: I64 }
-  export Vec :: struct { n: I64 }
-  export Box :: struct { n: I64 }
-  export BTreeMap :: struct { n: I64 }
-  export BTreeSet :: struct { n: I64 }
-  export CmpOrdering :: struct { n: I64 }
-  export Fn :: struct { n: I64 }
+  String :: struct { text: I64 }
+  Vec :: struct { n: I64 }
+  Box :: struct { n: I64 }
+  BTreeMap :: struct { n: I64 }
+  BTreeSet :: struct { n: I64 }
+  CmpOrdering :: struct { n: I64 }
+  Fn :: struct { n: I64 }
 
-  export demo_host_names :: () -> Utf8 {
+  demo_host_names :: () -> Utf8 {
     s :: String(text: 1)
     v :: Vec(n: 2)
     b :: Box(n: 3)
@@ -134,4 +146,6 @@ host_names :: package {
       "1/2/3/4/5/6/2/Some(9)/1/Ok(2)/Ordering.Less",
     )
   }
+
+  expose { BTreeMap, BTreeSet, Box, CmpOrdering, Fn, String, Vec, demo_host_names }
 }

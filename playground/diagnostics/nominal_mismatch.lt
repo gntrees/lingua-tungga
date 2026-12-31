@@ -1,13 +1,15 @@
 nominal_mismatch :: package {
-  export Cost :: struct {
+  Cost :: struct {
     amount: I64
   }
 
-  export Price :: struct {
+  Price :: struct {
     amount: I64
   }
 
-  export total :: (p: Price) -> Cost {
+  total :: (p: Price) -> Cost {
     p
   }
+
+  expose { Cost, Price, total }
 }

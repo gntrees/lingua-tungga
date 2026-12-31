@@ -1,5 +1,5 @@
 list_api :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   push_one :: (xs: List<I64>, value: I64) -> List<I64> {
     xs.push(value)
@@ -37,39 +37,39 @@ list_api :: package {
     xs.join(sep)
   }
 
-  export api pushed_length :: (a: I64, b: I64, value: I64) -> U64 {
+  pushed_length :: api (a: I64, b: I64, value: I64) -> U64 {
     push_one([a, b], value).len()
   }
 
-  export api popped_last :: (a: I64, b: I64) -> Option<I64> {
+  popped_last :: api (a: I64, b: I64) -> Option<I64> {
     pop_one([a, b])
   }
 
-  export api value_at :: (a: I64, b: I64, index: U64) -> Option<I64> {
+  value_at :: api (a: I64, b: I64, index: U64) -> Option<I64> {
     get_at([a, b], index)
   }
 
-  export api any_above :: (a: I64, b: I64, limit: I64) -> Bool {
+  any_above :: api (a: I64, b: I64, limit: I64) -> Bool {
     scan_any([a, b], limit)
   }
 
-  export api all_below :: (a: I64, b: I64, limit: I64) -> Bool {
+  all_below :: api (a: I64, b: I64, limit: I64) -> Bool {
     scan_all([a, b], limit)
   }
 
-  export api contains :: (a: I64, b: I64, value: I64) -> Bool {
+  contains :: api (a: I64, b: I64, value: I64) -> Bool {
     has_value([a, b], value)
   }
 
-  export api position :: (a: I64, b: I64, value: I64) -> Option<U64> {
+  position :: api (a: I64, b: I64, value: I64) -> Option<U64> {
     find_pos([a, b], value)
   }
 
-  export api merged_length :: (a: I64, b: I64, c: I64) -> U64 {
+  merged_length :: api (a: I64, b: I64, c: I64) -> U64 {
     merge([a, b], [c]).len()
   }
 
-  export api joined :: (first: Utf8, second: Utf8, sep: Utf8) -> Utf8 {
+  joined :: api (first: Utf8, second: Utf8, sep: Utf8) -> Utf8 {
     join_all([first, second], sep)
   }
 
@@ -93,5 +93,17 @@ list_api :: package {
   concat_and_join :: test {
     expect.eq(merged_length(1, 2, 3), 3)
     expect.eq(joined("a", "b", "-"), "a-b")
+  }
+
+  expose {
+    all_below,
+    any_above,
+    contains,
+    joined,
+    merged_length,
+    popped_last,
+    position,
+    pushed_length,
+    value_at,
   }
 }

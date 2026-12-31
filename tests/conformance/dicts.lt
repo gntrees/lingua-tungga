@@ -1,11 +1,11 @@
 dicts :: package {
-  dict { Dict }, expect, map { Map } :: import "std"
+  dict { Dict }, expect, map { Map } :: use "std"
 
-  export prices :: () -> Dict<I64> {
+  prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
   }
 
-  export label :: (price: Dict<I64>) -> Utf8 {
+  label :: (price: Dict<I64>) -> Utf8 {
     `${price}`
   }
 
@@ -54,4 +54,6 @@ dicts :: package {
     expect.eq(dict.get(d, "a\u{0}b"), Some(1))
     expect.eq(d.keys(), ["a\u{0}b"])
   }
+
+  expose { label, prices }
 }

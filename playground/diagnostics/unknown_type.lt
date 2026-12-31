@@ -1,5 +1,7 @@
 unknown_type :: package {
-  export A :: struct {
+  A :: struct {
     field: Missing
   }
+
+  expose { A }
 }

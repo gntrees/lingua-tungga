@@ -1,5 +1,5 @@
 arrays :: package {
-  array, display, expect, option :: import "std"
+  array, display, expect, option :: use "std"
 
   Point :: struct {
     coords: I64[2]
@@ -9,31 +9,31 @@ arrays :: package {
     points: Point[2]
   }
 
-  export get :: (xs: I64[3], i: U64) -> Option<I64> {
+  get :: (xs: I64[3], i: U64) -> Option<I64> {
     xs[i]
   }
 
-  export size :: (xs: I64[3]) -> U64 {
+  size :: (xs: I64[3]) -> U64 {
     xs.len()
   }
 
-  export total :: (p: Point) -> Result<I64, NumError> {
+  total :: (p: Point) -> Result<I64, NumError> {
     a :: option.unwrap_or(p.coords[0], 0)
     b :: option.unwrap_or(p.coords[1], 0)
     a + b
   }
 
-  export swap :: (p: Point) -> Point {
+  swap :: (p: Point) -> Point {
     a :: option.unwrap_or(p.coords[0], 0)
     b :: option.unwrap_or(p.coords[1], 0)
     Point(coords: [b, a])
   }
 
-  export same :: (a: Point, b: Point) -> Bool {
+  same :: (a: Point, b: Point) -> Bool {
     a == b
   }
 
-  export make :: () -> Point {
+  make :: () -> Point {
     Point(coords: [3, 4])
   }
 
@@ -61,4 +61,6 @@ arrays :: package {
     )
     expect.eq(grid.to_string(), "Array(Array(1, 2), Array(3, 4))")
   }
+
+  expose { get, make, same, size, swap, total }
 }

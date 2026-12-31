@@ -1,7 +1,7 @@
 ord_field_order :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
@@ -12,11 +12,13 @@ ord_field_order :: package {
     [b, a].sort()
   }
 
-  export api sorted_text :: () -> Utf8 {
+  sorted_text :: api () -> Utf8 {
     sorted().map((point) => `${point.x}`).join(",")
   }
 
   sorts_by_declared_fields :: test {
     expect.eq(sorted_text(), "2,10")
   }
+
+  expose { Point, sorted_text }
 }

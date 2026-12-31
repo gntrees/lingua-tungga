@@ -1,12 +1,14 @@
 indexing_probe :: package {
-  list { List } :: import "std"
-  export api index_contracts :: (xs: List<I64>) -> I64
+  list { List } :: use "std"
+  index_contracts :: api (xs: List<I64>) -> I64
     ensures [7][0] == Some(7) && [7][1] == None && [7][4294967296] == None
     ensures "ab"[1] == Some("b") && "ab"[2] == None && "ab"[4294967296] == None
     ensures xs[0] == None || xs[0] != None
   { 0 }
 
-  export api index_negative :: () -> I64
+  index_negative :: api () -> I64
     ensures [7][0] != Some(7)
   { 0 }
+
+  expose { index_contracts, index_negative }
 }

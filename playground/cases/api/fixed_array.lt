@@ -1,23 +1,23 @@
 api_array :: package {
-  array, expect :: import "std"
+  array, expect :: use "std"
 
-  api Grid :: struct {
+  Grid :: api struct {
     cells: I64[2]
   }
 
-  export api make :: (a: I64, b: I64) -> Grid {
+  make :: api (a: I64, b: I64) -> Grid {
     Grid(cells: [a, b])
   }
 
-  export api first :: (g: Grid) -> Option<I64> {
+  first :: api (g: Grid) -> Option<I64> {
     g.cells[0]
   }
 
-  export api last :: (g: Grid) -> Option<I64> {
+  last :: api (g: Grid) -> Option<I64> {
     g.cells[1]
   }
 
-  export api cell_count :: (g: Grid) -> U64 {
+  cell_count :: api (g: Grid) -> U64 {
     g.cells.len()
   }
 
@@ -28,4 +28,6 @@ api_array :: package {
     expect.eq(last(g), Some(4))
     expect.eq(first(make(3, 4)), Some(3))
   }
+
+  expose { cell_count, first, last, make }
 }

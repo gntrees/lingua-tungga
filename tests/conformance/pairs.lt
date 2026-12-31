@@ -1,11 +1,11 @@
 pairs :: package {
-  dict { Dict }, expect, list { List }, map { Map }, option :: import "std"
+  dict { Dict }, expect, list { List }, map { Map }, option :: use "std"
 
-  export with_index :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> {
+  with_index :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> {
     xs.enumerate()
   }
 
-  export zip_names :: (keys: List<Utf8>, values: List<I64>) -> List<Pair<Utf8, I64>> {
+  zip_names :: (keys: List<Utf8>, values: List<I64>) -> List<Pair<Utf8, I64>> {
     keys.zip(values)
   }
 
@@ -31,4 +31,6 @@ pairs :: package {
     map_pairs :: base.insert("z", 9).entries()
     expect.eq(map_pairs.get(0).map((p) => p.second), Some(9))
   }
+
+  expose { with_index, zip_names }
 }

@@ -7,7 +7,7 @@ models :: package {
     outer: Door
   }
 
-  export step_inner :: (s: AirlockState) -> AirlockState {
+  step_inner :: (s: AirlockState) -> AirlockState {
     if s.inner == Door.Shut {
       AirlockState(inner: Door.Open, outer: s.outer)
     } else {
@@ -15,7 +15,7 @@ models :: package {
     }
   }
 
-  export step_outer :: (s: AirlockState) -> AirlockState {
+  step_outer :: (s: AirlockState) -> AirlockState {
     if s.outer == Door.Shut {
       AirlockState(inner: s.inner, outer: Door.Open)
     } else {
@@ -52,4 +52,6 @@ models :: package {
     check: (s) => s == Door.Open || s == Door.Shut
     limits: { max_states: 100 }
   }
+
+  expose { step_inner, step_outer }
 }

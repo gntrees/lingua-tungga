@@ -1,12 +1,12 @@
 unknowns :: package {
-  export api rec_sum :: (n: I64) -> I64
+  rec_sum :: api (n: I64) -> I64
     requires n >= 0
     ensures out >= 0
   {
     if n == 0 { 0 } else { n + rec_sum(n - 1) }
   }
 
-  export api no_invariant :: (n: I64) -> I64
+  no_invariant :: api (n: I64) -> I64
     requires n >= 0
     ensures out == 0
   {
@@ -16,4 +16,6 @@ unknowns :: package {
     }
     0
   }
+
+  expose { no_invariant, rec_sum }
 }

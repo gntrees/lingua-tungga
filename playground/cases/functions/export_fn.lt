@@ -1,11 +1,11 @@
 export_fn :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api greet :: (name: Utf8) -> Utf8 {
+  greet :: api (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
-  export api twice :: (n: I64) -> Result<I64, NumError> {
+  twice :: api (n: I64) -> Result<I64, NumError> {
     n * 2
   }
 
@@ -16,4 +16,6 @@ export_fn :: package {
   doubles :: test {
     expect.eq(twice(21), 42)
   }
+
+  expose { greet, twice }
 }

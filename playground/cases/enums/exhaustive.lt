@@ -1,13 +1,13 @@
 exhaustive :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Green
     Blue
   }
 
-  export api label :: (color: Color) -> Utf8 {
+  label :: api (color: Color) -> Utf8 {
     match color {
       Color.Red => "red"
       Color.Green => "green"
@@ -18,4 +18,6 @@ exhaustive :: package {
   labels_every_variant :: test {
     expect.eq(label(Color.Green), "green")
   }
+
+  expose { Color, label }
 }

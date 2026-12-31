@@ -1,7 +1,7 @@
 control_flow :: package {
-  dict { Dict }, expect, list { List }, map { Map } :: import "std"
+  dict { Dict }, expect, list { List }, map { Map } :: use "std"
 
-  export sum_until_big :: (xs: List<I64>) -> Result<I64, NumError> {
+  sum_until_big :: (xs: List<I64>) -> Result<I64, NumError> {
     total: I64 := 0
     for x in xs {
       if x < 0 {
@@ -15,7 +15,7 @@ control_flow :: package {
     Ok(total)
   }
 
-  export keys_of :: (d: Dict<I64>, m: Map<Utf8, I64>) -> Utf8 {
+  keys_of :: (d: Dict<I64>, m: Map<Utf8, I64>) -> Utf8 {
     out := ""
     for key in d {
       out = `${out}${key}`
@@ -36,4 +36,6 @@ control_flow :: package {
     base: Map<Utf8, I64> :: map.empty()
     expect.eq(keys_of(d, base.insert("z", 9)), "abz")
   }
+
+  expose { keys_of, sum_until_big }
 }

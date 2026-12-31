@@ -1,20 +1,20 @@
 guards_case :: package {
-  expect, result :: import "std"
+  expect, result :: use "std"
 
-  export E :: enum {
+  E :: enum {
     A(I64)
     B(I64)
     C
   }
 
-  export pick :: (e: E) -> I64 {
+  pick :: (e: E) -> I64 {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0
     }
   }
 
-  export positive :: (o: Option<I64>) -> Result<I64, NumError> {
+  positive :: (o: Option<I64>) -> Result<I64, NumError> {
     match o {
       Some(n) if n > 0 => Ok(n)
       Some(n) => 0 - n
@@ -47,4 +47,6 @@ guards_case :: package {
     expect.eq(guard_lambda_snapshot(41, E.A(7)), 7)
     expect.eq(guard_lambda_snapshot(41, E.B(8)), 8)
   }
+
+  expose { E, pick, positive }
 }

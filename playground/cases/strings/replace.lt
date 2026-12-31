@@ -1,15 +1,15 @@
 replace :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
-  export api dash_to_plus :: (text: Utf8) -> Utf8 {
+  dash_to_plus :: api (text: Utf8) -> Utf8 {
     text.replace("-", "+")
   }
 
-  export api middle :: (text: Utf8) -> Utf8 {
+  middle :: api (text: Utf8) -> Utf8 {
     text.slice(1, 3)
   }
 
-  export api head :: (text: Utf8) -> Utf8 {
+  head :: api (text: Utf8) -> Utf8 {
     text.slice(0, 1)
   }
 
@@ -21,4 +21,6 @@ replace :: package {
     expect.eq(middle("héllo"), "él")
     expect.eq(head("👍ab"), "👍")
   }
+
+  expose { dash_to_plus, head, middle }
 }

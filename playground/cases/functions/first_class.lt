@@ -1,15 +1,15 @@
 first_class :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
   apply :: (f: (I64) -> Result<I64, NumError>, x: I64) -> Result<I64, NumError> {
     f(x)
   }
 
-  export api twice :: (x: I64) -> Result<I64, NumError> {
+  twice :: api (x: I64) -> Result<I64, NumError> {
     apply((n: I64) => n * 2, x)
   }
 
-  export api compose_step :: () -> Result<I64, NumError> {
+  compose_step :: api () -> Result<I64, NumError> {
     ((n: I64) => n + 1)(41)
   }
 
@@ -20,7 +20,7 @@ first_class :: package {
     }
   }
 
-  export api parse_twice :: (text: Utf8) -> Result<I64, Utf8> {
+  parse_twice :: api (text: Utf8) -> Result<I64, Utf8> {
     parse :: (input: Utf8) => {
       value :: parse_value(input)?
       match value + 1 {
@@ -37,4 +37,6 @@ first_class :: package {
     expect.eq(parse_twice("1"), Ok(2))
     expect.eq(parse_twice("x"), Err("invalid int"))
   }
+
+  expose { compose_step, parse_twice, twice }
 }

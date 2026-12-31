@@ -1,13 +1,13 @@
 enums :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Shape :: enum {
+  Shape :: enum {
     Circle(I64)
     Rect(I64, I64)
     Point
   }
 
-  export area :: (shape: Shape) -> Result<I64, NumError> {
+  area :: (shape: Shape) -> Result<I64, NumError> {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height
@@ -15,11 +15,11 @@ enums :: package {
     }
   }
 
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
-  export get<T> :: (b: Box<T>) -> T {
+  get<T> :: (b: Box<T>) -> T {
     b.value
   }
 
@@ -32,4 +32,6 @@ enums :: package {
     box :: Box(value: 7)
     expect.eq(box.get(), 7)
   }
+
+  expose { Box, Shape, area, get }
 }

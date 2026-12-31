@@ -1,5 +1,5 @@
 index_case :: package {
-  dict { Dict }, expect, list { List } :: import "std"
+  dict { Dict }, expect, list { List } :: use "std"
 
   first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
@@ -9,15 +9,15 @@ index_case :: package {
     prices[name]
   }
 
-  export api first_of :: (a: I64, b: I64) -> Option<I64> {
+  first_of :: api (a: I64, b: I64) -> Option<I64> {
     first([a, b])
   }
 
-  export api first_of_nothing :: () -> Option<I64> {
+  first_of_nothing :: api () -> Option<I64> {
     first([])
   }
 
-  export api price_of :: (name: Utf8) -> Option<I64> {
+  price_of :: api (name: Utf8) -> Option<I64> {
     prices: Dict<I64> :: ["apple": 3]
     price(prices, name)
   }
@@ -31,4 +31,6 @@ index_case :: package {
     expect.eq(price_of("apple"), Some(3))
     expect.eq(price_of("pear"), None)
   }
+
+  expose { first_of, first_of_nothing, price_of }
 }

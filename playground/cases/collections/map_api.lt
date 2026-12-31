@@ -1,5 +1,5 @@
 map_api :: package {
-  expect, list { List }, map { Map } :: import "std"
+  expect, list { List }, map { Map } :: use "std"
 
   make :: (
     first_key: Utf8,
@@ -39,28 +39,28 @@ map_api :: package {
     make("b", 2, "a", 1)
   }
 
-  export api entry_count :: () -> U64 {
+  entry_count :: api () -> U64 {
     length(sample())
   }
 
-  export api ordered_keys :: () -> Utf8 {
+  ordered_keys :: api () -> Utf8 {
     keys(sample()).join(",")
   }
 
-  export api value_sum :: () -> Result<I64, NumError> {
+  value_sum :: api () -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
     values(sample()).fold(start, (total, x) => total + x)
   }
 
-  export api entries :: () -> Utf8 {
+  entries :: api () -> Utf8 {
     entries_text(sample()).join(",")
   }
 
-  export api has :: (key: Utf8) -> Bool {
+  has :: api (key: Utf8) -> Bool {
     has_key(sample(), key)
   }
 
-  export api remaining :: (key: Utf8) -> U64 {
+  remaining :: api (key: Utf8) -> U64 {
     length(without(sample(), key))
   }
 
@@ -76,4 +76,6 @@ map_api :: package {
     expect.false(has("z"))
     expect.eq(remaining("a"), 1)
   }
+
+  expose { entries, entry_count, has, ordered_keys, remaining, value_sum }
 }

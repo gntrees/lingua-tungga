@@ -1,7 +1,7 @@
 nested_patterns :: package {
-  expect, json { Value } :: import "std"
+  expect, json { Value } :: use "std"
 
-  export unwrap_nested :: (x: Option<Option<I64>>) -> I64 {
+  unwrap_nested :: (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 0
@@ -9,7 +9,7 @@ nested_patterns :: package {
     }
   }
 
-  export json_kind :: (text: Utf8) -> Utf8 {
+  json_kind :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(Value.Int(n)) => `int ${n}`
       Ok(Value.Str(s)) => `str ${s}`
@@ -26,4 +26,6 @@ nested_patterns :: package {
     expect.eq(json_kind(`"x"`), "str x")
     expect.eq(json_kind("true"), "other")
   }
+
+  expose { json_kind, unwrap_nested }
 }

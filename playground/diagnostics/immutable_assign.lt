@@ -1,6 +1,8 @@
 immutable_assign :: package {
-  export f :: () {
+  f :: () {
     x :: 1
     x = 2
   }
+
+  expose { f }
 }
