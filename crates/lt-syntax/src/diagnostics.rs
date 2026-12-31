@@ -34,7 +34,11 @@ impl Diagnostic {
         for _ in 1..self.col {
             caret_pad.push(' ');
         }
-        let width = self.span.len().max(1);
+        let width = src
+            .get(self.span.start..self.span.end)
+            .map(|text| text.chars().count())
+            .unwrap_or(0)
+            .max(1);
         let caret = "^".repeat(width.min(line_text.chars().count().max(1)));
         format!(
             "error: {}\n  --> {}:{}:{}\n   |\n{:>3} | {}\n   | {}{}",

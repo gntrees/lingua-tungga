@@ -1,4 +1,6 @@
-use lt_syntax::{format_file, parse, tokenize, Diagnostic, Span};
+use lt_syntax::{
+    format_file, format_file_with_comments, parse, tokenize, tokenize_full, Diagnostic, Span,
+};
 
 fn parse_clean(src: &str) -> lt_syntax::ast::File {
     let out = parse(src);
@@ -48,11 +50,15 @@ fn procedures_with_clauses_and_no_return_type_are_recognized() {
         })
         .collect();
     assert!(
-        functions.iter().any(|decl| decl.name == "f" && !decl.clauses.is_empty()),
+        functions
+            .iter()
+            .any(|decl| decl.name == "f" && !decl.clauses.is_empty()),
         "f did not parse as a procedure with clauses: {functions:#?}"
     );
     assert!(
-        functions.iter().any(|decl| decl.name == "ghost" && decl.ghost),
+        functions
+            .iter()
+            .any(|decl| decl.name == "ghost" && decl.ghost),
         "ghost helper did not parse as a spec function: {functions:#?}"
     );
 }
@@ -61,9 +67,9 @@ fn procedures_with_clauses_and_no_return_type_are_recognized() {
 fn refine_declaration_allows_where_on_a_following_line() {
     let src = "p :: package {\n  Month :: refine U8\n    where self >= 1\n}\n";
     let file = parse_clean(src);
-    let is_refine = file.packages[0].items.iter().any(|item| {
-        matches!(item, lt_syntax::ast::PackageItem::Refine(decl) if decl.name == "Month")
-    });
+    let is_refine = file.packages[0].items.iter().any(
+        |item| matches!(item, lt_syntax::ast::PackageItem::Refine(decl) if decl.name == "Month"),
+    );
     assert!(is_refine, "expected Month to parse as a refine declaration");
 }
 
@@ -116,5 +122,45 @@ fn invalid_escape_diagnostic_points_at_the_escape_character() {
         error.col,
         src[..offset].chars().count() as u32 + 1,
         "diagnostic: {error:#?}"
+    );
+}
+
+#[test]
+fn diagnostic_caret_width_counts_characters_not_bytes() {
+    let diag = Diagnostic::error("bad", Span::new(0, 2), 1, 1);
+    let rendered = diag.render("x.lt", "éx");
+    assert!(
+        rendered.ends_with("| ^"),
+        "multibyte token rendered wrong caret width:\n{rendered}"
+    );
+}
+
+fn fmt_comments(src: &str) -> String {
+    let lexed = tokenize_full(src);
+    assert!(lexed.errors.is_empty(), "{:#?}", lexed.errors);
+    let out = parse(src);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    format_file_with_comments(&out.file, src, &lexed.comments)
+        .unwrap_or_else(|error| panic!("{} at {}:{}", error.message, error.line, error.col))
+}
+
+#[test]
+fn function_header_comments_are_preserved_before_the_body() {
+    let src = "p :: package {\n  export f :: () -> I64\n    // header note\n  {\n    1\n  }\n}\n";
+    let out = fmt_comments(src);
+    let comment = out.find("// header note").expect("header comment was lost");
+    let body = out.find("\n    1\n").expect("body statement");
+    assert!(comment < body, "comment moved past the body:\n{out}");
+
+    let native = "fs :: native {\n  read :: (p: Utf8)\n    // note\n    -> Utf8\n}\n";
+    let out = fmt_comments(native);
+    assert!(
+        out.contains("// note"),
+        "native header comment was lost:\n{out}"
+    );
+    assert_eq!(
+        out,
+        fmt_comments(&out),
+        "comment formatting is not idempotent"
     );
 }
