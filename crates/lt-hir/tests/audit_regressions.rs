@@ -76,3 +76,26 @@ fn duplicate_generic_parameters_are_rejected() {
     );
     assert_has(&[("dup.lt", source.as_str())], "dup.lt", "duplicate type parameter");
 }
+
+#[test]
+fn aliased_import_reference_points_at_source_name() {
+    let dep = pkg("dep", "export value :: () -> I64 { 1 }");
+    let main = "main :: package {\n  dep { value as v } :: import\n  export f :: () -> I64 { v() }\n}\n";
+    let mut loader = MapLoader::new();
+    loader.add("dep.lt", dep.as_str());
+    loader.add("main.lt", main);
+    let output = check_entries(&[PathBuf::from("main.lt")], &mut loader);
+    assert!(output.is_ok(), "{:#?}", output.diagnostics);
+    let main_module = output
+        .program
+        .modules
+        .iter()
+        .find(|module| module.name == "main")
+        .expect("main module")
+        .id;
+    let offset = main.find("value as v").expect("import item");
+    assert!(
+        output.refs.at(main_module, offset).is_some(),
+        "source name offset must resolve to the imported declaration"
+    );
+}

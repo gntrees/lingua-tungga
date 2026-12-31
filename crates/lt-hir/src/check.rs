@@ -3572,7 +3572,7 @@ fn check_imports(
                         });
                     if let Some((decl_module, declaration_span)) = declaration {
                         let name_span = if item.alias.is_some() {
-                            Span::new(item.span.end - item.name.len(), item.span.end)
+                            Span::new(item.span.start, item.span.start + item.name.len())
                         } else {
                             item.span
                         };
