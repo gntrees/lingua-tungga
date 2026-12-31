@@ -1072,7 +1072,7 @@ impl TempBuildDir {
         for attempt in 0..100u128 {
             let nanos = start + attempt;
             let path = base.join(format!("lt-call-{target}-{pid}-{nanos}"));
-            match std::fs::create_dir(&path) {
+            match create_private_temp_dir(&path) {
                 Ok(()) => {
                     if !keep {
                         signals::register(&path);
@@ -1096,6 +1096,17 @@ impl TempBuildDir {
     fn path(&self) -> &Path {
         &self.path
     }
+}
+
+#[cfg(unix)]
+fn create_private_temp_dir(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_temp_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)
 }
 
 impl Drop for TempBuildDir {

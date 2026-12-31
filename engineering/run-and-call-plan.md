@@ -547,3 +547,17 @@ only when all five targets pass the common runner test suite.
   cannot currently be spelled in LT source (`Unit` is not a type name).
 - Added `RunnerTarget` in `lt-ir`; `lt call` target validation reuses
   `target_validation` for C/Rust before host execution.
+- The default interpreter backend rejects host-only types (`Decimal`,
+  `Bytes`, `JsonNumber`) with a clear error; the host backend supports them
+  and prints canonical JSON for host-only return types in default mode. Both
+  behaviours are documented in `docs/cli.md`.
+- Source discovery uses the nearest `lt.toml` directory (matching `lt run`),
+  not the root manifest directory described in §2.3. `--list` lists functions
+  and bindings only and accepts `--target` as a no-op.
+- `lt run` maps a signalled child to exit code `128 + signal`; on Windows the
+  temp-directory signal cleanup is a no-op.
+- `lt-verify` re-exports remain, but the shared `Json::RawNum` variant and
+  `Val::Fn(HostFn)` payload are deliberate internal API changes.
+- Known follow-ups: uniform five-target parity/SIGINT tests, terminating
+  active children on signal cleanup, Windows host-toolchain names, and the
+  TypeScript emitter prelude-domain expansion/dead overload helpers.

@@ -146,12 +146,14 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 /// Parse one JSON document. Numbers keep their exact lexeme in
 /// [`Json::RawNum`] so big integers and decimals lose no precision.
 pub fn parse_json(input: &str) -> Result<Json, String> {
     let bytes = input.as_bytes();
     let mut pos = 0usize;
-    let value = parse_value(bytes, &mut pos)?;
+    let value = parse_value(bytes, &mut pos, 0)?;
     skip_ws(bytes, &mut pos);
     if pos != bytes.len() {
         return Err(format!("trailing characters in JSON at byte {pos}"));
@@ -165,7 +167,10 @@ fn skip_ws(b: &[u8], p: &mut usize) {
     }
 }
 
-fn parse_value(b: &[u8], p: &mut usize) -> Result<Json, String> {
+fn parse_value(b: &[u8], p: &mut usize, depth: usize) -> Result<Json, String> {
+    if depth > MAX_JSON_DEPTH {
+        return Err("JSON nesting is too deep".to_string());
+    }
     skip_ws(b, p);
     let c = *b
         .get(*p)
@@ -190,7 +195,7 @@ fn parse_value(b: &[u8], p: &mut usize) -> Result<Json, String> {
                     return Err(format!("expected ':' after object key at byte {}", *p));
                 }
                 *p += 1;
-                let value = parse_value(b, p)?;
+                let value = parse_value(b, p, depth + 1)?;
                 fields.push((key, value));
                 skip_ws(b, p);
                 match b.get(*p) {
@@ -218,7 +223,7 @@ fn parse_value(b: &[u8], p: &mut usize) -> Result<Json, String> {
                 return Ok(Json::Arr(items));
             }
             loop {
-                let value = parse_value(b, p)?;
+                let value = parse_value(b, p, depth + 1)?;
                 items.push(value);
                 skip_ws(b, p);
                 match b.get(*p) {
@@ -404,5 +409,27 @@ fn utf8_width(first: u8) -> usize {
         3
     } else {
         4
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_deep_json_nesting() {
+        let deep = format!("{}0{}", "[".repeat(5000), "]".repeat(5000));
+        let error = parse_json(&deep).unwrap_err();
+        assert!(error.contains("too deep"), "{error}");
+    }
+
+    #[test]
+    fn accepts_nesting_within_limit() {
+        let nested = format!(
+            "{}0{}",
+            "[".repeat(MAX_JSON_DEPTH),
+            "]".repeat(MAX_JSON_DEPTH)
+        );
+        assert!(parse_json(&nested).is_ok());
     }
 }

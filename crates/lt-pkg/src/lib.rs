@@ -610,7 +610,16 @@ fn is_portable_relative_script_cwd(value: &str) -> bool {
         return false;
     }
     let path = Path::new(value);
-    !path.is_absolute() && !path.has_root()
+    !path.is_absolute()
+        && !path.has_root()
+        && !path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
 }
 
 fn parse_script_argv(
@@ -6547,6 +6556,10 @@ ci = { argv = ["sh", "-c", "lt fmt --check src && lt check src"], cwd = "tools",
             ),
             (
                 "check = { argv = [\"tool\"], cwd = \"C:/abs\" }\n",
+                vec!["check", "cwd", "relative"],
+            ),
+            (
+                "check = { argv = [\"tool\"], cwd = \"../outside\" }\n",
                 vec!["check", "cwd", "relative"],
             ),
             (

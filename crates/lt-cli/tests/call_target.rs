@@ -856,6 +856,12 @@ fn process_hygiene_temp_cleanup_keep_and_no_out_writes() {
         tmp.display()
     );
     assert!(kept.is_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "kept temp dir must be private");
+    }
     assert!(kept.join("ts/_lt_runner/runner.ts").is_file());
     assert_eq!(entries(&tmp).len(), 1);
     let _ = std::fs::remove_dir_all(&kept);
