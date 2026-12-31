@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use lt_hir::{check_entries, MapLoader};
-use lt_ir::{lower_program, IrProgram};
+use lt_ir::{lower_program, IrProgram, IrStmt};
 
 fn lower(source: &str) -> IrProgram {
     let mut loader = MapLoader::new();
@@ -171,5 +171,41 @@ fn generic_jsx_children_use_instantiated_element_type() {
     assert!(
         debug.contains("ty: List(Fixed(I64))"),
         "JSX children list did not use the instantiated element type: {debug}"
+    );
+}
+
+#[test]
+fn while_condition_capture_prelude_runs_each_iteration() {
+    let ir = lower(
+        r#"while_capture :: package {
+  export f :: () -> I64 {
+    n := 0
+    while (() => n < 3)() {
+      n = 4
+    }
+    n
+  }
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "while_capture")
+        .expect("while_capture module");
+    let f = module
+        .functions
+        .iter()
+        .find(|function| function.name == "f")
+        .expect("f function");
+    assert!(
+        matches!(f.body.stmts.get(1), Some(IrStmt::While { .. })),
+        "unexpected statements: {:#?}",
+        f.body.stmts
+    );
+    assert_eq!(
+        f.body.stmts.len(),
+        3,
+        "condition snapshot was hoisted out of the loop: {:#?}",
+        f.body.stmts
     );
 }

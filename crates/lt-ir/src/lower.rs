@@ -2757,8 +2757,32 @@ impl<'a> Lowerer<'a> {
                 let cond = self.expr(cond);
                 let cond_prelude = self.take_prelude();
                 let body = self.block(body);
-                self.pending.extend(cond_prelude);
-                IrStmt::While { cond, body }
+                if cond_prelude.is_empty() {
+                    IrStmt::While { cond, body }
+                } else {
+                    let mut stmts = cond_prelude;
+                    let break_if_false = IrExpr::If {
+                        cond: Box::new(IrExpr::Un {
+                            op: UnOp::Not,
+                            value: Box::new(cond),
+                            ty: Ty::Bool,
+                        }),
+                        then_block: IrBlock {
+                            stmts: vec![IrStmt::Break],
+                            ty: Ty::Unit,
+                        },
+                        else_branch: Some(IrElse::Block(body)),
+                        ty: Ty::Unit,
+                    };
+                    stmts.push(IrStmt::Expr(break_if_false));
+                    IrStmt::While {
+                        cond: IrExpr::Bool(true),
+                        body: IrBlock {
+                            stmts,
+                            ty: Ty::Unit,
+                        },
+                    }
+                }
             }
             ast::Stmt::Expr(expr) => IrStmt::Expr(self.expr(expr)),
         }
