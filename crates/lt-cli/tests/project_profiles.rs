@@ -269,6 +269,140 @@ only_ci = ["sh", "-c", "printf ci-only"]
 }
 
 #[test]
+fn run_exports_effective_profile_stack_and_nested_lt_inherits_it() {
+    let dir = temp_project("run-env");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[profile]
+default = "dev"
+
+[scripts]
+which = ["sh", "-c", "printf 'base:%s' \"${LT_PROFILE-unset}\""]
+nested = ["sh", "-c", "\"$LT_BIN\" run which"]
+
+[profiles.dev.scripts]
+which = ["sh", "-c", "printf 'dev:%s' \"${LT_PROFILE-unset}\""]
+
+[profiles.ci.scripts]
+which = ["sh", "-c", "printf 'ci:%s' \"${LT_PROFILE-unset}\""]
+"#,
+    );
+    let base_env = [("LT_BIN", bin())];
+
+    let default = run_in_env(&dir, &["run", "which"], &base_env);
+    assert_eq!(default.status.code(), Some(0), "{}", stderr(&default));
+    assert_eq!(stdout(&default), "dev:dev");
+
+    let env_selected = [("LT_BIN", bin()), ("LT_PROFILE", "ci")];
+    let env_run = run_in_env(&dir, &["run", "which"], &env_selected);
+    assert_eq!(env_run.status.code(), Some(0), "{}", stderr(&env_run));
+    assert_eq!(stdout(&env_run), "ci:ci");
+
+    let cli_override = run_in_env(&dir, &["run", "--profile", "dev", "which"], &env_selected);
+    assert_eq!(
+        cli_override.status.code(),
+        Some(0),
+        "{}",
+        stderr(&cli_override)
+    );
+    assert_eq!(stdout(&cli_override), "dev:dev");
+
+    let stacked = run_in_env(
+        &dir,
+        &["run", "--profile", "dev", "--profile", "ci", "which"],
+        &env_selected,
+    );
+    assert_eq!(stacked.status.code(), Some(0), "{}", stderr(&stacked));
+    assert_eq!(stdout(&stacked), "ci:dev,ci");
+
+    let nested = run_in_env(&dir, &["run", "--profile", "ci", "nested"], &base_env);
+    assert_eq!(nested.status.code(), Some(0), "{}", stderr(&nested));
+    assert_eq!(stdout(&nested), "ci:ci");
+}
+
+#[test]
+fn profile_scripts_merge_remove_cwd_description_and_ignore_dependencies() {
+    let dir = temp_project("run-profile-scripts");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+dep = { path = "dep" }
+
+[scripts]
+keep = { argv = ["sh", "-c", "pwd -P"], cwd = "work/base", description = "base keep" }
+replace = { argv = ["sh", "-c", "printf base"], description = "base desc" }
+remove_me = ["sh", "-c", "printf removed"]
+
+[profiles.parent.scripts]
+inherited = ["sh", "-c", "printf inherited"]
+
+[profiles.ci]
+extends = ["parent"]
+remove = ["scripts.remove_me", "scripts.inherited"]
+
+[profiles.ci.scripts]
+replace = ["sh", "-c", "printf ci"]
+added = { argv = ["sh", "-c", "pwd -P"], cwd = "work/ci", description = "ci cwd" }
+"#,
+    );
+    write(
+        &dir,
+        "dep/lt.toml",
+        r#"
+[dependencies]
+
+[scripts]
+depscript = ["sh", "-c", "touch dep-script-ran"]
+
+[profiles.ci.scripts]
+depscript = ["sh", "-c", "touch dep-profile-script-ran"]
+"#,
+    );
+    std::fs::create_dir_all(dir.join("work/base")).unwrap();
+    std::fs::create_dir_all(dir.join("work/ci")).unwrap();
+
+    let list = run_in(&dir, &["run", "--profile", "ci", "--list"]);
+    assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
+    assert_eq!(stdout(&list), "added  ci cwd\nkeep  base keep\nreplace\n");
+
+    let keep = run_in(&dir, &["run", "--profile", "ci", "keep"]);
+    assert_eq!(keep.status.code(), Some(0), "{}", stderr(&keep));
+    assert_eq!(
+        std::fs::canonicalize(stdout(&keep).trim()).unwrap(),
+        std::fs::canonicalize(dir.join("work/base")).unwrap()
+    );
+
+    let added = run_in(&dir, &["run", "--profile", "ci", "added"]);
+    assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+    assert_eq!(
+        std::fs::canonicalize(stdout(&added).trim()).unwrap(),
+        std::fs::canonicalize(dir.join("work/ci")).unwrap()
+    );
+
+    let replace = run_in(&dir, &["run", "--profile", "ci", "replace"]);
+    assert_eq!(replace.status.code(), Some(0), "{}", stderr(&replace));
+    assert_eq!(stdout(&replace), "ci");
+
+    for removed in ["remove_me", "inherited", "depscript"] {
+        let output = run_in(&dir, &["run", "--profile", "ci", removed]);
+        assert_eq!(output.status.code(), Some(2), "{removed}: {:?}", output);
+        assert!(
+            stderr(&output).contains(&format!("unknown script `{removed}`")),
+            "{removed}: {}",
+            stderr(&output)
+        );
+    }
+    assert!(!dir.join("dep-script-ran").exists());
+    assert!(!dir.join("dep/dep-script-ran").exists());
+    assert!(!dir.join("dep-profile-script-ran").exists());
+    assert!(!dir.join("dep/dep-profile-script-ran").exists());
+}
+
+#[test]
 fn extends_and_remove_flow_through_cli_commands() {
     let dir = temp_project("extends-remove");
     write(

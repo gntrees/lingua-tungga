@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use lt_hir::types::substitute;
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
-use lt_pkg::{Manager, Manifest, Mode, NativeCwd, NativePackageId};
+use lt_pkg::{resolve_profile_selection, Manager, Manifest, Mode, NativeCwd, NativePackageId};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -286,7 +286,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     let args = &args[..];
     if args.is_empty() || (args.len() == 1 && args[0] == "--list") {
-        let (_, manifest) = match resolve_run_manifest(&profiles) {
+        let (_, manifest, _) = match resolve_run_manifest(&profiles) {
             Ok(resolved) => resolved,
             Err((code, error)) => {
                 eprintln!("lt: {error}");
@@ -320,7 +320,7 @@ fn cmd_run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    let (manifest_dir, manifest) = match resolve_run_manifest(&profiles) {
+    let (manifest_dir, manifest, selected_profiles) = match resolve_run_manifest(&profiles) {
         Ok(resolved) => resolved,
         Err((code, error)) => {
             eprintln!("lt: {error}");
@@ -346,6 +346,11 @@ fn cmd_run(args: &[String]) -> i32 {
     command.args(&extra_args);
     command.current_dir(&child_cwd);
     command.env("LT_ROOT", &manifest_dir);
+    if selected_profiles.is_empty() {
+        command.env_remove("LT_PROFILE");
+    } else {
+        command.env("LT_PROFILE", selected_profiles.join(","));
+    }
     command
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
@@ -366,7 +371,9 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
-fn resolve_run_manifest(profiles: &[String]) -> Result<(PathBuf, Manifest), (i32, String)> {
+fn resolve_run_manifest(
+    profiles: &[String],
+) -> Result<(PathBuf, Manifest, Vec<String>), (i32, String)> {
     let cwd = std::env::current_dir()
         .map_err(|error| (1, format!("cannot determine current directory: {error}")))?;
     let mut directory = cwd.clone();
@@ -374,9 +381,14 @@ fn resolve_run_manifest(profiles: &[String]) -> Result<(PathBuf, Manifest), (i32
         let candidate = directory.join("lt.toml");
         if candidate.is_file() {
             let env = env_profile();
-            let manifest = Manifest::load_with_profile_args(&candidate, profiles, env.as_deref())
+            let base = Manifest::load(&candidate).map_err(|error| (1, error))?;
+            let selected =
+                resolve_profile_selection(profiles, env.as_deref(), base.default_profile())
+                    .map_err(|error| (1, error))?;
+            let manifest = base
+                .effective_with_profiles(&selected)
                 .map_err(|error| (1, error))?;
-            return Ok((directory, manifest));
+            return Ok((directory, manifest, selected));
         }
         if !directory.pop() {
             break;
