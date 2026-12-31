@@ -63,7 +63,7 @@ lt verify --level contracts -t all src/money.lt
 Runs verification (Tiers 1–4: contracts, explicit-state models, symbolic/SMT
 obligations, and refinements) over real `.lt` files through the compiler
 front-end (`lt-syntax`/`lt-hir`). See `crates/lt-verify/README.md` and
-[`../engineering/formal-verification-design.md`](../engineering/formal-verification-design.md).
+[`../engineering/archive/formal-verification-design.md`](../engineering/archive/formal-verification-design.md).
 Default levels are `contracts` and `model`; `--level` accepts a comma-separated
 subset or `all`. Tier 1 harnesses are emitted and run natively for the selected
 targets; TypeScript harnesses use `node --experimental-strip-types --test`
@@ -85,7 +85,7 @@ targets; TypeScript harnesses use `node --experimental-strip-types --test`
 Missing or failing solvers exit `2` or produce `unknown`, never a silent
 downgrade. Exit codes: `0` no error-level obligation, `1` at least one
 error-level obligation, `2` usage/solver error. Receipts (`--json`) use the
-schema from `engineering/formal-verification-design.md` §6.
+schema from `engineering/archive/formal-verification-design.md` §6.
 
 ## `lt check`
 

@@ -16,5 +16,5 @@ verification forms accepted by `lt verify`.
 The grammar describes syntax only. Type checking, naming rules, exhaustiveness, visibility,
 boundary conversion rules, and import resolution are specified in the [language
 specification](spec.md); verification obligations and receipts are specified in
-[`../engineering/formal-verification-design.md`](../engineering/formal-verification-design.md)
+[`../engineering/archive/formal-verification-design.md`](../engineering/archive/formal-verification-design.md)
 and [cli.md](cli.md).

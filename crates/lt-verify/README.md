@@ -1,7 +1,7 @@
 # lt-verify
 
 Pure-Rust, std-only port of the LT verification spike (`spikes/verify/`), covering
-Tiers 1–4 of `engineering/formal-verification-design.md`:
+Tiers 1–4 of `engineering/archive/formal-verification-design.md`:
 
 - **Tier 1 — contracts → seeded property tests**: deterministic per-file+procedure
   seed (`SHA-256(file|procedure|idx)` → low 32 bits LE → mulberry32), type-directed

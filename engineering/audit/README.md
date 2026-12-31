@@ -1,6 +1,6 @@
 # Code audit
 
-`sol-loop` reviews **changes**. This document governs the opposite: reading code that
+`code-review` reviews **changes**. This document governs the opposite: reading code that
 **already** exists, without a diff, to look for latent bugs. The `code-audit`
 skill reads the unit order below and works on one unit per session.
 
@@ -13,10 +13,10 @@ not runs tests. A clean audit is not proof that the code is correct.
 - Run that unit's checks first (`cargo test -p <crate>`). If it is already red,
   report that — a red unit is not audit material.
 - The reviewer is read-only, a single cheap reviewer model on the configured provider
-  (see the Model policy in `engineering/agent-skills.md`), capped at 3 rounds per unit
+  (see the Model policy in [`../docs/agents/workflow.md`](../docs/agents/workflow.md)), capped at 3 rounds per unit
   (5 only for security, data loss, or concurrency).
 - `blocker` findings are proven first (a small test or an `.lt` file), then recorded.
-- A fix is an ordinary change: its own branch, its own PR, and `sol loop`
+- A fix is an ordinary change: its own branch, its own PR, and `code-review`
   if desired. The audit does not fix code during its session.
 - Results are written to `engineering/audit/<YYYY-MM>.md` via a documentation PR.
 
@@ -125,7 +125,7 @@ tree.
 
 ## Out of scope
 
-- Features that `PLAN.md` §9/§9b deliberately defer or keep unmerged: manual
+- Features that [`../engineering/status.md`](../engineering/status.md) deliberately defers or keeps unmerged: manual
   `equals` override, external schema codegen, the `feat/api-abi-contract` branch,
   and target expansion. `Ordering` and qualified stdlib calls already ship.
 - Writing style and naming.
