@@ -265,9 +265,14 @@ fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
         | IrExpr::Json { args: items, .. }
         | IrExpr::NewVariant { args: items, .. }
         | IrExpr::FnCall { args: items, .. }
-        | IrExpr::CallValue { args: items, .. }
         | IrExpr::Template { exprs: items, .. } => {
             for item in items {
+                binding_deps(item, module, out);
+            }
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            binding_deps(callee, module, out);
+            for item in args {
                 binding_deps(item, module, out);
             }
         }
@@ -377,9 +382,14 @@ fn collect_fn_calls_expr(expr: &IrExpr, module: ModuleId, out: &mut HashSet<Stri
         | IrExpr::Expect { args: items, .. }
         | IrExpr::Json { args: items, .. }
         | IrExpr::NewVariant { args: items, .. }
-        | IrExpr::CallValue { args: items, .. }
         | IrExpr::Template { exprs: items, .. } => {
             for item in items {
+                collect_fn_calls_expr(item, module, out);
+            }
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            collect_fn_calls_expr(callee, module, out);
+            for item in args {
                 collect_fn_calls_expr(item, module, out);
             }
         }

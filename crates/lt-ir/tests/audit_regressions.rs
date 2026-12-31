@@ -49,3 +49,26 @@ fn bindings_ordered_after_bindings_read_by_called_functions() {
         .expect("A binding");
     assert!(b < a, "expected B before A, got {names:?}");
 }
+
+#[test]
+fn bindings_ordered_after_callee_binding_in_call_value() {
+    let ir = lower(
+        r#"call_value :: package {
+  export A :: F(1)
+  F :: (x: I64) => x
+}"#,
+    );
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "call_value")
+        .expect("call_value module");
+    let names: Vec<&str> = module
+        .bindings
+        .iter()
+        .map(|binding| binding.name.as_str())
+        .collect();
+    let f = names.iter().position(|name| *name == "F").expect("F binding");
+    let a = names.iter().position(|name| *name == "A").expect("A binding");
+    assert!(f < a, "expected F before A, got {names:?}");
+}
