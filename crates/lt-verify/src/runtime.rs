@@ -922,7 +922,7 @@ fn eval_call(
             }
             return call_method(cur, method, &args, rt.ir, rt, ctx);
         }
-        if is_unsupported_wave1_module_call(parts) {
+        if is_unsupported_wave1_module_call(rt.pkg, parts) {
             return Err(unsupported_wave1_error(&parts.join(".")));
         }
         let name = parts.join(".");
@@ -1153,26 +1153,42 @@ fn eval_call(
         _ => Err("callee is not callable".to_string()),
     }
 }
+fn is_wave1_helper_pair(pkg: &str, name: &str) -> bool {
+    matches!(
+        (pkg, name),
+        ("utf8", "byte_len")
+            | ("utf8", "utf16_len")
+            | ("utf8", "find")
+            | ("utf8", "lines")
+            | ("utf8", "repeat")
+            | ("dict", "empty")
+            | ("set", "is_subset")
+            | ("set", "is_superset")
+            | ("set", "symmetric_difference")
+            | ("int", "abs")
+            | ("expect", "contains")
+    )
+}
+
 /// Wave 1 helper additions are explicitly unsupported in the verifier's
 /// contract/spec evaluator. They must surface as `unknown: unsupported-construct`
 /// instead of being evaluated through the shared interpreter dispatcher or
-/// failing with a misleading arity/runtime error.
-pub(crate) fn is_unsupported_wave1_module_call(parts: &[String]) -> bool {
-    parts.len() == 2
-        && matches!(
-            (parts[0].as_str(), parts[1].as_str()),
-            ("utf8", "byte_len")
-                | ("utf8", "utf16_len")
-                | ("utf8", "find")
-                | ("utf8", "lines")
-                | ("utf8", "repeat")
-                | ("dict", "empty")
-                | ("set", "is_subset")
-                | ("set", "is_superset")
-                | ("set", "symmetric_difference")
-                | ("int", "abs")
-                | ("expect", "contains")
-        )
+/// failing with a misleading arity/runtime error. Resolve package aliases and
+/// selective imports before classifying.
+pub(crate) fn is_unsupported_wave1_module_call(pkg: &Package, parts: &[String]) -> bool {
+    match parts {
+        [binding, item] => pkg
+            .imports
+            .iter()
+            .find(|(local, _)| local == binding)
+            .is_some_and(|(_, dep)| is_wave1_helper_pair(dep.name.as_str(), item)),
+        [local] => pkg
+            .imported_bindings
+            .iter()
+            .find(|(name, _, _)| name == local)
+            .is_some_and(|(_, dep, original)| is_wave1_helper_pair(dep.name.as_str(), original)),
+        _ => false,
+    }
 }
 
 pub(crate) fn is_unsupported_wave1_method(method: &str) -> bool {
