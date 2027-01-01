@@ -774,3 +774,49 @@ fn duplicate_audience_is_rejected_across_shorthand_and_qualified_spelling() {
     assert!(!ok);
     assert!(stderr.contains("listed more than once"), "{stderr}");
 }
+
+#[test]
+fn import_can_name_a_source_package_in_every_use_form() {
+    let dir = temp_dir("import-source-package");
+    std::fs::write(
+        dir.join("import_pkg.lt"),
+        "import :: package {\n  X :: struct { x: I64 }\n\n  expose { X }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("util.lt"),
+        "util :: package {\n  Y :: struct { y: I64 }\n\n  expose { Y }\n}\n",
+    )
+    .unwrap();
+    for (file, spec, body, exports) in [
+        (
+            "a.lt",
+            "import { X } :: use",
+            "read :: () -> X { X(x: 1) }",
+            "read",
+        ),
+        (
+            "b.lt",
+            "import as ip { X } :: use",
+            "read :: () -> ip.X { ip.X(x: 1) }",
+            "read",
+        ),
+        (
+            "c.lt",
+            "import, util :: use",
+            "read :: () -> import.X { import.X(x: 1) }\n  use_util :: () -> util.Y { util.Y(y: 2) }",
+            "read, use_util",
+        ),
+    ] {
+        let package = file.trim_end_matches(".lt");
+        std::fs::write(
+            dir.join(file),
+            format!(
+                "{package} :: package {{\n  {spec}\n\n  {body}\n\n  expose {{ {exports} }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        let (ok, stdout, stderr) = run_check(&dir, file);
+        assert!(ok, "{file} stdout:\n{stdout}\nstderr:\n{stderr}");
+    }
+}

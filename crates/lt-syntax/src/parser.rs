@@ -414,12 +414,10 @@ impl<'a> Parser<'a> {
         let mut packages = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
-            let import_named_decl = self.at_contextual("import")
-                && matches!(
-                    self.peek_at(1).kind,
-                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
-                );
-            let old_import_start = (self.at_contextual("import") && !import_named_decl)
+            let legacy_import_prefix = self.at_contextual("import")
+                && is_soft_name_token(&self.peek_at(1).kind)
+                && !is_contextual_word(&self.peek_at(1).kind, "as");
+            let old_import_start = legacy_import_prefix
                 || (self.at_contextual("export")
                     && (is_contextual_word(&self.peek_at(1).kind, "import")
                         || matches!(self.peek_at(1).kind, TokenKind::Use)));
@@ -1480,12 +1478,10 @@ impl<'a> Parser<'a> {
                 exposure_order_reported = true;
                 self.error_here("expose clauses must appear after all other package items");
             }
-            let import_named_decl = self.at_contextual("import")
-                && matches!(
-                    self.peek_at(1).kind,
-                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
-                );
-            let legacy_import_line = (self.at_contextual("import") && !import_named_decl)
+            let legacy_import_prefix = self.at_contextual("import")
+                && is_soft_name_token(&self.peek_at(1).kind)
+                && !is_contextual_word(&self.peek_at(1).kind, "as");
+            let legacy_import_line = legacy_import_prefix
                 || (self.at_contextual("export")
                     && (is_contextual_word(&self.peek_at(1).kind, "import")
                         || matches!(self.peek_at(1).kind, TokenKind::Use)));
