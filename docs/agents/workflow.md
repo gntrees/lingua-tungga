@@ -11,8 +11,8 @@ pipeline in order:
 
 1. **Spec** — `to-spec` synthesizes the conversation into `.scratch/<feature-slug>/spec.md` (local tracker) or a GitHub issue for an external issue. Confirm test seams with the user before publishing.
 2. **Tickets** — `to-tickets` breaks the spec into vertical tracer-bullet slices with `Blocked by` edges under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, blockers first.
-3. **Auto-nudge** — immediately after tickets are published, create the recurring schedule for the current thread and its unfinished child threads. Default interval: **30 minutes**. Completion criteria: every ticket implemented, final review clean or accepted, and retro done. Do not create duplicates; the schedule is mandatory for pipeline runs.
-4. **Implement** — choose swarm fan-out when 2+ ready tickets are independent and touch separate areas (concurrency ≤ 3, `isolation: "worktree"` for writers); otherwise run `implement` sequentially ticket by ticket. `implement` invokes `tdd` before behaviour changes (`CODING_STANDARDS.md`) and `code-review` on the commits it makes.
+3. **Auto-nudge** — immediately after tickets are published, create the recurring schedule for the current thread and its unfinished child threads. Default interval: **30 minutes**. Completion criteria: every ticket implemented, final review clean or accepted, and retro done. Do not create duplicates; the schedule is mandatory for pipeline runs. The nudge prompt must carry the lane-orchestration policy from step 4 (every ticket runs in a delegated worker lane; the control thread orchestrates only) and must not freeze unverified tool-availability claims: `delegate_task` may be deferred and discoverable via `tool_search`.
+4. **Implement** — classify every ticket into worker lanes by dependency edges and write scope (files/modules touched): disjoint ready tickets become parallel lanes (one delegated worker each, `isolation: "worktree"`, concurrency ≤ 3, at most 2 heavy build writers on the 2-vCPU VPS with `-j 1`/`-j 2`); tickets sharing mutable files or forming a chain become a sequential lane executed by a single delegated worker ticket by ticket. Every ticket is implemented in a worker; the main/control thread is an orchestrator only and does not implement ticket code. The orchestrator plans lanes, dispatches `delegate_task` workers (discover deferred tools via `tool_search`), integrates worker commits in dependency order, runs `code-review` on worker commit ranges, and sends findings back to the owning worker thread. Workers follow `implement` + `tdd` before behaviour changes (`CODING_STANDARDS.md`) and do not run `code-review` or spawn children unless the brief explicitly grants it.
 5. **Final review** — run the combined `code-review` skill against the fixed point from before the pipeline started, covering every commit plus untracked files. Fix findings, commit, and re-review the affected axis until clean or accepted by the user.
 6. **Retro** — call `retro` once all tickets are done, review is clean or accepted, and work is committed. Report the suggestions.
 
@@ -32,7 +32,8 @@ loop). It reviews changes since a fixed point along three axes:
   or anything touching auth, data, external contracts, or shared state).
 
 Each axis runs in a parallel read-only sub-agent with a fresh context window
-(concurrency ≤ 3). The loop is bounded to **3 rounds**, extendable to **5** only
+(concurrency ≤ 3), started from the orchestrating thread; reviewers are one
+level deep and must not spawn children. The loop is bounded to **3 rounds**, extendable to **5** only
 for security, permissions, auth, data loss, or concurrency while a blocker or
 should stays open with evidence, or when the user asks.
 
@@ -68,8 +69,11 @@ reported in each PR or audit report.
   review. Never use `-free` models, contributor/alpha variants, or flagship
   models (Kimi K3, Grok, Gemini Argon, Claude Opus) without explicit user
   approval.
-- Start reviewers with the delegation tool (`delegate_task` in T3 Code), with a
-  self-contained brief; one reviewer per axis, no nested sub-agents.
+- Start reviewers with the delegation tool (`delegate_task` in T3 Code; if it is
+  deferred and missing from the tool list, discover it via `tool_search` before
+  reporting it unavailable), with a self-contained brief; one reviewer per axis,
+  no nested sub-agents. Implementation workers do not run `code-review` unless
+  their brief explicitly grants it.
 - Sub-agents are read-only: they must not edit, commit, push, comment on PRs, or
   start children.
 - If the configured model cannot run, report the blockage; do not move to an
