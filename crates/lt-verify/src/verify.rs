@@ -299,14 +299,17 @@ fn run_native_target(
     for id in &spec.skipped_ids {
         let procedure = id.split('#').next().unwrap_or("");
         let fn_name = procedure.rsplit('.').next().unwrap_or(procedure);
-        let reason = pf
+        let reason = if pf
             .pkg
             .functions
             .iter()
             .find(|f| f.name == fn_name)
             .is_some_and(|f| pf.pkg.has_generic_contract_context(f))
-            .then_some("unknown: generic")
-            .unwrap_or("unknown: unsupported-construct");
+        {
+            "unknown: generic"
+        } else {
+            "unknown: unsupported-construct"
+        };
         out.insert(id.clone(), synthetic_result(id, target, reason));
     }
     if spec.supported_ids.is_empty() {

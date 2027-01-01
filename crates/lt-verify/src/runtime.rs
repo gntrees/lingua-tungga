@@ -2490,9 +2490,7 @@ fn eval_stmts_with_expected(
                 mutable,
                 e,
             } => {
-                let rhs_expected = ty
-                    .as_ref()
-                    .or_else(|| if is_last { tail_expected } else { None });
+                let rhs_expected = ty.as_ref().or(if is_last { tail_expected } else { None });
                 let v = eval_expr_expected(e, env, rt, ctx, rhs_expected)?;
                 let v = match ty {
                     Some(t) => coerce_value_to_type(v, t, rt.pkg)?,
