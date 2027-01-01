@@ -2,6 +2,7 @@
 use crate::emit::TIER1_TARGETS;
 use crate::external::resolve_backend;
 use crate::verify::{emit_tests, format_human, run_verify, CliOptions, Levels};
+use lt_hir::{BoundaryMode, DependencyResolver};
 
 fn usage() -> i32 {
     eprintln!(
@@ -25,6 +26,24 @@ options:
 }
 
 pub fn run(argv: &[String]) -> i32 {
+    run_inner(argv, None, BoundaryMode::Convert, None)
+}
+
+pub fn run_with_context(
+    argv: &[String],
+    resolver: &mut dyn DependencyResolver,
+    boundary: BoundaryMode,
+    default_target: Option<&str>,
+) -> i32 {
+    run_inner(argv, Some(resolver), boundary, default_target)
+}
+
+fn run_inner(
+    argv: &[String],
+    mut resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+    default_target: Option<&str>,
+) -> i32 {
     let mut args: Vec<String> = argv.to_vec();
     if args.first().map(String::as_str) == Some("verify") {
         args.remove(0);
@@ -138,6 +157,8 @@ pub fn run(argv: &[String]) -> i32 {
     }
     if !explicit_targets.is_empty() {
         opts.targets = explicit_targets;
+    } else if let Some(target) = default_target {
+        opts.targets = vec![target.to_string()];
     }
     if opts.levels.smt {
         match opts.solver.as_deref() {
@@ -155,7 +176,11 @@ pub fn run(argv: &[String]) -> i32 {
         }
     }
     if opts.emit_tests {
-        match emit_tests(&opts) {
+        let result = match resolver.as_mut() {
+            Some(deps) => crate::emit::emit_tests_with_context(&opts, &mut **deps, boundary),
+            None => emit_tests(&opts),
+        };
+        match result {
             Ok(written) => {
                 for f in written {
                     println!("wrote {}", f);
@@ -168,7 +193,11 @@ pub fn run(argv: &[String]) -> i32 {
             }
         }
     }
-    match run_verify(&opts) {
+    let result = match resolver.as_mut() {
+        Some(deps) => crate::verify::run_verify_with_context(&opts, &mut **deps, boundary),
+        None => run_verify(&opts),
+    };
+    match result {
         Ok(run) => {
             if opts.json {
                 println!("{}", run.receipt.to_json().to_string_pretty());

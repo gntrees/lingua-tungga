@@ -25,3 +25,7 @@ lt-emit-rs = { path = "../lt-emit-rs" }
 lt-pkg = { path = "../lt-pkg" }
 lt-playground = { path = "../lt-playground" }
 lt-verify = { path = "../lt-verify" }
+
+[dev-dependencies]
+flate2 = "1"
+tar = "0.4"

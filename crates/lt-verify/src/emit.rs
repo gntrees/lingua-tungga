@@ -5,6 +5,7 @@
 
 use crate::harness;
 use crate::verify::CliOptions;
+use lt_hir::{BoundaryMode, DependencyResolver};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,22 @@ fn effective_attempts(opts: &CliOptions) -> u64 {
 }
 
 pub fn emit_tests(opts: &CliOptions) -> Result<Vec<String>, String> {
+    emit_tests_inner(opts, None, BoundaryMode::Convert)
+}
+
+pub fn emit_tests_with_context(
+    opts: &CliOptions,
+    resolver: &mut dyn DependencyResolver,
+    boundary: BoundaryMode,
+) -> Result<Vec<String>, String> {
+    emit_tests_inner(opts, Some(resolver), boundary)
+}
+
+fn emit_tests_inner(
+    opts: &CliOptions,
+    mut resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+) -> Result<Vec<String>, String> {
     let raw_targets: Vec<String> = if opts.targets.is_empty() {
         vec!["ts".to_string()]
     } else {
@@ -68,8 +85,18 @@ pub fn emit_tests(opts: &CliOptions) -> Result<Vec<String>, String> {
         }
     }
 
-    let parsed = crate::verify::parse_files_for_verify(&opts.files)?;
-    let ir = harness::compile_ir(&opts.files)?;
+    let parsed = match resolver.as_mut() {
+        Some(deps) => crate::verify::parse_files_for_verify_with_context(
+            &opts.files,
+            Some(&mut **deps),
+            boundary,
+        )?,
+        None => crate::verify::parse_files_for_verify_with_context(&opts.files, None, boundary)?,
+    };
+    let ir = match resolver.as_mut() {
+        Some(deps) => harness::compile_ir_with_context(&opts.files, Some(&mut **deps), boundary)?,
+        None => harness::compile_ir_with_context(&opts.files, None, boundary)?,
+    };
     let out_abs = abs_path(&opts.out_dir);
     fs::create_dir_all(&out_abs)
         .map_err(|e| format!("cannot create '{}': {}", out_abs.display(), e))?;

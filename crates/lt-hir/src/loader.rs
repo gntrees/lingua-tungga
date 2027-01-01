@@ -22,6 +22,26 @@ pub trait SourceLoader {
     fn list(&mut self, root: &Path) -> Vec<PathBuf>;
 }
 
+/// True when a `.lt` path is a pure-LT config file rather than a project source
+/// Package: root `lt.config.lt` and files under an `lt.profiles` directory.
+pub fn is_config_lt_path(path: &Path) -> bool {
+    if path.extension().and_then(|ext| ext.to_str()) != Some("lt") {
+        return false;
+    }
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if path.file_name().and_then(|name| name.to_str()) == Some("lt.config.lt") {
+        return parent.join("lt.toml").is_file();
+    }
+    if parent.file_name().and_then(|name| name.to_str()) == Some("lt.profiles") {
+        return parent
+            .parent()
+            .is_some_and(|root| root.join("lt.toml").is_file());
+    }
+    false
+}
+
 pub struct FsLoader;
 
 impl FsLoader {
@@ -50,11 +70,17 @@ impl FsLoader {
             };
             let ft = meta.file_type();
             if ft.is_dir() {
-                if matches!(name, ".git" | "target" | "out" | "node_modules") {
+                if matches!(
+                    name,
+                    ".git" | "target" | "out" | "node_modules" | "lt.profiles"
+                ) {
                     continue;
                 }
                 Self::collect(&path, out, visited);
-            } else if ft.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if ft.is_file()
+                && path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !is_config_lt_path(&path)
+            {
                 out.push(normalize(path));
             }
         }
@@ -102,6 +128,7 @@ impl SourceLoader for MapLoader {
             .keys()
             .filter(|path| {
                 path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                    && !is_config_lt_path(path)
                     && (root == Path::new(".") || path.starts_with(&root))
             })
             .cloned()
@@ -155,6 +182,14 @@ impl DependencyResolver for NoDependencies {
 pub struct LoadResult {
     pub program: Program,
     pub diagnostics: Vec<(PathBuf, Diagnostic)>,
+}
+
+/// A `.lt` file loaded as a package entry inside a direct dependency instead
+/// of as a root-project entry.
+#[derive(Debug, Clone)]
+pub struct DependencyEntry {
+    pub dependency: ResolvedDependency,
+    pub path: PathBuf,
 }
 
 /// The built-in `Value` package. Loaded last, so every program can name
@@ -244,6 +279,15 @@ pub fn load_with_dependencies(
     loader: &mut dyn SourceLoader,
     deps: &mut dyn DependencyResolver,
 ) -> LoadResult {
+    load_with_dependency_entries(entries, &[], loader, deps)
+}
+
+pub fn load_with_dependency_entries(
+    entries: &[PathBuf],
+    dependency_entries: &[DependencyEntry],
+    loader: &mut dyn SourceLoader,
+    deps: &mut dyn DependencyResolver,
+) -> LoadResult {
     let mut diagnostics = Vec::new();
     let root = match entries.first() {
         Some(entry) => match deps.project_root(entry) {
@@ -308,6 +352,10 @@ pub fn load_with_dependencies(
 
     for entry in entries {
         let _ = state.load_local(normalize(entry.clone()), 0);
+    }
+    for entry in dependency_entries {
+        let dependency = state.ensure_dependency(entry.dependency.clone(), 0);
+        let _ = state.load_local(normalize(entry.path.clone()), dependency);
     }
 
     // The compiler core prelude loads last so existing module ids (and the

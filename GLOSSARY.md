@@ -69,6 +69,10 @@ _Avoid_: offline cache, vendored deps
 One host output language: TypeScript, Python, Go, C, or Rust.
 _Avoid_: backend, output language
 
+**Project profile**:
+A named configuration layer that overrides a project's manifest settings when selected for a run of the toolchain.
+_Avoid_: build profile, config profile, target profile, profile
+
 **Conformance**:
 One `.lt` test suite run with identical expected values on every **Target**, defining the five-target parity guarantee.
 _Avoid_: parity tests, golden suite

@@ -9,7 +9,10 @@
 use crate::ast::*;
 use crate::int::IntLit;
 use crate::ir_interp::IR_MODEL_PREFIX;
-use lt_hir::{check_entries, FsLoader, MapLoader, Program, TypeTable};
+use lt_hir::{
+    check_entries, check_entries_with_dependencies, BoundaryMode, DependencyResolver, FsLoader,
+    MapLoader, Program, TypeTable,
+};
 use lt_syntax::ast as sast;
 use lt_syntax::span::line_col_at;
 use std::collections::{BTreeSet, HashMap};
@@ -1110,21 +1113,29 @@ fn convert_binop(op: sast::BinOp) -> Option<&'static str> {
 /// Strict adapter for CLI verification: parse and type-check through
 /// `lt-syntax`/`lt-hir`, returning diagnostics as errors.
 pub fn parse_files(files: &[String]) -> Result<Vec<FrontendFile>, String> {
-    parse_files_impl(files, false)
+    parse_files_impl(files, false, None, BoundaryMode::Convert)
 }
 
 /// Parse files for verification: public predicate-support diagnostics are
 /// retained as declaration obligations in the receipt rather than aborting
 /// parsing. All other HIR diagnostics still fail.
-pub(crate) fn parse_files_for_verify(files: &[String]) -> Result<Vec<FrontendFile>, String> {
-    parse_files_impl(files, true)
+pub(crate) fn parse_files_for_verify_with_context(
+    files: &[String],
+    resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+) -> Result<Vec<FrontendFile>, String> {
+    parse_files_impl(files, true, resolver, boundary)
 }
 
 fn is_predicate_support_message(message: &str) -> bool {
     message.contains("(unsupported-predicate)") || message.contains("(unsupported-generic)")
 }
 
-fn lower_verify_ir(program: &Program, types: &TypeTable) -> Option<Rc<lt_ir::IrProgram>> {
+fn lower_verify_ir(
+    program: &Program,
+    types: &TypeTable,
+    boundary: BoundaryMode,
+) -> Option<Rc<lt_ir::IrProgram>> {
     let names: Vec<String> = program
         .modules
         .iter()
@@ -1136,7 +1147,7 @@ fn lower_verify_ir(program: &Program, types: &TypeTable) -> Option<Rc<lt_ir::IrP
             }
         })
         .collect();
-    let (ir, diagnostics) = lt_ir::lower_program(program, types, names);
+    let (ir, diagnostics) = lt_ir::lower_program_with_boundary(program, types, names, boundary);
     if diagnostics
         .iter()
         .any(|(_, d)| !is_predicate_support_message(&d.message))
@@ -1290,6 +1301,8 @@ fn add_ir_model_functions(program: &mut Program) {
 fn parse_files_impl(
     files: &[String],
     tolerate_predicate_support: bool,
+    resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
 ) -> Result<Vec<FrontendFile>, String> {
     if files.is_empty() {
         return Ok(Vec::new());
@@ -1302,7 +1315,10 @@ fn parse_files_impl(
         sources.insert(lt_hir::normalize(PathBuf::from(file)), text);
     }
     let mut loader = FsLoader;
-    let out = check_entries(&entries, &mut loader);
+    let out = match resolver {
+        Some(deps) => check_entries_with_dependencies(&entries, &mut loader, deps),
+        None => check_entries(&entries, &mut loader),
+    };
     let remaining: Vec<_> = out
         .diagnostics
         .iter()
@@ -1314,7 +1330,7 @@ fn parse_files_impl(
     }
     let mut out = out;
     add_ir_model_functions(&mut out.program);
-    let ir = lower_verify_ir(&out.program, &out.types);
+    let ir = lower_verify_ir(&out.program, &out.types, boundary);
     let packages = convert_program(&out.program, &out.types, ir)?;
     let mut result = Vec::new();
     for file in files {
@@ -1377,7 +1393,7 @@ fn load_source(src: &str, strict: bool) -> Result<Package, String> {
     }
     let mut out = out;
     add_ir_model_functions(&mut out.program);
-    let ir = lower_verify_ir(&out.program, &out.types);
+    let ir = lower_verify_ir(&out.program, &out.types, BoundaryMode::Convert);
     let packages = convert_program(&out.program, &out.types, ir)?;
     let normalized = lt_hir::normalize(PathBuf::from("inline.lt"));
     for (id, module) in out.program.modules.iter().enumerate() {

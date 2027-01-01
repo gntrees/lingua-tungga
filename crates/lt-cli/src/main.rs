@@ -11,9 +11,15 @@ mod native;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lt_hir::types::substitute;
-use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
+use lt_hir::{
+    check_entries_with_dependencies, check_entries_with_dependency_entries, normalize,
+    DependencyEntry, FsLoader, ResolvedDependency, TextType, Ty,
+};
 use lt_ir::IrProgram;
-use lt_pkg::{Manager, Manifest, Mode, NativeCwd, NativePackageId};
+use lt_pkg::{
+    find_workspace_root, resolve_profile_selection, ConfigContext, Manager, Manifest, Mode,
+    NativeCwd, NativePackageId,
+};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -47,7 +53,7 @@ fn run(args: &[String]) -> i32 {
         Some("build") => cmd_build(&args[1..]),
         Some("api") => cmd_api(&args[1..]),
         Some("test") => cmd_test(&args[1..]),
-        Some("verify") => lt_verify::cli::run(&args[1..]),
+        Some("verify") => cmd_verify(&args[1..]),
         Some("ir") => cmd_ir(&args[1..]),
         Some("update") => cmd_update(&args[1..]),
         Some("vendor") => cmd_vendor(&args[1..]),
@@ -57,7 +63,20 @@ fn run(args: &[String]) -> i32 {
         Some("yank") => cmd_yank(&args[1..]),
         Some("migrate") => cmd_migrate(&args[1..]),
         Some("playground") => cmd_playground(&args[1..]),
-        Some("lsp") => lsp::run(),
+        Some("lsp") => {
+            let (profiles, config_vars, rest) = match extract_profile_flags(&args[1..], false) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    eprintln!("lt: {error}");
+                    return 2;
+                }
+            };
+            if let Some(arg) = rest.first() {
+                eprintln!("lt: `lsp` does not take arguments: `{arg}`");
+                return 2;
+            }
+            lsp::run(profiles, config_vars)
+        }
         Some(other) => {
             eprintln!("lt: unknown command `{other}`");
             usage();
@@ -142,7 +161,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let metadata = std::fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
             walk(&path, out)?;
-        } else if metadata.is_file() && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
+        } else if metadata.is_file()
+            && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
+            && !lt_hir::is_config_lt_path(&path)
         {
             out.push(path);
         }
@@ -164,12 +185,141 @@ fn read_source(path: &Path) -> Result<String, i32> {
     })
 }
 
+fn env_profile() -> Option<String> {
+    std::env::var("LT_PROFILE").ok()
+}
+
+fn parse_config_var(raw: &str) -> Result<(String, String), String> {
+    let Some((key, value)) = raw.split_once('=') else {
+        return Err(format!("`--config-var` expects key=value, found `{raw}`"));
+    };
+    if key.is_empty() {
+        return Err(format!(
+            "`--config-var` expects a non-empty key before `=`, found `{raw}`"
+        ));
+    }
+    Ok((key.to_string(), value.to_string()))
+}
+
+type ProfileFlags = (Vec<String>, BTreeMap<String, String>, Vec<String>);
+
+fn extract_profile_flags(
+    args: &[String],
+    stop_at_double_dash: bool,
+) -> Result<ProfileFlags, String> {
+    let mut profiles = Vec::new();
+    let mut config_vars = BTreeMap::new();
+    let mut rest = Vec::new();
+    let mut index = 0;
+    let mut after_double_dash = false;
+    while index < args.len() {
+        let arg = &args[index];
+        if after_double_dash {
+            rest.push(arg.clone());
+            index += 1;
+            continue;
+        }
+        if stop_at_double_dash && arg == "--" {
+            after_double_dash = true;
+            rest.push(arg.clone());
+            index += 1;
+            continue;
+        }
+        if arg == "--profile" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                return Err("`--profile` needs a project profile name".to_string());
+            };
+            profiles.push(value.clone());
+            index += 1;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--profile=") {
+            if value.is_empty() {
+                return Err("`--profile` needs a project profile name".to_string());
+            }
+            profiles.push(value.to_string());
+            index += 1;
+            continue;
+        }
+        if arg == "--config-var" {
+            index += 1;
+            let Some(value) = args.get(index) else {
+                return Err("`--config-var` expects key=value".to_string());
+            };
+            let (key, value) = parse_config_var(value)?;
+            config_vars.insert(key, value);
+            index += 1;
+            continue;
+        }
+        if let Some(value) = arg.strip_prefix("--config-var=") {
+            let (key, value) = parse_config_var(value)?;
+            config_vars.insert(key, value);
+            index += 1;
+            continue;
+        }
+        rest.push(arg.clone());
+        index += 1;
+    }
+    Ok((profiles, config_vars, rest))
+}
+
+fn new_profile_manager(
+    root: &Path,
+    mode: Mode,
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
+) -> Manager {
+    let env = env_profile();
+    Manager::new_with_profile_config(root, mode, profiles, env.as_deref(), command, config_vars)
+}
+
+fn new_explicit_profile_manager(
+    root: &Path,
+    mode: Mode,
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
+) -> Manager {
+    Manager::new_with_profiles_and_config(root, mode, profiles, command, config_vars)
+}
+
+fn cmd_verify(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let root = cwd_project_root();
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "verify", &config_vars);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    let boundary = manager.manifest.api.boundary;
+    let default_target = manager.manifest.build.target.clone();
+    lt_verify::cli::run_with_context(&args, &mut manager, boundary, default_target.as_deref())
+}
+
 fn cmd_check(inputs: &[String]) -> i32 {
+    let (profiles, config_vars, inputs) = match extract_profile_flags(inputs, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut offline = false;
+    let mut all_profiles = false;
     let mut filtered: Vec<String> = Vec::new();
-    for input in inputs {
+    for input in &inputs {
         if input == "--offline" {
             offline = true;
+        } else if input == "--all-profiles" {
+            all_profiles = true;
         } else if input.starts_with('-') {
             eprintln!("lt: unknown flag `{input}`");
             return 2;
@@ -191,12 +341,48 @@ fn cmd_check(inputs: &[String]) -> i32 {
     let paths = resolve_entries(&paths);
 
     let root = project_root(&paths);
-    let mut manager = Manager::new(&root, Mode::Locked);
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "check", &config_vars);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
+    if let Err(error) = manager.validate_all_profiles() {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+
+    if all_profiles {
+        let mut selections: Vec<Vec<String>> = vec![Vec::new()];
+        for name in manager.workspace_profile_names() {
+            selections.push(vec![name]);
+        }
+        for selected in selections {
+            let mut manager =
+                new_explicit_profile_manager(&root, Mode::Locked, &selected, "check", &config_vars);
+            manager.offline = offline;
+            if let Some(error) = &manager.load_error {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+            let mut loader = FsLoader;
+            let out = check_entries_with_dependencies(&paths, &mut loader, &mut manager);
+            print_manager_warnings(&manager);
+            if !out.diagnostics.is_empty() {
+                print_file_diagnostics(&out);
+                return 1;
+            }
+            if let Err(error) = validate_native_manifest(&out.program, &mut manager) {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        }
+        for path in &paths {
+            println!("ok  {}", display_path(path));
+        }
+        return 0;
+    }
+
     let mut loader = FsLoader;
     let out = check_entries_with_dependencies(&paths, &mut loader, &mut manager);
     print_manager_warnings(&manager);
@@ -217,8 +403,16 @@ fn cmd_check(inputs: &[String]) -> i32 {
 }
 
 fn cmd_run(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, true) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let args = &args[..];
     if args.is_empty() || (args.len() == 1 && args[0] == "--list") {
-        let (_, manifest) = match resolve_run_manifest() {
+        let (_, manifest, _) = match resolve_run_manifest(&profiles, "run", &config_vars) {
             Ok(resolved) => resolved,
             Err((code, error)) => {
                 eprintln!("lt: {error}");
@@ -252,13 +446,14 @@ fn cmd_run(args: &[String]) -> i32 {
             return 2;
         }
     }
-    let (manifest_dir, manifest) = match resolve_run_manifest() {
-        Ok(resolved) => resolved,
-        Err((code, error)) => {
-            eprintln!("lt: {error}");
-            return code;
-        }
-    };
+    let (manifest_dir, manifest, selected_profiles) =
+        match resolve_run_manifest(&profiles, "run", &config_vars) {
+            Ok(resolved) => resolved,
+            Err((code, error)) => {
+                eprintln!("lt: {error}");
+                return code;
+            }
+        };
     let Some(script) = manifest.scripts.get(script_name) else {
         eprintln!("lt: unknown script `{script_name}`");
         let names: Vec<&str> = manifest.scripts.keys().map(String::as_str).collect();
@@ -278,6 +473,11 @@ fn cmd_run(args: &[String]) -> i32 {
     command.args(&extra_args);
     command.current_dir(&child_cwd);
     command.env("LT_ROOT", &manifest_dir);
+    if selected_profiles.is_empty() {
+        command.env_remove("LT_PROFILE");
+    } else {
+        command.env("LT_PROFILE", selected_profiles.join(","));
+    }
     command
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
@@ -298,15 +498,133 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
-fn resolve_run_manifest() -> Result<(PathBuf, Manifest), (i32, String)> {
+fn validate_workspace_default_profile(
+    known: &BTreeSet<String>,
+    default_profile: Option<&str>,
+) -> Result<(), String> {
+    if let Some(default) = default_profile {
+        if !known.contains(default) {
+            return Err(format!(
+                "`profile.default` names unknown project profile `{default}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn workspace_profile_names(
+    root_dir: &Path,
+    root_manifest: &Manifest,
+    local_dir: &Path,
+    local_manifest: &Manifest,
+) -> Result<BTreeSet<String>, String> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for name in root_manifest.profile_names() {
+        names.insert(name.to_string());
+    }
+    let local_dir = normalize(local_dir.to_path_buf());
+    if let Some(workspace) = &root_manifest.workspace {
+        for member in &workspace.members {
+            let member_dir = normalize(if root_dir == Path::new(".") {
+                PathBuf::from(member)
+            } else {
+                root_dir.join(member)
+            });
+            let manifest = if member_dir == local_dir {
+                local_manifest.clone()
+            } else {
+                Manifest::load(&member_dir.join("lt.toml"))?
+            };
+            if let Some(default) = manifest.default_profile() {
+                return Err(format!(
+                    "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                    member_dir.join("lt.toml").display()
+                ));
+            }
+            for name in manifest.profile_names() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    for name in local_manifest.profile_names() {
+        names.insert(name.to_string());
+    }
+    Ok(names)
+}
+
+fn resolve_run_manifest(
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
+) -> Result<(PathBuf, Manifest, Vec<String>), (i32, String)> {
     let cwd = std::env::current_dir()
         .map_err(|error| (1, format!("cannot determine current directory: {error}")))?;
     let mut directory = cwd.clone();
     loop {
         let candidate = directory.join("lt.toml");
         if candidate.is_file() {
-            let manifest = Manifest::load(&candidate).map_err(|error| (1, error))?;
-            return Ok((directory, manifest));
+            let env = env_profile();
+            let base = Manifest::load(&candidate).map_err(|error| (1, error))?;
+            let local_dir = normalize(directory.clone());
+            let workspace_root = find_workspace_root(&local_dir);
+            let is_member = workspace_root
+                .as_ref()
+                .is_some_and(|root| normalize(root.clone()) != local_dir);
+            let (root_dir, root_manifest, default_profile) = if is_member {
+                let root_dir = workspace_root.expect("member has workspace root");
+                if let Some(default) = base.default_profile() {
+                    return Err((
+                        1,
+                        format!(
+                            "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                            candidate.display()
+                        ),
+                    ));
+                }
+                let root_manifest =
+                    Manifest::load(&root_dir.join("lt.toml")).map_err(|error| (1, error))?;
+                let default = root_manifest.default_profile().map(str::to_string);
+                (root_dir, root_manifest, default)
+            } else {
+                let root_dir = workspace_root.unwrap_or_else(|| local_dir.clone());
+                let default = base.default_profile().map(str::to_string);
+                (root_dir, base.clone(), default)
+            };
+            let selected =
+                resolve_profile_selection(profiles, env.as_deref(), default_profile.as_deref())
+                    .map_err(|error| (1, error))?;
+            let known = workspace_profile_names(&root_dir, &root_manifest, &local_dir, &base)
+                .map_err(|error| (1, error))?;
+            validate_workspace_default_profile(&known, default_profile.as_deref())
+                .map_err(|error| (1, error))?;
+            for name in &selected {
+                if !known.contains(name) {
+                    let suffix = if known.is_empty() {
+                        "no project profiles are defined".to_string()
+                    } else {
+                        format!(
+                            "defined project profiles: {}",
+                            known.iter().cloned().collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    return Err((1, format!("unknown project profile `{name}` ({suffix})")));
+                }
+            }
+            let local_selected: Vec<String> = selected
+                .iter()
+                .filter(|name| base.profile_names().contains(&name.as_str()))
+                .cloned()
+                .collect();
+            let context = ConfigContext::new(
+                command,
+                &selected,
+                &local_dir.display().to_string(),
+                config_vars,
+            );
+            let manifest = base
+                .effective_with_profiles_and_context(&local_selected, &context)
+                .map_err(|error| (1, error))?;
+            return Ok((directory, manifest, selected));
         }
         if !directory.pop() {
             break;
@@ -799,31 +1117,83 @@ fn prepare(
     offline: bool,
     ownership: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    prepare_ex(entries, mode, offline, ownership, true)
+    prepare_ex_with_profiles(
+        entries,
+        mode,
+        offline,
+        ownership,
+        true,
+        &[],
+        "",
+        &BTreeMap::new(),
+    )
 }
 
-fn prepare_ex(
+fn prepare_with_profiles(
+    entries: &[PathBuf],
+    mode: Mode,
+    offline: bool,
+    ownership: bool,
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
+) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
+    prepare_ex_with_profiles(
+        entries,
+        mode,
+        offline,
+        ownership,
+        true,
+        profiles,
+        command,
+        config_vars,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_ex_with_profiles(
     entries: &[PathBuf],
     mode: Mode,
     offline: bool,
     ownership: bool,
     save_lock: bool,
+    profiles: &[String],
+    command: &str,
+    config_vars: &BTreeMap<String, String>,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     let entries = resolve_entries(entries);
     let root = project_root(&entries);
+    let mut manager = new_profile_manager(&root, mode, profiles, command, config_vars);
+    manager.offline = offline;
+    prepare_with_manager(manager, &entries, &[], ownership, save_lock)
+}
+
+fn prepare_with_manager(
+    mut manager: Manager,
+    entries: &[PathBuf],
+    dependency_entries: &[DependencyEntry],
+    ownership: bool,
+    save_lock: bool,
+) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     // Output names mirror the entry tree, not the manifest root: a project at
     // `/proj` with `lt.toml` and `src/app.lt` emits `src/app.ts`, not
     // `src/src/app.ts`.
-    let entry_root = common_root(&entries);
-
-    let mut manager = Manager::new(&root, mode);
-    manager.offline = offline;
+    let entry_root = if entries.is_empty() {
+        PathBuf::from(".")
+    } else {
+        common_root(entries)
+    };
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return Err(1);
     }
     let mut loader = FsLoader;
-    let checked = check_entries_with_dependencies(&entries, &mut loader, &mut manager);
+    let checked = check_entries_with_dependency_entries(
+        entries,
+        dependency_entries,
+        &mut loader,
+        &mut manager,
+    );
     if save_lock {
         if let Err(error) = manager.save() {
             eprintln!("lt: {error}");
@@ -960,7 +1330,14 @@ fn cmd_ir(args: &[String]) -> i32 {
 }
 
 fn cmd_test(args: &[String]) -> i32 {
-    let mut target = "ts".to_string();
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut target: Option<String> = None;
     let mut out_dir: Option<PathBuf> = None;
     let mut run = false;
     let mut usage = false;
@@ -974,7 +1351,7 @@ fn cmd_test(args: &[String]) -> i32 {
             "-t" | "--target" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => target = value.clone(),
+                    Some(value) => target = Some(value.clone()),
                     None => {
                         eprintln!("lt: `-t` needs a target name");
                         return 2;
@@ -1004,18 +1381,37 @@ fn cmd_test(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
-        return 2;
+    if let Some(target) = &target {
+        if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+            eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
+            return 2;
+        }
     }
     if entries.is_empty() {
         eprintln!("lt: `test` needs at least one entry file");
         return 2;
     }
 
-    let (checked, mut ir, mut manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
+    let (checked, mut ir, mut manager) = match prepare_with_profiles(
+        &entries,
+        Mode::Locked,
+        offline,
+        ownership,
+        &profiles,
+        "test",
+        &config_vars,
+    ) {
         Ok(prepared) => prepared,
         Err(code) => return code,
+    };
+    let target = match target {
+        Some(target) => target,
+        None => manager
+            .manifest
+            .build
+            .target
+            .clone()
+            .unwrap_or_else(|| "ts".to_string()),
     };
 
     if let Some(error) = target_validation(&target, &ir) {
@@ -1313,10 +1709,177 @@ fn is_package_name(name: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
+#[derive(Debug, Clone)]
+struct BuildEntrySource {
+    dependency: Option<String>,
+    path: PathBuf,
+    root: PathBuf,
+    source: Option<String>,
+}
+
+impl BuildEntrySource {
+    fn from_package(entry: lt_pkg::BuildEntry) -> Self {
+        Self {
+            dependency: entry.dependency,
+            path: entry.path,
+            root: entry.root,
+            source: entry.source,
+        }
+    }
+
+    fn root_file(path: PathBuf, root: PathBuf) -> Self {
+        Self {
+            dependency: None,
+            path,
+            root,
+            source: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ConfiguredBuildEntry {
+    identity: String,
+    target: String,
+    source: BuildEntrySource,
+}
+
+fn is_valid_build_target(target: &str) -> bool {
+    matches!(target, "ts" | "py" | "go" | "c" | "rs")
+}
+
+fn resolve_configured_build_entries(
+    manager: &mut Manager,
+) -> Result<Vec<ConfiguredBuildEntry>, String> {
+    let packages: Vec<(String, String)> = manager
+        .manifest
+        .build
+        .packages
+        .iter()
+        .map(|(identity, target)| (identity.clone(), target.clone()))
+        .collect();
+    let mut entries = Vec::with_capacity(packages.len());
+    for (identity, target) in packages {
+        if !is_valid_build_target(&target) {
+            return Err(format!(
+                "`build.packages.{identity}` has unknown target `{target}`; expected one of ts, py, go, c, rs"
+            ));
+        }
+        let resolved = manager.resolve_build_entry(&identity)?;
+        entries.push(ConfiguredBuildEntry {
+            identity,
+            target,
+            source: BuildEntrySource::from_package(resolved),
+        });
+    }
+    Ok(entries)
+}
+
+fn cwd_manifest_root() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let cwd = normalize(cwd);
+    let mut directory = cwd.clone();
+    loop {
+        let candidate = if directory == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            directory.join("lt.toml")
+        };
+        if candidate.is_file() {
+            return directory;
+        }
+        if directory == Path::new(".") || !directory.pop() {
+            return cwd;
+        }
+    }
+}
+
+fn is_path_build_argument(arg: &str) -> bool {
+    let path = Path::new(arg);
+    if path.is_absolute() || arg.ends_with(".lt") || arg.starts_with("./") || arg.starts_with("../")
+    {
+        return true;
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    cwd.join(path).is_file()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_target_group(
+    project_root: &Path,
+    target: &str,
+    entries: &[ConfiguredBuildEntry],
+    out_root: &Path,
+    offline: bool,
+    ownership: bool,
+    profiles: &[String],
+    config_vars: &BTreeMap<String, String>,
+) -> Result<(), i32> {
+    let mut root_entries = Vec::new();
+    let mut dependency_entries = Vec::new();
+    for item in entries {
+        let entry = &item.source;
+        match &entry.dependency {
+            Some(key) => {
+                let Some(source) = entry.source.clone() else {
+                    eprintln!(
+                        "lt: build entry `{}` has no resolved dependency source",
+                        item.identity
+                    );
+                    return Err(1);
+                };
+                dependency_entries.push(DependencyEntry {
+                    dependency: ResolvedDependency {
+                        key: key.clone(),
+                        source,
+                        root: entry.root.clone(),
+                    },
+                    path: normalize(entry.path.clone()),
+                });
+            }
+            None => root_entries.push(normalize(entry.path.clone())),
+        }
+    }
+    let mut manager =
+        new_profile_manager(project_root, Mode::Locked, profiles, "build", config_vars);
+    manager.offline = offline;
+    let (checked, mut ir, mut manager) =
+        prepare_with_manager(manager, &root_entries, &dependency_entries, ownership, true)?;
+    if let Some(error) = target_validation(target, &ir) {
+        eprintln!("lt: {error}");
+        return Err(1);
+    }
+    let out_dir = out_root.join(target);
+    let files = match emit_with_native(target, &mut ir, &checked, &mut manager, false, false) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return Err(1);
+        }
+    };
+    if let Err(error) = write_output_files(&out_dir, &files) {
+        eprintln!("lt: {error}");
+        return Err(1);
+    }
+    println!(
+        "built {} module(s) to {}",
+        checked.program.modules.len(),
+        out_dir.display()
+    );
+    Ok(())
+}
+
 fn cmd_build(args: &[String]) -> i32 {
-    let mut target = "ts".to_string();
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut target: Option<String> = None;
     let mut out_dir: Option<PathBuf> = None;
-    let mut entry: Option<PathBuf> = None;
+    let mut entry_arg: Option<String> = None;
     let mut offline = false;
     let mut ownership = true;
 
@@ -1326,7 +1889,7 @@ fn cmd_build(args: &[String]) -> i32 {
             "-t" | "--target" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => target = value.clone(),
+                    Some(value) => target = Some(value.clone()),
                     None => {
                         eprintln!("lt: `-t` needs a target name");
                         return 2;
@@ -1349,58 +1912,187 @@ fn cmd_build(args: &[String]) -> i32 {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
             }
-            path => {
-                if entry.is_some() {
-                    eprintln!("lt: `build` takes exactly one entry file");
+            value => {
+                if entry_arg.is_some() {
+                    eprintln!("lt: `build` takes at most one entry file or package identity");
                     return 2;
                 }
-                entry = Some(PathBuf::from(path));
+                entry_arg = Some(value.to_string());
             }
         }
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
-        return 2;
-    }
-
-    let Some(entry) = entry else {
-        eprintln!("lt: `build` needs an entry file");
-        return 2;
-    };
-
-    let (checked, mut ir, mut manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
-        Ok(prepared) => prepared,
-        Err(code) => return code,
-    };
-
-    if let Some(error) = target_validation(&target, &ir) {
-        eprintln!("lt: {error}");
-        return 1;
-    }
-
-    // `build` emits no tests, so test-name collisions are not its concern.
-    let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
-    let out_dir = out_dir.join(&target);
-    let files = match emit_with_native(&target, &mut ir, &checked, &mut manager, false, false) {
-        Ok(files) => files,
-        Err(error) => {
-            eprintln!("lt: {error}");
-            return 1;
+    if let Some(target) = &target {
+        if !is_valid_build_target(target) {
+            eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
+            return 2;
         }
-    };
-    if let Err(error) = write_output_files(&out_dir, &files) {
-        eprintln!("lt: {error}");
-        return 1;
     }
 
-    println!(
-        "built {} module(s) to {}",
-        checked.program.modules.len(),
-        out_dir.display()
-    );
-    0
+    match entry_arg {
+        None => {
+            let root = cwd_manifest_root();
+            let mut manager =
+                new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
+            manager.offline = offline;
+            if let Some(error) = &manager.load_error {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+            let mut configured = match resolve_configured_build_entries(&mut manager) {
+                Ok(entries) => entries,
+                Err(error) => {
+                    eprintln!("lt: {error}");
+                    return 1;
+                }
+            };
+            if let Some(explicit) = &target {
+                for item in &mut configured {
+                    item.target = explicit.clone();
+                }
+            }
+            if configured.is_empty() {
+                eprintln!(
+                    "lt: `build` needs an entry file, package identity, or non-empty `[build.packages]` configuration"
+                );
+                return 2;
+            }
+            let out_root = out_dir.unwrap_or_else(|| configured_out(&manager));
+            let mut order: Vec<String> = Vec::new();
+            let mut groups: BTreeMap<String, Vec<ConfiguredBuildEntry>> = BTreeMap::new();
+            for item in configured {
+                if !groups.contains_key(&item.target) {
+                    order.push(item.target.clone());
+                }
+                groups.entry(item.target.clone()).or_default().push(item);
+            }
+            for group_target in order {
+                let entries = groups.remove(&group_target).expect("group exists");
+                if let Err(code) = build_target_group(
+                    &root,
+                    &group_target,
+                    &entries,
+                    &out_root,
+                    offline,
+                    ownership,
+                    &profiles,
+                    &config_vars,
+                ) {
+                    return code;
+                }
+            }
+            0
+        }
+        Some(arg) => {
+            let (root, manager, item, configured_target) = if is_path_build_argument(&arg) {
+                let entry_path = PathBuf::from(&arg);
+                let resolved = resolve_entries(std::slice::from_ref(&entry_path));
+                let path = resolved[0].clone();
+                let root = project_root(std::slice::from_ref(&path));
+                let mut manager =
+                    new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
+                manager.offline = offline;
+                if let Some(error) = &manager.load_error {
+                    eprintln!("lt: {error}");
+                    return 1;
+                }
+                let configured = match resolve_configured_build_entries(&mut manager) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        eprintln!("lt: {error}");
+                        return 1;
+                    }
+                };
+                let item = ConfiguredBuildEntry {
+                    identity: arg.clone(),
+                    target: String::new(),
+                    source: BuildEntrySource::root_file(path.clone(), manager.root.clone()),
+                };
+                let mut matched: Vec<String> = configured
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.source.dependency.is_none()
+                            && normalize(candidate.source.path.clone()) == normalize(path.clone())
+                    })
+                    .map(|candidate| candidate.target.clone())
+                    .collect();
+                matched.sort();
+                matched.dedup();
+                let configured_target = if matched.len() > 1 {
+                    if target.is_none() {
+                        eprintln!(
+                                "lt: entry `{arg}` matches multiple `[build.packages]` entries with conflicting targets: {}",
+                                matched.join(", ")
+                            );
+                        return 1;
+                    }
+                    None
+                } else {
+                    matched.into_iter().next()
+                };
+                (root, manager, item, configured_target)
+            } else {
+                let root = cwd_manifest_root();
+                let mut manager =
+                    new_profile_manager(&root, Mode::Locked, &profiles, "build", &config_vars);
+                manager.offline = offline;
+                if let Some(error) = &manager.load_error {
+                    eprintln!("lt: {error}");
+                    return 1;
+                }
+                let configured = match resolve_configured_build_entries(&mut manager) {
+                    Ok(entries) => entries,
+                    Err(error) => {
+                        eprintln!("lt: {error}");
+                        return 1;
+                    }
+                };
+                let resolved = match manager.resolve_build_entry(&arg) {
+                    Ok(entry) => entry,
+                    Err(error) => {
+                        eprintln!("lt: {error}");
+                        return 1;
+                    }
+                };
+                let identity = resolved.identity();
+                let configured_target = configured
+                    .iter()
+                    .find(|candidate| candidate.identity == identity)
+                    .map(|candidate| candidate.target.clone());
+                let item = ConfiguredBuildEntry {
+                    identity,
+                    target: String::new(),
+                    source: BuildEntrySource::from_package(resolved),
+                };
+                (root, manager, item, configured_target)
+            };
+            let target = match target {
+                Some(target) => target,
+                None => configured_target
+                    .or_else(|| manager.manifest.build.target.clone())
+                    .unwrap_or_else(|| "ts".to_string()),
+            };
+            let out_root = out_dir.unwrap_or_else(|| configured_out(&manager));
+            let item = ConfiguredBuildEntry {
+                target: target.clone(),
+                ..item
+            };
+            match build_target_group(
+                &root,
+                &target,
+                &[item],
+                &out_root,
+                offline,
+                ownership,
+                &profiles,
+                &config_vars,
+            ) {
+                Ok(()) => 0,
+                Err(code) => code,
+            }
+        }
+    }
 }
 
 fn api_package(program: &lt_hir::Program, module: lt_hir::ModuleId) -> String {
@@ -2217,6 +2909,13 @@ fn api_decl_type(
 /// `lt api`: the contract surface of the root packages, as deterministic JSON.
 /// Only `api` declarations appear; `export` without `api` is ABI-internal.
 fn cmd_api(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut entry: Option<PathBuf> = None;
     let mut offline = false;
     let mut target: Option<String> = None;
@@ -2257,10 +2956,19 @@ fn cmd_api(args: &[String]) -> i32 {
         eprintln!("lt: `api` needs an entry file");
         return 2;
     };
-    let (checked, ir, _manager) = match prepare(&[entry], Mode::Locked, offline, true) {
+    let (checked, ir, manager) = match prepare_with_profiles(
+        &[entry],
+        Mode::Locked,
+        offline,
+        true,
+        &profiles,
+        "api",
+        &config_vars,
+    ) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
+    let target = target.or_else(|| manager.manifest.build.target.clone());
 
     let mut packages = Vec::new();
     let mut has_abi = false;
@@ -2499,9 +3207,24 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
 
 fn backup_project_manifests(manager: &Manager) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let mut paths = vec![manager.root.join("lt.toml")];
+    let mut dirs = vec![manager.root.clone()];
     if let Some(workspace) = &manager.manifest.workspace {
         for member in &workspace.members {
-            paths.push(manager.root.join(member).join("lt.toml"));
+            let dir = manager.root.join(member);
+            paths.push(dir.join("lt.toml"));
+            dirs.push(dir);
+        }
+    }
+    for dir in dirs {
+        let profiles_dir = dir.join("lt.profiles");
+        let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_file() {
+                paths.push(path);
+            }
         }
     }
     paths.push(manager.lock_path.clone());
@@ -2530,9 +3253,16 @@ fn restore_project_manifests(backups: &[(PathBuf, Option<Vec<u8>>)]) {
 }
 
 fn cmd_update(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut all = false;
     let mut key: Option<String> = None;
-    for arg in args {
+    for arg in &args {
         match arg.as_str() {
             "--all" => all = true,
             flag if flag.starts_with('-') => {
@@ -2551,7 +3281,7 @@ fn cmd_update(args: &[String]) -> i32 {
         return 2;
     }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = new_profile_manager(&root, Mode::Update, &profiles, "update", &config_vars);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
@@ -2588,11 +3318,21 @@ fn print_manager_warnings(manager: &Manager) {
 }
 
 fn cmd_vendor(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut offline = false;
-    for arg in args {
+    let mut all_profiles = false;
+    for arg in &args {
         if arg == "--offline" {
             offline = true;
+        } else if arg == "--all-profiles" {
+            all_profiles = true;
         } else if arg.starts_with('-') {
             eprintln!("lt: unknown flag `{arg}`");
             return 2;
@@ -2617,13 +3357,18 @@ fn cmd_vendor(args: &[String]) -> i32 {
             .collect();
         project_root(&entries)
     };
-    let mut manager = Manager::new(&root, Mode::Locked);
+    let mut manager = new_profile_manager(&root, Mode::Locked, &profiles, "vendor", &config_vars);
     manager.offline = offline;
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
-    match manager.vendor() {
+    let result = if all_profiles {
+        manager.vendor_all_profiles()
+    } else {
+        manager.vendor()
+    };
+    match result {
         Ok(count) => {
             println!(
                 "vendored {count} package(s) into {}",
@@ -2639,16 +3384,27 @@ fn cmd_vendor(args: &[String]) -> i32 {
 }
 
 fn cmd_add(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut key: Option<String> = None;
     let mut git: Option<String> = None;
     let mut path: Option<String> = None;
     let mut registry: Option<String> = None;
     let mut version: Option<String> = None;
     let mut root: Option<String> = None;
+    let mut base = false;
 
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
+            "--base" => {
+                base = true;
+            }
             "--git" => {
                 index += 1;
                 match args.get(index) {
@@ -2747,7 +3503,11 @@ fn cmd_add(args: &[String]) -> i32 {
         root,
     };
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = if base {
+        Manager::new_with_base_config(&root, Mode::Update, "add", &config_vars)
+    } else {
+        new_profile_manager(&root, Mode::Update, &profiles, "add", &config_vars)
+    };
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
@@ -2768,22 +3528,45 @@ fn cmd_add(args: &[String]) -> i32 {
 }
 
 fn cmd_remove(args: &[String]) -> i32 {
-    let Some(key) = args.first() else {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    let mut base = false;
+    let mut key: Option<String> = None;
+    for arg in &args {
+        match arg.as_str() {
+            "--base" => base = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value if key.is_none() => key = Some(value.to_string()),
+            _ => {
+                eprintln!("lt: `remove` takes one dependency key");
+                return 2;
+            }
+        }
+    }
+    let Some(key) = key else {
         eprintln!("lt: `remove` needs a dependency key");
         return 2;
     };
-    if args.len() > 1 {
-        eprintln!("lt: `remove` takes one dependency key");
-        return 2;
-    }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = if base {
+        Manager::new_with_base_config(&root, Mode::Update, "remove", &config_vars)
+    } else {
+        new_profile_manager(&root, Mode::Update, &profiles, "remove", &config_vars)
+    };
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
     let backups = backup_project_manifests(&manager);
-    if let Err(error) = manager.remove(key) {
+    if let Err(error) = manager.remove(&key) {
         restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
@@ -2798,6 +3581,13 @@ fn cmd_remove(args: &[String]) -> i32 {
 }
 
 fn cmd_publish(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut registry: Option<String> = None;
     let mut attestation: Option<PathBuf> = None;
     let mut oidc = false;
@@ -2837,7 +3627,7 @@ fn cmd_publish(args: &[String]) -> i32 {
         index += 1;
     }
     let root = cwd_project_root();
-    let mut manager = Manager::new(&root, Mode::Update);
+    let mut manager = new_profile_manager(&root, Mode::Update, &profiles, "publish", &config_vars);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
@@ -2918,6 +3708,13 @@ fn cwd_project_root() -> PathBuf {
 }
 
 fn cmd_playground(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut root = PathBuf::from("playground");
     let mut out = PathBuf::from("out/corpus.json");
     let mut allow_stale = false;
@@ -2953,11 +3750,50 @@ fn cmd_playground(args: &[String]) -> i32 {
         index += 1;
     }
 
-    match lt_playground::generate(&lt_playground::Options {
-        root,
-        out,
-        allow_stale,
-    }) {
+    let start = if root.is_absolute() {
+        root.clone()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(&root)
+    };
+    let manifest_root = {
+        let mut directory = normalize(start);
+        let mut found = None;
+        loop {
+            if directory.join("lt.toml").is_file() {
+                found = Some(directory.clone());
+                break;
+            }
+            if !directory.pop() {
+                break;
+            }
+        }
+        found
+    };
+    let manager_root = manifest_root.clone().unwrap_or_else(cwd_project_root);
+    let manager = new_profile_manager(
+        &manager_root,
+        Mode::Locked,
+        &profiles,
+        "playground",
+        &config_vars,
+    );
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    let config = lt_playground::Config {
+        api_boundary: manager.manifest.api.boundary,
+    };
+    match lt_playground::generate_with_config(
+        &lt_playground::Options {
+            root,
+            out,
+            allow_stale,
+        },
+        &config,
+    ) {
         Ok(summary) => {
             println!(
                 "playground: {} cases ({} diagnostics), {} features -> {}",
@@ -3093,10 +3929,17 @@ fn cmd_fmt(args: &[String]) -> i32 {
 }
 
 fn cmd_migrate(args: &[String]) -> i32 {
+    let (profiles, config_vars, args) = match extract_profile_flags(args, false) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
     let mut write = false;
     let mut split = false;
     let mut inputs: Vec<String> = Vec::new();
-    for arg in args {
+    for arg in &args {
         match arg.as_str() {
             "--write" => write = true,
             "--split" => split = true,
@@ -3138,7 +3981,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
     } else {
         root.join("lt.toml")
     };
-    let mut manifest = if manifest_path.is_file() {
+    let base_manifest = if manifest_path.is_file() {
         match lt_pkg::Manifest::load(&manifest_path) {
             Ok(manifest) => manifest,
             Err(error) => {
@@ -3149,12 +3992,160 @@ fn cmd_migrate(args: &[String]) -> i32 {
     } else {
         lt_pkg::Manifest::default()
     };
-
-    let dependencies_before = manifest.dependencies.clone();
+    let local_dir = normalize(if root == Path::new(".") {
+        PathBuf::from(".")
+    } else {
+        root.clone()
+    });
+    let workspace_root = find_workspace_root(&local_dir);
+    let is_member = workspace_root
+        .as_ref()
+        .is_some_and(|candidate| normalize(candidate.clone()) != normalize(local_dir.clone()));
+    let (root_dir, root_manifest, default_profile) = if is_member {
+        let root_dir = workspace_root.expect("member has workspace root");
+        if let Some(default) = base_manifest.default_profile() {
+            eprintln!(
+                "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                manifest_path.display()
+            );
+            return 1;
+        }
+        let root_manifest = match lt_pkg::Manifest::load(&root_dir.join("lt.toml")) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        };
+        let default = root_manifest.default_profile().map(str::to_string);
+        (root_dir, root_manifest, default)
+    } else {
+        let root_dir = workspace_root.unwrap_or_else(|| normalize(local_dir.clone()));
+        let default = base_manifest.default_profile().map(str::to_string);
+        (root_dir, base_manifest.clone(), default)
+    };
+    let selected = match resolve_profile_selection(
+        &profiles,
+        env_profile().as_deref(),
+        default_profile.as_deref(),
+    ) {
+        Ok(selected) => selected,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    };
+    let known = match workspace_profile_names(&root_dir, &root_manifest, &local_dir, &base_manifest)
+    {
+        Ok(names) => names,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    };
+    if let Err(error) = validate_workspace_default_profile(&known, default_profile.as_deref()) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    for name in &selected {
+        if !known.contains(name) {
+            let suffix = if known.is_empty() {
+                "no project profiles are defined".to_string()
+            } else {
+                format!(
+                    "defined project profiles: {}",
+                    known.iter().cloned().collect::<Vec<_>>().join(", ")
+                )
+            };
+            eprintln!("unknown project profile `{name}` ({suffix})");
+            return 1;
+        }
+    }
+    let workspace_manager = lt_pkg::Manager::new_with_profiles_and_config(
+        &local_dir,
+        Mode::Locked,
+        &selected,
+        "migrate",
+        &config_vars,
+    );
+    if let Some(error) = workspace_manager.manifest_error() {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    let mut effective_cache: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
+    let mut base_manifests: BTreeMap<PathBuf, Manifest> = BTreeMap::new();
+    let mut base_before: BTreeMap<PathBuf, BTreeMap<String, lt_pkg::DepSpec>> = BTreeMap::new();
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut removals: Vec<PathBuf> = Vec::new();
     for path in &paths {
-        match migrate_file(path, split, &mut manifest) {
+        let mut owning = normalize(project_root(std::slice::from_ref(path)));
+        let owning_manifest = if owning == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            owning.join("lt.toml")
+        };
+        if !owning_manifest.is_file() {
+            owning = local_dir.clone();
+        }
+        if !base_manifests.contains_key(&owning) {
+            let manifest_file = if owning == Path::new(".") {
+                PathBuf::from("lt.toml")
+            } else {
+                owning.join("lt.toml")
+            };
+            let base_doc = if manifest_file.is_file() {
+                match lt_pkg::Manifest::load(&manifest_file) {
+                    Ok(manifest) => manifest,
+                    Err(error) => {
+                        eprintln!("lt: {error}");
+                        return 1;
+                    }
+                }
+            } else {
+                lt_pkg::Manifest::default()
+            };
+            base_before.insert(owning.clone(), base_doc.dependencies.clone());
+            base_manifests.insert(owning.clone(), base_doc);
+        }
+        if !effective_cache.contains_key(&owning) {
+            let effective =
+                if let Some(manifest) = workspace_manager.workspace_manifest_for_dir(&owning) {
+                    manifest
+                } else {
+                    let base_doc = base_manifests.get(&owning).expect("base manifest exists");
+                    let selected_here: Vec<String> = selected
+                        .iter()
+                        .filter(|name| base_doc.profile_names().contains(&name.as_str()))
+                        .cloned()
+                        .collect();
+                    let owning_abs = if owning.is_absolute() {
+                        owning.clone()
+                    } else {
+                        std::env::current_dir()
+                            .unwrap_or_else(|_| PathBuf::from("."))
+                            .join(&owning)
+                    };
+                    let context = lt_pkg::ConfigContext::new(
+                        "migrate",
+                        &selected,
+                        &owning_abs.display().to_string(),
+                        &config_vars,
+                    );
+                    match base_doc.effective_with_profiles_and_context(&selected_here, &context) {
+                        Ok(manifest) => manifest,
+                        Err(error) => {
+                            eprintln!("lt: {error}");
+                            return 1;
+                        }
+                    }
+                };
+            effective_cache.insert(owning.clone(), effective);
+        }
+        let manifest_for_file = effective_cache
+            .get_mut(&owning)
+            .expect("effective manifest");
+        let before = manifest_for_file.dependencies.clone();
+        match migrate_file(path, split, manifest_for_file) {
             Ok(result) => {
                 if result.remove_original {
                     removals.push(path.clone());
@@ -3166,9 +4157,35 @@ fn cmd_migrate(args: &[String]) -> i32 {
                 return 1;
             }
         }
+        let added: Vec<(String, lt_pkg::DepSpec)> = manifest_for_file
+            .dependencies
+            .iter()
+            .filter(|(key, _)| !before.contains_key(*key))
+            .map(|(key, spec)| (key.clone(), spec.clone()))
+            .collect();
+        if let Some(base_doc) = base_manifests.get_mut(&owning) {
+            for (key, spec) in added {
+                base_doc.dependencies.insert(key, spec);
+            }
+        }
     }
-
-    let dependencies_changed = manifest.dependencies != dependencies_before;
+    let changed_manifests: Vec<(PathBuf, Manifest)> = base_manifests
+        .into_iter()
+        .filter(|(dir, manifest)| {
+            base_before
+                .get(dir)
+                .is_some_and(|before| before != &manifest.dependencies)
+        })
+        .map(|(dir, manifest)| {
+            let path = if dir == Path::new(".") {
+                PathBuf::from("lt.toml")
+            } else {
+                dir.join("lt.toml")
+            };
+            (path, manifest)
+        })
+        .collect();
+    let dependencies_changed = !changed_manifests.is_empty();
     if writes.is_empty() && removals.is_empty() && !dependencies_changed {
         println!("nothing to migrate");
         return 0;
@@ -3180,7 +4197,9 @@ fn cmd_migrate(args: &[String]) -> i32 {
         println!("remove {}", path.display());
     }
     if dependencies_changed {
-        println!("{}", manifest_path.display());
+        for (path, _) in &changed_manifests {
+            println!("{}", path.display());
+        }
     }
     if !write {
         println!("dry run; pass --write to apply");
@@ -3206,9 +4225,11 @@ fn cmd_migrate(args: &[String]) -> i32 {
         }
     }
     if dependencies_changed {
-        if let Err(error) = manifest.save(&manifest_path) {
-            eprintln!("lt: {error}");
-            return 1;
+        for (path, manifest) in &changed_manifests {
+            if let Err(error) = manifest.save(path) {
+                eprintln!("lt: {error}");
+                return 1;
+            }
         }
     }
     println!("migrated {} file(s)", writes.len());
@@ -3993,7 +5014,9 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
                     continue;
                 }
                 visit(&path, visited, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
+            {
                 if let Ok(source) = std::fs::read_to_string(&path) {
                     let parsed = parse(&source);
                     for package in parsed.file.packages {

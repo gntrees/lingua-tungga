@@ -11,7 +11,9 @@ use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, Stmt, TypeExpr};
 use crate::hash::seed_for;
 use crate::int::{IntLit, IntType};
 use crate::json::Json;
-use lt_hir::{check_entries, FsLoader};
+use lt_hir::{
+    check_entries, check_entries_with_dependencies, BoundaryMode, DependencyResolver, FsLoader,
+};
 use lt_ir::IrProgram;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -2493,9 +2495,20 @@ fn sanitize_ir_predicates(ir: &mut IrProgram) {
 }
 
 pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
+    compile_ir_with_context(files, None, BoundaryMode::Convert)
+}
+
+pub fn compile_ir_with_context(
+    files: &[String],
+    resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+) -> Result<IrProgram, String> {
     let entries: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let mut loader = FsLoader;
-    let checked = check_entries(&entries, &mut loader);
+    let checked = match resolver {
+        Some(deps) => check_entries_with_dependencies(&entries, &mut loader, deps),
+        None => check_entries(&entries, &mut loader),
+    };
     if !checked.is_ok() {
         if let Some(first) = checked
             .diagnostics
@@ -2523,7 +2536,8 @@ pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
             }
         })
         .collect();
-    let (mut ir, diagnostics) = lt_ir::lower_program(&checked.program, &checked.types, names);
+    let (mut ir, diagnostics) =
+        lt_ir::lower_program_with_boundary(&checked.program, &checked.types, names, boundary);
     if let Some((_, first)) = diagnostics
         .iter()
         .find(|(_, d)| !is_predicate_support_message(&d.message))

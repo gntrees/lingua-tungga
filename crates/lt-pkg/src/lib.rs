@@ -9,6 +9,7 @@
 //! - `build`/`check` are read-only; only `add`/`remove`/`update` write the lock;
 //! - path dependencies are live; git and registry dependencies are pinned.
 
+mod config_overlay;
 pub mod registry;
 #[path = "semver.rs"]
 mod version_semver;
@@ -47,12 +48,218 @@ pub struct DepSpec {
 }
 
 /// `[build]` settings shared by `lt build`, `lt test`, and the playground.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildConfig {
     /// Directory that receives `<out>/<target>/…`. Relative to the project
     /// root; `--out` on the command line wins.
     #[serde(default)]
     pub out: Option<String>,
+    /// Default Target for an entry when `-t`/`--target` is not given.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// Entry Package identity (`pkg` or `dep/pkg`) to Target mapping.
+    #[serde(default)]
+    pub packages: BTreeMap<String, String>,
+}
+
+/// One build entry Package resolved to the `.lt` file that declares it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildEntry {
+    /// Package name as declared in the source file.
+    pub package: String,
+    /// Direct dependency key for dependency entries; `None` for root entries.
+    pub dependency: Option<String>,
+    /// `.lt` file declaring the package.
+    pub path: PathBuf,
+    /// Root directory of the owning project or dependency.
+    pub root: PathBuf,
+    /// Canonical source identity for dependency entries.
+    pub source: Option<String>,
+}
+
+impl BuildEntry {
+    /// Entry Package identity as written in `[build.packages]`.
+    pub fn identity(&self) -> String {
+        match &self.dependency {
+            Some(dependency) => format!("{dependency}/{}", self.package),
+            None => self.package.clone(),
+        }
+    }
+}
+
+/// One valid project-profile name: `[a-z][a-z0-9_-]*`.
+pub fn is_valid_profile_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
+}
+
+fn validate_profile_name(name: &str) -> Result<(), String> {
+    if is_valid_profile_name(name) {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid project profile name `{name}`: profile names must match [a-z][a-z0-9_-]*"
+        ))
+    }
+}
+
+/// Resolve the selected project profiles from repeated CLI names, the
+/// comma-separated `LT_PROFILE` fallback, and the root manifest default.
+/// CLI selection replaces env/default selection rather than stacking on it.
+pub fn resolve_profile_selection(
+    cli_profiles: &[String],
+    env_profile: Option<&str>,
+    default_profile: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let selected = if !cli_profiles.is_empty() {
+        cli_profiles.to_vec()
+    } else if let Some(env) = env_profile.filter(|value| !value.trim().is_empty()) {
+        let mut names = Vec::new();
+        for raw in env.split(',') {
+            let name = raw.trim();
+            if name.is_empty() {
+                return Err(format!(
+                    "`LT_PROFILE` contains an empty project profile name in `{env}`"
+                ));
+            }
+            names.push(name.to_string());
+        }
+        names
+    } else if let Some(default) = default_profile {
+        vec![default.to_string()]
+    } else {
+        Vec::new()
+    };
+    for name in &selected {
+        validate_profile_name(name)?;
+    }
+    Ok(selected)
+}
+
+/// Explicit inputs passed to a pure-LT config overlay (`lt.config.lt`).
+///
+/// `profile` is the current profile name: the last active profile, or the
+/// empty string when no profile is selected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfigContext {
+    pub command: String,
+    pub profiles: Vec<String>,
+    pub profile: String,
+    pub project_root: String,
+    pub vars: BTreeMap<String, String>,
+}
+
+impl ConfigContext {
+    pub fn new(
+        command: &str,
+        profiles: &[String],
+        project_root: &str,
+        vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self {
+            command: command.to_string(),
+            profiles: profiles.to_vec(),
+            profile: profiles.last().cloned().unwrap_or_default(),
+            project_root: project_root.to_string(),
+            vars: vars.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum ProfileSource {
+    Inline,
+    File(PathBuf),
+    LtFile(PathBuf),
+}
+
+impl ProfileSource {
+    fn location(&self, manifest_path: &Path) -> String {
+        match self {
+            Self::Inline => manifest_path.display().to_string(),
+            Self::File(path) | Self::LtFile(path) => path.display().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ProfileLayer {
+    extends: Vec<String>,
+    remove: Vec<String>,
+    remove_paths: Vec<Vec<String>>,
+    overlay: toml::Table,
+    source: ProfileSource,
+}
+
+impl ProfileLayer {
+    fn set_dependency(&mut self, key: &str, spec: &DepSpec) -> Result<(), String> {
+        let dependencies = self
+            .overlay
+            .entry("dependencies".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let table = dependencies
+            .as_table_mut()
+            .ok_or_else(|| "project profile `[dependencies]` must be a table".to_string())?;
+        table.insert(key.to_string(), dep_spec_to_toml(spec));
+        let mut kept_remove = Vec::new();
+        let mut kept_paths = Vec::new();
+        for (raw, path) in self.remove.iter().zip(self.remove_paths.iter()) {
+            let conflicts = path.first().map(String::as_str) == Some("dependencies")
+                && (path.len() == 1 || path.get(1).map(String::as_str) == Some(key));
+            if !conflicts {
+                kept_remove.push(raw.clone());
+                kept_paths.push(path.clone());
+            }
+        }
+        self.remove = kept_remove;
+        self.remove_paths = kept_paths;
+        Ok(())
+    }
+
+    fn remove_dependency(&mut self, key: &str) -> bool {
+        let Some(dependencies) = self.overlay.get_mut("dependencies") else {
+            return false;
+        };
+        let Some(table) = dependencies.as_table_mut() else {
+            return false;
+        };
+        table.remove(key).is_some()
+    }
+
+    fn has_dependency_remove_path(&self, key: &str) -> bool {
+        self.remove_paths
+            .iter()
+            .any(|path| path.len() == 2 && path[0] == "dependencies" && path[1] == key)
+    }
+
+    fn add_dependency_remove_path(&mut self, key: &str) {
+        if self.has_dependency_remove_path(key) {
+            return;
+        }
+        self.remove.push(format!("dependencies.{key}"));
+        self.remove_paths
+            .push(vec!["dependencies".to_string(), key.to_string()]);
+    }
+
+    fn clear_dependency_remove_paths(&mut self, key: &str) -> bool {
+        let before = self.remove.len();
+        let mut kept_remove = Vec::new();
+        let mut kept_paths = Vec::new();
+        for (raw, path) in self.remove.iter().zip(self.remove_paths.iter()) {
+            let matches = path.len() == 2 && path[0] == "dependencies" && path[1] == key;
+            if !matches {
+                kept_remove.push(raw.clone());
+                kept_paths.push(path.clone());
+            }
+        }
+        self.remove = kept_remove;
+        self.remove_paths = kept_paths;
+        self.remove.len() != before
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -251,29 +458,60 @@ pub struct Manifest {
     pub api: ApiConfig,
     pub package: Option<PackageConfig>,
     pub workspace: Option<WorkspaceConfig>,
+    profiles: BTreeMap<String, ProfileLayer>,
+    default_profile: Option<String>,
+    base_overlay: toml::Table,
+    source_path: Option<PathBuf>,
+    allow_native: bool,
+    allow_scripts: bool,
 }
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self, String> {
-        Self::load_with_config(path, true, true)
+        Self::load_with_config(path, true, true, true)
     }
 
     /// Load a dependency manifest. Its `[native]` and `[scripts]` tables are
     /// ignored (never validated or executed); only local project manifests
     /// configure providers and scripts.
     fn load_ignoring_native(path: &Path) -> Result<Self, String> {
-        Self::load_with_config(path, false, false)
+        Self::load_with_config(path, false, false, false)
     }
 
     fn load_with_config(
         path: &Path,
         allow_native: bool,
         allow_scripts: bool,
+        discover_profiles: bool,
     ) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let manifest = Self::parse_with_config(&text, allow_native, allow_scripts)
+        let mut manifest = Self::parse_text(&text, allow_native, allow_scripts)
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        manifest.source_path = Some(path.to_path_buf());
+        if discover_profiles {
+            let files = discover_profile_files(path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            for (name, layer) in files {
+                if let Some(existing) = manifest.profiles.get(&name) {
+                    let existing_location = existing.source.location(path);
+                    let new_location = layer.source.location(path);
+                    return Err(format!(
+                        "{}: duplicate project profile `{name}` defined in {} and {}",
+                        path.display(),
+                        existing_location,
+                        new_location
+                    ));
+                }
+                manifest.profiles.insert(name, layer);
+            }
+            manifest
+                .validate_profile_graph()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            manifest
+                .validate_default_profile()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
         if let Some(workspace) = &manifest.workspace {
             let base = path
                 .parent()
@@ -293,16 +531,30 @@ impl Manifest {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        Self::parse_with_config(text, true, true)
+        let manifest = Self::parse_text(text, true, true)?;
+        manifest.validate_profile_graph()?;
+        manifest.validate_default_profile()?;
+        Ok(manifest)
     }
 
-    fn parse_with_config(
-        text: &str,
+    fn parse_text(text: &str, allow_native: bool, allow_scripts: bool) -> Result<Self, String> {
+        let value: toml::Value =
+            toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
+        let root = value
+            .as_table()
+            .ok_or_else(|| "invalid lt.toml: top-level must be a table".to_string())?;
+        Self::parse_table(root, allow_native, allow_scripts)
+    }
+
+    fn parse_table(
+        root: &toml::Table,
         allow_native: bool,
         allow_scripts: bool,
     ) -> Result<Self, String> {
-        let file: ManifestFile =
-            toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
+        validate_manifest_table(root)?;
+        let file: ManifestFile = toml::Value::Table(root.clone())
+            .try_into()
+            .map_err(|error| format!("invalid lt.toml: {error}"))?;
         let package = match file.package {
             Some(raw) => Some(validate_package(raw)?),
             None => None,
@@ -314,9 +566,7 @@ impl Manifest {
         for (key, spec) in &file.dependencies {
             validate_spec(key, spec)?;
         }
-        if let Some(out) = &file.build.out {
-            validate_out(out)?;
-        }
+        validate_build_config(&file.build)?;
         let boundary = match file.api.boundary.as_deref() {
             None => BoundaryMode::Convert,
             Some(raw) => BoundaryMode::from_name(raw).ok_or_else(|| {
@@ -324,15 +574,18 @@ impl Manifest {
             })?,
         };
         let native = if allow_native {
-            parse_native_providers(file.native)?
+            parse_native_providers(root.get("native").cloned())?
         } else {
             BTreeMap::new()
         };
         let scripts = if allow_scripts {
-            parse_scripts(file.scripts)?
+            parse_scripts(root.get("scripts").cloned())?
         } else {
             BTreeMap::new()
         };
+        let profiles = parse_inline_profiles(root)?;
+        let default_profile = parse_profile_selector(root)?;
+        let base_overlay = extract_base_overlay(root);
         Ok(Self {
             dependencies: file.dependencies,
             native,
@@ -341,7 +594,318 @@ impl Manifest {
             api: ApiConfig { boundary },
             package,
             workspace,
+            profiles,
+            default_profile,
+            base_overlay,
+            source_path: None,
+            allow_native,
+            allow_scripts,
         })
+    }
+
+    /// Load a manifest and apply the selected project profiles in order.
+    pub fn load_with_profiles(path: &Path, selected: &[String]) -> Result<Self, String> {
+        let manifest = Self::load(path)?;
+        manifest.effective_with_profiles(selected)
+    }
+
+    /// Load a manifest and resolve selection from CLI/env/default precedence.
+    pub fn load_with_profile_args(
+        path: &Path,
+        cli_profiles: &[String],
+        env_profile: Option<&str>,
+    ) -> Result<Self, String> {
+        let manifest = Self::load(path)?;
+        let selected = resolve_profile_selection(
+            cli_profiles,
+            env_profile,
+            manifest.default_profile.as_deref(),
+        )?;
+        manifest.effective_with_profiles(&selected)
+    }
+
+    /// Load a manifest, resolve profile selection, and evaluate the pure-LT
+    /// `lt.config.lt` overlay with an explicit command and `--config-var` map.
+    pub fn load_with_profile_config(
+        path: &Path,
+        cli_profiles: &[String],
+        env_profile: Option<&str>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let manifest = Self::load(path)?;
+        let selected = resolve_profile_selection(
+            cli_profiles,
+            env_profile,
+            manifest.default_profile.as_deref(),
+        )?;
+        let root = manifest.default_project_root();
+        let context = ConfigContext::new(command, &selected, &root, config_vars);
+        manifest.effective_with_profiles_and_context(&selected, &context)
+    }
+
+    /// Names of all project profiles defined by this manifest.
+    pub fn profile_names(&self) -> Vec<&str> {
+        self.profiles.keys().map(String::as_str).collect()
+    }
+
+    fn set_base_dependency(&mut self, key: &str, spec: &DepSpec) {
+        self.dependencies.insert(key.to_string(), spec.clone());
+        let dependencies = self
+            .base_overlay
+            .entry("dependencies".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        if let Some(table) = dependencies.as_table_mut() {
+            table.insert(key.to_string(), dep_spec_to_toml(spec));
+        }
+    }
+
+    fn remove_base_dependency(&mut self, key: &str) -> bool {
+        let removed = self.dependencies.remove(key).is_some();
+        if let Some(toml::Value::Table(table)) = self.base_overlay.get_mut("dependencies") {
+            table.remove(key);
+        }
+        removed
+    }
+
+    /// Root `[profile] default` selector, if any.
+    pub fn default_profile(&self) -> Option<&str> {
+        self.default_profile.as_deref()
+    }
+
+    /// Source path of a profile defined in `lt.profiles/<name>.lt`, if any.
+    pub fn profile_lt_path(&self, name: &str) -> Option<&Path> {
+        match &self.profiles.get(name)?.source {
+            ProfileSource::LtFile(path) => Some(path.as_path()),
+            ProfileSource::Inline | ProfileSource::File(_) => None,
+        }
+    }
+
+    /// Root path derived from the manifest file, made absolute and normalized.
+    fn default_project_root(&self) -> String {
+        let base = self
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        absolute_path(base).display().to_string()
+    }
+
+    /// Apply selected project profiles on top of the base manifest config,
+    /// evaluating the root `lt.config.lt` overlay last with a default context.
+    pub fn effective_with_profiles(&self, selected: &[String]) -> Result<Self, String> {
+        let root = self.default_project_root();
+        let context = ConfigContext::new("", selected, &root, &BTreeMap::new());
+        self.effective_with_profiles_and_context(selected, &context)
+    }
+
+    /// Apply selected project profiles and then the root `lt.config.lt` overlay
+    /// with an explicit [`ConfigContext`].
+    pub fn effective_with_profiles_and_context(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<Self, String> {
+        for name in selected {
+            validate_profile_name(name)?;
+        }
+        let eval_context = self.normalized_config_context(selected, context);
+        let mut overlay = self.overlay_with_profiles(selected, &eval_context)?;
+        self.apply_config_overlay(&mut overlay, &eval_context)?;
+        self.manifest_from_overlay(overlay)
+    }
+
+    fn normalized_config_context(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> ConfigContext {
+        let mut eval_context = context.clone();
+        if eval_context.profiles.is_empty() && !selected.is_empty() {
+            eval_context.profiles = selected.to_vec();
+        }
+        if eval_context.profile.is_empty() {
+            eval_context.profile = eval_context.profiles.last().cloned().unwrap_or_default();
+        }
+        if eval_context.project_root.is_empty() {
+            eval_context.project_root = self.default_project_root();
+        }
+        eval_context
+    }
+
+    fn overlay_with_profiles(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<toml::Table, String> {
+        for name in selected {
+            validate_profile_name(name)?;
+        }
+        let order = self.resolve_profile_order(selected)?;
+        let mut overlay = self.base_overlay.clone();
+        for name in &order {
+            let layer = self
+                .profiles
+                .get(name)
+                .expect("resolved profile must exist");
+            match &layer.source {
+                ProfileSource::LtFile(path) => {
+                    let raw = config_overlay::evaluate_profile_overlay(path, context)?;
+                    let subject = format!("project profile `{name}`");
+                    let evaluated = parse_profile_layer(
+                        &subject,
+                        &toml::Value::Table(raw),
+                        ProfileSource::LtFile(path.clone()),
+                        &path.display().to_string(),
+                    )
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                    deep_merge_table(&mut overlay, &evaluated.overlay);
+                    apply_remove_paths(&mut overlay, &evaluated.remove_paths, &subject)
+                        .map_err(|error| format!("{}: {error}", path.display()))?;
+                }
+                _ => {
+                    deep_merge_table(&mut overlay, &layer.overlay);
+                    apply_remove_paths(
+                        &mut overlay,
+                        &layer.remove_paths,
+                        &format!("project profile `{name}`"),
+                    )?;
+                }
+            }
+        }
+        Ok(overlay)
+    }
+
+    fn apply_config_overlay(
+        &self,
+        overlay: &mut toml::Table,
+        context: &ConfigContext,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut dependency_keys = BTreeSet::new();
+        let config_path = self
+            .source_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join("lt.config.lt");
+        if !config_path.is_file() {
+            return Ok(dependency_keys);
+        }
+        let raw = config_overlay::evaluate_config_overlay(&config_path, context)?;
+        let label = config_path.display().to_string();
+        let layer = parse_profile_layer(
+            "config overlay",
+            &toml::Value::Table(raw),
+            ProfileSource::File(config_path.clone()),
+            &label,
+        )
+        .map_err(|error| format!("{label}: {error}"))?;
+        if let Some(toml::Value::Table(dependencies)) = layer.overlay.get("dependencies") {
+            dependency_keys.extend(dependencies.keys().cloned());
+        }
+        deep_merge_table(overlay, &layer.overlay);
+        apply_remove_paths(overlay, &layer.remove_paths, "config overlay")
+            .map_err(|error| format!("{label}: {error}"))?;
+        Ok(dependency_keys)
+    }
+
+    fn manifest_from_overlay(&self, overlay: toml::Table) -> Result<Self, String> {
+        let mut root = toml::Table::new();
+        if let Some(package) = &self.package {
+            let mut table = toml::Table::new();
+            table.insert(
+                "name".to_string(),
+                toml::Value::String(package.name.clone()),
+            );
+            table.insert(
+                "version".to_string(),
+                toml::Value::String(package.version.clone()),
+            );
+            table.insert(
+                "license".to_string(),
+                toml::Value::String(package.license.clone()),
+            );
+            root.insert("package".to_string(), toml::Value::Table(table));
+        }
+        if let Some(workspace) = &self.workspace {
+            let members = workspace
+                .members
+                .iter()
+                .map(|member| toml::Value::String(member.clone()))
+                .collect();
+            let mut table = toml::Table::new();
+            table.insert("members".to_string(), toml::Value::Array(members));
+            root.insert("workspace".to_string(), toml::Value::Table(table));
+        }
+        for (key, value) in &overlay {
+            root.insert(key.clone(), value.clone());
+        }
+        let mut manifest = Self::parse_table(&root, self.allow_native, self.allow_scripts)?;
+        manifest.profiles = self.profiles.clone();
+        manifest.default_profile = self.default_profile.clone();
+        manifest.base_overlay = overlay;
+        manifest.source_path = self.source_path.clone();
+        Ok(manifest)
+    }
+
+    fn resolve_profile_order(&self, selected: &[String]) -> Result<Vec<String>, String> {
+        for name in selected {
+            if !self.profiles.contains_key(name) {
+                let mut defined: Vec<&str> = self.profile_names();
+                defined.sort_unstable();
+                let suffix = if defined.is_empty() {
+                    "no project profiles are defined".to_string()
+                } else {
+                    format!("defined project profiles: {}", defined.join(", "))
+                };
+                return Err(format!("unknown project profile `{name}` ({suffix})"));
+            }
+        }
+        let mut states: BTreeMap<String, u8> = BTreeMap::new();
+        let mut order = Vec::new();
+        for name in selected {
+            visit_profile(
+                name,
+                &self.profiles,
+                &mut states,
+                &mut Vec::new(),
+                &mut order,
+            )?;
+        }
+        Ok(order)
+    }
+
+    fn validate_profile_graph(&self) -> Result<(), String> {
+        let mut states: BTreeMap<String, u8> = BTreeMap::new();
+        let names: Vec<String> = self.profiles.keys().cloned().collect();
+        for name in &names {
+            visit_profile(
+                name,
+                &self.profiles,
+                &mut states,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn validate_default_profile(&self) -> Result<(), String> {
+        if self.workspace.is_some() {
+            // Workspace roots defer default-profile existence to workspace
+            // composition, where root and member profile names are both known.
+            return Ok(());
+        }
+        if let Some(default) = &self.default_profile {
+            if !self.profiles.contains_key(default) {
+                return Err(format!(
+                    "`profile.default` names unknown project profile `{default}`"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Provider argv for a native package and target, if configured.
@@ -367,7 +931,7 @@ impl Manifest {
     pub fn load_dependency_native_providers(
         path: &Path,
     ) -> Result<BTreeMap<NativePackageId, NativeProvider>, String> {
-        let manifest = Self::load_with_config(path, true, false)?;
+        let manifest = Self::load_with_config(path, true, false, false)?;
         let root = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -392,7 +956,12 @@ impl Manifest {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let mut out = String::from("# Generated by `lt add`. Edit by hand if you prefer.\n\n");
+        let mut out = String::from("# Generated by `lt add`. Edit by hand if you prefer.\n");
+        for comment in preserved_comment_lines(path) {
+            out.push_str(&comment);
+            out.push('\n');
+        }
+        out.push('\n');
         if let Some(package) = &self.package {
             out.push_str(&format!(
                 "[package]\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n\n",
@@ -410,8 +979,28 @@ impl Manifest {
                 .join(", ");
             out.push_str(&format!("[workspace]\nmembers = [{members}]\n\n"));
         }
-        if let Some(out_dir) = &self.build.out {
-            out.push_str(&format!("[build]\nout = \"{}\"\n\n", escape(out_dir)));
+        if self.build.out.is_some()
+            || self.build.target.is_some()
+            || !self.build.packages.is_empty()
+        {
+            out.push_str("[build]\n");
+            if let Some(out_dir) = &self.build.out {
+                out.push_str(&format!("out = \"{}\"\n", escape(out_dir)));
+            }
+            if let Some(target) = &self.build.target {
+                out.push_str(&format!("target = \"{}\"\n", escape(target)));
+            }
+            out.push('\n');
+            if !self.build.packages.is_empty() {
+                out.push_str("[build.packages]\n");
+                for (entry, target) in &self.build.packages {
+                    out.push_str(&format!("{} = \"{}\"\n", toml_key(entry), escape(target)));
+                }
+                out.push('\n');
+            }
+        }
+        if let Some(default) = &self.default_profile {
+            out.push_str(&format!("[profile]\ndefault = \"{}\"\n\n", escape(default)));
         }
         if self.api.boundary != BoundaryMode::Convert {
             out.push_str(&format!(
@@ -493,6 +1082,36 @@ impl Manifest {
             out.push_str(&fields.join(", "));
             out.push_str(" }\n");
         }
+        for (name, layer) in &self.profiles {
+            if !matches!(layer.source, ProfileSource::Inline) {
+                continue;
+            }
+            out.push('\n');
+            out.push_str(&format!("[profiles.{}]\n", toml_key(name)));
+            if !layer.extends.is_empty() {
+                let extends = layer
+                    .extends
+                    .iter()
+                    .map(|parent| format!("\"{}\"", escape(parent)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("extends = [{extends}]\n"));
+            }
+            if !layer.remove.is_empty() {
+                let remove = layer
+                    .remove
+                    .iter()
+                    .map(|path| format!("\"{}\"", escape(path)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("remove = [{remove}]\n"));
+            }
+            render_profile_sections(
+                layer,
+                |section| format!("profiles.{}.{}", toml_key(name), section),
+                &mut out,
+            );
+        }
         std::fs::write(path, out).map_err(|error| format!("{}: {error}", path.display()))
     }
 }
@@ -518,6 +1137,168 @@ fn toml_key(key: &str) -> String {
     } else {
         format!("\"{}\"", escape(key))
     }
+}
+
+fn toml_inline_value(value: &toml::Value) -> String {
+    match value {
+        toml::Value::String(text) => format!("\"{}\"", escape(text)),
+        toml::Value::Integer(value) => value.to_string(),
+        toml::Value::Float(value) => value.to_string(),
+        toml::Value::Boolean(value) => value.to_string(),
+        toml::Value::Datetime(value) => value.to_string(),
+        toml::Value::Array(values) => {
+            let rendered = values
+                .iter()
+                .map(toml_inline_value)
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("[{rendered}]")
+        }
+        toml::Value::Table(table) => {
+            let rendered = table
+                .iter()
+                .map(|(key, value)| format!("{} = {}", toml_key(key), toml_inline_value(value)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{{ {rendered} }}")
+        }
+    }
+}
+
+fn render_toml_table(prefix: &str, table: &toml::Table, out: &mut String) {
+    let mut scalars = Vec::new();
+    let mut subtables = Vec::new();
+    for (key, value) in table {
+        match value {
+            toml::Value::Table(child) => subtables.push((key, child)),
+            _ => scalars.push((key, value)),
+        }
+    }
+    if !scalars.is_empty() || subtables.is_empty() {
+        out.push_str(&format!("[{prefix}]\n"));
+        for (key, value) in scalars {
+            out.push_str(&format!(
+                "{} = {}\n",
+                toml_key(key),
+                toml_inline_value(value)
+            ));
+        }
+        out.push('\n');
+    }
+    for (key, child) in subtables {
+        let prefix = format!("{prefix}.{}", toml_key(key));
+        render_toml_table(&prefix, child, out);
+    }
+}
+
+fn render_profile_sections(
+    layer: &ProfileLayer,
+    prefix: impl Fn(&str) -> String,
+    out: &mut String,
+) {
+    for section in ["build", "dependencies", "native", "scripts", "api"] {
+        if let Some(toml::Value::Table(table)) = layer.overlay.get(section) {
+            let prefix = prefix(section);
+            if section == "dependencies" {
+                render_dependency_section(&prefix, table, out);
+            } else {
+                render_toml_table(&prefix, table, out);
+            }
+        }
+    }
+}
+
+fn render_dependency_section(prefix: &str, table: &toml::Table, out: &mut String) {
+    out.push_str(&format!("[{prefix}]\n"));
+    for (key, value) in table {
+        if let Some(spec) = value.as_table() {
+            let mut fields: Vec<String> = Vec::new();
+            for field in ["git", "path", "registry", "version", "root"] {
+                if let Some(value) = spec.get(field) {
+                    fields.push(format!("{field} = {}", toml_inline_value(value)));
+                }
+            }
+            out.push_str(&format!(
+                "{} = {{ {} }}\n",
+                toml_key(key),
+                fields.join(", ")
+            ));
+        } else {
+            out.push_str(&format!(
+                "{} = {}\n",
+                toml_key(key),
+                toml_inline_value(value)
+            ));
+        }
+    }
+    out.push('\n');
+}
+
+fn dep_spec_to_toml(spec: &DepSpec) -> toml::Value {
+    let mut table = toml::Table::new();
+    let fields = [
+        ("git", &spec.git),
+        ("path", &spec.path),
+        ("registry", &spec.registry),
+        ("version", &spec.version),
+        ("root", &spec.root),
+    ];
+    for (field, value) in fields {
+        if let Some(value) = value {
+            table.insert(field.to_string(), toml::Value::String(value.clone()));
+        }
+    }
+    toml::Value::Table(table)
+}
+
+fn preserved_comment_lines(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            trimmed.starts_with('#')
+                && !trimmed.starts_with("# Generated by `lt add`")
+                && !trimmed.starts_with("# Generated by lt.")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn save_profile_layer(path: &Path, layer: &ProfileLayer) -> Result<(), String> {
+    let comments = preserved_comment_lines(path);
+    let mut out = String::new();
+    for comment in &comments {
+        out.push_str(comment);
+        out.push('\n');
+    }
+    if !comments.is_empty() {
+        out.push('\n');
+    }
+    if !layer.extends.is_empty() {
+        let extends = layer
+            .extends
+            .iter()
+            .map(|parent| format!("\"{}\"", escape(parent)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("extends = [{extends}]\n"));
+    }
+    if !layer.remove.is_empty() {
+        let remove = layer
+            .remove
+            .iter()
+            .map(|path| format!("\"{}\"", escape(path)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("remove = [{remove}]\n"));
+    }
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    render_profile_sections(layer, |section| section.to_string(), &mut out);
+    std::fs::write(path, out).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn parse_scripts(raw: Option<toml::Value>) -> Result<BTreeMap<String, Script>, String> {
@@ -844,6 +1625,677 @@ fn parse_native_argv_elements(
     Ok(argv)
 }
 
+fn reject_unknown_fields(
+    table: &toml::Table,
+    allowed: &[&str],
+    context: &str,
+) -> Result<(), String> {
+    for key in table.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!(
+                "{context} has unknown field `{key}`; expected one of {}",
+                allowed.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_target_name(target: &str, context: &str) -> Result<(), String> {
+    if matches!(target, "ts" | "py" | "go" | "c" | "rs") {
+        Ok(())
+    } else {
+        Err(format!(
+            "{context} has unknown target `{target}`; expected one of ts, py, go, c, rs"
+        ))
+    }
+}
+
+fn validate_entry_package_key(key: &str, context: &str) -> Result<(), String> {
+    let mut parts = key.split('/');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next();
+    let extra = parts.next().is_some();
+    let valid = if extra {
+        false
+    } else if let Some(package) = second {
+        is_dependency_key(first) && is_dependency_key(package) && first != "std" && package != "std"
+    } else {
+        is_dependency_key(first) && first != "std"
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(format!(
+            "{context} entry `{key}` must be a package identity `<package>` or `<dependency>/<package>` (and not `std`)"
+        ))
+    }
+}
+
+fn validate_build_value(value: &toml::Value) -> Result<(), String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| "`[build]` must be a table".to_string())?;
+    reject_unknown_fields(table, &["out", "target", "packages"], "`[build]`")?;
+    if let Some(out) = table.get("out") {
+        let out = out
+            .as_str()
+            .ok_or_else(|| "`build.out` must be a string".to_string())?;
+        validate_out(out)?;
+    }
+    if let Some(target) = table.get("target") {
+        let target = target
+            .as_str()
+            .ok_or_else(|| "`build.target` must be a target string".to_string())?;
+        validate_target_name(target, "`build.target`")?;
+    }
+    if let Some(packages) = table.get("packages") {
+        let packages = packages
+            .as_table()
+            .ok_or_else(|| "`[build.packages]` must be a table".to_string())?;
+        for (entry, target) in packages {
+            validate_entry_package_key(entry, "`[build.packages]`")?;
+            let target = target
+                .as_str()
+                .ok_or_else(|| format!("`build.packages.{entry}` must be a target string"))?;
+            validate_target_name(target, &format!("`build.packages.{entry}`"))?;
+        }
+    }
+    Ok(())
+}
+
+fn split_build_entry_identity(identity: &str) -> Result<(Option<String>, String), String> {
+    let mut parts = identity.split('/');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next();
+    if parts.next().is_some() {
+        return Err(format!(
+            "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+        ));
+    }
+    if first == "std" || second == Some("std") {
+        return Err(format!(
+            "build entry `{identity}`: `std` packages cannot be build entries"
+        ));
+    }
+    match second {
+        None => {
+            if !is_dependency_key(first) {
+                return Err(format!(
+                    "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+                ));
+            }
+            Ok((None, first.to_string()))
+        }
+        Some(package) => {
+            if !is_dependency_key(first) || !is_dependency_key(package) {
+                return Err(format!(
+                    "build entry `{identity}` must be a package identity `<package>` or `<dependency>/<package>` with names matching [a-z][a-z0-9_]*"
+                ));
+            }
+            Ok((Some(first.to_string()), package.to_string()))
+        }
+    }
+}
+
+fn validate_build_config(build: &BuildConfig) -> Result<(), String> {
+    if let Some(out) = &build.out {
+        validate_out(out)?;
+    }
+    if let Some(target) = &build.target {
+        validate_target_name(target, "`build.target`")?;
+    }
+    for (entry, target) in &build.packages {
+        validate_entry_package_key(entry, "`[build.packages]`")?;
+        validate_target_name(target, &format!("`build.packages.{entry}`"))?;
+    }
+    Ok(())
+}
+
+fn validate_api_value(value: &toml::Value) -> Result<(), String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| "`[api]` must be a table".to_string())?;
+    reject_unknown_fields(table, &["boundary"], "`[api]`")?;
+    if let Some(boundary) = table.get("boundary") {
+        let raw = boundary
+            .as_str()
+            .ok_or_else(|| "`api.boundary` must be a string".to_string())?;
+        if BoundaryMode::from_name(raw).is_none() {
+            return Err(format!(
+                "`api.boundary` must be `convert` or `trap`, found `{raw}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn dep_spec_from_table(table: &toml::Table, key: &str) -> Result<DepSpec, String> {
+    let string_field = |field: &str| -> Result<Option<String>, String> {
+        match table.get(field) {
+            None => Ok(None),
+            Some(toml::Value::String(value)) => Ok(Some(value.clone())),
+            Some(other) => Err(format!(
+                "dependency `{key}` field `{field}` must be a string, found {other}"
+            )),
+        }
+    };
+    Ok(DepSpec {
+        git: string_field("git")?,
+        path: string_field("path")?,
+        registry: string_field("registry")?,
+        version: string_field("version")?,
+        root: string_field("root")?,
+    })
+}
+
+fn validate_dependency_table(table: &toml::Table, context: &str) -> Result<(), String> {
+    for (key, value) in table {
+        let spec_table = value
+            .as_table()
+            .ok_or_else(|| format!("{context}: dependency `{key}` must be a table"))?;
+        reject_unknown_fields(
+            spec_table,
+            &["git", "path", "registry", "version", "root"],
+            &format!("{context} dependency `{key}`"),
+        )?;
+        let spec = dep_spec_from_table(spec_table, key)?;
+        validate_spec(key, &spec)?;
+    }
+    Ok(())
+}
+
+fn validate_manifest_table(root: &toml::Table) -> Result<(), String> {
+    reject_unknown_fields(
+        root,
+        &[
+            "package",
+            "workspace",
+            "dependencies",
+            "native",
+            "scripts",
+            "build",
+            "api",
+            "profiles",
+            "profile",
+        ],
+        "`lt.toml`",
+    )?;
+    if let Some(package) = root.get("package") {
+        let table = package
+            .as_table()
+            .ok_or_else(|| "`[package]` must be a table".to_string())?;
+        reject_unknown_fields(table, &["name", "version", "license"], "`[package]`")?;
+    }
+    if let Some(workspace) = root.get("workspace") {
+        let table = workspace
+            .as_table()
+            .ok_or_else(|| "`[workspace]` must be a table".to_string())?;
+        reject_unknown_fields(table, &["members"], "`[workspace]`")?;
+    }
+    if let Some(dependencies) = root.get("dependencies") {
+        let table = dependencies
+            .as_table()
+            .ok_or_else(|| "`[dependencies]` must be a table".to_string())?;
+        validate_dependency_table(table, "`[dependencies]`")?;
+    }
+    if let Some(build) = root.get("build") {
+        validate_build_value(build)?;
+    }
+    if let Some(api) = root.get("api") {
+        validate_api_value(api)?;
+    }
+    Ok(())
+}
+
+fn parse_profile_selector(root: &toml::Table) -> Result<Option<String>, String> {
+    let Some(value) = root.get("profile") else {
+        return Ok(None);
+    };
+    let table = value
+        .as_table()
+        .ok_or_else(|| "`[profile]` must be a table".to_string())?;
+    reject_unknown_fields(table, &["default"], "`[profile]`")?;
+    match table.get("default") {
+        None => Ok(None),
+        Some(toml::Value::String(default)) => {
+            validate_profile_name(default)?;
+            Ok(Some(default.clone()))
+        }
+        Some(other) => Err(format!(
+            "`profile.default` must be a profile name string, found {other}"
+        )),
+    }
+}
+
+fn extract_base_overlay(root: &toml::Table) -> toml::Table {
+    let mut overlay = toml::Table::new();
+    for section in ["build", "dependencies", "native", "scripts", "api"] {
+        if let Some(value) = root.get(section) {
+            overlay.insert(section.to_string(), value.clone());
+        }
+    }
+    overlay
+}
+
+fn parse_inline_profiles(root: &toml::Table) -> Result<BTreeMap<String, ProfileLayer>, String> {
+    let Some(value) = root.get("profiles") else {
+        return Ok(BTreeMap::new());
+    };
+    let table = value
+        .as_table()
+        .ok_or_else(|| "`[profiles]` must be a table of project profiles".to_string())?;
+    let mut profiles = BTreeMap::new();
+    for (name, value) in table {
+        validate_profile_name(name)?;
+        let subject = format!("project profile `{name}`");
+        let layer = parse_profile_layer(&subject, value, ProfileSource::Inline, "`lt.toml`")?;
+        profiles.insert(name.clone(), layer);
+    }
+    Ok(profiles)
+}
+
+fn parse_profile_layer(
+    subject: &str,
+    value: &toml::Value,
+    source: ProfileSource,
+    context: &str,
+) -> Result<ProfileLayer, String> {
+    let table = value
+        .as_table()
+        .ok_or_else(|| format!("{subject} in {context} must be a table of config sections"))?;
+    for key in table.keys() {
+        match key.as_str() {
+            "extends" | "remove" | "build" | "dependencies" | "native" | "scripts" | "api" => {}
+            "package" | "workspace" => {
+                return Err(format!(
+                    "{subject} cannot override identity section `[{key}]`"
+                ));
+            }
+            other => {
+                return Err(format!(
+                    "{subject} has unknown field `{other}`; expected extends, remove, build, dependencies, native, scripts, or api"
+                ));
+            }
+        }
+    }
+    let extends = match table.get("extends") {
+        None => Vec::new(),
+        Some(toml::Value::String(parent)) => vec![parent.clone()],
+        Some(toml::Value::Array(parents)) => {
+            let mut out = Vec::new();
+            for parent in parents {
+                let parent = parent.as_str().ok_or_else(|| {
+                    format!("{subject} `extends` entries must be profile name strings")
+                })?;
+                out.push(parent.to_string());
+            }
+            out
+        }
+        Some(other) => {
+            return Err(format!(
+                "{subject} `extends` must be a profile name or array of profile names, found {other}"
+            ));
+        }
+    };
+    for parent in &extends {
+        validate_profile_name(parent)
+            .map_err(|error| format!("{subject} extends invalid name: {error}"))?;
+    }
+    let mut remove = Vec::new();
+    let mut remove_paths = Vec::new();
+    match table.get("remove") {
+        None => {}
+        Some(toml::Value::Array(paths)) => {
+            for (index, raw) in paths.iter().enumerate() {
+                let raw = raw.as_str().ok_or_else(|| {
+                    format!("{subject} `remove[{index}]` must be a dotted path string")
+                })?;
+                let segments = parse_dotted_path(raw)
+                    .map_err(|error| format!("{subject} has invalid remove path: {error}"))?;
+                if matches!(
+                    segments.first().map(String::as_str),
+                    Some("package" | "workspace")
+                ) {
+                    return Err(format!("{subject} cannot remove identity path `{raw}`"));
+                }
+                remove.push(raw.to_string());
+                remove_paths.push(segments);
+            }
+        }
+        Some(other) => {
+            return Err(format!(
+                "{subject} `remove` must be an array of dotted path strings, found {other}"
+            ));
+        }
+    }
+    let mut overlay = toml::Table::new();
+    for section in ["build", "dependencies", "native", "scripts", "api"] {
+        let Some(value) = table.get(section) else {
+            continue;
+        };
+        let section_table = value
+            .as_table()
+            .ok_or_else(|| format!("{subject} section `[{section}]` must be a table"))?;
+        match section {
+            "build" => validate_build_value(value)?,
+            "dependencies" => {
+                validate_dependency_table(section_table, &format!("{subject} `[dependencies]`"))?
+            }
+            "native" => {
+                parse_native_providers(Some(value.clone()))
+                    .map_err(|error| format!("{subject}: {error}"))?;
+            }
+            "scripts" => {
+                parse_scripts(Some(value.clone()))
+                    .map_err(|error| format!("{subject}: {error}"))?;
+            }
+            "api" => validate_api_value(value)?,
+            _ => unreachable!(),
+        }
+        overlay.insert(section.to_string(), value.clone());
+    }
+    let mut set_paths = Vec::new();
+    collect_set_paths(&overlay, &mut Vec::new(), &mut set_paths);
+    for (raw, remove_path) in remove.iter().zip(remove_paths.iter()) {
+        for set_path in &set_paths {
+            if path_is_prefix(remove_path, set_path) || path_is_prefix(set_path, remove_path) {
+                return Err(format!(
+                    "{subject} sets and removes the same path `{raw}` in one layer"
+                ));
+            }
+        }
+    }
+    Ok(ProfileLayer {
+        extends,
+        remove,
+        remove_paths,
+        overlay,
+        source,
+    })
+}
+
+fn collect_set_paths(table: &toml::Table, prefix: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+    for (key, value) in table {
+        prefix.push(key.clone());
+        match value {
+            toml::Value::Table(child) if !child.is_empty() => {
+                collect_set_paths(child, prefix, out);
+            }
+            toml::Value::Table(_) => {}
+            _ => out.push(prefix.clone()),
+        }
+        prefix.pop();
+    }
+}
+
+fn path_is_prefix(prefix: &[String], path: &[String]) -> bool {
+    path.len() >= prefix.len() && path[..prefix.len()] == *prefix
+}
+
+fn discover_profile_files(manifest_path: &Path) -> Result<Vec<(String, ProfileLayer)>, String> {
+    let base = manifest_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let profiles_dir = base.join("lt.profiles");
+    if !profiles_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let entries = std::fs::read_dir(&profiles_dir)
+        .map_err(|error| format!("{}: {error}", profiles_dir.display()))?;
+    let mut entries: Vec<_> = entries
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("{}: {error}", profiles_dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if !file_type.is_file() {
+            continue;
+        }
+        let extension = path.extension().and_then(|ext| ext.to_str());
+        if !matches!(extension, Some("toml") | Some("lt")) {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or_else(|| format!("{}: profile file name is not valid UTF-8", path.display()))?;
+        validate_profile_name(name).map_err(|error| format!("{}: {error}", path.display()))?;
+        if extension == Some("lt") {
+            out.push((
+                name.to_string(),
+                ProfileLayer {
+                    extends: Vec::new(),
+                    remove: Vec::new(),
+                    remove_paths: Vec::new(),
+                    overlay: toml::Table::new(),
+                    source: ProfileSource::LtFile(path.clone()),
+                },
+            ));
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: toml::Value = toml::from_str(&text).map_err(|error| {
+            format!("{}: invalid project profile file: {error}", path.display())
+        })?;
+        let subject = format!("project profile `{name}`");
+        let layer = parse_profile_layer(
+            &subject,
+            &value,
+            ProfileSource::File(path.clone()),
+            &path.display().to_string(),
+        )?;
+        out.push((name.to_string(), layer));
+    }
+    Ok(out)
+}
+
+fn parse_dotted_path(path: &str) -> Result<Vec<String>, String> {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.is_empty() {
+        return Err("dotted path must not be empty".to_string());
+    }
+    let mut index = 0;
+    let mut segments = Vec::new();
+    loop {
+        while index < chars.len() && chars[index].is_whitespace() {
+            index += 1;
+        }
+        if index >= chars.len() {
+            return Err(format!("dotted path `{path}` has an empty segment"));
+        }
+        let segment = if chars[index] == '"' {
+            let mut raw = String::from("\"");
+            index += 1;
+            let mut escaped = false;
+            let mut closed = false;
+            while index < chars.len() {
+                let ch = chars[index];
+                raw.push(ch);
+                index += 1;
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if ch == '\\' {
+                    escaped = true;
+                    continue;
+                }
+                if ch == '"' {
+                    closed = true;
+                    break;
+                }
+            }
+            if !closed {
+                return Err(format!(
+                    "dotted path `{path}` has an unterminated string segment"
+                ));
+            }
+            let parsed: toml::Value = toml::from_str(&format!("v = {raw}")).map_err(|error| {
+                format!("dotted path `{path}` has invalid quoted segment: {error}")
+            })?;
+            parsed
+                .get("v")
+                .and_then(|value| value.as_str())
+                .ok_or_else(|| format!("dotted path `{path}` has invalid quoted segment"))?
+                .to_string()
+        } else if chars[index] == '\'' {
+            let mut raw = String::from("'");
+            index += 1;
+            let mut closed = false;
+            while index < chars.len() {
+                let ch = chars[index];
+                raw.push(ch);
+                index += 1;
+                if ch == '\'' {
+                    closed = true;
+                    break;
+                }
+            }
+            if !closed {
+                return Err(format!(
+                    "dotted path `{path}` has an unterminated literal segment"
+                ));
+            }
+            raw[1..raw.len() - 1].to_string()
+        } else {
+            let start = index;
+            while index < chars.len() && chars[index] != '.' && !chars[index].is_whitespace() {
+                index += 1;
+            }
+            let segment: String = chars[start..index].iter().collect();
+            if segment.is_empty()
+                || !segment
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            {
+                return Err(format!(
+                    "dotted path `{path}` has invalid bare segment `{segment}`"
+                ));
+            }
+            segment
+        };
+        if segment.is_empty() {
+            return Err(format!("dotted path `{path}` has an empty segment"));
+        }
+        segments.push(segment);
+        while index < chars.len() && chars[index].is_whitespace() {
+            index += 1;
+        }
+        if index >= chars.len() {
+            break;
+        }
+        if chars[index] != '.' {
+            return Err(format!(
+                "dotted path `{path}` expected `.` between segments"
+            ));
+        }
+        index += 1;
+    }
+    Ok(segments)
+}
+
+fn visit_profile(
+    name: &str,
+    profiles: &BTreeMap<String, ProfileLayer>,
+    states: &mut BTreeMap<String, u8>,
+    stack: &mut Vec<String>,
+    order: &mut Vec<String>,
+) -> Result<(), String> {
+    match states.get(name).copied() {
+        Some(2) => return Ok(()),
+        Some(1) => {
+            let start = stack.iter().position(|entry| entry == name).unwrap_or(0);
+            let mut cycle = stack[start..].to_vec();
+            cycle.push(name.to_string());
+            return Err(format!(
+                "cyclic project profile extends: {}",
+                cycle.join(" -> ")
+            ));
+        }
+        _ => {}
+    }
+    let Some(layer) = profiles.get(name) else {
+        return Err(format!("project profile `{name}` is not defined"));
+    };
+    states.insert(name.to_string(), 1);
+    stack.push(name.to_string());
+    for parent in &layer.extends {
+        if !profiles.contains_key(parent) {
+            return Err(format!(
+                "project profile `{name}` extends missing project profile `{parent}`"
+            ));
+        }
+        visit_profile(parent, profiles, states, stack, order)?;
+    }
+    stack.pop();
+    states.insert(name.to_string(), 2);
+    order.push(name.to_string());
+    Ok(())
+}
+
+fn deep_merge_table(base: &mut toml::Table, overlay: &toml::Table) {
+    for (key, value) in overlay {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(base_table)), toml::Value::Table(overlay_table)) => {
+                deep_merge_table(base_table, overlay_table);
+            }
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+fn apply_remove_paths(
+    overlay: &mut toml::Table,
+    paths: &[Vec<String>],
+    subject: &str,
+) -> Result<(), String> {
+    for path in paths {
+        apply_remove_path(overlay, path, subject)?;
+    }
+    Ok(())
+}
+
+fn apply_remove_path(
+    table: &mut toml::Table,
+    path: &[String],
+    subject: &str,
+) -> Result<(), String> {
+    let segment = &path[0];
+    let full = format_dotted_path(path);
+    if path.len() == 1 {
+        if table.remove(segment).is_none() {
+            return Err(format!("{subject} cannot remove missing path `{full}`"));
+        }
+        return Ok(());
+    }
+    match table.get_mut(segment) {
+        Some(toml::Value::Table(child)) => apply_remove_path(child, &path[1..], subject),
+        Some(toml::Value::Array(_)) => Err(format!(
+            "{subject} cannot remove array elements with path `{full}`"
+        )),
+        Some(_) => Err(format!(
+            "{subject} cannot remove nested path `{full}`: `{segment}` is not a table"
+        )),
+        None => Err(format!("{subject} cannot remove missing path `{full}`")),
+    }
+}
+
+fn format_dotted_path(path: &[String]) -> String {
+    path.iter()
+        .map(|segment| toml_key(segment))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 fn scan_lt_packages(root: &Path) -> Result<BTreeMap<String, bool>, String> {
     fn visit(directory: &Path, packages: &mut BTreeMap<String, bool>) -> Result<(), String> {
         let entries = std::fs::read_dir(directory)
@@ -873,7 +2325,9 @@ fn scan_lt_packages(root: &Path) -> Result<BTreeMap<String, bool>, String> {
                     continue;
                 }
                 visit(&path, packages)?;
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
+            {
                 if let Ok(source) = std::fs::read_to_string(&path) {
                     let parsed = lt_syntax::parse(&source);
                     for package in parsed.file.packages {
@@ -882,6 +2336,64 @@ fn scan_lt_packages(root: &Path) -> Result<BTreeMap<String, bool>, String> {
                             .entry(package.name)
                             .and_modify(|known_native| *known_native |= is_native)
                             .or_insert(is_native);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut packages = BTreeMap::new();
+    visit(root, &mut packages)?;
+    Ok(packages)
+}
+
+/// Scan every root project `.lt` file (skipping nested manifests and generated
+/// output trees) for package declarations.
+fn scan_lt_package_declarations(
+    root: &Path,
+) -> Result<BTreeMap<String, Vec<(PathBuf, bool)>>, String> {
+    fn visit(
+        directory: &Path,
+        packages: &mut BTreeMap<String, Vec<(PathBuf, bool)>>,
+    ) -> Result<(), String> {
+        let entries = std::fs::read_dir(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let mut entries: Vec<_> = entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if file_type.is_dir() {
+                if matches!(
+                    name.as_ref(),
+                    ".git" | "target" | "out" | "node_modules" | "vendor" | "_deps" | "lt.profiles"
+                ) {
+                    continue;
+                }
+                if path.join("lt.toml").is_file() {
+                    continue;
+                }
+                visit(&path, packages)?;
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
+            {
+                if let Ok(source) = std::fs::read_to_string(&path) {
+                    let parsed = lt_syntax::parse(&source);
+                    for package in parsed.file.packages {
+                        let is_native = package.is_native();
+                        packages
+                            .entry(package.name)
+                            .or_default()
+                            .push((path.clone(), is_native));
                     }
                 }
             }
@@ -1116,19 +2628,37 @@ fn validate_out(out: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub const LOCK_VERSION: u32 = 3;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockFile {
     version: u32,
     #[serde(default)]
-    root: Vec<LockRoot>,
+    graph: Vec<LockGraphFile>,
     #[serde(default)]
     package: Vec<LockPackage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LockGraphFile {
+    #[serde(default)]
+    profiles: Vec<String>,
+    #[serde(default)]
+    root: Vec<LockRoot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockRoot {
     key: String,
     id: String,
+}
+
+/// One resolved dependency graph for an ordered effective profile stack.
+/// The empty `profiles` stack is the base graph.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LockGraph {
+    pub profiles: Vec<String>,
+    pub roots: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1183,17 +2713,22 @@ pub struct LockEdge {
 #[derive(Debug, Clone)]
 pub struct Lockfile {
     pub version: u32,
-    /// Direct dependencies of the project: key -> node id.
+    /// Base graph direct dependencies (empty profile stack), kept for
+    /// compatibility with callers that inspect the default graph directly.
     pub roots: BTreeMap<String, String>,
+    /// Package nodes shared by every profile graph.
     pub packages: BTreeMap<String, LockPackage>,
+    /// Resolved graphs keyed by ordered effective profile stack.
+    pub graphs: BTreeMap<Vec<String>, LockGraph>,
 }
 
 impl Default for Lockfile {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: LOCK_VERSION,
             roots: BTreeMap::new(),
             packages: BTreeMap::new(),
+            graphs: BTreeMap::new(),
         }
     }
 }
@@ -1227,43 +2762,71 @@ impl Lockfile {
                 path.display()
             ));
         };
-        if version != 2 {
+        if version != i64::from(LOCK_VERSION) {
             return Err(format!(
-                "{}: unsupported lock version {}; run `lt update --all`",
-                path.display(),
-                version
+                "{}: unsupported lock version {version}; lt.lock version {LOCK_VERSION} is required (no migration path; run `lt update --all` to regenerate)",
+                path.display()
             ));
         }
         let file: LockFile = value
             .try_into()
             .map_err(|error| format!("{}: invalid lock: {error}", path.display()))?;
         validate_lock(&file, path)?;
-        Ok(Self {
-            version: 2,
-            roots: file
+        let packages = file
+            .package
+            .into_iter()
+            .map(|package| (package.id.clone(), package))
+            .collect();
+        let mut graphs = BTreeMap::new();
+        for graph in file.graph {
+            let profiles = graph.profiles;
+            let roots = graph
                 .root
                 .into_iter()
                 .map(|root| (root.key, root.id))
-                .collect(),
-            packages: file
-                .package
-                .into_iter()
-                .map(|package| (package.id.clone(), package))
-                .collect(),
+                .collect();
+            graphs.insert(profiles.clone(), LockGraph { profiles, roots });
+        }
+        let roots = graphs
+            .get(&Vec::new())
+            .map(|graph| graph.roots.clone())
+            .unwrap_or_default();
+        Ok(Self {
+            version: LOCK_VERSION,
+            roots,
+            packages,
+            graphs,
         })
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        let mut graphs = self.graphs.clone();
+        if graphs.is_empty() {
+            graphs.insert(
+                Vec::new(),
+                LockGraph {
+                    profiles: Vec::new(),
+                    roots: self.roots.clone(),
+                },
+            );
+        }
+        let graph_files: Vec<LockGraphFile> = graphs
+            .iter()
+            .map(|(profiles, graph)| LockGraphFile {
+                profiles: profiles.clone(),
+                root: graph
+                    .roots
+                    .iter()
+                    .map(|(key, id)| LockRoot {
+                        key: key.clone(),
+                        id: id.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
         let file = LockFile {
-            version: 2,
-            root: self
-                .roots
-                .iter()
-                .map(|(key, id)| LockRoot {
-                    key: key.clone(),
-                    id: id.clone(),
-                })
-                .collect(),
+            version: LOCK_VERSION,
+            graph: graph_files,
             package: self.packages.values().cloned().collect(),
         };
         let text = toml::to_string_pretty(&file)
@@ -1273,6 +2836,46 @@ impl Lockfile {
             format!("# Generated by lt. Do not edit by hand.\n{text}"),
         )
         .map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    /// Direct dependency roots for one effective profile stack.
+    pub fn roots_for(&self, profiles: &[String]) -> Option<&BTreeMap<String, String>> {
+        if let Some(graph) = self.graphs.get(profiles) {
+            return Some(&graph.roots);
+        }
+        if self.graphs.is_empty() && profiles.is_empty() {
+            return Some(&self.roots);
+        }
+        None
+    }
+
+    /// Replace the graph for an ordered profile stack.
+    pub fn set_graph(&mut self, profiles: &[String], roots: BTreeMap<String, String>) {
+        let profiles = profiles.to_vec();
+        if profiles.is_empty() {
+            self.roots = roots.clone();
+        }
+        self.graphs
+            .insert(profiles.clone(), LockGraph { profiles, roots });
+    }
+
+    /// Keep the compatibility base-roots field aligned with the base graph.
+    pub fn sync_roots(&mut self) {
+        if let Some(graph) = self.graphs.get(&Vec::new()) {
+            self.roots = graph.roots.clone();
+        } else if self.graphs.is_empty() {
+            // Leave roots as-is for locks constructed via the legacy fields.
+        }
+    }
+
+    fn all_root_ids(&self) -> Vec<String> {
+        if self.graphs.is_empty() {
+            return self.roots.values().cloned().collect();
+        }
+        self.graphs
+            .values()
+            .flat_map(|graph| graph.roots.values().cloned())
+            .collect()
     }
 }
 
@@ -1542,22 +3145,265 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
             }
         }
     }
-    let mut root_keys = HashSet::new();
-    for root in &file.root {
-        if !is_dependency_key(&root.key) {
-            return fail(format!("lock root key `{}` is invalid", root.key));
+    let packages_by_id: HashMap<&str, &LockPackage> = file
+        .package
+        .iter()
+        .map(|package| (package.id.as_str(), package))
+        .collect();
+    let mut seen_graphs: HashSet<Vec<String>> = HashSet::new();
+    for graph in &file.graph {
+        if !seen_graphs.insert(graph.profiles.clone()) {
+            let label = if graph.profiles.is_empty() {
+                "base".to_string()
+            } else {
+                graph.profiles.join(",")
+            };
+            return fail(format!("duplicate lock graph for profile stack `{label}`"));
         }
-        if !root_keys.insert(root.key.clone()) {
-            return fail(format!("duplicate lock root key `{}`", root.key));
+        for profile in &graph.profiles {
+            if !is_valid_profile_name(profile) {
+                return fail(format!(
+                    "lock graph contains invalid project profile name `{profile}`"
+                ));
+            }
         }
-        if !ids.contains(&root.id) {
-            return fail(format!(
-                "lock root `{}` points to missing id `{}`",
-                root.key, root.id
-            ));
+        let label = if graph.profiles.is_empty() {
+            "base".to_string()
+        } else {
+            graph.profiles.join(",")
+        };
+        let mut root_keys = HashSet::new();
+        let mut roots = BTreeMap::new();
+        for root in &graph.root {
+            if !is_dependency_key(&root.key) {
+                return fail(format!("lock root key `{}` is invalid", root.key));
+            }
+            if !root_keys.insert(root.key.clone()) {
+                return fail(format!(
+                    "duplicate lock root key `{}` in graph `{label}`",
+                    root.key
+                ));
+            }
+            if !ids.contains(&root.id) {
+                return fail(format!(
+                    "lock root `{}` points to missing id `{}`",
+                    root.key, root.id
+                ));
+            }
+            roots.insert(root.key.clone(), root.id.clone());
+        }
+        let mut source_to_id: HashMap<&str, &str> = HashMap::new();
+        let mut stack: Vec<&str> = roots.values().map(String::as_str).collect();
+        let mut visited: HashSet<&str> = HashSet::new();
+        while let Some(id) = stack.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let Some(package) = packages_by_id.get(id) else {
+                return fail(format!(
+                    "graph `{label}` points to missing package id `{id}`"
+                ));
+            };
+            if let Some(existing) = source_to_id.get(package.source.as_str()) {
+                if *existing != package.id.as_str() {
+                    return fail(format!(
+                        "lock graph `{label}` resolves source `{}` to multiple versions `{existing}` and `{}`",
+                        package.source, package.id
+                    ));
+                }
+            } else {
+                source_to_id.insert(package.source.as_str(), package.id.as_str());
+            }
+            for edge in &package.dependencies {
+                stack.push(edge.id.as_str());
+            }
         }
     }
     Ok(())
+}
+
+fn overlay_dependencies(
+    overlay: &toml::Table,
+    context: &str,
+) -> Result<BTreeMap<String, DepSpec>, String> {
+    let Some(value) = overlay.get("dependencies") else {
+        return Ok(BTreeMap::new());
+    };
+    let table = value
+        .as_table()
+        .ok_or_else(|| format!("{context}: `dependencies` must be a table"))?;
+    let mut dependencies = BTreeMap::new();
+    for (key, value) in table {
+        let spec: DepSpec = value
+            .clone()
+            .try_into()
+            .map_err(|error| format!("{context}: dependency `{key}` is invalid: {error}"))?;
+        dependencies.insert(key.clone(), spec);
+    }
+    Ok(dependencies)
+}
+
+fn insert_overlay_dependency(
+    overlay: &mut toml::Table,
+    source: &Manifest,
+    key: &str,
+) -> Result<(), String> {
+    let raw = source
+        .base_overlay
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .and_then(|dependencies| dependencies.get(key))
+        .cloned()
+        .ok_or_else(|| format!("dependency `{key}` is missing from effective dependency table"))?;
+    let dependencies = overlay
+        .entry("dependencies".to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let table = dependencies
+        .as_table_mut()
+        .ok_or_else(|| "`dependencies` must be a table".to_string())?;
+    table.insert(key.to_string(), raw);
+    Ok(())
+}
+
+type WorkspaceComposition = (
+    Manifest,
+    Vec<(PathBuf, Manifest)>,
+    HashMap<String, PathBuf>,
+    HashMap<PathBuf, Manifest>,
+);
+
+fn compose_workspace(
+    root_manifest: &Manifest,
+    root_dir: &Path,
+    root_manifest_path: &Path,
+    member_bases: &[(PathBuf, Manifest)],
+    selected: &[String],
+    context: &ConfigContext,
+) -> Result<WorkspaceComposition, String> {
+    let mut known_profiles: BTreeSet<String> = root_manifest.profiles.keys().cloned().collect();
+    for (_, member_base) in member_bases {
+        known_profiles.extend(member_base.profiles.keys().cloned());
+    }
+    if let Some(default) = root_manifest.default_profile() {
+        if !known_profiles.contains(default) {
+            return Err(format!(
+                "`profile.default` names unknown project profile `{default}`"
+            ));
+        }
+    }
+    for name in selected {
+        if !known_profiles.contains(name) {
+            let suffix = if known_profiles.is_empty() {
+                "no project profiles are defined".to_string()
+            } else {
+                format!(
+                    "defined project profiles: {}",
+                    known_profiles
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            return Err(format!("unknown project profile `{name}` ({suffix})"));
+        }
+    }
+
+    let root_selected: Vec<String> = selected
+        .iter()
+        .filter(|name| root_manifest.profiles.contains_key(*name))
+        .cloned()
+        .collect();
+    let mut root_overlay = root_manifest.overlay_with_profiles(&root_selected, context)?;
+    let mut workspace_dependencies = overlay_dependencies(&root_overlay, "workspace root")?;
+    let mut dep_origin = HashMap::new();
+    for key in workspace_dependencies.keys() {
+        dep_origin.insert(key.clone(), root_dir.to_path_buf());
+    }
+
+    let mut members = Vec::new();
+    for (member_dir, member_base) in member_bases {
+        let member_manifest_path = member_dir.join("lt.toml");
+        if let Some(default) = member_base.default_profile() {
+            return Err(format!(
+                "{}: workspace member manifests must not set `[profile] default` (`{default}`); only the workspace root may set a default project profile",
+                normalize_path(member_manifest_path.clone()).display()
+            ));
+        }
+        let member_selected: Vec<String> = selected
+            .iter()
+            .filter(|name| member_base.profiles.contains_key(*name))
+            .cloned()
+            .collect();
+        let member_root = absolute_path(member_dir);
+        let member_context = ConfigContext::new(
+            &context.command,
+            selected,
+            &member_root.display().to_string(),
+            &context.vars,
+        );
+        let member_manifest = member_base
+            .effective_with_profiles_and_context(&member_selected, &member_context)
+            .map_err(|error| {
+                format!(
+                    "{}: {error}",
+                    normalize_path(member_dir.join("lt.toml")).display()
+                )
+            })?;
+        for (key, spec) in &member_manifest.dependencies {
+            if let Some(existing) = workspace_dependencies.get(key) {
+                if existing != spec {
+                    let existing_manifest = normalize_path(
+                        dep_origin
+                            .get(key)
+                            .map(|dir| dir.join("lt.toml"))
+                            .unwrap_or_else(|| root_manifest_path.to_path_buf()),
+                    );
+                    return Err(format!(
+                        "dependency `{key}` has different specs in `{}` and `{}`",
+                        existing_manifest.display(),
+                        normalize_path(member_manifest_path.clone()).display()
+                    ));
+                }
+            } else {
+                workspace_dependencies.insert(key.clone(), spec.clone());
+                dep_origin.insert(key.clone(), member_dir.clone());
+                insert_overlay_dependency(&mut root_overlay, &member_manifest, key)?;
+            }
+        }
+        members.push((member_dir.clone(), member_manifest));
+    }
+
+    let overlay_dependency_keys = root_manifest.apply_config_overlay(&mut root_overlay, context)?;
+    for key in overlay_dependency_keys {
+        if root_overlay
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|dependencies| dependencies.contains_key(&key))
+        {
+            dep_origin.insert(key, root_dir.to_path_buf());
+        }
+    }
+    let effective = root_manifest.manifest_from_overlay(root_overlay)?;
+    let mut manifests = HashMap::new();
+    manifests.insert(root_dir.to_path_buf(), effective.clone());
+    for (member_dir, member_manifest) in &members {
+        manifests.insert(member_dir.clone(), member_manifest.clone());
+    }
+    Ok((effective, members, dep_origin, manifests))
+}
+
+fn fallback_workspace(
+    root_manifest: &Manifest,
+    root_dir: &Path,
+    member_bases: &[(PathBuf, Manifest)],
+) -> (Manifest, Vec<(PathBuf, Manifest)>, HashMap<String, PathBuf>) {
+    let effective = root_manifest.clone();
+    let mut dep_origin = HashMap::new();
+    for key in effective.dependencies.keys() {
+        dep_origin.insert(key.clone(), root_dir.to_path_buf());
+    }
+    (effective, member_bases.to_vec(), dep_origin)
 }
 
 pub struct Manager {
@@ -1571,6 +3417,8 @@ pub struct Manager {
     pub offline: bool,
     pub fetched: Vec<String>,
     pub load_error: Option<String>,
+    /// Manifest/workspace composition error, independent of lock errors.
+    manifest_error: Option<String>,
     /// Lock read/version errors are fatal for commands other than `update --all`.
     lock_load_error: Option<String>,
     pub warnings: Vec<String>,
@@ -1578,8 +3426,16 @@ pub struct Manager {
     origin_root: PathBuf,
     /// Root manifest's own dependency table (without workspace members).
     root_manifest: Manifest,
-    /// Workspace member directories and their manifests.
+    /// Workspace member directories and their selected effective manifests.
     members: Vec<(PathBuf, Manifest)>,
+    /// Workspace member directories and their base manifests.
+    member_bases: Vec<(PathBuf, Manifest)>,
+    /// Selected effective profile stack for this manager.
+    selected_profiles: Vec<String>,
+    /// Command name supplied to pure-LT config overlays.
+    config_command: String,
+    /// Explicit `--config-var` values supplied to pure-LT config overlays.
+    config_vars: BTreeMap<String, String>,
     /// Effective root dependency key -> directory of the manifest declaring it.
     dep_origin: HashMap<String, PathBuf>,
     manifests: HashMap<PathBuf, Manifest>,
@@ -1600,8 +3456,205 @@ pub struct Manager {
     updating: bool,
 }
 
+enum ProfileRequest<'a> {
+    Base,
+    Explicit(&'a [String]),
+    Args {
+        cli: &'a [String],
+        env: Option<&'a str>,
+    },
+}
+
+struct PublishProfileContext {
+    label: String,
+    command: String,
+    root_manifest: Manifest,
+    members: Vec<(PathBuf, Manifest)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct PublishManifestSignature {
+    dependencies: BTreeMap<String, DepSpec>,
+    native: BTreeMap<NativePackageId, NativeProvider>,
+    scripts: BTreeMap<String, Script>,
+    build: BuildConfig,
+    api_boundary: BoundaryMode,
+    package: Option<PackageConfig>,
+    workspace: Option<WorkspaceConfig>,
+}
+
+fn publish_manifest_signature(manifest: &Manifest) -> PublishManifestSignature {
+    PublishManifestSignature {
+        dependencies: manifest.dependencies.clone(),
+        native: manifest.native.clone(),
+        scripts: manifest.scripts.clone(),
+        build: manifest.build.clone(),
+        api_boundary: manifest.api.boundary,
+        package: manifest.package.clone(),
+        workspace: manifest.workspace.clone(),
+    }
+}
+
+fn publish_context_signature(
+    root: &Manifest,
+    members: &[(PathBuf, Manifest)],
+) -> (
+    PublishManifestSignature,
+    Vec<(PathBuf, PublishManifestSignature)>,
+) {
+    (
+        publish_manifest_signature(root),
+        members
+            .iter()
+            .map(|(dir, manifest)| (dir.clone(), publish_manifest_signature(manifest)))
+            .collect(),
+    )
+}
+
+enum DependencyEditTarget {
+    Base {
+        member_index: Option<usize>,
+        target_dir: PathBuf,
+    },
+    Profile {
+        owner: Option<usize>,
+        name: String,
+        owner_dir: PathBuf,
+        save_path: PathBuf,
+    },
+}
+
+#[allow(clippy::large_enum_variant)]
+enum DependencyWrite {
+    Manifest(PathBuf, Manifest),
+    Profile(PathBuf, ProfileLayer),
+}
+
+fn save_dependency_writes(writes: &[DependencyWrite]) -> Result<(), String> {
+    let backups: Vec<(PathBuf, Option<Vec<u8>>)> = writes
+        .iter()
+        .map(|write| {
+            let path = match write {
+                DependencyWrite::Manifest(path, _) => path.clone(),
+                DependencyWrite::Profile(path, _) => path.clone(),
+            };
+            let backup = std::fs::read(&path).ok();
+            (path, backup)
+        })
+        .collect();
+    for write in writes {
+        let result = match write {
+            DependencyWrite::Manifest(path, manifest) => manifest.save(path),
+            DependencyWrite::Profile(path, layer) => save_profile_layer(path, layer),
+        };
+        if let Err(error) = result {
+            for (path, backup) in &backups {
+                match backup {
+                    Some(bytes) => {
+                        let _ = std::fs::write(path, bytes);
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
+            let label = match write {
+                DependencyWrite::Manifest(..) => "lt.toml".to_string(),
+                DependencyWrite::Profile(path, _) => path.display().to_string(),
+            };
+            return Err(format!("cannot write {label}: {error}"));
+        }
+    }
+    Ok(())
+}
+
 impl Manager {
     pub fn new(project_root: &Path, mode: Mode) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Base,
+            "",
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Construct a manager with an explicit list of selected project profiles.
+    pub fn new_with_profiles(project_root: &Path, mode: Mode, profiles: &[String]) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Explicit(profiles),
+            "",
+            &BTreeMap::new(),
+        )
+    }
+
+    /// Construct a base-selected manager with explicit command context for
+    /// `lt.config.lt`; profiles are not selected even when the manifest has a
+    /// default or `LT_PROFILE` is set.
+    pub fn new_with_base_config(
+        project_root: &Path,
+        mode: Mode,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Base,
+            command,
+            config_vars,
+        )
+    }
+
+    /// Construct a manager with profile selection plus the explicit command
+    /// name and `--config-var` values passed to `lt.config.lt`.
+    pub fn new_with_profile_config(
+        project_root: &Path,
+        mode: Mode,
+        cli_profiles: &[String],
+        env_profile: Option<&str>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Args {
+                cli: cli_profiles,
+                env: env_profile,
+            },
+            command,
+            config_vars,
+        )
+    }
+
+    /// Construct a manager with an explicit profile selection (including the
+    /// empty base selection), command name, and config variables.
+    pub fn new_with_profiles_and_config(
+        project_root: &Path,
+        mode: Mode,
+        profiles: &[String],
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
+        Self::new_with_request(
+            project_root,
+            mode,
+            ProfileRequest::Explicit(profiles),
+            command,
+            config_vars,
+        )
+    }
+
+    fn new_with_request(
+        project_root: &Path,
+        mode: Mode,
+        request: ProfileRequest<'_>,
+        command: &str,
+        config_vars: &BTreeMap<String, String>,
+    ) -> Self {
         let origin_root = absolute_path(if project_root.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
@@ -1634,60 +3687,70 @@ impl Manager {
         } else {
             Manifest::default()
         };
-        let mut effective = root_manifest.clone();
-        let mut dep_origin = HashMap::new();
-        let mut members = Vec::new();
+        let selected = match request {
+            ProfileRequest::Base => Ok(Vec::new()),
+            ProfileRequest::Explicit(profiles) => resolve_profile_selection(profiles, None, None),
+            ProfileRequest::Args { cli, env } => {
+                resolve_profile_selection(cli, env, root_manifest.default_profile())
+            }
+        };
+        let selected = match selected {
+            Ok(selected) => selected,
+            Err(error) => {
+                if manifest_error.is_none() {
+                    manifest_error = Some(error);
+                }
+                Vec::new()
+            }
+        };
         let root_dir = if root == Path::new(".") {
             PathBuf::from(".")
         } else {
             root.clone()
         };
-        for key in effective.dependencies.keys() {
-            dep_origin.insert(key.clone(), root_dir.clone());
-        }
-        if let Some(workspace) = &root_manifest.workspace {
-            for member in &workspace.members {
-                let member_dir = normalize_path(if root == Path::new(".") {
-                    PathBuf::from(member)
-                } else {
-                    root.join(member)
-                });
-                let member_manifest_path = member_dir.join("lt.toml");
-                match Manifest::load(&member_manifest_path) {
-                    Ok(member_manifest) => {
-                        for (key, spec) in &member_manifest.dependencies {
-                            if let Some(existing) = effective.dependencies.get(key) {
-                                if existing != spec {
-                                    let existing_manifest = normalize_path(
-                                        dep_origin
-                                            .get(key)
-                                            .map(|dir| dir.join("lt.toml"))
-                                            .unwrap_or_else(|| root_manifest_path.clone()),
-                                    );
-                                    if manifest_error.is_none() {
-                                        manifest_error = Some(format!(
-                                            "dependency `{key}` has different specs in `{}` and `{}`",
-                                            existing_manifest.display(),
-                                            normalize_path(member_manifest_path.clone()).display()
-                                        ));
-                                    }
-                                    continue;
-                                }
-                            } else {
-                                effective.dependencies.insert(key.clone(), spec.clone());
-                                dep_origin.insert(key.clone(), member_dir.clone());
+        let mut member_bases = Vec::new();
+        if manifest_error.is_none() {
+            if let Some(workspace) = &root_manifest.workspace {
+                for member in &workspace.members {
+                    let member_dir = normalize_path(if root == Path::new(".") {
+                        PathBuf::from(member)
+                    } else {
+                        root.join(member)
+                    });
+                    let member_manifest_path = member_dir.join("lt.toml");
+                    match Manifest::load(&member_manifest_path) {
+                        Ok(member_base) => member_bases.push((member_dir, member_base)),
+                        Err(error) => {
+                            if manifest_error.is_none() {
+                                manifest_error = Some(error);
                             }
-                        }
-                        members.push((member_dir.clone(), member_manifest));
-                    }
-                    Err(error) => {
-                        if manifest_error.is_none() {
-                            manifest_error = Some(error);
                         }
                     }
                 }
             }
         }
+        let context =
+            ConfigContext::new(command, &selected, &root.display().to_string(), config_vars);
+        let (effective, members, dep_origin) = if manifest_error.is_none() {
+            match compose_workspace(
+                &root_manifest,
+                &root_dir,
+                &root_manifest_path,
+                &member_bases,
+                &selected,
+                &context,
+            ) {
+                Ok((effective, members, dep_origin, _manifests)) => {
+                    (effective, members, dep_origin)
+                }
+                Err(error) => {
+                    manifest_error = Some(error);
+                    fallback_workspace(&root_manifest, &root_dir, &member_bases)
+                }
+            }
+        } else {
+            fallback_workspace(&root_manifest, &root_dir, &member_bases)
+        };
         let mut manifests = HashMap::new();
         manifests.insert(root.clone(), effective.clone());
         for (member_dir, member_manifest) in &members {
@@ -1697,6 +3760,7 @@ impl Manager {
         // Update commands are the repair path for an unreadable/old lock, so
         // they start from an empty lock instead of refusing to run. `add`,
         // `remove`, and `update <key>` still check `lock_load_error` below.
+        let manifest_error_value = manifest_error.clone();
         let load_error = if mode == Mode::Update {
             manifest_error
         } else {
@@ -1714,11 +3778,16 @@ impl Manager {
             offline: false,
             fetched: Vec::new(),
             load_error,
+            manifest_error: manifest_error_value,
             lock_load_error,
             warnings: Vec::new(),
             origin_root,
             root_manifest,
             members,
+            member_bases,
+            selected_profiles: selected,
+            config_command: command.to_string(),
+            config_vars: config_vars.clone(),
             dep_origin,
             manifests,
             resolved_keys: HashMap::new(),
@@ -1731,6 +3800,252 @@ impl Manager {
             tag_commits: HashMap::new(),
             dirty: false,
             updating: false,
+        }
+    }
+
+    fn compose_for_context(
+        &self,
+        selected: &[String],
+        context: &ConfigContext,
+    ) -> Result<WorkspaceComposition, String> {
+        let root_manifest_path = if self.root == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            self.root.join("lt.toml")
+        };
+        let root_dir = if self.root == Path::new(".") {
+            PathBuf::from(".")
+        } else {
+            self.root.clone()
+        };
+        compose_workspace(
+            &self.root_manifest,
+            &root_dir,
+            &root_manifest_path,
+            &self.member_bases,
+            selected,
+            context,
+        )
+    }
+
+    fn effective_workspace_for(&self, selected: &[String]) -> Result<WorkspaceComposition, String> {
+        let context = ConfigContext::new(
+            &self.config_command,
+            selected,
+            &self.root.display().to_string(),
+            &self.config_vars,
+        );
+        self.compose_for_context(selected, &context)
+    }
+
+    fn validate_publish_profiles(&self) -> Result<Vec<PublishProfileContext>, String> {
+        let mut names: BTreeSet<String> = self
+            .root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (_, member_base) in &self.member_bases {
+            names.extend(member_base.profile_names().into_iter().map(str::to_string));
+        }
+        let mut selections: Vec<(String, Vec<String>)> =
+            vec![("base config".to_string(), Vec::new())];
+        for name in &names {
+            selections.push((format!("project profile `{name}`"), vec![name.clone()]));
+        }
+        if self.selected_profiles.len() > 1 {
+            selections.push((
+                format!("project profiles `{}`", self.selected_profiles.join(", ")),
+                self.selected_profiles.clone(),
+            ));
+        }
+        let commands = [
+            "build",
+            "test",
+            "check",
+            "run",
+            "api",
+            "verify",
+            "call",
+            "add",
+            "remove",
+            "update",
+            "vendor",
+            "publish",
+            "playground",
+            "lsp",
+            "migrate",
+        ];
+        let mut contexts = Vec::new();
+        for command in commands {
+            for (label, selected) in &selections {
+                let context = ConfigContext::new(
+                    command,
+                    selected,
+                    &self.root.display().to_string(),
+                    &self.config_vars,
+                );
+                let wrap = |error: String| {
+                    format!("cannot publish {label} for command `{command}`: {error}")
+                };
+                let first = self.compose_for_context(selected, &context).map_err(wrap)?;
+                let second = self.compose_for_context(selected, &context).map_err(wrap)?;
+                if publish_context_signature(&first.0, &first.1)
+                    != publish_context_signature(&second.0, &second.1)
+                {
+                    return Err(format!(
+                        "cannot publish {label} for command `{command}`: config evaluation is not deterministic"
+                    ));
+                }
+                contexts.push(PublishProfileContext {
+                    label: label.clone(),
+                    command: command.to_string(),
+                    root_manifest: first.0,
+                    members: first.1,
+                });
+            }
+        }
+        Ok(contexts)
+    }
+
+    /// Names of the profiles defined in the root manifest (excluding members).
+    pub fn root_profile_names(&self) -> Vec<String> {
+        self.root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Manifest/workspace composition error, independent of lock errors.
+    pub fn manifest_error(&self) -> Option<&str> {
+        self.manifest_error.as_deref()
+    }
+
+    /// Workspace-composed effective manifest when `manifest_root` is the
+    /// workspace root or a declared member; `None` for a nested/foreign
+    /// manifest that is not part of the workspace.
+    pub fn workspace_manifest_for_dir(&self, manifest_root: &Path) -> Option<Manifest> {
+        let dir = absolute_path(manifest_root);
+        self.manifests
+            .contains_key(&dir)
+            .then(|| self.manifest.clone())
+    }
+
+    /// Names of every profile defined in the workspace (root and members).
+    pub fn workspace_profile_names(&self) -> Vec<String> {
+        let mut names: BTreeSet<String> = self
+            .root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (_, member_base) in &self.member_bases {
+            names.extend(member_base.profile_names().into_iter().map(str::to_string));
+        }
+        names.into_iter().collect()
+    }
+
+    /// Validate schema/values for the base config and every defined profile in
+    /// the root and workspace member manifests, including pure-LT config
+    /// overlay evaluation. This does not resolve dependencies or check source.
+    pub fn validate_all_profiles(&self) -> Result<(), String> {
+        let mut names: BTreeSet<String> = self
+            .root_manifest
+            .profile_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (_, member_base) in &self.member_bases {
+            names.extend(member_base.profile_names().into_iter().map(str::to_string));
+        }
+        self.effective_workspace_for(&[])?;
+        for name in names {
+            self.effective_workspace_for(&[name])?;
+        }
+        Ok(())
+    }
+
+    /// Path of the `.lt` profile definition for `name`, preferring the manifest
+    /// containing the invocation directory when names collide across manifests.
+    pub fn profile_lt_path(&self, name: &str) -> Option<PathBuf> {
+        let local_member = self
+            .member_bases
+            .iter()
+            .find(|(dir, _)| normalize_path(dir.clone()) == self.origin_root)
+            .map(|(_, base)| base);
+        if self.origin_root == self.root {
+            if let Some(path) = self.root_manifest.profile_lt_path(name) {
+                return Some(path.to_path_buf());
+            }
+        } else if let Some(base) = local_member {
+            if let Some(path) = base.profile_lt_path(name) {
+                return Some(path.to_path_buf());
+            }
+        }
+        if let Some(path) = self.root_manifest.profile_lt_path(name) {
+            return Some(path.to_path_buf());
+        }
+        self.member_bases
+            .iter()
+            .find_map(|(_, base)| base.profile_lt_path(name).map(Path::to_path_buf))
+    }
+
+    fn apply_selected_profiles(&mut self, selected: &[String]) -> Result<(), String> {
+        let (effective, members, dep_origin, manifests) = self.effective_workspace_for(selected)?;
+        self.manifest = effective;
+        self.members = members;
+        self.dep_origin = dep_origin;
+        self.manifests = manifests;
+        self.selected_profiles = selected.to_vec();
+        Ok(())
+    }
+
+    /// Resolve an entry Package identity (`pkg` or direct `dep/pkg`) to the
+    /// `.lt` file that declares it in the owning manifest or dependency.
+    pub fn resolve_build_entry(&mut self, identity: &str) -> Result<BuildEntry, String> {
+        let (dependency, package) = split_build_entry_identity(identity)?;
+        let (root, source) = match &dependency {
+            None => (self.root.clone(), None),
+            Some(key) => {
+                if !self.manifest.dependencies.contains_key(key) {
+                    return Err(format!(
+                        "build entry `{identity}`: dependency `{key}` is not a direct dependency in lt.toml"
+                    ));
+                }
+                let from = self.root.clone();
+                let resolved = <Self as DependencyResolver>::resolve(self, &from, key)
+                    .map_err(|error| format!("build entry `{identity}`: {error}"))?;
+                (resolved.root, Some(resolved.source))
+            }
+        };
+        let declarations = scan_lt_package_declarations(&root)?;
+        let matches = declarations.get(&package).map(Vec::as_slice).unwrap_or(&[]);
+        match matches {
+            [] => Err(format!(
+                "build entry package `{identity}` was not found in `{}`",
+                root.display()
+            )),
+            [(_, true), ..] => Err(format!(
+                "build entry `{identity}` names Native package `{package}`; Native packages cannot be build entries"
+            )),
+            [(path, false)] => Ok(BuildEntry {
+                package,
+                dependency,
+                path: path.clone(),
+                root,
+                source,
+            }),
+            _ => {
+                let paths = matches
+                    .iter()
+                    .map(|(path, _)| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "build entry package `{identity}` is declared in multiple files ({paths}); package names must be unique within one project or dependency"
+                ))
+            }
         }
     }
 
@@ -1872,10 +4187,14 @@ impl Manager {
         let mut keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         keys.retain(|other| other != key);
         keys.insert(0, key.to_string());
-        let synced = self
-            .resolve_update(&keys, false, Some(key))
-            .and_then(|()| self.sync_native_providers(&[key.to_string()]))
-            .and_then(|()| self.save_root_manifest_if_native_changed(&previous_root.native));
+        self.warnings.clear();
+        let synced = (|| -> Result<(), String> {
+            let (graph, packages) = self.resolve_selected_graph(&keys, false, Some(key))?;
+            self.merge_graph_into_lock(graph, packages);
+            self.sync_native_providers(&[key.to_string()])?;
+            self.save_root_manifest_if_native_changed(&previous_root.native)?;
+            Ok(())
+        })();
         if let Err(error) = synced {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
@@ -1897,27 +4216,78 @@ impl Manager {
     pub fn update_all(&mut self) -> Result<(), String> {
         let previous_effective = self.manifest.clone();
         let previous_root = self.root_manifest.clone();
+        let previous_members = self.members.clone();
+        let previous_origin = self.dep_origin.clone();
         let previous_manifests = self.manifests.clone();
+        let previous_selected = self.selected_profiles.clone();
         let previous_lock = self.lock.clone();
         let previous_dirty = self.dirty;
         let previous_roots = self.root_dependency_roots.clone();
+        let previous_warnings = self.warnings.clone();
         let previous_lock_load_error = self.lock_load_error.clone();
-        let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
-        let synced = self
-            .resolve_update(&keys, true, None)
-            .and_then(|()| {
-                self.sync_native_providers(&keys)?;
-                self.cleanup_stale_managed_providers(&keys);
-                Ok(())
-            })
-            .and_then(|()| self.save_root_manifest_if_native_changed(&previous_root.native));
+        let original_selected = self.selected_profiles.clone();
+        let original_keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+        let mut known_profiles: BTreeSet<String> = BTreeSet::new();
+        for name in self.root_manifest.profile_names() {
+            known_profiles.insert(name.to_string());
+        }
+        for (_, member_base) in &self.member_bases {
+            for name in member_base.profile_names() {
+                known_profiles.insert(name.to_string());
+            }
+        }
+        let mut stacks: BTreeSet<Vec<String>> = BTreeSet::new();
+        stacks.insert(Vec::new());
+        for name in &known_profiles {
+            stacks.insert(vec![name.clone()]);
+        }
+        for profiles in self.lock.graphs.keys() {
+            if profiles.iter().all(|name| known_profiles.contains(name)) {
+                stacks.insert(profiles.clone());
+            }
+        }
+        if original_selected
+            .iter()
+            .all(|name| known_profiles.contains(name))
+        {
+            stacks.insert(original_selected.clone());
+        }
+        let synced = (|| -> Result<(), String> {
+            self.warnings.clear();
+            let mut graphs = BTreeMap::new();
+            let mut packages = BTreeMap::new();
+            let mut captured_roots = HashMap::new();
+            for stack in &stacks {
+                self.apply_selected_profiles(stack)?;
+                let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+                let (graph, graph_packages) = self.resolve_selected_graph(&keys, true, None)?;
+                packages.extend(graph_packages);
+                graphs.insert(stack.clone(), graph);
+                if stack == &original_selected {
+                    captured_roots = self.root_dependency_roots.clone();
+                }
+            }
+            self.lock.graphs = graphs;
+            self.lock.packages = packages;
+            self.lock.sync_roots();
+            self.apply_selected_profiles(&original_selected)?;
+            self.root_dependency_roots = captured_roots;
+            self.sync_native_providers(&original_keys)?;
+            self.cleanup_stale_managed_providers(&original_keys);
+            self.save_root_manifest_if_native_changed(&previous_root.native)?;
+            Ok(())
+        })();
         if let Err(error) = synced {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
+            self.members = previous_members;
+            self.dep_origin = previous_origin;
             self.manifests = previous_manifests;
+            self.selected_profiles = previous_selected;
             self.lock = previous_lock;
             self.dirty = previous_dirty;
             self.root_dependency_roots = previous_roots;
+            self.warnings = previous_warnings;
             self.lock_load_error = previous_lock_load_error;
             self.resolved_keys.clear();
             self.root_sources.clear();
@@ -1933,21 +4303,21 @@ impl Manager {
         Ok(())
     }
 
-    fn resolve_update(
+    fn resolve_selected_graph(
         &mut self,
         keys: &[String],
         all_movable: bool,
         target_key: Option<&str>,
-    ) -> Result<(), String> {
+    ) -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
         let previous_updating = self.updating;
         self.updating = true;
-        let result = (|| -> Result<(), String> {
-            self.warnings.clear();
+        let result = (|| -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
             self.fetched_anchors.clear();
             self.root_dependency_roots.clear();
             let mut solver = Solver::new(self, all_movable, target_key.map(str::to_string));
             let solution = solver.solve(keys)?;
-            let new_lock = self.materialize_solution(&solution)?;
+            let profiles = self.selected_profiles.clone();
+            let (graph, packages) = self.materialize_solution(&solution, &profiles)?;
             for edge in &solution.root_edges {
                 let Some(decision) = solution.decisions.get(&edge.source) else {
                     continue;
@@ -1967,16 +4337,248 @@ impl Manager {
                     self.root_dependency_roots.insert(edge.key.clone(), root);
                 }
             }
-            self.lock = new_lock;
             self.resolved_keys.clear();
             self.root_sources.clear();
             self.root_ids.clear();
             self.package_keys.clear();
             self.fetched_anchors.clear();
-            Ok(())
+            Ok((graph, packages))
         })();
         self.updating = previous_updating;
         result
+    }
+
+    fn merge_graph_into_lock(&mut self, graph: LockGraph, packages: BTreeMap<String, LockPackage>) {
+        let profiles = graph.profiles.clone();
+        for (id, package) in packages {
+            self.lock.packages.insert(id, package);
+        }
+        self.lock.set_graph(&profiles, graph.roots);
+        self.prune_lock();
+        self.lock.sync_roots();
+    }
+
+    fn dependency_edit_stacks(&self) -> BTreeSet<Vec<String>> {
+        let mut known_profiles: BTreeSet<String> = BTreeSet::new();
+        for name in self.root_manifest.profile_names() {
+            known_profiles.insert(name.to_string());
+        }
+        for (_, member_base) in &self.member_bases {
+            for name in member_base.profile_names() {
+                known_profiles.insert(name.to_string());
+            }
+        }
+        let mut stacks: BTreeSet<Vec<String>> = BTreeSet::new();
+        stacks.insert(Vec::new());
+        for name in &known_profiles {
+            stacks.insert(vec![name.clone()]);
+        }
+        for profiles in self.lock.graphs.keys() {
+            if profiles.iter().all(|name| known_profiles.contains(name)) {
+                stacks.insert(profiles.clone());
+            }
+        }
+        if self
+            .selected_profiles
+            .iter()
+            .all(|name| known_profiles.contains(name))
+        {
+            stacks.insert(self.selected_profiles.clone());
+        }
+        stacks
+    }
+
+    fn dependency_specs_for_stacks(
+        &self,
+        stacks: &BTreeSet<Vec<String>>,
+        key: &str,
+    ) -> BTreeMap<Vec<String>, Option<DepSpec>> {
+        let mut specs = BTreeMap::new();
+        for stack in stacks {
+            let spec = self
+                .effective_workspace_for(stack)
+                .ok()
+                .and_then(|(manifest, _, _, _)| manifest.dependencies.get(key).cloned());
+            specs.insert(stack.clone(), spec);
+        }
+        specs
+    }
+
+    fn dependency_edit_target(&self, operation: &str) -> Result<DependencyEditTarget, String> {
+        if self.selected_profiles.len() > 1 {
+            return Err(format!(
+                "`lt {operation}` cannot edit multiple project profiles ({}); pass a single `--profile` or `--base`",
+                self.selected_profiles.join(", ")
+            ));
+        }
+        if let Some(name) = self.selected_profiles.first() {
+            let member_owner = self
+                .member_bases
+                .iter()
+                .position(|(dir, _)| dir == &self.origin_root && dir != &self.root);
+            let root_dir = if self.root == Path::new(".") {
+                PathBuf::from(".")
+            } else {
+                self.root.clone()
+            };
+            let matching_members: Vec<usize> = self
+                .member_bases
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, member_base))| member_base.profiles.contains_key(name))
+                .map(|(index, _)| index)
+                .collect();
+            let owner = match member_owner {
+                Some(index) if self.member_bases[index].1.profiles.contains_key(name) => {
+                    Some(index)
+                }
+                _ if self.root_manifest.profiles.contains_key(name) => None,
+                _ => match matching_members.as_slice() {
+                    [index] => Some(*index),
+                    [] => {
+                        let mut bases = self
+                            .member_bases
+                            .iter()
+                            .map(|(dir, _)| dir.clone())
+                            .collect::<Vec<_>>();
+                        if let Some(index) = member_owner {
+                            bases.insert(0, self.member_bases[index].0.clone());
+                        }
+                        bases.push(root_dir.clone());
+                        for base in &bases {
+                            let lt_path = base.join("lt.profiles").join(format!("{name}.lt"));
+                            if lt_path.is_file() {
+                                return Err(format!(
+                                    "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                                    lt_path.display()
+                                ));
+                            }
+                        }
+                        return Err(format!("unknown project profile `{name}`"));
+                    }
+                    multiple => {
+                        let locations = multiple
+                            .iter()
+                            .map(|index| {
+                                self.member_bases[*index]
+                                    .0
+                                    .join("lt.toml")
+                                    .display()
+                                    .to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(format!(
+                            "project profile `{name}` is defined in multiple workspace manifests ({locations}); run from the owning member or edit the definition directly"
+                        ));
+                    }
+                },
+            };
+            let owner_dir = match owner {
+                Some(index) => self.member_bases[index].0.clone(),
+                None => root_dir,
+            };
+            let lt_path = owner_dir.join("lt.profiles").join(format!("{name}.lt"));
+            if lt_path.is_file() {
+                return Err(format!(
+                    "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                    lt_path.display()
+                ));
+            }
+            let layer = match owner {
+                Some(index) => self.member_bases[index].1.profiles.get(name),
+                None => self.root_manifest.profiles.get(name),
+            }
+            .ok_or_else(|| format!("unknown project profile `{name}`"))?;
+            let save_path = match &layer.source {
+                ProfileSource::Inline => owner_dir.join("lt.toml"),
+                ProfileSource::File(path)
+                    if path.extension().and_then(|ext| ext.to_str()) == Some("lt") =>
+                {
+                    return Err(format!(
+                        "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                        path.display()
+                    ));
+                }
+                ProfileSource::LtFile(path) => {
+                    return Err(format!(
+                        "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                        path.display()
+                    ));
+                }
+                ProfileSource::File(path) => path.clone(),
+            };
+            return Ok(DependencyEditTarget::Profile {
+                owner,
+                name: name.clone(),
+                owner_dir,
+                save_path,
+            });
+        }
+        let member_index = self
+            .members
+            .iter()
+            .position(|(dir, _)| dir == &self.origin_root && dir != &self.root);
+        let target_dir = match member_index {
+            Some(index) => self.members[index].0.clone(),
+            None => {
+                if self.root == Path::new(".") {
+                    PathBuf::from(".")
+                } else {
+                    self.root.clone()
+                }
+            }
+        };
+        Ok(DependencyEditTarget::Base {
+            member_index,
+            target_dir,
+        })
+    }
+
+    fn refresh_lock_after_dependency_edit(
+        &mut self,
+        stacks: &BTreeSet<Vec<String>>,
+        key: &str,
+        before: &BTreeMap<Vec<String>, Option<DepSpec>>,
+        force_resolve_selected: bool,
+    ) -> Result<(), String> {
+        let original_selected = self.selected_profiles.clone();
+        let mut new_graphs = BTreeMap::new();
+        let mut packages = self.lock.packages.clone();
+        let mut captured_roots = HashMap::new();
+        for stack in stacks {
+            self.apply_selected_profiles(stack)?;
+            let after_spec = self.manifest.dependencies.get(key).cloned();
+            let before_spec = before.get(stack).cloned().flatten();
+            let has_graph = self.lock.graphs.contains_key(stack);
+            let force_selected = force_resolve_selected && stack == &original_selected;
+            let changed = before_spec != after_spec;
+            if !changed && has_graph && !force_selected {
+                if let Some(graph) = self.lock.graphs.get(stack) {
+                    new_graphs.insert(stack.clone(), graph.clone());
+                }
+                continue;
+            }
+            let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+            let target_key = if after_spec.is_some() && (changed || force_selected) {
+                Some(key)
+            } else {
+                None
+            };
+            let (graph, graph_packages) = self.resolve_selected_graph(&keys, false, target_key)?;
+            packages.extend(graph_packages);
+            new_graphs.insert(stack.clone(), graph);
+            if stack == &original_selected {
+                captured_roots = self.root_dependency_roots.clone();
+            }
+        }
+        self.lock.graphs = new_graphs;
+        self.lock.packages = packages;
+        self.prune_lock();
+        self.lock.sync_roots();
+        self.apply_selected_profiles(&original_selected)?;
+        self.root_dependency_roots = captured_roots;
+        Ok(())
     }
 
     pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
@@ -1987,20 +4589,20 @@ impl Manager {
         let previous_effective = self.manifest.clone();
         let previous_root = self.root_manifest.clone();
         let previous_members = self.members.clone();
+        let previous_bases = self.member_bases.clone();
         let previous_origin = self.dep_origin.clone();
         let previous_manifests = self.manifests.clone();
         let previous_lock = self.lock.clone();
         let previous_dirty = self.dirty;
         let previous_mode = self.mode;
         let previous_roots = self.root_dependency_roots.clone();
+        let previous_selected = self.selected_profiles.clone();
+        let previous_warnings = self.warnings.clone();
 
-        let member_index = self
-            .members
-            .iter()
-            .position(|(dir, _)| dir == &self.origin_root && dir != &self.root);
-        let target_dir = match member_index {
-            Some(index) => self.members[index].0.clone(),
-            None => self.root.clone(),
+        let target = self.dependency_edit_target("add")?;
+        let target_dir = match &target {
+            DependencyEditTarget::Base { target_dir, .. } => target_dir.clone(),
+            DependencyEditTarget::Profile { owner_dir, .. } => owner_dir.clone(),
         };
         if let Some(owner) = self.dep_origin.get(key) {
             if owner != &target_dir {
@@ -2012,62 +4614,147 @@ impl Manager {
             }
         }
 
-        self.mode = Mode::Update;
-        self.manifest
-            .dependencies
-            .insert(key.to_string(), spec.clone());
-        self.dep_origin.insert(key.to_string(), target_dir.clone());
-        match member_index {
-            Some(index) => {
-                self.members[index]
-                    .1
-                    .dependencies
-                    .insert(key.to_string(), spec.clone());
-                self.manifests
-                    .insert(self.members[index].0.clone(), self.members[index].1.clone());
-            }
-            None => {
-                self.root_manifest
-                    .dependencies
-                    .insert(key.to_string(), spec);
-            }
-        }
-        self.manifests
-            .insert(self.root.clone(), self.manifest.clone());
-        let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
-        let mut ordered = vec![key.to_string()];
-        ordered.extend(keys.into_iter().filter(|other| other != key));
-        let written = self
-            .resolve_update(&ordered, false, Some(key))
-            .and_then(|()| self.sync_native_providers(&[key.to_string()]))
-            .and_then(|()| {
-                let mut writes: Vec<(PathBuf, Manifest)> = Vec::new();
-                match member_index {
+        let stacks = self.dependency_edit_stacks();
+        let before = self.dependency_specs_for_stacks(&stacks, key);
+        let written = (|| -> Result<(), String> {
+            self.mode = Mode::Update;
+            match &target {
+                DependencyEditTarget::Base { member_index, .. } => match member_index {
                     Some(index) => {
-                        writes.push((
-                            self.members[index].0.join("lt.toml"),
-                            self.members[index].1.clone(),
-                        ));
-                        if self.root_manifest.native != previous_root.native {
-                            writes.push((self.root.join("lt.toml"), self.root_manifest.clone()));
+                        self.members[*index]
+                            .1
+                            .dependencies
+                            .insert(key.to_string(), spec.clone());
+                        if let Some((_, base)) = self
+                            .member_bases
+                            .iter_mut()
+                            .find(|(dir, _)| dir == &self.members[*index].0)
+                        {
+                            base.set_base_dependency(key, &spec);
                         }
                     }
                     None => {
-                        writes.push((self.root.join("lt.toml"), self.root_manifest.clone()));
+                        self.root_manifest.set_base_dependency(key, &spec);
+                    }
+                },
+                DependencyEditTarget::Profile { owner, name, .. } => {
+                    let layer = match owner {
+                        Some(index) => self.member_bases[*index].1.profiles.get_mut(name),
+                        None => self.root_manifest.profiles.get_mut(name),
+                    }
+                    .ok_or_else(|| format!("unknown project profile `{name}`"))?;
+                    layer.set_dependency(key, &spec)?;
+                }
+            }
+            self.warnings.clear();
+            self.refresh_lock_after_dependency_edit(&stacks, key, &before, true)?;
+            self.sync_native_providers(&[key.to_string()])?;
+            let mut writes: Vec<DependencyWrite> = Vec::new();
+            match &target {
+                DependencyEditTarget::Base {
+                    member_index,
+                    target_dir,
+                } => match member_index {
+                    Some(index) => {
+                        let manifest = self
+                            .member_bases
+                            .iter()
+                            .find(|(dir, _)| dir == &self.members[*index].0)
+                            .map(|(_, manifest)| manifest.clone())
+                            .unwrap_or_else(|| self.member_bases[*index].1.clone());
+                        writes.push(DependencyWrite::Manifest(
+                            target_dir.join("lt.toml"),
+                            manifest,
+                        ));
+                        if self.root_manifest.native != previous_root.native {
+                            writes.push(DependencyWrite::Manifest(
+                                self.root.join("lt.toml"),
+                                self.root_manifest.clone(),
+                            ));
+                        }
+                    }
+                    None => writes.push(DependencyWrite::Manifest(
+                        self.root.join("lt.toml"),
+                        self.root_manifest.clone(),
+                    )),
+                },
+                DependencyEditTarget::Profile {
+                    owner,
+                    name,
+                    owner_dir,
+                    save_path,
+                } => {
+                    let source = match owner {
+                        Some(index) => self.member_bases[*index]
+                            .1
+                            .profiles
+                            .get(name)
+                            .map(|layer| layer.source.clone()),
+                        None => self
+                            .root_manifest
+                            .profiles
+                            .get(name)
+                            .map(|layer| layer.source.clone()),
+                    };
+                    match source {
+                        Some(ProfileSource::Inline) => {
+                            let manifest = match owner {
+                                Some(index) => self.member_bases[*index].1.clone(),
+                                None => self.root_manifest.clone(),
+                            };
+                            writes.push(DependencyWrite::Manifest(
+                                owner_dir.join("lt.toml"),
+                                manifest,
+                            ));
+                        }
+                        Some(ProfileSource::LtFile(path)) => {
+                            return Err(format!(
+                                "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                                path.display()
+                            ));
+                        }
+                        Some(ProfileSource::File(_)) => {
+                            let layer = match owner {
+                                Some(index) => {
+                                    self.member_bases[*index].1.profiles.get(name).cloned()
+                                }
+                                None => self.root_manifest.profiles.get(name).cloned(),
+                            }
+                            .ok_or_else(|| format!("unknown project profile `{name}`"))?;
+                            writes.push(DependencyWrite::Profile(save_path.clone(), layer));
+                        }
+                        None => {
+                            return Err(format!("unknown project profile `{name}`"));
+                        }
+                    }
+                    if self.root_manifest.native != previous_root.native {
+                        let root_path = self.root.join("lt.toml");
+                        if !writes.iter().any(
+                            |write| matches!(write, DependencyWrite::Manifest(path, _) if path == &root_path),
+                        ) {
+                            writes.push(DependencyWrite::Manifest(
+                                root_path,
+                                self.root_manifest.clone(),
+                            ));
+                        }
                     }
                 }
-                save_manifest_writes(&writes)
-            });
+            }
+            save_dependency_writes(&writes)
+        })();
         if let Err(error) = written {
             self.manifest = previous_effective;
             self.root_manifest = previous_root;
             self.members = previous_members;
+            self.member_bases = previous_bases;
             self.dep_origin = previous_origin;
             self.manifests = previous_manifests;
             self.lock = previous_lock;
             self.dirty = previous_dirty;
             self.mode = previous_mode;
             self.root_dependency_roots = previous_roots;
+            self.selected_profiles = previous_selected;
+            self.warnings = previous_warnings;
             self.resolved_keys.clear();
             self.root_sources.clear();
             self.root_ids.clear();
@@ -2083,89 +4770,220 @@ impl Manager {
         if let Some(error) = &self.lock_load_error {
             return Err(error.clone());
         }
-        if !self.manifest.dependencies.contains_key(key) {
+        let previous_effective = self.manifest.clone();
+        let previous_root = self.root_manifest.clone();
+        let previous_members = self.members.clone();
+        let previous_bases = self.member_bases.clone();
+        let previous_origin = self.dep_origin.clone();
+        let previous_manifests = self.manifests.clone();
+        let previous_lock = self.lock.clone();
+        let previous_dirty = self.dirty;
+        let previous_mode = self.mode;
+        let previous_roots = self.root_dependency_roots.clone();
+        let previous_selected = self.selected_profiles.clone();
+        let previous_warnings = self.warnings.clone();
+
+        let target = self.dependency_edit_target("remove")?;
+        if matches!(target, DependencyEditTarget::Base { .. })
+            && !self.manifest.dependencies.contains_key(key)
+        {
             return Err(format!("`{key}` is not a dependency"));
         }
-        let mut root_updated = self.root_manifest.clone();
-        let mut members_updated = self.members.clone();
-        let root_changed = root_updated.dependencies.remove(key).is_some();
-        let native_before = root_updated.native.len();
-        root_updated
-            .native
-            .retain(|id, _| id.dependency.as_deref() != Some(key));
-        let native_changed = root_updated.native.len() != native_before;
-        let mut member_changed = false;
-        for (_, member_manifest) in &mut members_updated {
-            if member_manifest.dependencies.remove(key).is_some() {
-                member_changed = true;
+        let stacks = self.dependency_edit_stacks();
+        let before = self.dependency_specs_for_stacks(&stacks, key);
+        let written = (|| -> Result<(), String> {
+            let mut writes: Vec<DependencyWrite> = Vec::new();
+            let mut base_root_changed = false;
+            let mut base_native_changed = false;
+            let mut changed_members: Vec<PathBuf> = Vec::new();
+            let mut changed_profile_files: Vec<PathBuf> = Vec::new();
+            match &target {
+                DependencyEditTarget::Base { .. } => {
+                    base_root_changed = self.root_manifest.remove_base_dependency(key);
+                    let native_before = self.root_manifest.native.len();
+                    self.root_manifest
+                        .native
+                        .retain(|id, _| id.dependency.as_deref() != Some(key));
+                    base_native_changed = self.root_manifest.native.len() != native_before;
+                    for (dir, member_base) in &mut self.member_bases {
+                        if member_base.remove_base_dependency(key) {
+                            changed_members.push(dir.clone());
+                        }
+                    }
+                    if !base_root_changed && changed_members.is_empty() && !base_native_changed {
+                        return Err(format!("`{key}` is not declared in a workspace manifest"));
+                    }
+                    for layer in self.root_manifest.profiles.values_mut() {
+                        if layer.clear_dependency_remove_paths(key) {
+                            match &layer.source {
+                                ProfileSource::Inline => {
+                                    base_root_changed = true;
+                                }
+                                ProfileSource::File(path) => {
+                                    changed_profile_files.push(path.clone())
+                                }
+                                ProfileSource::LtFile(_) => {}
+                            }
+                        }
+                    }
+                    for (dir, member_base) in &mut self.member_bases {
+                        for layer in member_base.profiles.values_mut() {
+                            if layer.clear_dependency_remove_paths(key) {
+                                match &layer.source {
+                                    ProfileSource::Inline => {
+                                        if !changed_members.iter().any(|member| member == dir) {
+                                            changed_members.push(dir.clone());
+                                        }
+                                    }
+                                    ProfileSource::File(path) => {
+                                        changed_profile_files.push(path.clone())
+                                    }
+                                    ProfileSource::LtFile(_) => {}
+                                }
+                            }
+                        }
+                    }
+                    self.manifest.dependencies.remove(key);
+                    self.manifest.native = self.root_manifest.native.clone();
+                }
+                DependencyEditTarget::Profile { owner, name, .. } => {
+                    let effective_has_key = self.manifest.dependencies.contains_key(key);
+                    let layer = match owner {
+                        Some(index) => self.member_bases[*index].1.profiles.get_mut(name),
+                        None => self.root_manifest.profiles.get_mut(name),
+                    }
+                    .ok_or_else(|| format!("unknown project profile `{name}`"))?;
+                    if !layer.remove_dependency(key) {
+                        if layer.has_dependency_remove_path(key) || !effective_has_key {
+                            return Err(format!(
+                                "`{key}` is not declared in project profile `{name}` dependencies"
+                            ));
+                        }
+                        layer.add_dependency_remove_path(key);
+                    }
+                }
             }
-        }
-        if !root_changed && !member_changed && !native_changed {
-            return Err(format!("`{key}` is not declared in a workspace manifest"));
-        }
-        let mut writes: Vec<(PathBuf, Manifest, Option<Vec<u8>>)> = Vec::new();
-        if root_changed || native_changed {
-            let path = self.root.join("lt.toml");
-            let backup = std::fs::read(&path).ok();
-            writes.push((path, root_updated.clone(), backup));
-        }
-        for (member_dir, member_manifest) in &members_updated {
-            if member_manifest.dependencies.contains_key(key) {
-                continue;
-            }
-            let original = self
-                .members
-                .iter()
-                .find(|(directory, _)| directory == member_dir)
-                .map(|(_, manifest)| manifest);
-            let changed = original.is_some_and(|manifest| manifest.dependencies.contains_key(key));
-            if changed {
-                let path = member_dir.join("lt.toml");
-                let backup = std::fs::read(&path).ok();
-                writes.push((path, member_manifest.clone(), backup));
-            }
-        }
-        for index in 0..writes.len() {
-            if let Err(error) = writes[index].1.save(&writes[index].0) {
-                for (path, _, backup) in &writes {
-                    match backup {
-                        Some(bytes) => {
-                            let _ = std::fs::write(path, bytes);
+            self.refresh_lock_after_dependency_edit(&stacks, key, &before, false)?;
+            match &target {
+                DependencyEditTarget::Base { .. } => {
+                    if base_root_changed || base_native_changed {
+                        writes.push(DependencyWrite::Manifest(
+                            self.root.join("lt.toml"),
+                            self.root_manifest.clone(),
+                        ));
+                    }
+                    for dir in &changed_members {
+                        if let Some((_, member_base)) = self
+                            .member_bases
+                            .iter()
+                            .find(|(member_dir, _)| member_dir == dir)
+                        {
+                            writes.push(DependencyWrite::Manifest(
+                                dir.join("lt.toml"),
+                                member_base.clone(),
+                            ));
+                        }
+                    }
+                    for path in &changed_profile_files {
+                        let layer = self
+                            .root_manifest
+                            .profiles
+                            .values()
+                            .find(|layer| matches!(&layer.source, ProfileSource::File(p) if p == path))
+                            .or_else(|| {
+                                self.member_bases.iter().find_map(|(_, manifest)| {
+                                    manifest.profiles.values().find(|layer| {
+                                        matches!(&layer.source, ProfileSource::File(p) if p == path)
+                                    })
+                                })
+                            })
+                            .cloned()
+                            .ok_or_else(|| {
+                                format!("cannot find changed project profile `{}`", path.display())
+                            })?;
+                        writes.push(DependencyWrite::Profile(path.clone(), layer));
+                    }
+                }
+                DependencyEditTarget::Profile {
+                    owner,
+                    name,
+                    owner_dir,
+                    save_path,
+                } => {
+                    let source = match owner {
+                        Some(index) => self.member_bases[*index]
+                            .1
+                            .profiles
+                            .get(name)
+                            .map(|layer| layer.source.clone()),
+                        None => self
+                            .root_manifest
+                            .profiles
+                            .get(name)
+                            .map(|layer| layer.source.clone()),
+                    };
+                    match source {
+                        Some(ProfileSource::Inline) => {
+                            let manifest = match owner {
+                                Some(index) => self.member_bases[*index].1.clone(),
+                                None => self.root_manifest.clone(),
+                            };
+                            writes.push(DependencyWrite::Manifest(
+                                owner_dir.join("lt.toml"),
+                                manifest,
+                            ));
+                        }
+                        Some(ProfileSource::LtFile(path)) => {
+                            return Err(format!(
+                                "cannot edit project profile `{name}`: generated profile file `{}` cannot be rewritten; edit it directly",
+                                path.display()
+                            ));
+                        }
+                        Some(ProfileSource::File(_)) => {
+                            let layer = match owner {
+                                Some(index) => {
+                                    self.member_bases[*index].1.profiles.get(name).cloned()
+                                }
+                                None => self.root_manifest.profiles.get(name).cloned(),
+                            }
+                            .ok_or_else(|| format!("unknown project profile `{name}`"))?;
+                            writes.push(DependencyWrite::Profile(save_path.clone(), layer));
                         }
                         None => {
-                            let _ = std::fs::remove_file(path);
+                            return Err(format!("unknown project profile `{name}`"));
                         }
                     }
                 }
-                return Err(format!("cannot write lt.toml: {error}"));
             }
+            save_dependency_writes(&writes)
+        })();
+        if let Err(error) = written {
+            self.manifest = previous_effective;
+            self.root_manifest = previous_root;
+            self.members = previous_members;
+            self.member_bases = previous_bases;
+            self.dep_origin = previous_origin;
+            self.manifests = previous_manifests;
+            self.lock = previous_lock;
+            self.dirty = previous_dirty;
+            self.mode = previous_mode;
+            self.root_dependency_roots = previous_roots;
+            self.selected_profiles = previous_selected;
+            self.warnings = previous_warnings;
+            self.resolved_keys.clear();
+            self.root_sources.clear();
+            self.root_ids.clear();
+            self.package_keys.clear();
+            self.fetched_anchors.clear();
+            return Err(error);
         }
-        self.root_manifest = root_updated;
-        self.members = members_updated;
-        self.manifest.dependencies.remove(key);
-        self.manifest.native = self.root_manifest.native.clone();
-        self.dep_origin.remove(key);
-        self.root_dependency_roots.clear();
-        self.manifests
-            .insert(self.root.clone(), self.manifest.clone());
-        for (member_dir, member_manifest) in &self.members {
-            self.manifests
-                .insert(member_dir.clone(), member_manifest.clone());
-        }
-        self.lock.roots.remove(key);
-        self.prune_lock();
-        self.resolved_keys.clear();
-        self.root_sources.clear();
-        self.root_ids.clear();
-        self.package_keys.clear();
-        self.fetched_anchors.clear();
         self.dirty = true;
         Ok(())
     }
 
     fn prune_lock(&mut self) {
         let mut live: HashSet<String> = HashSet::new();
-        let mut stack: Vec<String> = self.lock.roots.values().cloned().collect();
+        let mut stack: Vec<String> = self.lock.all_root_ids();
         while let Some(id) = stack.pop() {
             if !live.insert(id.clone()) {
                 continue;
@@ -2179,9 +4997,61 @@ impl Manager {
         self.lock.packages.retain(|id, _| live.contains(id));
     }
 
-    /// Copy every locked git and registry package into `vendor/`.
-    pub fn vendor(&mut self) -> Result<usize, String> {
-        let packages = self.lock.packages.values().cloned().collect::<Vec<_>>();
+    fn collect_package_ids(&self, roots: impl IntoIterator<Item = String>) -> HashSet<String> {
+        let mut live: HashSet<String> = HashSet::new();
+        let mut stack: Vec<String> = roots.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            if !live.insert(id.clone()) {
+                continue;
+            }
+            if let Some(package) = self.lock.packages.get(&id) {
+                for edge in &package.dependencies {
+                    stack.push(edge.id.clone());
+                }
+            }
+        }
+        live
+    }
+
+    fn vendor_selected_ids(&self) -> Result<HashSet<String>, String> {
+        let Some(roots) = self.lock.roots_for(&self.selected_profiles) else {
+            if self.manifest.dependencies.is_empty() {
+                return Ok(HashSet::new());
+            }
+            let label = if self.selected_profiles.is_empty() {
+                "base dependency graph".to_string()
+            } else {
+                format!(
+                    "dependency graph for project profile `{}`",
+                    self.selected_profiles.join(",")
+                )
+            };
+            return Err(format!("{label} is not locked; run `lt update --all`"));
+        };
+        Ok(self.collect_package_ids(roots.values().cloned()))
+    }
+
+    fn vendor_all_ids(&self) -> HashSet<String> {
+        if self.lock.graphs.is_empty() {
+            self.collect_package_ids(self.lock.roots.values().cloned())
+        } else {
+            self.collect_package_ids(
+                self.lock
+                    .graphs
+                    .values()
+                    .flat_map(|graph| graph.roots.values().cloned()),
+            )
+        }
+    }
+
+    fn vendor_package_ids(&mut self, ids: &HashSet<String>) -> Result<usize, String> {
+        let packages = self
+            .lock
+            .packages
+            .values()
+            .filter(|package| ids.contains(&package.id))
+            .cloned()
+            .collect::<Vec<_>>();
         let mut count = 0;
         for package in packages {
             match package.kind.as_str() {
@@ -2229,6 +5099,20 @@ impl Manager {
         Ok(count)
     }
 
+    /// Copy locked git and registry packages reachable from the selected
+    /// effective profile graph into `vendor/`.
+    pub fn vendor(&mut self) -> Result<usize, String> {
+        let ids = self.vendor_selected_ids()?;
+        self.vendor_package_ids(&ids)
+    }
+
+    /// Copy locked git and registry packages reachable from every locked
+    /// profile graph into `vendor/`.
+    pub fn vendor_all_profiles(&mut self) -> Result<usize, String> {
+        let ids = self.vendor_all_ids();
+        self.vendor_package_ids(&ids)
+    }
+
     pub fn publish(
         &mut self,
         registry: Option<&str>,
@@ -2248,6 +5132,7 @@ impl Manager {
             return Err("`[package]` metadata is required to publish".to_string());
         };
         validate_publish_native_providers(&origin_root, &origin_manifest_path, &package_manifest)?;
+        let contexts = self.validate_publish_profiles()?;
         let config = registry::RegistryConfig::load()?;
         for (key, spec) in &package_manifest.dependencies {
             if spec.path.is_some() {
@@ -2269,6 +5154,67 @@ impl Manager {
                 .resolve(alias)
                 .map_err(|error| format!("cannot publish dependency `{key}`: {error}"))?;
         }
+        let mut out_dirs: BTreeSet<String> = BTreeSet::new();
+        if let Some(out) = &package_manifest.build.out {
+            let normalized = normalize_subdir(out);
+            if normalized != "." {
+                out_dirs.insert(normalized);
+            }
+        }
+        for context in &contexts {
+            validate_publish_effective_dependencies(
+                &context.root_manifest,
+                &config,
+                &context.label,
+                &context.command,
+            )?;
+            let effective_origin = if origin_root == self.root {
+                Some(&context.root_manifest)
+            } else {
+                context
+                    .members
+                    .iter()
+                    .find(|(dir, _)| normalize_path(dir.clone()) == origin_root)
+                    .map(|(_, manifest)| manifest)
+            };
+            if let Some(effective) = effective_origin {
+                if let Some(out) = &effective.build.out {
+                    let normalized = normalize_subdir(out);
+                    if normalized != "." {
+                        out_dirs.insert(normalized);
+                    }
+                }
+                if let Err(error) = validate_publish_native_providers(
+                    &origin_root,
+                    &origin_manifest_path,
+                    effective,
+                ) {
+                    return Err(format!(
+                        "cannot publish {} for command `{}`: {error}",
+                        context.label, context.command
+                    ));
+                }
+            }
+            for (member_dir, member_manifest) in &context.members {
+                let Some(out) = &member_manifest.build.out else {
+                    continue;
+                };
+                let normalized = normalize_subdir(out);
+                if normalized == "." {
+                    continue;
+                }
+                let relative_dir = normalize_path(member_dir.clone());
+                let Ok(relative) = relative_dir.strip_prefix(&origin_root) else {
+                    continue;
+                };
+                let out_path = if relative.as_os_str().is_empty() {
+                    normalized
+                } else {
+                    lock_path(&relative.join(normalized))
+                };
+                out_dirs.insert(out_path);
+            }
+        }
         let (registry_name, entry) = match registry {
             Some(name) => (name.to_string(), config.resolve(name)?),
             None => config.default_entry()?,
@@ -2286,11 +5232,13 @@ impl Manager {
             }
             None => None,
         };
-        let archive = build_publish_archive(
+        let out_dirs: Vec<String> = out_dirs.into_iter().collect();
+        let archive = build_publish_archive_with_out_dirs(
             &origin_root,
             &package_manifest,
             &package.name,
             &package.version,
+            &out_dirs,
         )?;
         let published = registry::publish_archive(
             &entry,
@@ -2635,7 +5583,11 @@ impl Manager {
         Ok(())
     }
 
-    fn materialize_solution(&mut self, solution: &SolveState) -> Result<Lockfile, String> {
+    fn materialize_solution(
+        &mut self,
+        solution: &SolveState,
+        profiles: &[String],
+    ) -> Result<(LockGraph, BTreeMap<String, LockPackage>), String> {
         struct NodeInfo {
             id: String,
             source: String,
@@ -2836,11 +5788,13 @@ impl Manager {
                 .ok_or_else(|| format!("missing root node for `{}`", edge.source))?;
             roots.insert(edge.key.clone(), node.id.clone());
         }
-        Ok(Lockfile {
-            version: 2,
-            roots,
+        Ok((
+            LockGraph {
+                profiles: profiles.to_vec(),
+                roots,
+            },
             packages,
-        })
+        ))
     }
 }
 
@@ -2958,6 +5912,11 @@ impl DependencyResolver for Manager {
         } else {
             from.clone()
         };
+        let selected_roots = self
+            .lock
+            .roots_for(&self.selected_profiles)
+            .cloned()
+            .unwrap_or_default();
         let resolved = if let Some(path) = &spec.path {
             if Path::new(path).is_absolute() {
                 return Err(format!(
@@ -3020,7 +5979,7 @@ impl DependencyResolver for Manager {
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
                 target
             } else if workspace_root {
-                let id = self.lock.roots.get(key).ok_or_else(|| {
+                let id = selected_roots.get(key).ok_or_else(|| {
                     format!("dependency `{key}` is not locked; run `lt update {key}`")
                 })?;
                 self.lock.packages.get(id).cloned().ok_or_else(|| {
@@ -3095,7 +6054,7 @@ impl DependencyResolver for Manager {
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
                 target
             } else if workspace_root {
-                let id = self.lock.roots.get(key).ok_or_else(|| {
+                let id = selected_roots.get(key).ok_or_else(|| {
                     format!("dependency `{key}` is not locked; run `lt update {key}`")
                 })?;
                 self.lock.packages.get(id).cloned().ok_or_else(|| {
@@ -3184,6 +6143,24 @@ impl DependencyResolver for Manager {
 }
 
 impl Manager {
+    fn graph_package_ids(&self, profiles: &[String]) -> HashSet<String> {
+        let Some(roots) = self.lock.roots_for(profiles) else {
+            return HashSet::new();
+        };
+        self.collect_package_ids(roots.values().cloned())
+    }
+
+    fn locked_package_for_source(&self, source: &str, kind: &str) -> Option<LockPackage> {
+        let ids = self.graph_package_ids(&self.selected_profiles);
+        self.lock
+            .packages
+            .values()
+            .find(|package| {
+                ids.contains(&package.id) && package.source == source && package.kind == kind
+            })
+            .cloned()
+    }
+
     fn lock_parent_edge_target(&self, from: &Path, key: &str) -> Option<LockPackage> {
         let parent_id = self.root_ids.get(from)?;
         let parent = self.lock.packages.get(parent_id)?;
@@ -3220,6 +6197,12 @@ fn structural_workspace_members(text: &str) -> Option<Option<Vec<String>>> {
         line == "[workspace]" || line.starts_with("[workspace.") || line.starts_with("workspace.")
     });
     has_workspace.then_some(None)
+}
+
+/// Locate the workspace root manifest directory governing `start`, if any.
+pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    let start = absolute_path(start);
+    discover_workspace_root(&start)
 }
 
 fn discover_workspace_root(start: &Path) -> Option<PathBuf> {
@@ -4663,12 +7646,7 @@ impl<'a> Solver<'a> {
     }
 
     fn locked_git_package(&self, source: &str) -> Option<LockPackage> {
-        self.manager
-            .lock
-            .packages
-            .values()
-            .find(|package| package.source == source && package.kind == "git")
-            .cloned()
+        self.manager.locked_package_for_source(source, "git")
     }
 
     fn registry_candidates(
@@ -4701,13 +7679,7 @@ impl<'a> Solver<'a> {
             })
             .collect::<Result<_, _>>()
             .map_err(SolveError::Hard)?;
-        let locked = self
-            .manager
-            .lock
-            .packages
-            .values()
-            .find(|package| package.source == source && package.kind == "registry")
-            .cloned();
+        let locked = self.manager.locked_package_for_source(source, "registry");
         if !movable {
             if let Some(locked_package) = &locked {
                 if let Some(version) = &locked_package.version {
@@ -5181,24 +8153,65 @@ fn validate_publish_native_providers(
     Ok(())
 }
 
+fn validate_publish_effective_dependencies(
+    manifest: &Manifest,
+    config: &registry::RegistryConfig,
+    label: &str,
+    command: &str,
+) -> Result<(), String> {
+    for (key, spec) in &manifest.dependencies {
+        let prefix = format!("cannot publish {label} dependency `{key}` (command `{command}`)");
+        if spec.path.is_some() {
+            return Err(format!(
+                "{prefix}: path dependencies are not allowed in registry packages"
+            ));
+        }
+        if spec.git.is_some() {
+            return Err(format!(
+                "{prefix}: git dependencies are not allowed in registry packages"
+            ));
+        }
+        let Some(alias) = &spec.registry else {
+            return Err(format!("{prefix}: missing registry"));
+        };
+        config
+            .resolve(alias)
+            .map_err(|error| format!("{prefix}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn build_publish_archive(
     root: &Path,
     manifest: &Manifest,
     package: &str,
     version: &str,
 ) -> Result<Vec<u8>, String> {
+    let out_dirs: Vec<String> = manifest
+        .build
+        .out
+        .as_deref()
+        .map(normalize_subdir)
+        .filter(|out| out != ".")
+        .into_iter()
+        .collect();
+    build_publish_archive_with_out_dirs(root, manifest, package, version, &out_dirs)
+}
+
+fn build_publish_archive_with_out_dirs(
+    root: &Path,
+    _manifest: &Manifest,
+    package: &str,
+    version: &str,
+    out_dirs: &[String],
+) -> Result<Vec<u8>, String> {
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let manifest_path = root.join("lt.toml");
     let manifest_bytes = std::fs::read(&manifest_path)
         .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
     files.insert("lt.toml".to_string(), manifest_bytes);
-    let out_dir = manifest
-        .build
-        .out
-        .as_deref()
-        .map(normalize_subdir)
-        .filter(|out| out != ".");
-    collect_publish_files(root, root, out_dir.as_deref(), &mut files)?;
+    collect_publish_files(root, root, out_dirs, &mut files)?;
     let mut directories: BTreeSet<String> = BTreeSet::new();
     for path in files.keys() {
         let mut current = Path::new(path);
@@ -5289,10 +8302,16 @@ fn verify_published_archive_checksum(
     Ok(())
 }
 
+fn is_publish_out_path(relative: &str, out_dirs: &[String]) -> bool {
+    out_dirs
+        .iter()
+        .any(|out_dir| relative == out_dir || relative.starts_with(&format!("{out_dir}/")))
+}
+
 fn collect_publish_files(
     base: &Path,
     directory: &Path,
-    out_dir: Option<&str>,
+    out_dirs: &[String],
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
@@ -5317,27 +8336,31 @@ fn collect_publish_files(
             }
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if let Some(out_dir) = out_dir {
-                if relative == out_dir || relative.starts_with(&format!("{out_dir}/")) {
-                    continue;
-                }
+            if is_publish_out_path(&relative, out_dirs) {
+                continue;
             }
             if relative == "native" {
-                collect_native_files(base, &path, out_dir, files)?;
+                collect_native_files(base, &path, out_dirs, files)?;
             } else {
-                collect_publish_files(base, &path, out_dir, files)?;
+                collect_publish_files(base, &path, out_dirs, files)?;
             }
         } else if name.starts_with('.') {
             continue;
-        } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+        } else {
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if relative == "lt.toml" {
-                continue;
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            let in_profiles_dir = Path::new(&relative).parent().is_some_and(|parent| {
+                parent
+                    .components()
+                    .any(|component| component.as_os_str() == "lt.profiles")
+            });
+            let include = extension == Some("lt") || (extension == Some("toml") && in_profiles_dir);
+            if include && relative != "lt.toml" {
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                files.insert(relative, bytes);
             }
-            let bytes =
-                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            files.insert(relative, bytes);
         }
     }
     Ok(())
@@ -5346,7 +8369,7 @@ fn collect_publish_files(
 fn collect_native_files(
     base: &Path,
     directory: &Path,
-    out_dir: Option<&str>,
+    out_dirs: &[String],
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
@@ -5374,12 +8397,10 @@ fn collect_native_files(
             }
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
-            if let Some(out_dir) = out_dir {
-                if relative == out_dir || relative.starts_with(&format!("{out_dir}/")) {
-                    continue;
-                }
+            if is_publish_out_path(&relative, out_dirs) {
+                continue;
             }
-            collect_native_files(base, &path, out_dir, files)?;
+            collect_native_files(base, &path, out_dirs, files)?;
         } else if file_type.is_file() {
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);

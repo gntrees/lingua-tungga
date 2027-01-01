@@ -15,9 +15,24 @@
   `Box<dyn Fn(...) -> ...>` so function values are `Clone` and can be passed
   or reassigned multiple times; `api` function types remain thin function
   pointers.
+- **`lt.lock` version 3.** Project profiles store a resolved dependency graph
+  per effective profile stack, so `lt.lock` is now version 3 with no v2
+  migration path. Older lock versions are rejected; run `lt update --all` to
+  regenerate the lockfile. Existing projects without profiles must also
+  regenerate `lt.lock` once.
 
 ### Added
 
+- **Project profiles and pure-LT config overlays.** `lt.toml` may define
+  layered **Project profiles** inline, in `lt.profiles/<name>.toml`, or as
+  pure-LT `lt.profiles/<name>.lt`; profiles compose with `extends` and explicit
+  `remove` paths and override `[build]`, `[dependencies]`, `[native]`,
+  `[scripts]`, and `[api]`, while `[package]` and `[workspace]` stay global.
+  Selection is repeatable `--profile`, then `LT_PROFILE`, then
+  `[profile] default`. Optional `lt.config.lt` overlays are pure, `std`-only
+  LT functions (`ConfigContext -> ConfigOverlay`) evaluated above static TOML
+  layers, with host-dependent values supplied only through explicit inputs,
+  scripts, or providers.
 - **Project scripts and pure-code invocation.** `[scripts]` in `lt.toml` runs argv-only project commands through `lt run`, and `lt call` invokes Lingua Tungga functions or bindings through the shared IR interpreter (`lt-interp`), with optional `--target ts|py|go|c|rs` host runners.
 
 ## 0.19.0 — 2026-12-30

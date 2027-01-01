@@ -29,10 +29,17 @@ fn write_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
+#[derive(Clone, Debug, Default)]
+struct LspProfileConfig {
+    profiles: Vec<String>,
+    config_vars: BTreeMap<String, String>,
+}
+
 struct Job {
     path: String,
     docs: HashMap<String, String>,
     generation: u32,
+    profile_config: LspProfileConfig,
 }
 
 enum Message {
@@ -42,9 +49,13 @@ enum Message {
 
 type Results = Arc<Mutex<HashMap<String, (u32, Arc<CheckOutput>)>>>;
 
-pub fn run() -> i32 {
+pub fn run(profiles: Vec<String>, config_vars: BTreeMap<String, String>) -> i32 {
     let stdin = std::io::stdin();
     let mut reader = BufReader::new(stdin.lock());
+    let mut profile_config = LspProfileConfig {
+        profiles,
+        config_vars,
+    };
     // A `Stdout` handle (not a long-lived lock) so the debounce worker can
     // write its diagnostics without deadlocking against the main loop.
     let mut out = std::io::stdout();
@@ -73,25 +84,28 @@ pub fn run() -> i32 {
             .to_string();
         let id = request.get("id").cloned();
         match method.as_str() {
-            "initialize" => reply(
-                &mut out,
-                id,
-                json!({"capabilities": {
-                    "textDocumentSync": 1,
-                    "hoverProvider": true,
-                    "definitionProvider": true,
-                    "documentHighlightProvider": true,
-                    "documentFormattingProvider": true,
-                    "documentSymbolProvider": true,
-                    "referencesProvider": true,
-                    "workspaceSymbolProvider": true,
-                    "completionProvider": {"triggerCharacters": [".", ":"]},
-                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
-                    "renameProvider": {"prepareProvider": true},
-                    "codeActionProvider": {"codeActionKinds": ["quickfix"]},
-                    "documentLinkProvider": {}
-                }}),
-            ),
+            "initialize" => {
+                profile_config = merge_initialize_options(&request, &profile_config);
+                reply(
+                    &mut out,
+                    id,
+                    json!({"capabilities": {
+                        "textDocumentSync": 1,
+                        "hoverProvider": true,
+                        "definitionProvider": true,
+                        "documentHighlightProvider": true,
+                        "documentFormattingProvider": true,
+                        "documentSymbolProvider": true,
+                        "referencesProvider": true,
+                        "workspaceSymbolProvider": true,
+                        "completionProvider": {"triggerCharacters": [".", ":"]},
+                        "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                        "renameProvider": {"prepareProvider": true},
+                        "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+                        "documentLinkProvider": {}
+                    }}),
+                );
+            }
             "shutdown" => reply(&mut out, id, Value::Null),
             "exit" => break,
             "textDocument/didOpen" | "textDocument/didChange" => {
@@ -109,10 +123,11 @@ pub fn run() -> i32 {
                         path: path.clone(),
                         docs: docs.clone(),
                         generation,
+                        profile_config: profile_config.clone(),
                     }));
                     continue;
                 }
-                let output = analyse(&path, &docs);
+                let output = analyse(&path, &docs, &profile_config);
                 for (target, items) in diagnostics(&path, &output, &docs) {
                     notify(
                         &mut out,
@@ -543,6 +558,7 @@ impl SourceLoader for Overlay<'_> {
         for path in self.docs.keys() {
             let path = PathBuf::from(path);
             if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && !lt_hir::is_config_lt_path(&path)
                 && (root == Path::new(".") || path.starts_with(root))
                 && !out.contains(&path)
             {
@@ -554,11 +570,102 @@ impl SourceLoader for Overlay<'_> {
     }
 }
 
-fn analyse(path: &str, docs: &HashMap<String, String>) -> CheckOutput {
+fn merge_initialize_options(request: &Value, current: &LspProfileConfig) -> LspProfileConfig {
+    let mut out = current.clone();
+    let Some(options) = request
+        .get("params")
+        .and_then(|params| params.get("initializationOptions"))
+    else {
+        return out;
+    };
+    if out.profiles.is_empty() {
+        let profile_value = options
+            .get("profiles")
+            .or_else(|| options.get("profile"))
+            .or_else(|| {
+                options
+                    .get("lt")
+                    .and_then(|lt| lt.get("profiles").or_else(|| lt.get("profile")))
+            });
+        if let Some(value) = profile_value {
+            if let Some(text) = value.as_str() {
+                out.profiles = text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .collect();
+            } else if let Some(items) = value.as_array() {
+                out.profiles = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+            }
+        }
+    }
+    let vars_value = options
+        .get("configVars")
+        .or_else(|| options.get("config_vars"))
+        .or_else(|| {
+            options
+                .get("lt")
+                .and_then(|lt| lt.get("configVars").or_else(|| lt.get("config_vars")))
+        });
+    if let Some(value) = vars_value {
+        if let Some(object) = value.as_object() {
+            for (key, value) in object {
+                if let Some(text) = value.as_str() {
+                    out.config_vars
+                        .entry(key.clone())
+                        .or_insert_with(|| text.to_string());
+                }
+            }
+        } else if let Some(items) = value.as_array() {
+            for item in items {
+                if let Some(raw) = item.as_str() {
+                    if let Some((key, value)) = raw.split_once('=') {
+                        if !key.is_empty() {
+                            out.config_vars
+                                .entry(key.to_string())
+                                .or_insert_with(|| value.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn analyse(
+    path: &str,
+    docs: &HashMap<String, String>,
+    profile_config: &LspProfileConfig,
+) -> CheckOutput {
     let mut loader = Overlay { docs };
     let root = lsp_project_root(Path::new(path));
-    let mut manager = Manager::new(&root, Mode::Locked);
-    check_entries_with_dependencies(&[PathBuf::from(path)], &mut loader, &mut manager)
+    let env = std::env::var("LT_PROFILE").ok();
+    let mut manager = Manager::new_with_profile_config(
+        &root,
+        Mode::Locked,
+        &profile_config.profiles,
+        env.as_deref(),
+        "lsp",
+        &profile_config.config_vars,
+    );
+    let mut output =
+        check_entries_with_dependencies(&[PathBuf::from(path)], &mut loader, &mut manager);
+    if let Some(error) = manager.load_error {
+        output.diagnostics.insert(
+            0,
+            lt_hir::FileDiagnostic {
+                path: normalize(PathBuf::from(path)),
+                diagnostic: lt_syntax::Diagnostic::error(error, Span::default(), 1, 1),
+            },
+        );
+    }
+    output
 }
 
 fn lsp_project_root(entry: &Path) -> PathBuf {
@@ -2401,7 +2508,7 @@ fn worker_loop(receiver: Receiver<Message>, results: Results) {
 }
 
 fn publish(job: Job, results: &Results) {
-    let output = analyse(&job.path, &job.docs);
+    let output = analyse(&job.path, &job.docs, &job.profile_config);
     {
         // `send` takes the frame lock and then writes, so the stdout handle
         // itself must not be locked first (that would invert the order).

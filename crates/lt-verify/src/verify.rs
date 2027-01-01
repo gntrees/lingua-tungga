@@ -13,6 +13,7 @@ use crate::obligation::{reason, Ce, Obligation, Status};
 use crate::property::{tier1_options, verify_contracts, Tier1Options};
 use crate::runtime::{value_to_json, Runtime};
 use crate::solver::Verifier;
+use lt_hir::{BoundaryMode, DependencyResolver};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -174,8 +175,12 @@ pub fn parse_files(files: &[String]) -> Result<Vec<ParsedFile>, String> {
         .collect())
 }
 
-pub(crate) fn parse_files_for_verify(files: &[String]) -> Result<Vec<ParsedFile>, String> {
-    let loaded = frontend::parse_files_for_verify(files)?;
+pub(crate) fn parse_files_for_verify_with_context(
+    files: &[String],
+    resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+) -> Result<Vec<ParsedFile>, String> {
+    let loaded = frontend::parse_files_for_verify_with_context(files, resolver, boundary)?;
     Ok(loaded
         .into_iter()
         .map(|f| ParsedFile {
@@ -464,12 +469,33 @@ fn apply_native_results(
 }
 
 pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
+    run_verify_inner(opts, None, BoundaryMode::Convert)
+}
+
+pub fn run_verify_with_context(
+    opts: &CliOptions,
+    resolver: &mut dyn DependencyResolver,
+    boundary: BoundaryMode,
+) -> Result<VerifyRun, String> {
+    run_verify_inner(opts, Some(resolver), boundary)
+}
+
+fn run_verify_inner(
+    opts: &CliOptions,
+    mut resolver: Option<&mut dyn DependencyResolver>,
+    boundary: BoundaryMode,
+) -> Result<VerifyRun, String> {
     let solver_backend: Option<SolverBackend> = if opts.levels.smt {
         Some(resolve_backend(opts.solver.as_deref())?)
     } else {
         None
     };
-    let parsed = parse_files_for_verify(&opts.files)?;
+    let parsed = match resolver.as_mut() {
+        Some(deps) => {
+            parse_files_for_verify_with_context(&opts.files, Some(&mut **deps), boundary)?
+        }
+        None => parse_files_for_verify_with_context(&opts.files, None, boundary)?,
+    };
     let mut all_obs: Vec<Obligation> = Vec::new();
     let mut decl_seen: BTreeSet<String> = BTreeSet::new();
     let mut witnesses: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
@@ -481,7 +507,12 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
         opts.targets.clone()
     };
     let ir_opt = if opts.levels.contracts {
-        harness::compile_ir(&opts.files).ok()
+        match resolver.as_mut() {
+            Some(deps) => {
+                harness::compile_ir_with_context(&opts.files, Some(&mut **deps), boundary).ok()
+            }
+            None => harness::compile_ir_with_context(&opts.files, None, boundary).ok(),
+        }
     } else {
         None
     };

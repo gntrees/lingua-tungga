@@ -134,12 +134,12 @@ fn lockfile_round_trips() {
     );
     lock.save(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version = 2"), "{text}");
-    assert!(text.contains("[[root]]"), "{text}");
+    assert!(text.contains("version = 3"), "{text}");
+    assert!(text.contains("[[graph.root]]"), "{text}");
     assert!(text.contains("[[package]]"), "{text}");
     let reloaded = Lockfile::load(&path).unwrap();
     assert_eq!(reloaded.roots.get("a").unwrap(), &id);
-    assert_eq!(reloaded.version, 2);
+    assert_eq!(reloaded.version, 3);
     assert_eq!(reloaded.packages.get(&id).unwrap().kind, "git");
 }
 
@@ -1233,7 +1233,7 @@ fn a_lock_commit_must_be_a_full_hash() {
         write(
             &lock_path,
             &format!(
-                "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{id}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+example.test/repo\"\nkind = \"git\"\nversion = \"v1.0.0\"\ncommit = \"{commit}\"\nroot = \".\"\nfiles = []\n"
+                "version = 3\n\n[[graph]]\nprofiles = []\n\n[[graph.root]]\nkey = \"util\"\nid = \"{id}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+example.test/repo\"\nkind = \"git\"\nversion = \"v1.0.0\"\ncommit = \"{commit}\"\nroot = \".\"\nfiles = []\n"
             ),
         );
         let error = Lockfile::load(&lock_path).unwrap_err();
@@ -1493,7 +1493,7 @@ fn a_lock_with_duplicate_package_ids_is_rejected() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n"
+            "version = 3\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n"
         ),
     );
     let error = Lockfile::load(&path).unwrap_err();
@@ -1869,13 +1869,13 @@ fn lock_v2_validation_rejects_unsafe_and_dangling_entries() {
     let registry_source = "registry+https://example.test/index#money";
     let registry_id = format!("{registry_source}@1.0.0");
     let header = format!(
-        "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+        "version = 3\n\n[[graph]]\nprofiles = []\n\n[[graph.root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
     );
     // Unsafe package root.
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \"../outside\"\n"
+            "version = 3\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \"../outside\"\n"
         ),
     );
     assert!(Lockfile::load(&path).unwrap_err().contains("unsafe root"));
@@ -1906,7 +1906,7 @@ fn lock_v2_validation_rejects_unsafe_and_dangling_entries() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"not-a-checksum\"\nroot = \".\"\n"
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"not-a-checksum\"\nroot = \".\"\n"
         ),
     );
     let error = Lockfile::load(&path).unwrap_err();
@@ -1916,7 +1916,7 @@ fn lock_v2_validation_rejects_unsafe_and_dangling_entries() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "version = 3\n\n[[graph]]\nprofiles = []\n\n[[graph.root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
             "c".repeat(64)
         ),
     );
@@ -2096,7 +2096,7 @@ fn remove_and_update_key_reject_a_v1_lock_instead_of_pruning_it() {
     manager.save().unwrap();
     assert!(std::fs::read_to_string(root.join("lt.lock"))
         .unwrap()
-        .contains("version = 2"));
+        .contains("version = 3"));
     manager.remove("b").unwrap();
     manager.save().unwrap();
     assert!(!std::fs::read_to_string(root.join("lt.toml"))
@@ -2365,7 +2365,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
         write(
             &path,
             &format!(
-                "version = 2\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\nurl = \"{url}\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+                "version = 3\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\nurl = \"{url}\"\ncommit = \"{commit}\"\nroot = \".\"\n"
             ),
         );
         Lockfile::load(&path).map(|_| ())
@@ -2395,7 +2395,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{raw_source}\"\nsource = \"git+https://user:secret@example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+            "version = 3\n\n[[package]]\nid = \"{raw_source}\"\nsource = \"git+https://user:secret@example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
         ),
     );
     let error = Lockfile::load(&path).unwrap_err();
@@ -2406,7 +2406,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"http://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"http://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
             "a".repeat(64)
         ),
     );
@@ -2420,7 +2420,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://other.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://other.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
             "a".repeat(64)
         ),
     );
@@ -2430,7 +2430,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"not-a-digest\"\nroot = \".\"\n",
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"not-a-digest\"\nroot = \".\"\n",
             "a".repeat(64)
         ),
     );
@@ -2440,7 +2440,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nlog_checkpoint = \"1:xyz\"\nroot = \".\"\n",
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nlog_checkpoint = \"1:xyz\"\nroot = \".\"\n",
             "a".repeat(64)
         ),
     );
@@ -2450,7 +2450,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     write(
         &path,
         &format!(
-            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"{}\"\nlog_checkpoint = \"1:{}\"\nroot = \".\"\n",
+            "version = 3\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"{}\"\nlog_checkpoint = \"1:{}\"\nroot = \".\"\n",
             "a".repeat(64),
             "b".repeat(64),
             "c".repeat(64)

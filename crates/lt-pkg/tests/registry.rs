@@ -159,7 +159,7 @@ fn registry_dependency_resolves_locks_vendors_and_offline() {
     update.save().unwrap();
 
     let lock = Lockfile::load(&project.join("lt.lock")).unwrap();
-    assert_eq!(lock.version, 2);
+    assert_eq!(lock.version, 3);
     let money_id = format!("registry+{}#money@1.2.0", file_url(&registry_root));
     let decimal_id = format!("registry+{}#decimal@1.0.0", file_url(&registry_root));
     assert_eq!(lock.roots.get("money"), Some(&money_id));

@@ -801,7 +801,7 @@ fn update_repairs_an_unsupported_lock() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
     let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
-    assert!(lock.contains("version = 2"), "{lock}");
+    assert!(lock.contains("version = 3"), "{lock}");
 }
 
 #[test]
@@ -1634,7 +1634,7 @@ fn migrate_only_rewrites_and_counts_changed_files() {
         "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
     )
     .unwrap();
-    let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[notes]\nkeep = true\n";
+    let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[api]\nboundary = \"trap\"\n";
     std::fs::write(dir.join("lt.toml"), manifest_text).unwrap();
     let app = src.join("app.lt");
     std::fs::write(
@@ -1784,7 +1784,7 @@ fn add_registry_dependency_from_file_registry() {
     let manifest = std::fs::read_to_string(project.join("lt.toml")).unwrap();
     assert!(manifest.contains("registry = \"main\""), "{manifest}");
     let lock = std::fs::read_to_string(project.join("lt.lock")).unwrap();
-    assert!(lock.contains("version = 2"), "{lock}");
+    assert!(lock.contains("version = 3"), "{lock}");
     assert!(
         lock.contains(&format!("registry+{index_url}#money@1.0.0")),
         "{lock}"
