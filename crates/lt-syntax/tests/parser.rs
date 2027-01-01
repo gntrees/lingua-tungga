@@ -2511,3 +2511,45 @@ fn nested_struct_destructuring_parses_recursively() {
         "{formatted}"
     );
 }
+
+#[test]
+fn type_alias_parses_and_formats_canonically() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  Name :: Utf8
+  Rows<T> :: List<List<T>>
+  Handler :: (I64, Utf8) -> Bool
+
+  expose { Name, Rows, Handler }
+}
+"#,
+    );
+    let formatted = format_file(&file);
+    assert!(formatted.contains("Name :: Utf8"), "{formatted}");
+    assert!(
+        formatted.contains("Rows<T> :: List<List<T>>"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("Handler :: (I64, Utf8) -> Bool"),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn type_alias_rejects_api_modifiers() {
+    for src in [
+        "a :: package {\n  Name :: api Utf8\n}\n",
+        "a :: package {\n  Name :: api abi Utf8\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("does not apply to type aliases")),
+            "expected api rejection for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}

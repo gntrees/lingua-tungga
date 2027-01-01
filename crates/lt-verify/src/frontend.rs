@@ -553,6 +553,10 @@ impl<'a> LowerCtx<'a> {
                     // have no user-visible declaration body; references through
                     // handle values become unsupported expressions.
                 }
+                sast::PackageItem::Alias(_) => {
+                    // Transparent aliases are erased by HIR and convert_type
+                    // resolves their targets when they appear in signatures.
+                }
                 sast::PackageItem::Binding(decl) => {
                     let (ty, bad_ty) = match &decl.ty {
                         Some(ty) => {

@@ -135,6 +135,7 @@ pub enum PackageItem {
     Binding(BindingDecl),
     Test(TestDecl),
     Refine(RefineDecl),
+    Alias(TypeAliasDecl),
     VerifyModel(ModelDecl),
 }
 
@@ -148,6 +149,7 @@ impl PackageItem {
             PackageItem::Binding(i) => i.span,
             PackageItem::Test(i) => i.span,
             PackageItem::Refine(i) => i.span,
+            PackageItem::Alias(i) => i.span,
             PackageItem::VerifyModel(i) => i.span,
         }
     }
@@ -248,6 +250,16 @@ impl ClauseKind {
 pub struct Clause {
     pub kind: ClauseKind,
     pub expr: Expr,
+    pub span: Span,
+}
+
+/// `Name [<Generics>] :: Type`: a transparent, erased type alias.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeAliasDecl {
+    pub is_export: bool,
+    pub name: String,
+    pub generics: Vec<String>,
+    pub target: Type,
     pub span: Span,
 }
 

@@ -7,8 +7,9 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, runtime_check_name, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo,
-    ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
+    builtin_enum, runtime_check_name, AliasInfo, BindingInfo, EnumInfo, FieldInfo, FnInfo,
+    HandleInfo, ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo,
+    VariantInfo,
 };
 use crate::types::{
     contains_fnptr, contains_function, fixed_int_for, mentions_any_generic,
@@ -290,6 +291,13 @@ fn mentions_in_module(
     }
     if m.refines.iter().any(|r| r.name == name) {
         return true;
+    }
+    if let Some(alias) = m.aliases.iter().find(|a| a.name == name) {
+        if let Some(ast::PackageItem::Alias(decl)) = m.ast.items.get(alias.ast_index) {
+            if type_mentions_refined(program, module_id, &decl.target, seen) {
+                return true;
+            }
+        }
     }
     for item in &m.ast.items {
         match item {
@@ -1059,7 +1067,10 @@ fn check_type_name(
 ) {
     if !is_prelude
         && is_reserved_builtin_type_name(name)
-        && (kind == "struct" || kind == "enum" || kind == "handle" || kind == "refined type")
+        && matches!(
+            kind,
+            "struct" | "enum" | "handle" | "refined type" | "type alias"
+        )
     {
         diag(
             diagnostics,
@@ -1226,6 +1237,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         let mut bindings: Vec<BindingInfo> = Vec::new();
         let mut tests: Vec<TestInfo> = Vec::new();
         let mut refines: Vec<RefineInfo> = Vec::new();
+        let mut aliases: Vec<AliasInfo> = Vec::new();
         let mut models: Vec<ModelInfo> = Vec::new();
         let mut local = Vec::new();
         // One namespace per package, casefolded with underscores removed
@@ -1282,6 +1294,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         decl.span,
                         format!("refined type `{}`", decl.name),
                     ),
+                    ast::PackageItem::Alias(decl) => {
+                        (&decl.name, decl.span, format!("type alias `{}`", decl.name))
+                    }
                     ast::PackageItem::VerifyModel(decl) => {
                         (&decl.name, decl.span, format!("model `{}`", decl.name))
                     }
@@ -1484,6 +1499,24 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             format!("refined type `{}` (generated check `{derived}`)", decl.name),
                         );
                     }
+                    ast::PackageItem::Alias(decl) => {
+                        check_type_name(
+                            &mut local,
+                            source,
+                            decl.span,
+                            &decl.name,
+                            "type alias",
+                            is_prelude,
+                        );
+                        check_reserved_generics(&mut local, source, decl.span, &decl.generics);
+                        aliases.push(AliasInfo {
+                            name: decl.name.clone(),
+                            is_export: decl.is_export,
+                            generics: decl.generics.clone(),
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
                     ast::PackageItem::VerifyModel(decl) => {
                         check_value_name(&mut local, source, decl.span, &decl.name, "model");
                         models.push(ModelInfo {
@@ -1509,6 +1542,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
         program.modules[module_id].refines = refines;
+        program.modules[module_id].aliases = aliases;
         program.modules[module_id].models = models;
     }
 }
@@ -1618,7 +1652,9 @@ fn check_native_items(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagno
                         );
                     }
                 }
-                ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
+                ast::PackageItem::Refine(_)
+                | ast::PackageItem::Alias(_)
+                | ast::PackageItem::VerifyModel(_) => {}
             }
         }
     }
@@ -1683,6 +1719,33 @@ fn resolve_declarations(
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     refs: &mut Refs,
 ) {
+    // Validate every type alias target (and catch recursive aliases) before
+    // resolving signatures, so an unused bad alias still reports a diagnostic.
+    for module_id in 0..program.modules.len() {
+        let mut local = Vec::new();
+        {
+            let module = &program.modules[module_id];
+            for alias_info in &module.aliases {
+                let ast::PackageItem::Alias(decl) = &module.ast.items[alias_info.ast_index] else {
+                    continue;
+                };
+                let mut stack = vec![(module_id, alias_info.name.clone())];
+                let _ = resolve_type_inner(
+                    program,
+                    module_id,
+                    &decl.generics,
+                    &decl.target,
+                    false,
+                    false,
+                    &mut local,
+                    refs,
+                    &mut stack,
+                );
+            }
+        }
+        diagnostics.extend(local.into_iter().map(|d| (module_id, d)));
+    }
+
     // Resolve every refinement base first so signatures in any module can
     // name a refined type and see its erased base type.
     for module_id in 0..program.modules.len() {
@@ -2525,6 +2588,31 @@ fn resolve_type(
     diagnostics: &mut Vec<Diagnostic>,
     refs: &mut Refs,
 ) -> Ty {
+    resolve_type_inner(
+        program,
+        module_id,
+        generics,
+        ty,
+        in_api,
+        check_keys,
+        diagnostics,
+        refs,
+        &mut Vec::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_type_inner(
+    program: &Program,
+    module_id: ModuleId,
+    generics: &[String],
+    ty: &ast::Type,
+    in_api: bool,
+    check_keys: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
+    alias_stack: &mut Vec<(ModuleId, String)>,
+) -> Ty {
     let source = &program.modules[module_id].source;
 
     if ty.path.len() > 2 {
@@ -2542,7 +2630,7 @@ fn resolve_type(
             .args
             .iter()
             .map(|arg| {
-                resolve_type(
+                resolve_type_inner(
                     program,
                     module_id,
                     generics,
@@ -2551,11 +2639,12 @@ fn resolve_type(
                     check_keys,
                     diagnostics,
                     refs,
+                    alias_stack,
                 )
             })
             .collect();
         let ret = match &ty.ret {
-            Some(ret) => resolve_type(
+            Some(ret) => resolve_type_inner(
                 program,
                 module_id,
                 generics,
@@ -2564,6 +2653,7 @@ fn resolve_type(
                 check_keys,
                 diagnostics,
                 refs,
+                alias_stack,
             ),
             None => Ty::Unit,
         };
@@ -2617,7 +2707,7 @@ fn resolve_type(
         .args
         .iter()
         .map(|arg| {
-            resolve_type(
+            resolve_type_inner(
                 program,
                 module_id,
                 generics,
@@ -2626,6 +2716,7 @@ fn resolve_type(
                 check_keys,
                 diagnostics,
                 refs,
+                alias_stack,
             )
         })
         .collect();
@@ -2889,12 +2980,72 @@ fn resolve_type(
                             program
                                 .find_refine(type_name.module, &type_name.name)
                                 .map(|decl| decl.span)
+                        })
+                        .or_else(|| {
+                            program
+                                .find_alias(type_name.module, &type_name.name)
+                                .map(|decl| decl.span)
                         });
                     if let Some(decl_span) = declaration {
                         refs.insert(module_id, token, (type_name.module, decl_span));
                     }
                 }
-                if let Some(refine) = program.find_refine(type_name.module, &type_name.name) {
+                if let Some(alias) = program
+                    .find_alias(type_name.module, &type_name.name)
+                    .cloned()
+                {
+                    if args.len() != arity {
+                        arity_error(arity, diagnostics);
+                        Ty::Error
+                    } else if alias_stack
+                        .iter()
+                        .any(|(module, name)| *module == type_name.module && name == &alias.name)
+                    {
+                        diag(
+                            diagnostics,
+                            source,
+                            ty.span,
+                            format!(
+                                "type alias `{}` is recursive; alias expansion must terminate",
+                                alias.name
+                            ),
+                        );
+                        Ty::Error
+                    } else {
+                        let target = program.modules[type_name.module]
+                            .ast
+                            .items
+                            .get(alias.ast_index)
+                            .and_then(|item| match item {
+                                ast::PackageItem::Alias(decl) => {
+                                    Some((decl.generics.clone(), decl.target.clone()))
+                                }
+                                _ => None,
+                            });
+                        match target {
+                            Some((generics, target)) => {
+                                alias_stack.push((type_name.module, alias.name.clone()));
+                                let resolved = resolve_type_inner(
+                                    program,
+                                    type_name.module,
+                                    &generics,
+                                    &target,
+                                    in_api,
+                                    check_keys,
+                                    diagnostics,
+                                    refs,
+                                    alias_stack,
+                                );
+                                alias_stack.pop();
+                                let subst: Subst =
+                                    generics.iter().cloned().zip(args.iter().cloned()).collect();
+                                substitute(&resolved, &subst)
+                            }
+                            None => Ty::Error,
+                        }
+                    }
+                } else if let Some(refine) = program.find_refine(type_name.module, &type_name.name)
+                {
                     if args.len() != arity {
                         arity_error(arity, diagnostics);
                         Ty::Error
@@ -3206,6 +3357,7 @@ fn module_has_declaration(program: &Program, module: ModuleId, name: &str) -> bo
         || target.ghost_functions.iter().any(|decl| decl.name == name)
         || target.bindings.iter().any(|decl| decl.name == name)
         || target.refines.iter().any(|decl| decl.name == name)
+        || target.aliases.iter().any(|decl| decl.name == name)
         || target.models.iter().any(|decl| decl.name == name)
 }
 
@@ -3446,6 +3598,26 @@ fn find_public_refine<'a>(
     find_public_refine(program, viewer, next, &target_name)
 }
 
+fn find_public_alias<'a>(
+    program: &'a Program,
+    viewer: ModuleId,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a AliasInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.aliases.iter().find(|decl| decl.name == name) {
+        if decl.is_export && visible_to(program, module, name, viewer) {
+            return Some((module, decl));
+        }
+        return None;
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    if !visible_to(program, module, name, viewer) {
+        return None;
+    }
+    find_public_alias(program, viewer, next, &target_name)
+}
+
 fn find_public_ghost_fn<'a>(
     program: &'a Program,
     viewer: ModuleId,
@@ -3567,6 +3739,15 @@ fn lookup_type(
                 0,
             ));
         }
+        if let Some((owner, decl)) = find_public_alias(program, module_id, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
         return None;
     }
 
@@ -3606,6 +3787,15 @@ fn lookup_type(
             0,
         ));
     }
+    if let Some(decl) = program.find_alias(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
 
     if let Some((module, target_name)) = destructured_import(program, module_id, name) {
         if let Some((owner, decl)) = find_public_struct(program, module_id, module, &target_name) {
@@ -3642,6 +3832,15 @@ fn lookup_type(
                     name: decl.name.clone(),
                 },
                 0,
+            ));
+        }
+        if let Some((owner, decl)) = find_public_alias(program, module_id, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
             ));
         }
     }
@@ -3718,6 +3917,7 @@ fn check_imports(
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
             .chain(module.refines.iter().map(|decl| decl.name.as_str()))
+            .chain(module.aliases.iter().map(|decl| decl.name.as_str()))
             .chain(module.models.iter().map(|decl| decl.name.as_str()))
             .collect();
         let declared: HashSet<String> = declared_exact.iter().copied().map(collision_key).collect();
@@ -3860,7 +4060,8 @@ fn check_imports(
                     .is_some()
                     || find_public_enum(program, module_id, import.module, &item.name).is_some()
                     || find_public_handle(program, module_id, import.module, &item.name).is_some()
-                    || find_public_refine(program, module_id, import.module, &item.name).is_some();
+                    || find_public_refine(program, module_id, import.module, &item.name).is_some()
+                    || find_public_alias(program, module_id, import.module, &item.name).is_some();
                 let is_value = !is_type
                     && (find_public_fn(program, module_id, import.module, &item.name).is_some()
                         || find_public_ghost_fn(program, module_id, import.module, &item.name)
@@ -3888,6 +4089,10 @@ fn check_imports(
                             })
                             .or_else(|| {
                                 find_public_refine(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_alias(program, module_id, import.module, &item.name)
                                     .map(|(module, decl)| (module, decl.span))
                             })
                             .or_else(|| {
@@ -3951,6 +4156,7 @@ fn check_imports(
                         .any(|decl| decl.name == item.name)
                     || target.bindings.iter().any(|decl| decl.name == item.name)
                     || target.refines.iter().any(|decl| decl.name == item.name)
+                    || target.aliases.iter().any(|decl| decl.name == item.name)
                     || target.models.iter().any(|decl| decl.name == item.name)
                     || target.imports.iter().any(|import| {
                         import

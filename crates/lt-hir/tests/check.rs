@@ -5588,3 +5588,117 @@ Bad :: struct {
         "scale must be an integer in 0..=28",
     );
 }
+
+#[test]
+fn type_alias_is_transparent_and_generic_arity_is_checked() {
+    let body = r#"
+list { List } :: use "std"
+
+Name :: Utf8
+Rows<T> :: List<T>
+
+make :: (s: Utf8) -> Name {
+  s
+}
+
+read :: (rows: Rows<I64>) -> List<I64> {
+  rows
+}
+
+expose { Name, Rows, make, read }
+"#;
+    assert_ok(&one("alias_basic", body), "alias_basic.lt");
+
+    let bad_arity = r#"
+list { List } :: use "std"
+
+Rows<T> :: List<T>
+
+f :: (rows: Rows<I64, I64>) -> List<I64> {
+  rows
+}
+
+expose { Rows, f }
+"#;
+    assert_has(
+        &one("alias_arity", bad_arity),
+        "alias_arity.lt",
+        "expects 1 type argument",
+    );
+}
+
+#[test]
+fn type_alias_cycles_are_rejected() {
+    let direct = r#"
+Loop :: Loop
+expose { Loop }
+"#;
+    assert_has(
+        &one("alias_direct_cycle", direct),
+        "alias_direct_cycle.lt",
+        "recursive",
+    );
+
+    let indirect = r#"
+AliasA :: AliasB
+AliasB :: AliasA
+expose { AliasA, AliasB }
+"#;
+    assert_has(
+        &one("alias_indirect_cycle", indirect),
+        "alias_indirect_cycle.lt",
+        "recursive",
+    );
+}
+
+#[test]
+fn type_alias_cycles_across_packages_are_rejected() {
+    let a = file(
+        "b :: use",
+        "a",
+        "AliasA :: b.AliasB\nshow :: (x: AliasA) -> AliasA { x }\nexpose { AliasA, show }",
+    );
+    let b = file(
+        "a { AliasA } :: use",
+        "b",
+        "AliasB :: a.AliasA\nexpose { AliasB }",
+    );
+    assert_has(&[("a.lt", a), ("b.lt", b)], "a.lt", "cycle");
+}
+
+#[test]
+fn type_alias_follows_exposure_and_re_exposure() {
+    let private = [
+        ("a.lt", pkg("a", "Secret :: Utf8")),
+        (
+            "b.lt",
+            file(
+                "a { Secret } :: use",
+                "b",
+                "read :: (s: Secret) -> Secret { s }\nexpose { read }",
+            ),
+        ),
+    ];
+    assert_has(&private, "b.lt", "private to package");
+
+    let exported = [
+        ("a.lt", pkg("a", "Name :: Utf8\nexpose { Name }")),
+        (
+            "b.lt",
+            file(
+                "a { Name } :: use",
+                "b",
+                "read :: (s: Name) -> Utf8 { s }\nexpose { Name, read }",
+            ),
+        ),
+        (
+            "c.lt",
+            file(
+                "b { Name } :: use",
+                "c",
+                "keep :: (s: Name) -> Name { s }\nexpose { keep }",
+            ),
+        ),
+    ];
+    assert_ok(&exported, "c.lt");
+}

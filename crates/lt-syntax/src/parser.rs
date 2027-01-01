@@ -1359,6 +1359,7 @@ impl<'a> Parser<'a> {
             PackageItem::Fn(decl) => decl.is_export,
             PackageItem::Binding(decl) => decl.is_export,
             PackageItem::Refine(decl) => decl.is_export,
+            PackageItem::Alias(decl) => decl.is_export,
             PackageItem::VerifyModel(decl) => decl.is_export,
             PackageItem::Test(_) => false,
         }) || imports
@@ -1417,6 +1418,10 @@ impl<'a> Parser<'a> {
                             found = true;
                         }
                         PackageItem::Refine(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Alias(decl) if decl.name == exposed.name => {
                             decl.is_export = true;
                             found = true;
                         }
@@ -2071,6 +2076,53 @@ impl<'a> Parser<'a> {
         {
             self.reject_nested_package();
             return None;
+        }
+
+        // `Name [<Generics>] :: Type`: a transparent type alias. The LHS naming
+        // rule (PascalCase with at least one lowercase letter) keeps this
+        // unambiguous against UPPER_SNAKE_CASE bindings whose initializer is a
+        // bare identifier.
+        let alias_candidate = name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_uppercase())
+            && name.chars().any(|ch| ch.is_ascii_lowercase())
+            && matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::LParen);
+        if alias_candidate {
+            if is_abi {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "`api abi` does not apply to type aliases: aliases are transparent and erased, so they have no ABI identity".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            } else if api_explicit {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "`api` does not apply to type aliases: aliases are transparent and erased; mark the underlying type `api` instead".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            let target = self.parse_type()?;
+            return Some(PackageItem::Alias(TypeAliasDecl {
+                is_export,
+                name,
+                generics,
+                target,
+                span: Span::new(start, self.last_end),
+            }));
         }
 
         if self.at(&TokenKind::Struct) {

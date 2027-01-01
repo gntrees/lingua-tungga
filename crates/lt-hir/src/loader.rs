@@ -428,6 +428,7 @@ impl<'a> Loader<'a> {
             bindings: Vec::new(),
             tests: Vec::new(),
             refines: Vec::new(),
+            aliases: Vec::new(),
             models: Vec::new(),
         });
     }
@@ -481,6 +482,7 @@ impl<'a> Loader<'a> {
             bindings: Vec::new(),
             tests: Vec::new(),
             refines: Vec::new(),
+            aliases: Vec::new(),
             models: Vec::new(),
         });
         self.by_name.insert((dependency, package.to_string()), id);
@@ -588,6 +590,7 @@ impl<'a> Loader<'a> {
                 bindings: Vec::new(),
                 tests: Vec::new(),
                 refines: Vec::new(),
+                aliases: Vec::new(),
                 models: Vec::new(),
             });
             self.by_name.insert((dependency, package.name.clone()), id);

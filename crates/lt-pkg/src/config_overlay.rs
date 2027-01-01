@@ -825,6 +825,7 @@ fn collect_unsupported_ast_spans(
                 }
             }
             ast::PackageItem::Handle(_) => {}
+            ast::PackageItem::Alias(decl) => collect_unsupported_type(&decl.target, out),
         }
     }
 }

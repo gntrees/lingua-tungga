@@ -64,6 +64,8 @@ pub struct Module {
     pub tests: Vec<TestInfo>,
     /// Ghost refinement declarations, erased to their base `Ty` in signatures.
     pub refines: Vec<RefineInfo>,
+    /// Transparent, erased type aliases.
+    pub aliases: Vec<AliasInfo>,
     /// Ghost `verify.model` declarations (metadata only; never lowered).
     pub models: Vec<ModelInfo>,
 }
@@ -165,6 +167,18 @@ pub fn runtime_check_name(type_name: &str) -> String {
         stem.push('_');
     }
     format!("check_{stem}")
+}
+
+/// A transparent `Name [<Generics>] :: Type` alias. The target is kept in the
+/// AST (`ast_index`) and expanded during type resolution.
+#[derive(Debug, Clone)]
+pub struct AliasInfo {
+    pub name: String,
+    pub is_export: bool,
+    pub generics: Vec<String>,
+    pub span: Span,
+    /// Index into `Module::ast.items`.
+    pub ast_index: usize,
 }
 
 /// A ghost `Name :: refine Base where predicate` declaration. The refinement
@@ -410,6 +424,14 @@ impl Program {
         self.modules
             .get(module)?
             .refines
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn find_alias(&self, module: ModuleId, name: &str) -> Option<&AliasInfo> {
+        self.modules
+            .get(module)?
+            .aliases
             .iter()
             .find(|decl| decl.name == name)
     }

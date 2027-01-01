@@ -104,13 +104,14 @@ pub fn lower_with_boundary(
                     });
                 }
                 // Refinements keep only the metadata needed for the generated
-                // runtime `check_<type>` constructor; models stay erased.
+                // runtime `check_<type>` constructor; models and type aliases
+                // stay erased.
                 ast::PackageItem::Refine(decl) => {
                     if let Some(info) = module.refines.iter().find(|r| r.name == decl.name) {
                         refines.push(lowerer.lower_refine(decl, info));
                     }
                 }
-                ast::PackageItem::VerifyModel(_) => {}
+                ast::PackageItem::Alias(_) | ast::PackageItem::VerifyModel(_) => {}
             }
         }
 

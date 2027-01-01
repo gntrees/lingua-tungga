@@ -2144,3 +2144,75 @@ fn definition_does_not_resolve_qualified_items_hidden_from_current_package() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn type_alias_hover_definition_rename_and_symbols() {
+    let text = r#"a :: package {
+  Name :: Utf8
+
+  greet :: (name: Name) -> Name {
+    name
+  }
+
+  expose { Name, greet }
+}
+"#;
+    let name_use_line = text
+        .lines()
+        .position(|line| line.contains("(name: Name)"))
+        .unwrap();
+    let name_use_col = text
+        .lines()
+        .nth(name_use_line)
+        .unwrap()
+        .find("(name: Name)")
+        .unwrap()
+        + "(name: ".len();
+    let responses = open_text("alias-lsp", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": name_use_line, "character": name_use_col + 1}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": name_use_line, "character": name_use_col + 1}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/documentSymbol", "params": {
+                "textDocument": {"uri": uri}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": name_use_line, "character": name_use_col + 1},
+                "newName": "Label"
+            }}),
+        ]
+    });
+    let hover = response(&responses, 2);
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("Name")),
+        "hover should preserve the alias name: {hover}"
+    );
+    let definition = response(&responses, 3);
+    assert_eq!(definition["range"]["start"]["line"], json!(1));
+    let symbols = response(&responses, 4);
+    assert!(
+        symbols
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["name"] == "Name")),
+        "document symbols should include the alias: {symbols}"
+    );
+    let rename = response(&responses, 5);
+    let changes = rename["changes"]
+        .as_object()
+        .and_then(|map| map.values().next())
+        .and_then(|value| value.as_array())
+        .expect("rename edits");
+    assert_eq!(
+        changes.len(),
+        3,
+        "declaration and both uses renamed: {changes:?}"
+    );
+}
