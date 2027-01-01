@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `lt check` accepts `((A) -> B)[N]` in an `api` position and the type behaves as an array of function pointers.
-- [ ] `lt check` accepts `((A) -> B)?` in an `api` position as the nullable function pointer form.
-- [ ] `lt check` rejects `((A) -> B)?` outside an `api` position with the existing function-type optional diagnostic.
-- [ ] `((A) -> B)[N]` and `((A) -> B)?` format round-trip and re-parse correctly.
-- [ ] `docs/spec.md`, `docs/grammar.ebnf`, and the guide's function-pointer section document the syntax.
-- [ ] New behavior tests fail before the change and pass after at the CLI/public API seams.
+- [x] `lt check` accepts `((A) -> B)[N]` in an `api` position and the type behaves as an array of function pointers.
+- [x] `lt check` accepts `((A) -> B)?` in an `api` position as the nullable function pointer form.
+- [x] `lt check` rejects `((A) -> B)?` outside an `api` position with the existing function-type optional diagnostic.
+- [x] `((A) -> B)[N]` and `((A) -> B)?` format round-trip and re-parse correctly.
+- [x] `docs/spec.md`, `docs/grammar.ebnf`, and the guide's function-pointer section document the syntax.
+- [x] New behavior tests fail before the change and pass after at the CLI/public API seams.

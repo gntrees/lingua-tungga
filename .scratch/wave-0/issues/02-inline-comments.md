@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `lt check` rejects an inline `//` comment with a clear diagnostic and exit code 1.
-- [ ] `lt check` rejects an inline `/* ... */` comment that shares a line with code.
-- [ ] Standalone comment lines remain accepted by `lt check` and `lt fmt`.
-- [ ] `lt fmt` reports the permanent rule message instead of "not supported yet".
-- [ ] The spec wording says the compiler rejects inline comments, not only the formatter.
-- [ ] Tests fail before the change and pass after at the CLI seam.
+- [x] `lt check` rejects an inline `//` comment with a clear diagnostic and exit code 1.
+- [x] `lt check` rejects an inline `/* ... */` comment that shares a line with code.
+- [x] Standalone comment lines remain accepted by `lt check` and `lt fmt`.
+- [x] `lt fmt` reports the permanent rule message instead of "not supported yet".
+- [x] The spec wording says the compiler rejects inline comments, not only the formatter.
+- [x] Tests fail before the change and pass after at the CLI seam.

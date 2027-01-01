@@ -1,6 +1,6 @@
 # Wave 0 — Spec, formatter, and build-config consistency
 
-Status: ready-for-agent
+Status: complete
 
 ## Problem Statement
 
