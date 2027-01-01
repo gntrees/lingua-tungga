@@ -3721,7 +3721,10 @@ fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
     let member_config = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
     assert_eq!(member_config.status.code(), Some(1), "{:?}", member_config);
     let err = stderr(&member_config);
-    assert!(err.replace('\\', "/").contains("app/lt.config.lt:"), "{err}");
+    assert!(
+        err.replace('\\', "/").contains("app/lt.config.lt:"),
+        "{err}"
+    );
     assert!(err.contains("-->"), "{err}");
 
     write(
