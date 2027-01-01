@@ -226,9 +226,15 @@ TestDecl       = Identifier , "::" , "test" , Block ;
 (* ---------- Types ---------- *)
 
 (* Dimensions are written outermost first: `I64[2][4]` is two rows of four.
-   Function types use `(A) -> B`, with no `fn` keyword. *)
+   Function types use `(A) -> B`, with no `fn` keyword. A function type may be
+   grouped to carry an array or optional suffix (`((A) -> B)[2]`,
+   `((A) -> B)?`); those suffixes are valid only in `api` positions. *)
 Type           = BaseType , { "[" , IntLit , "]" } , [ "?" ]
-               | "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
+               | FnType
+               | "(" , FnType , ")" ,
+                 ( "[" , IntLit , "]" , { "[" , IntLit , "]" } , [ "?" ]
+                 | "?" ) ;
+FnType         = "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* `Decimal<S, W>` is a built-in special form, not a general const generic:
    S is an IntLit in 0..=28; optional W is I64 or I128 (default I128).

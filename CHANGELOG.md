@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Grouped function-type suffixes in `api` positions.** `((A) -> B)[N]` is a fixed
+  array of thin function pointers and `((A) -> B)?` is the optional form; both are
+  rejected outside `api` positions, and the grammar, guide, and tree-sitter grammar
+  document them.
+
 ### Changed
 
 - **Inline comments are rejected by the compiler.** `lt check`, `lt build`, `lt test`,
