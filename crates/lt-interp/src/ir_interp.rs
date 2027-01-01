@@ -131,10 +131,7 @@ fn parse_fixed_value(receiver: &Val, kind: FixedInt) -> EvalResult<Val> {
         if magnitude > max {
             return Ok(none());
         }
-        Ok(some(fixed(
-            ty,
-            crate::int::IntValue::Unsigned(magnitude),
-        )))
+        Ok(some(fixed(ty, crate::int::IntValue::Unsigned(magnitude))))
     }
 }
 

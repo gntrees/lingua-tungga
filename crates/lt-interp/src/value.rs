@@ -666,230 +666,157 @@ pub fn expect_arg(args: &[Val], n: usize, what: &str) -> EvalResult<()> {
     }
 }
 
-fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
+const LIST_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "push",
+    "pop",
+    "map",
+    "filter",
+    "fold",
+    "any",
+    "all",
+    "sort",
+    "reverse",
+    "enumerate",
+    "zip",
+    "sort_by",
+    "concat",
+    "contains",
+    "index_of",
+    "join",
+];
+const MAP_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "insert",
+    "remove",
+    "keys",
+    "values",
+    "entries",
+    "contains_key",
+    "contains",
+];
+const SET_METHODS: &[&str] = &[
+    "len",
+    "insert",
+    "remove",
+    "contains",
+    "union",
+    "intersect",
+    "difference",
+    "is_subset",
+    "is_superset",
+    "symmetric_difference",
+];
+const STR_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "trim",
+    "trim_indent",
+    "lower",
+    "upper",
+    "chars",
+    "parse_int",
+    "parse_decimal",
+    "parse",
+    "parse_bool",
+    "byte_len",
+    "utf16_len",
+    "find",
+    "lines",
+    "repeat",
+    "split",
+    "starts_with",
+    "ends_with",
+    "contains",
+    "replace",
+    "slice",
+    "to_ascii",
+    "to_utf8",
+    "to_utf16",
+    "to_utf32",
+    "to_bytes",
+    "to_bytes_le",
+    "to_bytes_be",
+];
+const DECIMAL_METHODS: &[&str] = &[
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "neg",
+    "abs",
+    "round",
+    "to_int",
+    "scale",
+    "to_string",
+];
+const BYTES_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "slice",
+    "concat",
+    "to_utf8",
+    "to_ascii",
+    "to_utf16",
+    "to_utf16_le",
+    "to_utf16_be",
+    "to_utf32",
+    "to_utf32_le",
+    "to_utf32_be",
+    "to_string",
+];
+const JSON_NUMBER_METHODS: &[&str] = &["to_decimal", "parse_decimal", "to_string"];
+const OPTION_METHODS: &[&str] = &[
+    "is_some",
+    "is_none",
+    "unwrap_or",
+    "map",
+    "and_then",
+    "ok_or",
+    "filter",
+    "or_else",
+];
+const RESULT_METHODS: &[&str] = &[
+    "is_ok",
+    "is_err",
+    "unwrap_or",
+    "map",
+    "map_err",
+    "and_then",
+    "or_else",
+    "unwrap_or_else",
+];
+
+fn builtin_methods(base: &Val) -> Option<&'static [&'static str]> {
     match base {
-        Val::List(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "push"
-                | "pop"
-                | "map"
-                | "filter"
-                | "fold"
-                | "any"
-                | "all"
-                | "sort"
-                | "reverse"
-                | "enumerate"
-                | "zip"
-                | "sort_by"
-                | "concat"
-                | "contains"
-                | "index_of"
-                | "join"
-        ),
-        Val::Map(_) | Val::Dict(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "insert"
-                | "remove"
-                | "keys"
-                | "values"
-                | "entries"
-                | "contains_key"
-                | "contains"
-        ),
-        Val::Set(_) => matches!(
-            method,
-            "len"
-                | "insert"
-                | "remove"
-                | "contains"
-                | "union"
-                | "intersect"
-                | "difference"
-                | "is_subset"
-                | "is_superset"
-                | "symmetric_difference"
-        ),
-        Val::Str(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "trim"
-                | "trim_indent"
-                | "lower"
-                | "upper"
-                | "chars"
-                | "parse_int"
-                | "parse_decimal"
-                | "byte_len"
-                | "utf16_len"
-                | "find"
-                | "lines"
-                | "repeat"
-                | "split"
-                | "starts_with"
-                | "ends_with"
-                | "contains"
-                | "replace"
-                | "slice"
-                | "to_ascii"
-                | "to_utf8"
-                | "to_utf16"
-                | "to_utf32"
-                | "to_bytes"
-                | "to_bytes_le"
-                | "to_bytes_be"
-        ),
-        Val::Fixed { .. } => method.starts_with("to_") || method.starts_with("try_to_"),
-        Val::Decimal { .. } => matches!(method, "to_int" | "scale" | "to_string"),
-        Val::Bytes(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "slice"
-                | "concat"
-                | "to_utf8"
-                | "to_ascii"
-                | "to_utf16_le"
-                | "to_utf16_be"
-                | "to_utf32_le"
-                | "to_utf32_be"
-        ),
-        Val::JsonNumber(_) => matches!(method, "to_decimal" | "parse_decimal" | "to_string"),
-        Val::Variant { ty, .. } if ty == "Option" => {
-            matches!(
-                method,
-                "is_some"
-                    | "is_none"
-                    | "unwrap_or"
-                    | "map"
-                    | "and_then"
-                    | "ok_or"
-                    | "filter"
-                    | "or_else"
-            )
-        }
-        Val::Variant { ty, .. } if ty == "Result" => matches!(
-            method,
-            "is_ok"
-                | "is_err"
-                | "unwrap_or"
-                | "map"
-                | "map_err"
-                | "and_then"
-                | "or_else"
-                | "unwrap_or_else"
-        ),
-        _ => false,
+        Val::List(_) => Some(LIST_METHODS),
+        Val::Map(_) | Val::Dict(_) => Some(MAP_METHODS),
+        Val::Set(_) => Some(SET_METHODS),
+        Val::Str(_) => Some(STR_METHODS),
+        Val::Decimal { .. } => Some(DECIMAL_METHODS),
+        Val::Bytes(_) => Some(BYTES_METHODS),
+        Val::JsonNumber(_) => Some(JSON_NUMBER_METHODS),
+        Val::Variant { ty, .. } if ty == "Option" => Some(OPTION_METHODS),
+        Val::Variant { ty, .. } if ty == "Result" => Some(RESULT_METHODS),
+        _ => None,
     }
+}
+
+fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
+    if matches!(base, Val::Fixed { .. }) {
+        return method.starts_with("to_") || method.starts_with("try_to_");
+    }
+    builtin_methods(base).is_some_and(|methods| methods.contains(&method))
 }
 
 fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
     match base {
-        Val::List(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "push"
-                | "pop"
-                | "map"
-                | "filter"
-                | "fold"
-                | "any"
-                | "all"
-                | "sort"
-                | "sort_by"
-                | "enumerate"
-                | "zip"
-                | "concat"
-                | "join"
-                | "reverse"
-                | "contains"
-                | "index_of"
-        ),
-        Val::Map(_) | Val::Dict(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "insert"
-                | "remove"
-                | "keys"
-                | "values"
-                | "entries"
-                | "contains_key"
-                | "contains"
-        ),
-        Val::Set(_) => matches!(
-            method,
-            "len"
-                | "insert"
-                | "remove"
-                | "contains"
-                | "union"
-                | "intersect"
-                | "difference"
-                | "is_subset"
-                | "is_superset"
-                | "symmetric_difference"
-        ),
-        Val::Str(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "contains"
-                | "trim"
-                | "trim_indent"
-                | "lower"
-                | "upper"
-                | "chars"
-                | "split"
-                | "starts_with"
-                | "ends_with"
-                | "replace"
-                | "slice"
-                | "parse_int"
-                | "parse_decimal"
-                | "parse_bool"
-                | "parse"
-                | "byte_len"
-                | "utf16_len"
-                | "find"
-                | "lines"
-                | "repeat"
-                | "to_ascii"
-                | "to_utf8"
-                | "to_utf16"
-                | "to_utf32"
-        ),
-        Val::Variant { ty, .. } if ty == "Option" => {
-            matches!(
-                method,
-                "is_some"
-                    | "is_none"
-                    | "unwrap_or"
-                    | "map"
-                    | "and_then"
-                    | "ok_or"
-                    | "filter"
-                    | "or_else"
-            )
-        }
-        Val::Variant { ty, .. } if ty == "Result" => matches!(
-            method,
-            "is_ok"
-                | "is_err"
-                | "unwrap_or"
-                | "map"
-                | "map_err"
-                | "and_then"
-                | "or_else"
-                | "unwrap_or_else"
-        ),
-        _ => false,
+        Val::Fixed { .. } => false,
+        Val::Str(_) if matches!(method, "to_bytes" | "to_bytes_le" | "to_bytes_be") => false,
+        _ => is_valid_builtin_method(base, method),
     }
 }
 
@@ -1070,13 +997,6 @@ fn call_host_method(base: Val, method: &str, args: &[Val]) -> EvalResult<Val> {
                     .map(|s| some(str_(&s)))
                     .unwrap_or_else(none))
             }
-            "encode" => Ok(str_(&crate::host::hex_encode(&bytes))),
-            "decode" => match args.first() {
-                Some(Val::Str(s)) => Ok(crate::host::hex_decode(s)
-                    .map(|b| some(Val::Bytes(b)))
-                    .unwrap_or_else(none)),
-                _ => Err("bytes.decode expects Utf8".to_string()),
-            },
             "to_string" => Ok(str_(&pretty(&Val::Bytes(bytes)))),
             _ => Err(format!("unsupported bytes method `{method}`")),
         },
@@ -2052,9 +1972,7 @@ pub fn call_method(
                         } else {
                             None
                         };
-                        Ok(value
-                            .map(|n| some(int128(n)))
-                            .unwrap_or_else(none))
+                        Ok(value.map(|n| some(int128(n))).unwrap_or_else(none))
                     }
                 }
                 _ => Err("parse() expects Utf8".to_string()),

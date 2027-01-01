@@ -3,11 +3,10 @@ use std::path::PathBuf;
 use lt_hir::{check_entries, DecimalWidth, MapLoader};
 use lt_interp::host::{dec_div, dec_rem};
 use lt_interp::{
-    err, fixed, invoke_fn, new_ctx, none, num_error, ok, some, val_eq, IntType, IntValue,
-    NumError, Val,
+    err, fixed, invoke_fn, new_ctx, none, num_error, ok, some, val_eq, IntType, IntValue, NumError,
+    Val,
 };
 use lt_ir::{lower_program, IrProgram};
-
 
 #[test]
 fn decimal_division_is_exact_at_nonzero_base_scale() {
@@ -129,10 +128,7 @@ fn contextual_parse_accepts_signed_minima_and_rejects_overflow() {
 fn decimal_and_fixed_remainder_handle_signed_minimum() {
     assert_eq!(dec_rem((i128::MIN, 1), (-1, 1)), Ok((0, 1)));
     assert_eq!(dec_rem((-700, 2), (200, 2)), Ok((-100, 2)));
-    assert_eq!(
-        dec_rem((100, 1), (0, 1)),
-        Err(NumError::DivisionByZero)
-    );
+    assert_eq!(dec_rem((100, 1), (0, 1)), Err(NumError::DivisionByZero));
 
     let ir = lower(
         &[(

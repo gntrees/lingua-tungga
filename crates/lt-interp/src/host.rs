@@ -406,16 +406,6 @@ pub fn dec_rem(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
     Ok((rem, scale))
 }
 
-pub fn dec_round_scaled(args: &[Val], mode: &Val) -> Result<(i128, u8), NumError> {
-    let num = match args.first() {
-        Some(Val::Int(v)) => *v,
-        Some(Val::Decimal { coef, .. }) => *coef,
-        _ => return Err(NumError::Overflow),
-    };
-    let _ = mode;
-    Ok((num, 0))
-}
-
 // --- Bytes -------------------------------------------------------------
 
 pub fn bytes_to_str(kind: lt_hir::TextType, bytes: &[u8], little: bool) -> Option<String> {
