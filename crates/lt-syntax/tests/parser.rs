@@ -1465,11 +1465,15 @@ fn locals_typed_mutable_assignment_and_destructuring() {
         panic!("expected immutable destructure, got {:?}", stmts[5]);
     };
     assert_eq!(path, &vec!["Point".to_string()]);
-    assert_eq!(
-        fields[0],
-        ("x2".to_string(), Some("horizontal".to_string()))
-    );
-    assert_eq!(fields[1], ("y2".to_string(), None));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x2" && alias == "horizontal"
+    ));
+    assert!(matches!(
+        &fields[1],
+        DestructureField::Binding { field, alias: None, .. } if field == "y2"
+    ));
     let Stmt::LetDestructure { mutable: true, .. } = &stmts[6] else {
         panic!("expected mutable destructure, got {:?}", stmts[6]);
     };
@@ -2191,8 +2195,15 @@ fn destructuring_uses_as_for_field_aliases_and_rejects_old_form() {
     else {
         panic!("expected immutable destructure, got {:?}", stmts[0]);
     };
-    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
-    assert_eq!(fields[1], ("y".to_string(), None));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x" && alias == "horizontal"
+    ));
+    assert!(matches!(
+        &fields[1],
+        DestructureField::Binding { field, alias: None, .. } if field == "y"
+    ));
     let Stmt::LetDestructure {
         mutable: true,
         fields,
@@ -2201,7 +2212,11 @@ fn destructuring_uses_as_for_field_aliases_and_rejects_old_form() {
     else {
         panic!("expected mutable destructure, got {:?}", stmts[1]);
     };
-    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x" && alias == "horizontal"
+    ));
 
     for src in [
         "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x, y } :: p\n  }\n}\n",
@@ -2474,4 +2489,24 @@ fn bytes_literal_parses_to_bytes_expression() {
     assert!(
         matches!(binding.value.as_ref(), Some(Expr::Bytes { value, .. }) if value == &vec![b'h', b'i', 0])
     );
+}
+
+#[test]
+fn nested_struct_destructuring_parses_recursively() {
+    let file = parse_ok(
+        "a :: package {\n  f :: (t: Tagged) {\n    Tagged { point: Point { x as px, y }, label } :: t\n  }\n}\n",
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::LetDestructure { fields, .. } = &stmts[0] else {
+        panic!("expected destructuring");
+    };
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Nested { field, path, fields: inner, .. }
+            if field == "point" && path == &vec!["Point".to_string()] && inner.len() == 2
+    ));
+    assert!(matches!(
+        &fields[1],
+        DestructureField::Binding { field, alias: None, .. } if field == "label"
+    ));
 }

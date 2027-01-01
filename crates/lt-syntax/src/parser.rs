@@ -3046,43 +3046,7 @@ impl<'a> Parser<'a> {
             );
         }
         self.expect(TokenKind::LBrace, "to start the destructuring list")?;
-        let mut fields = Vec::new();
-        while !self.at(&TokenKind::RBrace) {
-            if self.at_eof() {
-                self.error_here("unexpected end of file in a destructuring pattern");
-                return None;
-            }
-            let (first, first_span) = self.expect_any_name("as a field to destructure")?;
-            if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
-                let op = if self.at(&TokenKind::ColonEq) {
-                    ":="
-                } else {
-                    "::"
-                };
-                self.bump();
-                let (source, _) = self.expect_any_name("after the alias operator")?;
-                let (line, col) = self.position(first_span.start);
-                self.error(
-                    format!(
-                        "old destructuring alias `{first} {op} {source}` is not supported; write `{source} as {first}`"
-                    ),
-                    Span::new(first_span.start, self.last_end),
-                    line,
-                    col,
-                );
-                fields.push((source, Some(first)));
-            } else if self.at_contextual("as") {
-                self.bump();
-                let (alias, _) = self.expect_soft_name("as a destructuring alias")?;
-                fields.push((first, Some(alias)));
-            } else {
-                fields.push((first, None));
-            }
-            if self.eat(&TokenKind::Comma).is_none() {
-                break;
-            }
-        }
-        self.expect(TokenKind::RBrace, "to close the destructuring list")?;
+        let fields = self.parse_destructure_fields()?;
         let mutable = if self.eat(&TokenKind::ColonColon).is_some() {
             false
         } else if self.eat(&TokenKind::ColonEq).is_some() {
@@ -3102,6 +3066,74 @@ impl<'a> Parser<'a> {
             value,
             span: Span::new(start, self.last_end),
         })
+    }
+
+    fn parse_destructure_fields(&mut self) -> Option<Vec<DestructureField>> {
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            if self.at_eof() {
+                self.error_here("unexpected end of file in a destructuring pattern");
+                return None;
+            }
+            let (first, first_span) = self.expect_any_name("as a field to destructure")?;
+            let field_start = first_span.start;
+            if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
+                let op = if self.at(&TokenKind::ColonEq) { ":=" } else { "::" };
+                self.bump();
+                let (source, _) = self.expect_any_name("after the alias operator")?;
+                let (line, col) = self.position(first_span.start);
+                self.error(
+                    format!(
+                        "old destructuring alias `{first} {op} {source}` is not supported; write `{source} as {first}`"
+                    ),
+                    Span::new(first_span.start, self.last_end),
+                    line,
+                    col,
+                );
+                fields.push(DestructureField::Binding {
+                    field: source,
+                    alias: Some(first),
+                    span: Span::new(field_start, self.last_end),
+                });
+            } else if self.at(&TokenKind::Colon) {
+                self.bump();
+                let (first_seg, _) = self.expect_soft_name("as the nested destructuring type")?;
+                let mut nested_path = vec![first_seg];
+                while self.eat(&TokenKind::Dot).is_some() {
+                    nested_path.push(
+                        self.expect_member_name("after `.` in a nested destructuring path")?
+                            .0,
+                    );
+                }
+                self.expect(TokenKind::LBrace, "to start the nested destructuring list")?;
+                let nested = self.parse_destructure_fields()?;
+                fields.push(DestructureField::Nested {
+                    field: first,
+                    path: nested_path,
+                    fields: nested,
+                    span: Span::new(field_start, self.last_end),
+                });
+            } else if self.at_contextual("as") {
+                self.bump();
+                let (alias, _) = self.expect_soft_name("as a destructuring alias")?;
+                fields.push(DestructureField::Binding {
+                    field: first,
+                    alias: Some(alias),
+                    span: Span::new(field_start, self.last_end),
+                });
+            } else {
+                fields.push(DestructureField::Binding {
+                    field: first,
+                    alias: None,
+                    span: Span::new(field_start, self.last_end),
+                });
+            }
+            if self.eat(&TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, "to close the destructuring list")?;
+        Some(fields)
     }
 
     fn parse_assign(&mut self) -> Option<Stmt> {

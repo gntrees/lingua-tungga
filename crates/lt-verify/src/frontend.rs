@@ -991,12 +991,29 @@ impl<'a> LowerCtx<'a> {
                 mutable,
                 fields,
                 value,
+                span,
                 ..
-            } => Stmt::LetDestructure {
-                mutable: *mutable,
-                fields: fields.clone(),
-                e: self.convert_expr(value),
-            },
+            } => {
+                let mut flat = Vec::new();
+                let mut nested = false;
+                for field in fields {
+                    match field {
+                        sast::DestructureField::Binding { field, alias, .. } => {
+                            flat.push((field.clone(), alias.clone()));
+                        }
+                        sast::DestructureField::Nested { .. } => nested = true,
+                    }
+                }
+                if nested {
+                    unsupported_stmt(self.src, *span, "nested-destructuring")
+                } else {
+                    Stmt::LetDestructure {
+                        mutable: *mutable,
+                        fields: flat,
+                        e: self.convert_expr(value),
+                    }
+                }
+            }
             sast::Stmt::Assign { name, value, .. } => Stmt::Assign {
                 name: name.clone(),
                 e: self.convert_expr(value),

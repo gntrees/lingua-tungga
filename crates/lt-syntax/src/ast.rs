@@ -368,11 +368,11 @@ pub enum Stmt {
         span: Span,
     },
     /// `Point { y, x as horizontal } :: p` (immutable) or `:= p` (mutable).
-    /// Each field is `(source_field_name, optional_local_alias)`.
+    /// Fields may nest using `field: Type { ... }`.
     LetDestructure {
         mutable: bool,
         path: Vec<String>,
-        fields: Vec<(String, Option<String>)>,
+        fields: Vec<DestructureField>,
         value: Expr,
         span: Span,
     },
@@ -407,6 +407,30 @@ pub enum Stmt {
         span: Span,
     },
     Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DestructureField {
+    Binding {
+        field: String,
+        alias: Option<String>,
+        span: Span,
+    },
+    Nested {
+        field: String,
+        path: Vec<String>,
+        fields: Vec<DestructureField>,
+        span: Span,
+    },
+}
+
+impl DestructureField {
+    pub fn span(&self) -> Span {
+        match self {
+            DestructureField::Binding { span, .. }
+            | DestructureField::Nested { span, .. } => *span,
+        }
+    }
 }
 
 impl Stmt {

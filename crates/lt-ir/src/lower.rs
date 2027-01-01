@@ -2620,24 +2620,62 @@ impl<'a> Lowerer<'a> {
                 mutable: false,
                 value: value_ir,
             }];
-            for (field, alias) in fields {
-                let binding = alias.clone().unwrap_or_else(|| field.clone());
-                let ty = self.field_type(&value_ty, field);
-                self.declare(&binding, ty.clone());
-                out.push(IrStmt::Let {
-                    name: binding,
-                    ty: ty.clone(),
-                    mutable: *mutable,
-                    value: IrExpr::Field {
-                        base: Box::new(IrExpr::Var(temp.clone())),
-                        name: field.clone(),
-                        ty,
-                    },
-                });
-            }
+            self.lower_destructure_fields(&temp, &value_ty, fields, *mutable, &mut out);
             return out;
         }
         vec![self.stmt(stmt)]
+    }
+
+    fn lower_destructure_fields(
+        &mut self,
+        base: &str,
+        base_ty: &Ty,
+        fields: &[ast::DestructureField],
+        mutable: bool,
+        out: &mut Vec<IrStmt>,
+    ) {
+        for field in fields {
+            match field {
+                ast::DestructureField::Binding {
+                    field: name,
+                    alias,
+                    ..
+                } => {
+                    let binding = alias.clone().unwrap_or_else(|| name.clone());
+                    let ty = self.field_type(base_ty, name);
+                    self.declare(&binding, ty.clone());
+                    out.push(IrStmt::Let {
+                        name: binding,
+                        ty: ty.clone(),
+                        mutable,
+                        value: IrExpr::Field {
+                            base: Box::new(IrExpr::Var(base.to_string())),
+                            name: name.clone(),
+                            ty,
+                        },
+                    });
+                }
+                ast::DestructureField::Nested {
+                    field: name,
+                    fields: nested,
+                    ..
+                } => {
+                    let nested_ty = self.field_type(base_ty, name);
+                    let nested_temp = self.temp("destructured_nested");
+                    out.push(IrStmt::Let {
+                        name: nested_temp.clone(),
+                        ty: nested_ty.clone(),
+                        mutable: false,
+                        value: IrExpr::Field {
+                            base: Box::new(IrExpr::Var(base.to_string())),
+                            name: name.clone(),
+                            ty: nested_ty.clone(),
+                        },
+                    });
+                    self.lower_destructure_fields(&nested_temp, &nested_ty, nested, mutable, out);
+                }
+            }
+        }
     }
 
     fn field_type(&self, ty: &Ty, field: &str) -> Ty {

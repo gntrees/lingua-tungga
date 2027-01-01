@@ -1322,18 +1322,12 @@ impl Formatter<'_> {
                 value,
                 ..
             } => {
-                let rendered: Vec<String> = fields
-                    .iter()
-                    .map(|(field, alias)| match alias {
-                        Some(alias) if alias != field => format!("{field} as {alias}"),
-                        _ => field.clone(),
-                    })
-                    .collect();
+                let rendered = destructure_fields_text(fields);
                 let op = if *mutable { ":=" } else { "::" };
                 format!(
                     "{} {{ {} }} {op} {}",
                     path.join("."),
-                    rendered.join(", "),
+                    rendered,
                     self.expr(value, indent)
                 )
             }
@@ -1888,6 +1882,29 @@ fn pattern_text(pattern: &Pattern) -> String {
             out
         }
     }
+}
+
+fn destructure_fields_text(fields: &[DestructureField]) -> String {
+    fields
+        .iter()
+        .map(|field| match field {
+            DestructureField::Binding { field, alias, .. } => match alias {
+                Some(alias) if alias != field => format!("{field} as {alias}"),
+                _ => field.clone(),
+            },
+            DestructureField::Nested {
+                field,
+                path,
+                fields,
+                ..
+            } => format!(
+                "{field}: {} {{ {} }}",
+                path.join("."),
+                destructure_fields_text(fields)
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn escape_bytes(value: &[u8]) -> String {

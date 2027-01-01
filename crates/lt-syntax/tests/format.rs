@@ -832,3 +832,10 @@ fn bytes_literals_format_canonically_and_idempotently() {
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
+
+#[test]
+fn nested_struct_destructuring_formats_canonically() {
+    let src = "a :: package {\n  f :: (t: Tagged) {\n    Tagged { point: Point { x as px, y }, label } :: t\n  }\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}

@@ -4246,8 +4246,10 @@ impl IdentScan {
             }
             ast::Stmt::LetDestructure { fields, value, .. } => {
                 self.expr(value);
-                for (field, alias) in fields {
-                    self.declare(alias.as_deref().unwrap_or(field));
+                let mut names = Vec::new();
+                destructure_binding_names(fields, &mut names);
+                for name in names {
+                    self.declare(&name);
                 }
             }
             ast::Stmt::Assign { value, .. } => self.expr(value),
@@ -6074,40 +6076,18 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             let decl = decl.clone();
-                            self.check_struct_pattern_path(path, type_name, *span);
+                            let type_name = type_name.clone();
+                            let args = args.clone();
+                            self.check_struct_pattern_path(path, &type_name, *span);
                             let subst: Subst = decl
                                 .generics
                                 .iter()
                                 .cloned()
                                 .zip(args.iter().cloned())
                                 .collect();
-                            if path.len() > 1 {
-                                self.diag(
-                                    *span,
-                                    "destructuring paths are single names".to_string(),
-                                );
-                            }
-                            let mut seen = Vec::new();
-                            for (field, alias) in fields {
-                                let Some(declared) = decl.fields.iter().find(|f| f.name == *field)
-                                else {
-                                    self.diag(
-                                        *span,
-                                        format!("`{}` has no field `{field}`", type_name.name),
-                                    );
-                                    continue;
-                                };
-                                if seen.contains(field) {
-                                    self.diag(
-                                        *span,
-                                        format!("field `{field}` is destructured twice"),
-                                    );
-                                }
-                                seen.push(field.clone());
-                                let binding = alias.clone().unwrap_or_else(|| field.clone());
-                                let ty = substitute(&declared.ty, &subst);
-                                self.declare_local(&binding, ty, *mutable, *span);
-                            }
+                            self.check_destructure_fields(
+                                &type_name, &subst, fields, *mutable, *span,
+                            );
                         }
                         Ty::Error => {}
                         other => {
@@ -7705,6 +7685,94 @@ impl<'a> Checker<'a> {
                     type_name.name
                 ),
             );
+        }
+    }
+
+    fn check_destructure_fields(
+        &mut self,
+        type_name: &TypeName,
+        subst: &Subst,
+        fields: &[ast::DestructureField],
+        mutable: bool,
+        span: Span,
+    ) {
+        let Some(decl) = self.program.struct_of(type_name).cloned() else {
+            self.diag(span, format!("`{}` is not a struct", type_name.name));
+            return;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for field in fields {
+            let (field_name, field_span) = match field {
+                ast::DestructureField::Binding { field, span, .. } => (field.as_str(), *span),
+                ast::DestructureField::Nested { field, span, .. } => (field.as_str(), *span),
+            };
+            let Some(declared) = decl.fields.iter().find(|f| f.name == field_name) else {
+                self.diag(
+                    field_span,
+                    format!("`{}` has no field `{field_name}`", type_name.name),
+                );
+                continue;
+            };
+            if seen.iter().any(|name| name == field_name) {
+                self.diag(
+                    field_span,
+                    format!("field `{field_name}` is destructured twice"),
+                );
+            } else {
+                seen.push(field_name.to_string());
+            }
+            let field_ty = substitute(&declared.ty, subst);
+            match field {
+                ast::DestructureField::Binding { alias, .. } => {
+                    let binding = alias.clone().unwrap_or_else(|| field_name.to_string());
+                    self.declare_local(&binding, field_ty, mutable, field_span);
+                }
+                ast::DestructureField::Nested {
+                    path,
+                    fields: nested,
+                    span: nested_span,
+                    ..
+                } => {
+                    let resolved = self.resolve_deep(&field_ty);
+                    match resolved {
+                        Ty::Named(nested_name, nested_args) => {
+                            if self.program.struct_of(&nested_name).is_none() {
+                                self.diag(
+                                    *nested_span,
+                                    format!(
+                                        "nested destructuring field `{field_name}` is not a struct"
+                                    ),
+                                );
+                                continue;
+                            }
+                            self.check_struct_pattern_path(path, &nested_name, *nested_span);
+                            let nested_decl = self.program.struct_of(&nested_name).cloned();
+                            let nested_subst: Subst = nested_decl
+                                .map(|decl| {
+                                    decl.generics
+                                        .iter()
+                                        .cloned()
+                                        .zip(nested_args.iter().cloned())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            self.check_destructure_fields(
+                                &nested_name, &nested_subst, nested, mutable, *nested_span,
+                            );
+                        }
+                        Ty::Error => {}
+                        other => {
+                            let shown = self.display_ty(&other);
+                            self.diag(
+                                *nested_span,
+                                format!(
+                                    "nested destructuring field `{field_name}` must be a struct, found `{shown}`"
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -11376,5 +11444,18 @@ impl<'a> Checker<'a> {
         self.record_type(expr, &result);
         self.scopes.pop();
         Some(result)
+    }
+}
+
+fn destructure_binding_names(fields: &[ast::DestructureField], out: &mut Vec<String>) {
+    for field in fields {
+        match field {
+            ast::DestructureField::Binding { field, alias, .. } => {
+                out.push(alias.clone().unwrap_or_else(|| field.clone()));
+            }
+            ast::DestructureField::Nested { fields, .. } => {
+                destructure_binding_names(fields, out);
+            }
+        }
     }
 }
