@@ -2026,7 +2026,16 @@ impl<'a> Ctx<'a> {
                 let save_types = self.var_types.clone();
                 let mut binds = Vec::new();
                 let mut conds = Vec::new();
-                self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
+                let mut pattern_prelude = Vec::new();
+                self.pattern_bind(
+                    &arm.pattern,
+                    &scrut,
+                    &scrut_ty,
+                    &mut binds,
+                    &mut conds,
+                    &mut pattern_prelude,
+                );
+                prelude.extend(pattern_prelude);
                 let irrefutable =
                     matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
                 let final_branch = irrefutable || last;
@@ -2072,7 +2081,16 @@ impl<'a> Ctx<'a> {
             let save_types = self.var_types.clone();
             let mut binds = Vec::new();
             let mut conds = Vec::new();
-            self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
+            let mut pattern_prelude = Vec::new();
+            self.pattern_bind(
+                &arm.pattern,
+                &scrut,
+                &scrut_ty,
+                &mut binds,
+                &mut conds,
+                &mut pattern_prelude,
+            );
+            prelude.extend(pattern_prelude);
             let cond = if conds.is_empty() {
                 "true".to_string()
             } else {
@@ -2132,6 +2150,7 @@ impl<'a> Ctx<'a> {
         ty: &Ty,
         binds: &mut Vec<String>,
         conds: &mut Vec<String>,
+        preludes: &mut Vec<String>,
     ) {
         let ty = self.resolve(ty);
         match pattern {
@@ -2145,6 +2164,7 @@ impl<'a> Ctx<'a> {
                     let _ = self.meta_name(&resolved, MetaKind::Eq);
                 }
                 let lit_frag = self.expr(lit, 0);
+                preludes.extend(lit_frag.prelude);
                 let cond = self.binary(BinOp::Eq, value, &lit_frag.code, &resolved);
                 conds.push(cond);
             }
@@ -2166,7 +2186,7 @@ impl<'a> Ctx<'a> {
                 let structural = self.resolve(ty);
                 for (name, field_ty, pattern) in fields {
                     let field_expr = format!("{value}.{}", field(name));
-                    self.pattern_bind(pattern, &field_expr, field_ty, binds, conds);
+                    self.pattern_bind(pattern, &field_expr, field_ty, binds, conds, preludes);
                     let _ = &structural;
                 }
             }
@@ -2181,7 +2201,7 @@ impl<'a> Ctx<'a> {
                     if tag == 1 {
                         for (index, pattern) in args.iter().enumerate() {
                             let payload_ty = payload.get(index).cloned().unwrap_or(Ty::Error);
-                            self.pattern_bind(pattern, value, &payload_ty, binds, conds);
+                            self.pattern_bind(pattern, value, &payload_ty, binds, conds, preludes);
                         }
                     }
                     return;
@@ -2224,7 +2244,7 @@ impl<'a> Ctx<'a> {
                     } else {
                         format!("{value}.u.{member}.value{index}")
                     };
-                    self.pattern_bind(pattern, &accessor, &payload_ty, binds, conds);
+                    self.pattern_bind(pattern, &accessor, &payload_ty, binds, conds, preludes);
                 }
             }
         }

@@ -5888,3 +5888,49 @@ expose { pick }
         "duplicate literal pattern",
     );
 }
+
+#[test]
+fn comparison_auto_propagates_num_error_results() {
+    let ok = r#"
+compare_sum :: (a: I64, b: I64, c: I64, d: I64) -> Result<Bool, NumError> {
+  a + b > c + d
+}
+
+same :: (a: I64, b: I64) -> Result<Bool, NumError> {
+  a + 1 == b + 1
+}
+
+plain :: (a: I64, b: I64) -> Bool {
+  a < b
+}
+
+expose { compare_sum, same, plain }
+"#;
+    assert_ok(&one("cmp_prop_ok", ok), "cmp_prop_ok.lt");
+
+    let logic = r#"
+bad :: (a: I64, b: I64) -> Bool {
+  a + b > 0 && true
+}
+
+expose { bad }
+"#;
+    assert_has(&one("cmp_logic", logic), "cmp_logic.lt", "Bool");
+
+    let arbitrary = r#"
+fail :: () -> Result<I64, Utf8> {
+  Err("no")
+}
+
+check :: () -> Bool {
+  fail() == 1
+}
+
+expose { fail, check }
+"#;
+    assert_has(
+        &one("cmp_arbitrary", arbitrary),
+        "cmp_arbitrary.lt",
+        "Result operand must be handled",
+    );
+}

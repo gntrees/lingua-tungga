@@ -861,13 +861,43 @@ impl<'a> Lowerer<'a> {
         target_ty: &Ty,
     ) -> IrExpr {
         let mut prefix = Vec::new();
-        self.numeric_result_at(kind, operands, extra, 0, &mut prefix, &result_ty, target_ty)
+        self.numeric_result_at(
+            kind,
+            None,
+            operands,
+            extra,
+            0,
+            &mut prefix,
+            &result_ty,
+            target_ty,
+        )
+    }
+
+    fn numeric_compare_result(
+        &mut self,
+        op: BinOp,
+        operands: &[(IrExpr, Ty)],
+        result_ty: Ty,
+        target_ty: &Ty,
+    ) -> IrExpr {
+        let mut prefix = Vec::new();
+        self.numeric_result_at(
+            Builtin::IntAdd,
+            Some(op),
+            operands,
+            &[],
+            0,
+            &mut prefix,
+            &result_ty,
+            target_ty,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn numeric_result_at(
         &mut self,
         kind: Builtin,
+        compare_op: Option<BinOp>,
         operands: &[(IrExpr, Ty)],
         extra: &[(IrExpr, Ty)],
         index: usize,
@@ -876,6 +906,27 @@ impl<'a> Lowerer<'a> {
         target_ty: &Ty,
     ) -> IrExpr {
         if index == operands.len() + extra.len() {
+            if let Some(op) = compare_op {
+                let mut iter = prefix.clone().into_iter();
+                let lhs = iter
+                    .next()
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                let rhs = iter
+                    .next()
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                let comparison = IrExpr::Bin {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    ty: Ty::Bool,
+                };
+                return IrExpr::NewVariant {
+                    target: VariantRef::Result,
+                    variant: runtime_tag(result_ty, "Ok"),
+                    args: vec![comparison],
+                    ty: result_ty.clone(),
+                };
+            }
             let mut iter = prefix.clone().into_iter();
             let receiver = iter
                 .next()
@@ -914,6 +965,7 @@ impl<'a> Lowerer<'a> {
                 prefix.push(ok_value);
                 let body = self.numeric_result_at(
                     kind,
+                    compare_op,
                     operands,
                     extra,
                     index + 1,
@@ -974,6 +1026,7 @@ impl<'a> Lowerer<'a> {
             prefix.push(coerced);
             let body = self.numeric_result_at(
                 kind,
+                compare_op,
                 operands,
                 extra,
                 index + 1,
@@ -998,6 +1051,7 @@ impl<'a> Lowerer<'a> {
         prefix.push(coerced);
         let body = self.numeric_result_at(
             kind,
+            compare_op,
             operands,
             extra,
             index + 1,
@@ -3206,13 +3260,14 @@ impl<'a> Lowerer<'a> {
                     Ty::Result(ok, _) if matches!(**ok, Ty::DecimalFixed { .. }) => {
                         Some((**ok).clone())
                     }
+                    Ty::Result(ok, _) if matches!(**ok, Ty::Bool) => Some(Ty::Bool),
                     _ => None,
                 };
                 let arithmetic = matches!(
                     op,
                     AstBinOp::Add | AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Rem
                 );
-                if let (Some(base), true) = (result_base, arithmetic) {
+                if let (Some(base), true) = (result_base.clone(), arithmetic) {
                     if let Ty::DecimalFixed { scale, width } = base {
                         let lhs_ty = self.ty_of(lhs);
                         let rhs_ty = self.ty_of(rhs);
@@ -3260,6 +3315,50 @@ impl<'a> Lowerer<'a> {
                     let rhs_ir = self.expr(rhs);
                     let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
                     return self.numeric_result_builtin(kind, &operands, &[], ty, &base);
+                }
+                let comparison = matches!(
+                    op,
+                    AstBinOp::Eq
+                        | AstBinOp::Ne
+                        | AstBinOp::Lt
+                        | AstBinOp::Le
+                        | AstBinOp::Gt
+                        | AstBinOp::Ge
+                );
+                if result_base.is_some() && comparison {
+                    let strip = |ty: &Ty| match ty {
+                        Ty::Result(ok, err) if matches!(err.as_ref(), Ty::Named(name, _) if name.name == "NumError") => {
+                            (**ok).clone()
+                        }
+                        other => other.clone(),
+                    };
+                    let lhs_ty = self.ty_of(lhs);
+                    let rhs_ty = self.ty_of(rhs);
+                    let left_base = strip(&lhs_ty);
+                    let right_base = strip(&rhs_ty);
+                    let target = if matches!(
+                        (&left_base, &right_base),
+                        (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                    ) {
+                        Ty::Decimal
+                    } else if matches!(left_base, Ty::DecimalFixed { .. }) {
+                        left_base.clone()
+                    } else if matches!(right_base, Ty::DecimalFixed { .. }) {
+                        right_base.clone()
+                    } else if matches!(left_base, Ty::Decimal) || matches!(right_base, Ty::Decimal)
+                    {
+                        Ty::Decimal
+                    } else if matches!(left_base, Ty::Fixed(_)) {
+                        left_base.clone()
+                    } else if matches!(right_base, Ty::Fixed(_)) {
+                        right_base.clone()
+                    } else {
+                        left_base.clone()
+                    };
+                    let lhs_ir = self.expr(lhs);
+                    let rhs_ir = self.expr(rhs);
+                    let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
+                    return self.numeric_compare_result(lower_binop(*op), &operands, ty, &target);
                 }
                 if let Ty::Fixed(kind) = ty.clone() {
                     let receiver = self.expr(lhs);

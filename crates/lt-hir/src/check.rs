@@ -5551,6 +5551,33 @@ impl<'a> Checker<'a> {
         Some((base, wrapped))
     }
 
+    fn comparison_operand(&mut self, ty: &Ty, span: Span) -> Option<(Ty, bool)> {
+        let resolved = self.resolve_deep(ty);
+        if resolved.is_error() {
+            return None;
+        }
+        match resolved {
+            Ty::Result(ok, err) => {
+                let err = self.resolve_deep(&err);
+                let expected = self.num_error_ty();
+                if !matches!(err, Ty::Error) && err != expected {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return None;
+                }
+                let base = self.resolve_deep(&ok);
+                if base.is_error() {
+                    return None;
+                }
+                Some((base, true))
+            }
+            other => Some((other, false)),
+        }
+    }
+
     /// In ghost/spec contexts, checked arithmetic is lowered as a predicate
     /// over the unwrapped result. Keep ordinary code strict.
     fn unwrap_spec_result(&mut self, ty: Ty) -> Ty {
@@ -7021,8 +7048,25 @@ impl<'a> Checker<'a> {
             }
             BinOp::Eq | BinOp::Ne => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.unwrap_spec_result(left_raw);
-                let right = self.unwrap_spec_result(right_raw);
+                let (left, left_wrapped, right, right_wrapped) = if self.in_spec {
+                    (
+                        self.unwrap_spec_result(left_raw),
+                        false,
+                        self.unwrap_spec_result(right_raw),
+                        false,
+                    )
+                } else {
+                    let Some((left, left_wrapped)) = self.comparison_operand(&left_raw, lhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    let Some((right, right_wrapped)) =
+                        self.comparison_operand(&right_raw, rhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    (left, left_wrapped, right, right_wrapped)
+                };
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
@@ -7057,12 +7101,34 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                Ty::Bool
+                if left_wrapped || right_wrapped {
+                    let error = self.num_error_ty();
+                    Ty::result(Ty::Bool, error)
+                } else {
+                    Ty::Bool
+                }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.unwrap_spec_result(left_raw);
-                let right = self.unwrap_spec_result(right_raw);
+                let (left, left_wrapped, right, right_wrapped) = if self.in_spec {
+                    (
+                        self.unwrap_spec_result(left_raw),
+                        false,
+                        self.unwrap_spec_result(right_raw),
+                        false,
+                    )
+                } else {
+                    let Some((left, left_wrapped)) = self.comparison_operand(&left_raw, lhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    let Some((right, right_wrapped)) =
+                        self.comparison_operand(&right_raw, rhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    (left, left_wrapped, right, right_wrapped)
+                };
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
@@ -7118,7 +7184,12 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                Ty::Bool
+                if left_wrapped || right_wrapped {
+                    let error = self.num_error_ty();
+                    Ty::result(Ty::Bool, error)
+                } else {
+                    Ty::Bool
+                }
             }
             BinOp::And | BinOp::Or => {
                 let left_raw = self.check_expr(lhs, Some(&Ty::Bool));
