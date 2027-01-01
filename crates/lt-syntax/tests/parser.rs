@@ -2155,6 +2155,27 @@ fn comments_inside_import_specs_and_items_are_rejected() {
         "{:#?}",
         inline.diagnostics
     );
+
+    let inline_exposure =
+        parse("a :: package {\n  A :: struct { x: I64 }\n  expose { A, // inline\n  }\n}\n");
+    assert_eq!(
+        inline_exposure
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("inline comments"))
+            .count(),
+        1,
+        "{:#?}",
+        inline_exposure.diagnostics
+    );
+    assert!(
+        !inline_exposure
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("inside an exposure")),
+        "{:#?}",
+        inline_exposure.diagnostics
+    );
 }
 
 #[test]

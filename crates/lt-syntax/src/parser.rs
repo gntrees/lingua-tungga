@@ -15,6 +15,8 @@ pub struct ParseOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+const INTERIOR_COMMENT_PREFIX: &str = "comments are not allowed inside";
+
 /// Parse a whole `.lt` source file. Never panics; errors are collected.
 pub fn parse(src: &str) -> ParseOutput {
     let (tokens, lex_errors) = crate::tokenize(src);
@@ -22,9 +24,9 @@ pub fn parse(src: &str) -> ParseOutput {
     let file = parser.parse_file();
     let mut diagnostics = lex_errors;
     for error in parser.errors {
-        let duplicate_inline_comment = error.message.starts_with("comments are not allowed inside")
+        let duplicate_inline_comment = error.message.starts_with(INTERIOR_COMMENT_PREFIX)
             && diagnostics.iter().any(|existing| {
-                existing.message.contains("inline comments")
+                existing.message == crate::lexer::INLINE_COMMENT_MESSAGE
                     && existing.span.start < error.span.end
                     && error.span.start < existing.span.end
             });

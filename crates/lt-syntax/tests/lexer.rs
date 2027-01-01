@@ -213,6 +213,15 @@ fn inline_comments_are_rejected_and_standalone_comments_are_allowed() {
         let (_, errors) = tokenize(src);
         assert!(errors.is_empty(), "{src:?}: {errors:#?}");
     }
+    let many = (0..600).map(|_| "/* c */").collect::<Vec<_>>().join(" ");
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many);
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(
+        started.elapsed().as_secs_f64() < 2.0,
+        "many comments on one line took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

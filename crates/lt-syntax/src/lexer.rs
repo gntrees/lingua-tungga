@@ -58,34 +58,87 @@ pub struct LexOutput {
 pub(crate) const INLINE_COMMENT_MESSAGE: &str =
     "inline comments are not allowed; put the comment on its own line";
 
-/// True when a comment shares its start or end line with non-whitespace code.
-/// Other comments on the same line do not count as code.
-pub(crate) fn comment_is_inline(src: &str, span: Span, comments: &[Span]) -> bool {
-    let line_start = src[..span.start]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let line_end = src[span.end..]
-        .find('\n')
-        .map(|index| span.end + index)
-        .unwrap_or(src.len());
-    let covered = |offset: usize| {
-        comments
-            .iter()
-            .any(|comment| offset >= comment.start && offset < comment.end)
-    };
-    let has_code = |from: usize, to: usize| {
-        let mut offset = from;
-        while offset < to {
-            let ch = src[offset..].chars().next().expect("char boundary");
-            if !covered(offset) && !ch.is_whitespace() {
-                return true;
-            }
-            offset += ch.len_utf8();
+/// Flags each comment that shares its start or end line with non-whitespace
+/// code. Other comments on the same line do not count as code. One pass over
+/// the source builds code runs, so many comments on one line stay fast.
+pub(crate) fn inline_comment_flags(src: &str, comments: &[Span]) -> Vec<bool> {
+    if comments.is_empty() {
+        return Vec::new();
+    }
+    let mut order: Vec<usize> = (0..comments.len()).collect();
+    order.sort_by_key(|&index| comments[index].start);
+    let sorted: Vec<Span> = order.iter().map(|&index| comments[index]).collect();
+
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut offset = 0usize;
+    let mut comment_index = 0usize;
+    while offset < src.len() {
+        while comment_index < sorted.len() && sorted[comment_index].end <= offset {
+            comment_index += 1;
         }
-        false
+        if comment_index < sorted.len()
+            && offset >= sorted[comment_index].start
+            && offset < sorted[comment_index].end
+        {
+            offset = sorted[comment_index].end;
+            continue;
+        }
+        let ch = src[offset..].chars().next().expect("char boundary");
+        if ch.is_whitespace() {
+            offset += ch.len_utf8();
+            continue;
+        }
+        let run_start = offset;
+        loop {
+            while comment_index < sorted.len() && sorted[comment_index].end <= offset {
+                comment_index += 1;
+            }
+            if comment_index < sorted.len()
+                && offset >= sorted[comment_index].start
+                && offset < sorted[comment_index].end
+            {
+                break;
+            }
+            let Some(next) = src[offset..].chars().next() else {
+                break;
+            };
+            if next.is_whitespace() {
+                break;
+            }
+            offset += next.len_utf8();
+        }
+        if offset > run_start {
+            runs.push((run_start, offset));
+        }
+    }
+
+    let newlines: Vec<usize> = src.match_indices('\n').map(|(index, _)| index).collect();
+    let line_bounds = |at: usize| -> (usize, usize) {
+        let index = newlines.partition_point(|&newline| newline < at);
+        let start = if index == 0 {
+            0
+        } else {
+            newlines[index - 1] + 1
+        };
+        let end = newlines.get(index).copied().unwrap_or(src.len());
+        (start, end)
     };
-    has_code(line_start, span.start) || has_code(span.end, line_end)
+    let has_code = |from: usize, to: usize| -> bool {
+        if from >= to {
+            return false;
+        }
+        let index = runs.partition_point(|&(_, end)| end <= from);
+        runs.get(index).is_some_and(|&(start, _)| start < to)
+    };
+
+    comments
+        .iter()
+        .map(|comment| {
+            let (start_line, _) = line_bounds(comment.start);
+            let (_, end_line) = line_bounds(comment.end);
+            has_code(start_line, comment.start) || has_code(comment.end, end_line)
+        })
+        .collect()
 }
 
 impl<'a> Lexer<'a> {
@@ -123,11 +176,13 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
+        let inline = inline_comment_flags(self.src, &self.comments);
         let inline_errors: Vec<LexError> = self
             .comments
             .iter()
-            .filter(|span| comment_is_inline(self.src, **span, &self.comments))
-            .map(|span| {
+            .zip(inline)
+            .filter(|(_, is_inline)| *is_inline)
+            .map(|(span, _)| {
                 let pos = line_col_at(self.src, span.start);
                 LexError::error(INLINE_COMMENT_MESSAGE, *span, pos.line, pos.col)
             })

@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
-use crate::lexer::{comment_is_inline, INLINE_COMMENT_MESSAGE};
-use crate::span::Span;
+use crate::lexer::{inline_comment_flags, INLINE_COMMENT_MESSAGE};
+use crate::span::{line_col_at, Span};
 use crate::token::TokenKind;
 
 pub const WIDTH: usize = 100;
@@ -117,7 +117,8 @@ impl Attachment {
                     .map(|import| import.group_span.unwrap_or(import.span)),
             );
         }
-        for span in comments {
+        let inline_comments = inline_comment_flags(src, comments);
+        for (comment_index, span) in comments.iter().enumerate() {
             let offset = span.start;
             if import_spans
                 .iter()
@@ -138,7 +139,7 @@ impl Attachment {
                     col,
                 });
             }
-            let text = normalize_comment(src, *span, comments)?;
+            let text = normalize_comment(src, *span, inline_comments[comment_index])?;
 
             let container = containers
                 .iter()
@@ -592,21 +593,15 @@ impl<'a> Collector<'a> {
     }
 }
 
-fn normalize_comment(src: &str, span: Span, comments: &[Span]) -> Result<String, CommentError> {
+fn normalize_comment(src: &str, span: Span, inline: bool) -> Result<String, CommentError> {
     let text = &src[span.start..span.end];
-    let col = src[..span.start]
-        .rsplit_once('\n')
-        .map_or(&src[..span.start], |(_, rest)| rest)
-        .chars()
-        .count() as u32
-        + 1;
-    let line = src[..span.start].matches('\n').count() as u32 + 1;
+    let pos = line_col_at(src, span.start);
 
-    if comment_is_inline(src, span, comments) {
+    if inline {
         return Err(CommentError {
             message: INLINE_COMMENT_MESSAGE.to_string(),
-            line,
-            col,
+            line: pos.line,
+            col: pos.col,
         });
     }
 
