@@ -1104,10 +1104,9 @@ declarations. `=` remains assignment only.
 `[]` list literal, `[:]`/`["k": v]` dict literal, `match`, `if` expression, lambda,
 template, tagged template, JSX, `?`, and bitwise/shift expressions (§8).
 
-**Blocks:** braces occur only as the body of a package/native declaration, a
-`struct`/`enum`/`handle`, procedure/lambda/`if`/`match` branch/loop/test body, or a nested
-struct construction. There is no standalone block statement; `x :: { … }` is illegal.
-Only procedure, `if`, and `match` bodies evaluate to their last expression.
+**Blocks:** only procedure, lambda, `if`/`match` branch, loop, and test bodies are blocks.
+Only procedure, `if`, and `match` bodies evaluate to their last expression. There is no
+standalone block statement; `x :: { … }` is illegal.
 
 **Lambda:** `(x) => expr` or `(x) => { ... }` (no `fn` keyword). A lambda captures values
 only (no mutable closures). `?` and `return` inside a lambda apply to the lambda; its
