@@ -4,18 +4,20 @@ One source for pure logic and data models that behave **identically** in TypeScr
 
 ```lt
 money :: package {
-  export Price :: struct {
+  Price :: struct {
     amount: Decimal<2, I64>
     currency: Utf8
   }
 
-  export format :: (p: Price) -> Utf8 {
+  format :: (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
+
+  expose { Price, format }
 }
 ```
 
-Declarations are Jai-shaped without Jai semantics: `name :: package { ... }` is the only top-level form; package items are name-first (`[export] [api] Name :: ...`); `::` is an immutable binding or definition (runtime expressions are allowed), `:=` declares a mutable local, `=` is assignment only, procedures/lambdas/test declarations use the same new forms (`f :: (params) -> Ret { }`, `(x) => expr`, `name :: test { }`), and imports are source-first (`source [as local] { items } :: import ["key"]`, e.g. `list, map, utf8 :: import "std"` for explicit stdlib packages; item re-exports use `json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"`).
+Declarations are Jai-shaped without Jai semantics: `name :: package { ... }` is the only top-level form; package items are name-first with contract modifiers after `::` (`Name [<Generics>] :: api [abi] <RHS>`, including `api(convert)`/`api(trap)`); visibility is a trailing `expose` block (`expose { ... }` public and `expose { ... } to billing, wallet/audit` qualified, including **Re-exposure**); `::` is an immutable binding or definition (runtime expressions are allowed), `:=` declares a mutable local, `=` is assignment only, procedures/lambdas/test declarations use the same new forms (`f :: (params) -> Ret { }`, `(x) => expr`, `name :: test { }`), and **Use declarations** are source-first (`source [as local] { items } :: use ["key"]`, e.g. `list, map, utf8 :: use "std"` for explicit stdlib packages). `import` and `export` are ordinary identifiers; old syntax is rejected with migration diagnostics.
 
 The same file compiles to five ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
 
@@ -50,7 +52,7 @@ lt update foo                      # re-resolve one dependency, rewrite lt.lock
 lt update --all                    # re-resolve the whole graph
 lt vendor                          # copy locked sources into vendor/
 lt verify src/money.lt            # verify contracts and models (add --level smt --solver builtin for SMT)
-lt migrate --write                 # migrate v3 imports to v5 syntax
+lt migrate --write                 # migrate v3 imports to v6 `use` syntax
 lt lsp                             # LSP over stdio
 lt playground                      # write the corpus JSON for the docs site -> out/corpus.json
 ```
@@ -65,7 +67,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 | | |
 |---|---|
-| Phase | 0.19.x — import v5, explicit `std` packages, native packages, verification, and `api abi` C ABI v1 |
+| Phase | 0.19.x — v6 Exposure/Use syntax, explicit `std` packages, native packages, verification, and `api abi` C ABI v1 |
 | Status | **experimental** — no compatibility promise before 1.0 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
@@ -75,7 +77,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ## Documentation
 
 - [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Most pages are built from `docs/` by the Vite + Solid app in `site/`; the landing page is `site/src/routes/index.tsx`.
-- [`docs/spec.md`](docs/spec.md) — language specification v5.0
+- [`docs/spec.md`](docs/spec.md) — language specification v6.0
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
 - [`AGENTS.md`](AGENTS.md) — agent navigation, workflow, issue tracker, and domain docs
@@ -85,7 +87,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 - [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, archive)
 - [`docs/agents/workflow.md`](docs/agents/workflow.md) — after-grill pipeline, combined code review, and PR rules
 - [`docs/adr/`](docs/adr/) — architecture decision records
-- [`docs/import-v5.md`](docs/import-v5.md) — import v5 syntax and explicit `std` packages
+- [`docs/import-v5.md`](docs/import-v5.md) — historical import v5 syntax and explicit `std` packages
 - [`docs/import-v4.md`](docs/import-v4.md) — package identity and addressing
 - [`CHANGELOG.md`](CHANGELOG.md) — breaking syntax cut, naming/emitter changes, and migration script notes
 - [`docs/import-v3.md`](docs/import-v3.md) — dependency, manifest, and lock design

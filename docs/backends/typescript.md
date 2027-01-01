@@ -25,7 +25,7 @@ First target, used to validate the IR and semantics. Status: **shipped**;
 | `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for primitive keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
 | `Dict<V>` | native `Map<string,V>` (`Utf8` keys, insertion order) |
 | `(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
-| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`), rendered like a regular enum with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `json.parse/stringify` in `lt` |
+| `Value` | enum exported by the `json` package (`json { Value } :: use "std"`), rendered like a regular enum with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `json.parse/stringify` in `lt` |
 | `Set<T>` | native `Set<T>` with sorted helpers for primitive elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
@@ -33,9 +33,9 @@ First target, used to validate the IR and semantics. Status: **shipped**;
 | `Option<Handle>` | `lt.Opt<unknown>` |
 | `enum` | a single identifier: `export type Enum` + `export const Enum`, variants called as `Enum.Variant(...)`; variant order & display live in the shared `Enum_variant` |
 | `struct` | `class` with `readonly` fields, object constructor `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; `embed` fields remain regular fields and widens to `users.tableInfo` |
-| package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for `export` without `api` |
+| package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for exposed without `api` |
 | private functions | `function _name(...)` in `lt build`; the `lt test` tree adds `export` so the separate test files can call it |
-| `export` types without `api` | renamed to `_lt_<pkg>_<Name>`; only `api` keeps the stable name |
+| exposed types without `api` | renamed to `_lt_<pkg>_<Name>`; only `api` keeps the stable name |
 | `api` boundary mode | `api(convert)` / `api(trap)` wrappers around exported parameters; default from `lt.toml` `[api] boundary` |
 | package bindings | `export const MAX_AMOUNT: T = …` (uppercase `UPPER_SNAKE_CASE` kept; private: `_MAX_AMOUNT`, not exported by `lt build`) |
 | `package` | one module file: `src/<package>.ts` |
@@ -91,11 +91,12 @@ Cross-package imports use the namespace `m<id>` (`import * as m1 from "./user"`)
 never collide. The runtime alias is always `lt`, and a user declaration named `lt` is
 mangled to `lt_`.
 
-`lt build` emits `export` only for declarations that carry `export` in the source.
-Declarations without it stay module-local: no `import` can name them. `lt test` emits the
-same modules with `export` on every declaration, because generated tests live in
-`tests/<package>.test.ts` and the language allows tests to call private declarations. That
-test tree is an artifact, not the publishable package.
+`lt build` emits host `export` for `api` declarations and declarations listed in the
+package's trailing `expose` block. Other declarations stay module-local: no other LT
+package can name them. `lt test` emits the same modules with host `export` on every
+declaration, because generated tests live in `tests/<package>.test.ts` and the language
+allows tests to call private declarations. That test tree is an artifact, not the
+publishable package.
 
 ## Naming
 

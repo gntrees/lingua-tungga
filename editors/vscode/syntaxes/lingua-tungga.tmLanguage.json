@@ -6,9 +6,7 @@
     {
       "include": "#comments"
     },
-    {
-      "include": "#imports"
-    },
+    "#uses",
     {
       "include": "#declarations"
     },
@@ -67,35 +65,6 @@
         }
       ]
     },
-    "imports": {
-      "patterns": [
-        {
-          "begin": "\\b(import)\\b",
-          "end": "(?=[\\n}]|$)",
-          "name": "meta.import.lingua-tungga",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.import.lingua-tungga"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#strings"
-            },
-            {
-              "include": "#types"
-            },
-            {
-              "include": "#keywords"
-            },
-            {
-              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
-              "name": "variable.other.import.lingua-tungga"
-            }
-          ]
-        }
-      ]
-    },
     "declarations": {
       "patterns": [
         {
@@ -113,7 +82,7 @@
           }
         },
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(struct)\\b",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?:api(?:\\s+abi|\\((?:convert|trap)\\))?\\s+)?(struct)\\b",
           "captures": {
             "1": {
               "name": "entity.name.type.struct.lingua-tungga"
@@ -127,7 +96,7 @@
           }
         },
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(enum)\\b",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?:api(?:\\s+abi|\\((?:convert|trap)\\))?\\s+)?(enum)\\b",
           "captures": {
             "1": {
               "name": "entity.name.type.enum.lingua-tungga"
@@ -141,7 +110,7 @@
           }
         },
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(handle)\\b",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?:api(?:\\s+abi|\\((?:convert|trap)\\))?\\s+)?(handle)\\b",
           "captures": {
             "1": {
               "name": "entity.name.type.handle.lingua-tungga"
@@ -155,7 +124,7 @@
           }
         },
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?=\\([^\\n]*\\)\\s*(?:->|\\{))",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?:api(?:\\s+abi|\\((?:convert|trap)\\))?\\s+)?(?=\\([^\\n]*\\)\\s*(?:->|\\{))",
           "captures": {
             "1": {
               "name": "entity.name.function.lingua-tungga"
@@ -184,7 +153,7 @@
     "keywords": {
       "patterns": [
         {
-          "match": "\\b(package|import|as|export|api|abi|struct|enum|if|else|for|in|while|match|return|break|continue)\\b",
+          "match": "\\b(package|expose|use|api|abi|struct|enum|if|else|for|in|while|match|return|break|continue)\\b",
           "name": "keyword.control.lingua-tungga"
         },
         {
@@ -343,6 +312,35 @@
               "name": "variable.other.property.lingua-tungga"
             }
           }
+        }
+      ]
+    },
+    "uses": {
+      "patterns": [
+        {
+          "begin": "\\b(use)\\b",
+          "end": "(?=[\\n}]|$)",
+          "name": "meta.use.lingua-tungga",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.use.lingua-tungga"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "variable.other.use.lingua-tungga"
+            }
+          ]
         }
       ]
     }

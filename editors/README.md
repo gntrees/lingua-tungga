@@ -5,7 +5,7 @@ Everything here is built on two things that already exist in the compiler:
 - `editors/tree-sitter-lingua-tungga` — the grammar and highlight queries.
 - `lt lsp` — diagnostics, hover, go-to-definition, references, completion,
   signature help, document/workspace symbols, highlights, formatting, rename and
-  import quick fixes over stdio.
+  use-declaration quick fixes over stdio.
 - `lt fmt` — formatting.
 
 The grammar lives in this workspace so the same corpus the conformance suite
@@ -26,9 +26,9 @@ runs can be parsed by it (`scripts/grammar-drift.sh`).
 >
 > | Editor | Verified here | Needs a real editor run |
 > | --- | --- | --- |
-> | Neovim 0.10.4 | `:set ft?` → `lingua-tungga`; `:Inspect` on a type shows `@variable`/`@type` captures (541 highlight captures in `examples/words.lt`); `:checkhealth vim.lsp` lists `lingua_tungga`; `K` on `counts` floats `Dict<Int>`; `gd` on the `count(text)` call jumps to line 4 `export count ::` | visual colours (captures were inspected programmatically); everything else from issue #2 passed |
-> | Helix 25.07.1 | `hx --health lingua-tungga` → server `lt lsp`, parser ✓, highlight queries ✓; a PTY session of `examples/words.lt` opened with zero diagnostics; `space k` on `taken` showed `Int`; `gd` on `count(text)` moved the cursor to `4:3` | visual colours; generic hover popups (`Dict<Int>`) are blank — see the Helix section |
-> | Emacs 30.1 | `emacs -Q --batch` loads the mode and reports `lingua-tungga-mode` with parser `(lingua-tungga)`; `treesit-explore-mode` opens `*tree-sitter explorer for words.lt*` starting `(source_file (comment) (comment) (package_declaration …`; Eglot connects to `lt lsp`; eldoc returns `Dict<Int>`; `xref-find-definitions "count"` lands on line 4 | interactive font-lock appearance and the echo-area popup; everything from issue #2 was observed programmatically |
+> | Neovim 0.10.4 | `:set ft?` → `lingua-tungga`; `:Inspect` on a type shows `@variable`/`@type` captures (541 highlight captures in `examples/words.lt`); `:checkhealth vim.lsp` lists `lingua_tungga`; `K` on `counts` floats `Dict<I64>`; `gd` on the `count(text)` call jumps to `count ::` | visual colours (captures were inspected programmatically); everything else from issue #2 passed |
+> | Helix 25.07.1 | `hx --health lingua-tungga` → server `lt lsp`, parser ✓, highlight queries ✓; a PTY session of `examples/words.lt` opened with zero diagnostics; `space k` on `taken` showed `I64`; `gd` on `count(text)` moved the cursor to `count` | visual colours; generic hover popups (`Dict<I64>`) are blank — see the Helix section |
+> | Emacs 30.1 | `emacs -Q --batch` loads the mode and reports `lingua-tungga-mode` with parser `(lingua-tungga)`; `treesit-explore-mode` opens `*tree-sitter explorer for words.lt*` starting `(source_file (comment) (comment) (package_declaration …`; Eglot connects to `lt lsp`; eldoc returns `Dict<I64>`; `xref-find-definitions "count"` lands on `count ::` | interactive font-lock appearance and the echo-area popup; everything from issue #2 was observed programmatically |
 > | Zed | `scripts/zed-extension-wasm.sh` and `scripts/zed-dev-extension.sh`; `cargo build --release --target wasm32-wasip2`; extension component exports `language-server-command`; `scripts/grammar-wasm.sh` exports `tree_sitter_lingua_tungga`; `extension.toml` and `config.toml` parse; `out/zed-extension` points at the snapshot repo and SHA | `zed: install dev extension` on `out/zed-extension`, then confirm `lt lsp` starts (issue #2) |
 > | VS Code | `npm ci`, `npm run compile`, `npm run package`; contribution paths exist; TextMate grammar tokenizes `examples/words.lt` (25 scopes); `extension.js` exports `activate`/`deactivate` | open `examples/`, colours, hover, `F12`, *Format Document* (issue #2) |
 >
@@ -51,9 +51,10 @@ bench):
 scripts/grammar-drift.sh      # parses every *.lt and fails on ERROR nodes
 ```
 
-Current result: 125 files, 5 known failures (`known-failures.txt`): three hit
-the newline limitation described below, two are deliberate syntax-error cases
-from `playground/diagnostics/` that exist to exercise `lt check` diagnostics.
+Current result: 173 files, 10 known failures (`known-failures.txt`): five hit
+the newline limitation described below, two contain literal NUL bytes in string
+literals (a tree-sitter input limitation), and three are deliberate syntax-error
+cases from `playground/diagnostics/` that exist to exercise `lt check` diagnostics.
 
 The script uses a global `tree-sitter` if present, otherwise
 `editors/tree-sitter-lingua-tungga/node_modules/.bin/tree-sitter`, and skips
@@ -75,10 +76,13 @@ done
 
 Notes and known gaps:
 
-- Lingua Tungga has **contextual keywords**: `from` and `in` remain soft-name
-  capable in name positions, and `test`/`handle` are contextual after `::`.
-  The freed keywords `let`, `fn`, `mut`, `as`, `class`, `pub`, `static` and
-  `self` are ordinary identifiers. The grammar therefore does not set
+- Lingua Tungga has **contextual keywords**: `to` is contextual only in
+  exposure clauses, `as` is contextual only in use/destructuring alias positions,
+  `in` remains soft-name capable in name positions, and `test`/`handle` are
+  contextual after `::`. The freed keywords `from`, `import`, `export`, `let`,
+  `fn`, `mut`, `class`, `pub`, `static` and `self` are ordinary identifiers.
+  `expose`, `use`, `api`, and `abi` are active keywords; old `:: import` and
+  prefix `export` spellings are rejected. The grammar therefore does not set
   `word: $ => $.identifier`; tree-sitter's state-dependent lexer resolves the
   ambiguity. If a corpus file fails to parse, that is the first thing to
   adjust.
@@ -96,7 +100,7 @@ Notes and known gaps:
   `known-failures.txt`. A proper fix needs an external scanner that makes
   newlines significant.
 - `playground/` contains deliberate syntax-error cases; the drift script parses
-  them too, so the two strict-diagnostic import cases are allowlisted as well.
+  them too, so the strict-diagnostic syntax-error cases are allowlisted as well.
 
 ## VS Code
 
@@ -108,7 +112,7 @@ code --extensionDevelopmentPath="$PWD"   # or: npm run package
 ```
 
 Provides: TextMate highlighting, snippets, and the LSP client (`lt lsp`), so
-completion, hover, go-to-definition, references, rename, import quick fixes and
+completion, hover, go-to-definition, references, rename, use-declaration quick fixes and
 symbols come from the server. Formatting comes from the server
 (`textDocument/formatting`), so format-on-save needs no external command.
 Settings: `linguaTungga.server.path` (default `lt`),
@@ -254,14 +258,13 @@ Add `/some/rtp` to `runtimepath`; `examples/words.lt` then parses as
 Observed in 0.10.4:
 
 - `vim.bo.filetype` → `lingua-tungga`.
-- `:Inspect` with the cursor on `Dict` in `-> Dict<Int>` →
+- `:Inspect` with the cursor on `Dict` in `-> Dict<I64>` →
   `@variable.lingua_tungga links to @variable` and
   `@type.lingua_tungga links to Type`.
 - `:checkhealth vim.lsp` →
   `- lingua_tungga (id: 1)`, `Command: lt lsp`, `Attached buffers: 1`.
-- `K` on `counts` opens a float containing `Dict<Int>`.
-- `gd` on the `count(text)` call moves the cursor to `4:2`, line
-  `  export count :: (text: Str) -> Dict<Int> {`.
+- `K` on `counts` opens a float containing `Dict<I64>`.
+- `gd` on the `count(text)` call moves the cursor to `count :: (text: Utf8) -> Dict<I64> {`.
 
 ## Helix
 
@@ -303,16 +306,16 @@ Observed in 25.07.1 with the grammar and `lt` on `PATH`:
   `Skipping syntax config ... parser's shared library does not exist` line in
   the Helix log.
 - `space k` on `taken` (`taken := 0`) sent
-  `textDocument/hover` at `31:17` and drew `Int` in the popup.
+  `textDocument/hover` and drew `I64` in the popup.
 - `gd` on the `count(text)` call in `ranked` sent
-  `textDocument/definition` at `26:5`; the server answered with `words.lt`
-  `4:3`, and the editor moved the cursor to line 4 (status `4:3`).
+  `textDocument/definition`; the server answered with `words.lt` at `count`'s
+  declaration, and the editor moved the cursor there.
 
-Known gap: hovering a generic type such as `counts: Dict<Int>` returns
-`` Dict<Int> `` from the server, but Helix 25.07 parses hover contents as
+Known gap: hovering a generic type such as `counts: Dict<I64>` returns
+`` Dict<I64> `` from the server, but Helix 25.07 parses hover contents as
 markdown, treats `<Int>` as inline HTML, and draws an empty popup. Its log says
-`unhandled markdown event InlineHtml(Borrowed("<Int>"))` twice. Hovering a
-non-generic type (`Int`, `Str`, …) works. The server keeps returning plain
+`unhandled markdown event InlineHtml(Borrowed("<I64>"))` twice. Hovering a
+non-generic type (`I64`, `Utf8`, …) works. The server keeps returning plain
 text because wrapping the type in markdown backticks would leak backticks into
 Neovim's and Eglot's hover/eldoc text.
 
@@ -357,9 +360,9 @@ Observed with `examples/words.lt` open and Eglot connected to `lt lsp`:
   In batch it prompts `Language:` and reads the language name from stdin; an
   interactive frame selects it without a prompt.
 - Eglot's hover hook (`eglot-hover-eldoc-function`) on the `counts` binding
-  returns `Dict<Int>` — this is the string eldoc displays.
-- `xref-find-definitions "count"` moves to `words.lt` line 4:
-  `export count :: (text: Str) -> Dict<Int> {`.
+  returns `Dict<I64>` — this is the string eldoc displays.
+- `xref-find-definitions "count"` moves to the declaration
+  `count :: (text: Utf8) -> Dict<I64> {`.
 
 What still needs an interactive frame: the visual font-lock result and the
 eldoc echo-area rendering itself, as opposed to the string its hook returns.
@@ -369,17 +372,17 @@ eldoc echo-area rendering itself, as opposed to the string its hook returns.
 - **Two of the five editors have not been launched.** Neovim 0.10.4, Helix
   25.07.1 and Emacs 30.1 were driven headless as recorded above; no VS Code or
   Zed binary exists on this machine, so their *Verify* lines remain checklists.
-- Helix 25.07 draws an empty hover popup for generic types (`Dict<Int>`,
-  `List<Str>`) because it renders hover text as markdown and drops `<…>` as
+- Helix 25.07 draws an empty hover popup for generic types (`Dict<I64>`,
+  `List<Utf8>`) because it renders hover text as markdown and drops `<!…>` as
   inline HTML. Plain types work. The fix belongs in Helix's hover renderer or
   in a client capability the server can honour without hurting Neovim/Eglot.
 - `lt lsp` analyses the graph reachable from the file the editor opened. A file
   that nothing imports, and that imports nothing, is checked on its own, so a
   name living in a module outside that graph has no quick fix to offer.
 - Rename covers functions, structs, enums, bindings and locals. Struct fields,
-  enum variants and import aliases are deliberately rejected instead of being
+  enum variants and use aliases are deliberately rejected instead of being
   renamed partially.
-- No `semanticTokens`, `inlayHint`, `documentLink` (URL imports are not
+- No `semanticTokens`, `inlayHint`, `documentLink` (URL dependencies are not
   clickable) or workspace-wide diagnostics yet.
 - Sync is full-text on every change, debounced by 150 ms on a worker thread; no
   incremental `contentChanges` ranges.

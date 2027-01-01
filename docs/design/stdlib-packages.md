@@ -1,5 +1,14 @@
 # Importable stdlib packages and import v5 syntax
 
+> **Historical syntax note (v6).** This decision ledger records the v5
+> **Use declaration**-predecessor import spelling and per-item `export`;
+> v6 replaced it with `spec :: use ["key"]` and trailing `expose` blocks
+> (see [`../spec.md`](../spec.md) §6.8/§13 and
+> [`../adr/0009-exposure-use-syntax-v6.md`](../adr/0009-exposure-use-syntax-v6.md)).
+> The stdlib package ownerships, explicit `std` dependency key, receiver-sugar
+> gating, and unused-check semantics below remain current. Historical v5
+> spellings in this document are not accepted by the v6 compiler.
+
 > **Status: implemented and merged to `main` (PR #243, squash commit `27fe7d5`); first released in 0.18.0.**
 > Implementation notes: the compiler keeps an internal core-prelude module for
 > `Pair`/`NumError` and imported library types (`Ordering`, `Rounding`, `Entry`,

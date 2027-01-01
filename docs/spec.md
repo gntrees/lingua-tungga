@@ -1,37 +1,10 @@
-# Lingua Tungga — Language Specification v5.0 (Low-level types)
+# Lingua Tungga — Language Specification v6.0 (Exposure and Use declarations)
 
-Status: **v5.0 current specification — low-level types shipped in 0.17.0; import v5 and explicit `std` packages added in 0.18.0; opt-in `api abi` C ABI v1 added in 0.19.0.** This is the current specification per the approved [low-level types plan](design/low-level-types.md), which was implemented in phases through 0.17.0. v5 removes legacy `Int` and `Str` and dynamic `Decimal`, adds fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes. It builds on v4.0's checked arithmetic returning `Result<T, NumError>`, removal of `option.unwrap`/`result.unwrap`, and nested-pattern `match` exhaustiveness. The 0.18.0 release adds explicit `std` package imports (import v5), native packages and compiler plugins ([design/native-packages.md](design/native-packages.md)), and `lt verify` ([cli.md](cli.md), [formal verification design](../engineering/archive/formal-verification-design.md)). The 0.19.0 release adds the opt-in `api abi` C ABI v1 refinement ([design/c-abi.md](design/c-abi.md)).
+Status: **v6.0 current specification — breaking pre-1.0 Exposure, Use declaration, and RHS contract-modifier cut.** It builds on v5.0's low-level types (shipped in 0.17.0: fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes) and the 0.18.0/0.19.0 additions (explicit `std` packages, native packages and compiler plugins, `lt verify`, and the opt-in `api abi` C ABI v1 refinement). v6 makes declarations name-first with contract modifiers after `::` (`Name [<Generics>] :: api [abi] <RHS>`, including `api(convert)`/`api(trap)`), centralizes visibility in trailing `expose` clauses (`expose { ... }` public, `expose { ... } to billing, wallet/audit` qualified), replaces `import` with **Use declarations** (`spec :: use ["key"]`), and frees `import`/`export` as ordinary identifiers with targeted old-syntax diagnostics and no dual grammar or auto-migrator. See the [v6 Exposure/Use ADR](adr/0009-exposure-use-syntax-v6.md), [design/native-packages.md](design/native-packages.md), [cli.md](cli.md), [design/c-abi.md](design/c-abi.md), and [formal verification design](../engineering/archive/formal-verification-design.md).
 
-History: v4.0 is a breaking numeric redesign: arithmetic is checked and returns
-`Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match`
-exhaustiveness is checked through nested patterns. The pre-1.0 Jai-style syntax cut changes
-declaration, binding, procedure, test, import, naming, and keyword syntax as described
-below: `name :: package { ... }` headers, name-first `[export] [api] Name [<Generics>] :: ...`
-items, `::` immutable bindings/definitions, `:=` mutable locals, `=` assignment only, no
-`let`/`fn` keywords, identifier-named tests, and name-first imports inside packages.
-`Float` and the `math` package remain removed. v3.0 removed `Float` and `math` in 0.16.0
-and rejected decimal literals; v4.0 restored exact decimal literals without binary floating
-point, and v5 replaces dynamic `Decimal` with fixed-scale `Decimal<S, W>`. The import v3
-amendments in §1, §6.1, §13, §15, and §16 were implemented in 0.7.0; v2.2 added the `api`
-contract surface (§6.7) and fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3
-with import v4 in 0.9.0: package-addressed imports scoped to a package block, and several
-packages per file. Import v5 ([`import-v5.md`](./import-v5.md)) changes the import
-spelling to source-first specs, contextual `as`, comma multi-import, per-item `export`,
-a trailing dependency key string, and explicit `std` package imports; package identity
-and addressing remain import v4. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api types
-and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native
-Rust for both `api` and non-`api` declarations, native generics, and target-native `api`
-surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime
-fallbacks). The opt-in `api abi` refinement defines a self-contained C ABI v1
-([design/c-abi.md](./design/c-abi.md)); `api` remains the target-native surface. v2.6 adds
-function pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of
-truth for package addressing is [`import-v4.md`](./import-v4.md); current import spelling
-and explicit stdlib packages are in [`import-v5.md`](./import-v5.md) and §13/§17. The
-dependency, manifest,
-and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in
-[`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in
-[`v2-decisions.md`](../engineering/archive/v2-decisions.md). Formal grammar:
-[`grammar.ebnf`](./grammar.ebnf). Project status: [`../engineering/status.md`](../engineering/status.md); historical plan: [`../engineering/archive/PLAN.md`](../engineering/archive/PLAN.md).
+History: v5.0 replaced legacy `Int`/`Str` and dynamic `Decimal` with fixed-width integers, explicit text types, `Bytes`, fixed-scale `Decimal<S, W>`, and `JsonNumber`. v4.0 is a breaking numeric redesign: arithmetic is checked and returns `Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match` exhaustiveness is checked through nested patterns. The pre-1.0 Jai-style syntax cut changed declaration, binding, procedure, test, dependency, naming, and keyword syntax as described below: `name :: package { ... }` headers, name-first items with `::`, immutable bindings/definitions, `:=` mutable locals, `=` assignment only, no `let`/`fn` keywords, identifier-named tests, and package-scoped **Use declarations**. `Float` and the `math` package remain removed. v3.0 removed `Float` and `math` in 0.16.0 and rejected decimal literals; v4.0 restored exact decimal literals without binary floating point, and v5.0 replaced dynamic `Decimal` with fixed-scale `Decimal<S, W>`. The import v3 amendments in §1, §6.1, §13, §15, and §16 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaced import v3 with import v4 in 0.9.0 (package-addressed dependencies scoped to a package block, several packages per file). Import v5 (historical syntax, [`import-v5.md`](./import-v5.md)) introduced source-first specs, contextual `as`, comma multi-import, a trailing dependency key string, and explicit `std` package imports; package identity and addressing remain the import v4 model. v6 supersedes the use spelling and visibility model with **Use declarations** and centralized `expose` clauses. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native Rust for both `api` and non-`api` declarations, native generics, and target-native `api` surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime fallbacks). The opt-in `api abi` refinement defines a self-contained C ABI v1 ([design/c-abi.md](./design/c-abi.md)); `api` remains the target-native surface. v2.6 adds function pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of truth for package identity and addressing is [`import-v4.md`](./import-v4.md); current syntax is in §6, §6.8, §13, and §17. The dependency, manifest, and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in [`v2-decisions.md`](../engineering/archive/v2-decisions.md). Formal grammar: [`grammar.ebnf`](./grammar.ebnf). Project status: [`../engineering/status.md`](../engineering/status.md); historical plan: [`../engineering/archive/PLAN.md`](../engineering/archive/PLAN.md).
+
+Biggest change from v5.0: **centralized Exposure, Use declarations, and RHS contract modifiers**. Package items are `Name [<Generics>] :: api [abi] <RHS>` (with `api(convert)`/`api(trap)` on procedures). Visibility is a trailing `expose` block at the end of each **Package** or native block: `expose { ... }` is **Public exposure**, and `expose { ... } to billing, wallet/audit` is **Qualified exposure** to listed **Audience** **Package** identities. **Re-exposure** is listed in the same block and preserves the **Originating package** and nominal identity without widening the **Effective audience**. `use` replaces `import` as the dependency-binding keyword while keeping source-first specs, aliases, comma multi-import, item lists, a trailing dependency key string, and explicit `std` imports. `expose`, `use`, `api`, and `abi` are active keywords; `to` is contextual only in exposure clauses; `from` remains an ordinary identifier; `import` and `export` are freed ordinary identifiers with targeted old-syntax diagnostics and no dual grammar or auto-migrator. Numeric types, `api` boundary/ABI semantics, stdlib contents, and verification semantics are preserved.
 
 Biggest change from v4.0: **low-level value types**. `Int` and `Str` are gone in favor of
 ten fixed-width integer types and five explicit text/byte types; `Decimal` is parameterized
@@ -43,8 +16,8 @@ explicit; and `api` procedures choose `convert` or `trap` parameter conversion p
 
 The 0.16.x line made the default `api` surface target-native for all five targets, added the
 `Bytes` primitive and canonical type-scoped stdlib calls (`list.map`, `bytes.from_utf8`, …),
-and split generated runtime helpers into per-domain modules; v5 makes those packages
-explicit imports from the built-in `std` dependency (§13, §17). See
+and split generated runtime helpers into per-domain modules; v5.0 makes those packages
+explicit dependencies from the built-in `std` dependency (§13, §17). See
 [`design/native-types.md`](./design/native-types.md).
 
 The `api abi` refinement adds an opt-in self-contained C ABI v1: ABI-safe nominal types,
@@ -60,16 +33,15 @@ Biggest change from v0.1: **`class` is removed**. The single container is `packa
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
 explicit receiver.
 
-Biggest change from v2.0: **imports become package-first with a manifest**.
-One file contains exactly one package; external dependencies are declared in
-`lt.toml`; the lock is no longer written by the build.
+Biggest change from v2.0: **dependencies become manifest-driven**. External dependencies are
+declared in `lt.toml`; the lock is no longer written by the build.
 
-Biggest change from v2.2: **imports are package-addressed and package-scoped**.
-A file may declare several packages; an import names a package, not a file, and
-lives inside the importing package block.
+Biggest change from v2.2: **dependencies are package-addressed and package-scoped**.
+A file may declare several packages; a use declaration names a package, not a file, and
+lives inside the using package block.
 
 Biggest change from v2.1: **the target contract is explicit**. `api` marks the
-declarations generated code promises, with a target-native shape; `export` alone
+declarations generated code promises, with a target-native shape; visibility alone
 is no longer the contract. Fixed-size arrays `T[N]` let the contract carry
 bounded data without a runtime collection.
 
@@ -80,9 +52,9 @@ bounded data without a runtime collection.
 Lingua Tungga is a pure logic language compiled into TypeScript, Python, Go,
 C, and Rust libraries.
 
-**What exists in v5 (current)**
+**What exists in v6 (current)**
 
-- `package` (nominal namespace; one or more per file, with package-scoped imports) and `native` interface-only packages supplied by root-configured providers ([design/native-packages.md](design/native-packages.md))
+- `package` (nominal namespace; one or more per file, with package-scoped **Use declarations** and trailing `expose` clauses) and `native` interface-only packages supplied by root-configured providers ([design/native-packages.md](design/native-packages.md))
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
 - Core types: fixed-width integers `U8`/`U16`/`U32`/`U64`/`U128` and `I8`/`I16`/`I32`/`I64`/`I128`; fixed-scale `Decimal<S, W>`; `Bool`; text types `Ascii`/`Utf8`/`Utf16`/`Utf32`; `Bytes`; fixed-size arrays `T[N]`; `Option`, `Result`, `NumError`, `Pair`; checked numeric arithmetic and bitwise/shift operators returning `Result`
@@ -90,7 +62,9 @@ C, and Rust libraries.
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
-- Package-addressed imports scoped to the package block, source-first specs with contextual `as`, comma multi-import, per-item `export`, a trailing dependency key string, and explicit `std` imports; external dependencies through `lt.toml`
+- Package-addressed **Use declarations** (`:: use`) scoped to the package block: source-first specs with contextual `as`, comma multi-import, item lists, a trailing dependency key string, and explicit `std` imports; external dependencies through `lt.toml`
+- Trailing **Exposure** clauses: **Public exposure** (`expose { ... }`) and **Qualified exposure** (`expose { ... } to billing, wallet/audit`), including no-widening **Re-exposure** of imported local bindings
+- Name-first declarations with contract modifiers after `::`: `Name [<Generics>] :: api [abi] <RHS>`, including procedure boundary modes `api(convert)` and `api(trap)`
 - `test` declarations inside a package
 - Verification ghost syntax (`requires`/`ensures`/`assume`/`decreases`, loop and struct/enum `invariant`, `refine`, `verify.model`, and `spec` helpers) consumed by `lt verify` and erased from generated libraries (§18)
 
@@ -139,23 +113,28 @@ without fear of cycles.
 - Indentation has no syntactic meaning.
 - Statements are separated by newlines: two statements on the same line are a compile error.
 
-**Active keywords:** `package`, `import`, `export`, `api`, `abi`, `struct`,
+**Active keywords:** `package`, `expose`, `use`, `api`, `abi`, `struct`,
 `enum`, `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`,
 `match`, `true`, `false`, `None`, `_`. `abi` is active only as the `api abi`
-refinement; bare `abi` is not a declaration modifier. `from` is no longer an active
-keyword.
+refinement; bare `abi` is not a declaration modifier. `expose` and `use` are active
+keywords in v6. `import` and `export` are freed ordinary identifiers, not active
+keywords; old syntax using them is rejected with targeted diagnostics.
 
 **Contextual keywords and freed identifiers:** `as` is contextual only in alias
-positions: import package bindings (`list as arr :: import "std"`), import item aliases
+positions: use package bindings (`list as arr :: use "std"`), use item aliases
 (`Value as JSONValue`), and destructuring field aliases (`Point { x as horizontal, y }`).
-Elsewhere `as` is an ordinary identifier; it is not in the active keyword list. `from`
-is freed and is an ordinary identifier again; `let`, `fn`, `mut`, `class`, `pub`,
-`static`, and `self` are also ordinary identifiers and can be used as source names; there
-are no reserved-word errors or parser special-casing for the old syntax. `test` and
-`handle` are contextual after `::` (`name :: test { ... }`; only `api ... :: handle`
-declares a handle, so `export api Store :: handle` is a handle declaration while
-`Name :: handle` without `api` is an ordinary binding and `handle` remains usable as an
-ordinary identifier).
+Elsewhere `as` is an ordinary identifier; it is not in the active keyword list. `to` is
+contextual only in exposure clauses (`expose { ... } to billing`); everywhere else it is
+an ordinary identifier, including fields, parameters, bindings, and calls. `from` remains
+an ordinary identifier; `let`, `fn`, `mut`, `class`, `pub`, `static`, and `self` are also
+ordinary identifiers, and `import`/`export` join them as freed identifiers usable as
+declaration, field, parameter, and expression names. There are no reserved-word errors
+or parser special-casing for the old syntax. `test` and `handle` are contextual after
+`::` (`name :: test { ... }`; only `api ... :: handle` declares a handle, so
+`Store :: api handle` is a handle declaration while `Name :: handle` without `api` is an
+ordinary binding and `handle` remains usable as an ordinary identifier). `native` is
+contextual after `::` in a package header, and `convert`/`trap` are contextual only inside
+`api(...)`.
 
 **Soft keywords.** A keyword may become a *name* when the position is unambiguously a name:
 
@@ -163,10 +142,11 @@ ordinary identifier).
 - Field names, named-argument labels, parameters, and JSX attributes may be **any** keyword, because
   their position is always followed by `:` (or `=`): `Range :: struct { from: I64 }`, `Range(from: 1)`.
 - Procedure names, bindings, pattern bindings, `for` variables, assignment targets, package names,
-  test names, as well as import bindings and items may use `in` in addition to ordinary
-  identifiers. `in` remains soft-name capable in name positions; `from` and the other freed
-  identifiers are ordinary `Identifier`s. So `from :: (r: Range) -> I64 { ... }` and `r.from()`
-  are valid, whereas a name equal to an active non-soft keyword such as `match` is not.
+  test names, as well as use bindings/items and exposure items may use `in` in addition to
+  ordinary identifiers. `in` remains soft-name capable in name positions; `from`, `import`,
+  `export`, and the other freed identifiers are ordinary `Identifier`s. So
+  `from :: (r: Range) -> I64 { ... }`, `import :: () -> I64 { 1 }`, and `r.from()` are valid,
+  whereas a name equal to an active non-soft keyword such as `match` is not.
 - Type/struct/enum/variant names do not change: they must be `PascalCase`, and the only capitalized
   keyword is `None`.
 
@@ -187,8 +167,8 @@ documented.
 | `struct`, `enum`, `handle`, enum variants | `PascalCase` |
 | functions/procedures, fields, parameters, local variables, destructuring aliases | `snake_case` |
 | package-level bindings | `UPPER_SNAKE_CASE` |
-| import qualifier/package binding | `lowercase_snake` / `snake_case` |
-| import item alias | by bound kind: type `PascalCase`, value/function `snake_case` |
+| use declaration qualifier/package binding | `lowercase_snake` / `snake_case` |
+| use item alias | by bound kind: type `PascalCase`, value/function `snake_case` |
 | type parameters | `PascalCase` |
 | package names, file names | `lowercase_snake` (`[a-z][a-z0-9_]*`); files `lowercase_snake.lt` |
 | test names | `snake_case` identifier |
@@ -199,7 +179,7 @@ checker stays conservative and does not add a new rule for primitive/builtin typ
 **Casefold + underscore-insensitive uniqueness:** within one package, two names collide when
 their normalized forms match after casefolding and removing underscores (`MAX_AMOUNT`,
 `MaxAmount`, and `Max_Amount` cannot coexist). This covers package items, package bindings,
-imports, and test names (tests share the package namespace with all other package items).
+use declarations, and test names (tests share the package namespace with all other package items).
 The reason includes host mapping: the function `format` becomes `Format` in Go, which would
 collide with `struct Format`.
 
@@ -215,13 +195,19 @@ The formatter (`lt fmt`) produces the canonical form:
 - Maximum width 100 columns; containers exceeding the limit are split one item per line.
 - Trailing commas on multiline arguments/lists.
 - One blank line between package items; enum variants are written tightly.
-- Imports are sorted at the top of the package, preserving blank-line subgroups; one
-  import declaration per line (comma multi-import stays on one line, not exploded).
-  Specs within a declaration are separated by `, ` and sorted alphabetically by source
-  package name. Item order inside `{ ... }` is preserved; each item renders as
-  `export name as alias` with `export` first and `alias` only when different. Comments
-  attach at the start of a declaration line only; comments between comma specs or
-  between items are rejected. `import (...)` groups are removed.
+- **Use declarations** are sorted at the top of the package, preserving blank-line
+  subgroups; one use declaration per line (comma multi-import stays on one line, not
+  exploded). Specs within a declaration are separated by `, ` and sorted alphabetically
+  by source package name. Item order inside `{ ... }` is preserved; each item renders as
+  `name as alias` with `alias` only when different. Comments attach at the start of a
+  declaration line only; comments between comma specs or between items are rejected.
+  `use (...)` groups do not exist.
+- **Exposure clauses** are emitted at the end of each package/native block after all
+  non-exposure items. Public exposure comes first, then qualified clauses sorted by
+  audience (dependency/package), and items inside each clause are sorted alphabetically.
+  Standard multiline/trailing-comma behavior applies. Comments before an exposure clause
+  or before the closing brace are preserved; comments inside item or audience lists are
+  rejected.
 - Multiple `package` blocks in one file are separated by **one blank line**, and their order
   is preserved as in the source (the formatter does not reorder packages).
 - Package headers use `name :: package {`; procedures use `name :: (...) -> Ret {`.
@@ -306,7 +292,7 @@ conversion between different widths or signedness, including between variables.
   `T`. There are no `to_int`/`from_int` helpers.
 - `Bytes` provides endian helpers through the `bytes` package for every width, including
   128-bit: little- and big-endian encoding of fixed-width integers to bytes and decoding
-  back to integers. The helpers require `bytes :: import "std"` and follow the width and
+  back to integers. The helpers require `bytes :: use "std"` and follow the width and
   range rules of the target type, returning `Option`/`Result` for length/range failures.
 
 ### 5.1b Fixed-scale Decimal
@@ -362,7 +348,7 @@ trimmed minimally; a non-zero digit beyond `S`, coefficient overflow, or invalid
 gives `None`. They never round. `S`/`W` come from context.
 
 `NumError` is a core enum `{ DivisionByZero, Overflow, ScaleOverflow, NonTerminating }`;
-`InvalidScale` is removed. `Rounding` is exported by the `std` package `decimal` and is
+`InvalidScale` is removed. `Rounding` is exposed by the `std` package `decimal` and is
 `{ HalfEven, HalfUp, Trunc, Floor, Ceil }`.
 
 ### 5.1c Checked numeric arithmetic and errors
@@ -414,7 +400,7 @@ NumError :: enum {
 }
 ```
 
-`Rounding` is exported by `std` package `decimal` (import `decimal` to name it or its
+`Rounding` is exposed by `std` package `decimal` (use `decimal` to name it or its
 variants):
 
 ```lt
@@ -441,7 +427,7 @@ allows when receiver types differ.
 
 ### 5.2 Collections
 
-The collection types below are exported by `std` packages; naming a type in an
+The collection types below are exposed by `std` packages; naming a type in an
 annotation requires importing its package (or qualifying it, e.g. `list.List<T>`).
 Literals `[...]` and `[:]` are core syntax and still produce `List`/`Dict` values.
 
@@ -472,13 +458,13 @@ its `Display` follows the written order. `keys()`/`values()` also follow that or
 Inserting an existing key preserves its position and overwrites its value.
 
 `map.from(entries)` builds a `Map<K, V>` with a single sort from `List<Entry<K, V>>`;
-`Entry<K, V> { key: K, value: V }` is exported by `std` package `map` (import
+`Entry<K, V> { key: K, value: V }` is exposed by `std` package `map` (use
 `map { Entry }` or qualify `map.Entry`), not by a prelude.
 
 ### 5.2a Fixed-size arrays
 
 `T[N]` is core array syntax; its receiver functions belong to `std` package
-`array` (`array :: import "std"`), and there is no separate `Array<T, N>` type
+`array` (`array :: use "std"`), and there is no separate `Array<T, N>` type
 name. The length is part of the type. Dimensions are written outermost first: `I64[2][4]` is two rows of four.
 `N` is a decimal integer literal and must be at least 1.
 
@@ -492,7 +478,7 @@ grid: I64[2][2] :: [[1, 2], [3, 4]]
 
 - A literal must have exactly `N` elements; the element type is checked in each
   position.
-- `array.len(xs)` (or receiver `xs.len()` after `array :: import "std"`) is
+- `array.len(xs)` (or receiver `xs.len()` after `array :: use "std"`) is
   `U64`; `xs[i]` is a partial lookup returning `Option<T>`
   (`None` when out of bounds), like `List`.
 - `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an
@@ -525,18 +511,20 @@ The only exception to nominal typing is a field marked `embed`:
 
 ```lt
 tables :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export TableInfo :: struct {
+  TableInfo :: struct {
     name: Utf8
     columns: List<ColumnInfo>
   }
 
-  export UsersTable :: struct {
+  UsersTable :: struct {
     embed table_info: TableInfo
     id: IntColumn
     name: Utf8Column
   }
+
+  expose { TableInfo, UsersTable }
 }
 ```
 
@@ -599,108 +587,115 @@ Restrictions that keep `Eq`/`Ord` total:
 ## 6. Declarations
 
 A file contains only package declarations. Every value-bearing package item is name-first with
-`::`, optionally prefixed by `export` and/or `api` in the canonical order `export api`:
+`::`, and contract modifiers go after `::`:
 
 ```lt
-[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test>
+Name [<Generics>] :: [api [abi] | api(convert) | api(trap)] <RHS>
 ```
 
-Import declarations have their own syntax and per-item `export` (§13); prefix `export`
-on an import is rejected. The C ABI refinement is written `[export] api abi Name :: ...`
-only: `abi` is an active keyword and must follow bare `api`. Bare `export abi`,
-`export api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`, and
-`api abi(trap)` are compile errors, as is `abi` on bindings, tests, imports, or `native`
-packages. An `api` procedure may write `api(convert)` or `api(trap)` to override the
-boundary mode (§6.7). `api abi` has no convert/trap mode and applies only to
-non-generic `struct`, `enum`, `handle`, and procedure declarations whose signatures
-satisfy the ABI-safe rules (§6.7). Struct, enum, and handle declarations use bare `api`
-or `api abi`.
+`struct`, `enum`, `handle`, bindings, procedures, tests, refinements, verification models, and
+ghost `spec` helpers are the allowed package-item RHS declaration forms. Visibility is never
+written inline on an item; it comes from the trailing `expose` block (§6.8). **Use declarations**
+have their own source-first syntax (§13). The C ABI refinement is written
+`Name :: api abi ...` only: `abi` is an active keyword and must follow bare `api`. Old prefix
+spellings (`export Name :: ...`, `api Name :: ...`, `api abi Name :: ...`), bare `abi`,
+`api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`, and `api abi(trap)`
+are compile errors with migration diagnostics, as is `api`/`abi` on bindings, tests, or use
+declarations. An `api` procedure may write `api(convert)` or `api(trap)` to override the
+boundary mode (§6.7). `api abi` has no convert/trap mode and applies only to non-generic
+`struct`, `enum`, `handle`, and procedure declarations whose signatures satisfy the ABI-safe
+rules (§6.7). Struct, enum, refinement, model, and handle declarations use bare `api` or, where
+allowed, `api abi`; handles require `api`.
 
 ### 6.1 Package
 
 ```lt
 // src/money.lt
 money :: package {
-  export Price :: struct {
+  Price :: struct {
     amount: Decimal<2, I128>
     currency: Utf8
   }
 
-  export format :: (p: Price) -> Utf8 {
+  format :: (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
 
-  helper :: () -> I64 { 0 }   // private: cannot be imported by another package
+  helper :: () -> I64 { 0 }   // private: not listed in the expose block
+
+  expose { Price, format }
 }
 ```
 
 Rules:
 
 - `name :: package { ... }` **must** wrap all declarations. There are no bare declarations at file
-  top level, no top-level imports, and no nested `package`.
+  top level, no top-level use declarations, and no nested `package`.
 - Package declarations take no `export`, no `api`, and no `:=` (compile error). Package names are
   `lowercase_snake` (`[a-z][a-z0-9_]*`).
 - A file may declare **one or more** package declarations. Each block is an independent module;
   a file without a package declaration is a compile error. Package order is preserved by the
   formatter.
-- Imports belong inside the package block and precede the first non-import item (§13). File-level
-  imports are rejected.
+- **Use declarations** belong inside the package block and precede the first non-use item (§13).
+  File-level use declarations are rejected.
 - Package names must be unique within one dependency; two different dependencies may use the
   same name. Package identity is `(dependency, package name)`. Type identity remains nominal
   per loaded module, not determined by package name.
 - The file path is not part of package identity. Output paths still mirror the declaring
   file's directory (§16).
 - Package contents: `struct`s, `enum`s, `handle`s, procedures, package-level bindings, `test`s,
-  and `import`s. No classes, no methods inside types.
-- `export` and `api` are prefix modifiers in canonical order `export api`; `abi` is an
-  active keyword and is accepted only as the `api abi` refinement. `struct`, `enum`,
-  `handle`, `binding`, `procedure`, and `test` are the allowed package-item RHS
-  declaration forms; `api` applies only to `struct`, `enum`, `handle`, and procedures
-  (not bindings, tests, or imports). Bare `export abi`, `export api ffi_safe`,
-  `api(convert) abi`, `api(trap) abi`, and `abi` on bindings, tests, imports, or `native`
-  packages are compile errors. Procedures may qualify `api` with `(convert)` or `(trap)`;
-  this mode is not valid on types, bindings, tests, imports, or ABI declarations (§6.7).
-  Imports have no prefix `export`; a re-export is written per item inside the item list
-  (`pkg { export Name as Alias }`) (§13).
-- Visibility inside LT is determined by per-declaration `export`; default private (visible only in
-  that package). This rule applies to **every** call path: bare names, qualified paths, and
-  receiver sugar `p.f()` — a private procedure cannot be called from another package through any
-  path.
-- The target contract is determined by `api`, independently of `export` (§6.7). `export` alone
-  remains visible to LT imports but is renamed out of the contract namespace in generated code.
+  use declarations, and trailing `expose` clauses. No classes, no methods inside types.
+- Contract modifiers (`api`, `api abi`, `api(convert)`, `api(trap)`) follow `::`; `abi` is an
+  active keyword and is accepted only as the `api abi` refinement. `api` applies only to
+  `struct`, `enum`, `handle`, procedures, refinements, and verification models (not bindings,
+  tests, or use declarations). Procedures may qualify `api` with `(convert)` or `(trap)`; this
+  mode is not valid on types, bindings, tests, use declarations, or ABI declarations (§6.7).
+  Old prefix forms and combinations such as `api(convert) abi`, `api(trap) abi`,
+  `api abi(convert)`, `api abi(trap)`, or `api`/`abi` on bindings, tests, use declarations, or
+  `native` packages are compile errors. Exposure is declared only by the trailing `expose`
+  block (§6.8); inline `export` and per-item export in use lists are rejected.
+- Visibility inside LT is determined by the trailing **Exposure** clauses (§6.8); the implicit
+  default is private (visible only in that package). This rule applies to **every** call path:
+  bare names, qualified paths, and receiver sugar `p.f()` — a private procedure cannot be called
+  from another package through any path. **Public exposure** is visible to every importing
+  **Package**; **Qualified exposure** is visible only to listed **Audience** **Package**s.
+- The target contract is determined by `api`, independently of **Exposure** (§6.7). An exposed
+  declaration without `api` remains visible to LT imports but is renamed out of the contract
+  namespace in generated code.
 - Package-level bindings use `::` (immutable), are evaluated eagerly, and must not form cycles.
   `::` may contain a runtime expression; there is no comptime evaluator.
 - **Native packages.** A package may instead be written `name :: native { ... }`
-  (interface-only). `struct`, `enum`, `handle`, and imports keep their normal
-  form; procedures are bodyless signatures
-  (`export read :: (path: Utf8) -> Result<Utf8, IoError>`) and bindings are typed
-  without an initializer (`export MAX_PATH: I64`). Tests, procedure bodies,
-  binding initializers, and generic parameters on procedures or bindings are
-  compile errors. A `native { ... }` block cannot be nested. Type checking and
-  callers are unchanged; per-target implementations come from root-configured
-  `[native]` providers and the compiler keeps ownership of exported names,
-  wrappers, and `api` boundaries. The provider/plugin protocol and staging
-  rules are specified in [`design/native-packages.md`](design/native-packages.md).
+  (interface-only). `struct`, `enum`, `handle`, use declarations, and trailing `expose` clauses
+  keep their normal form; procedures are bodyless signatures
+  (`read :: (path: Utf8) -> Result<Utf8, IoError>`, or with a contract modifier
+  `read :: api (path: Utf8) -> Result<Utf8, IoError>`) and bindings are typed without an
+  initializer (`MAX_PATH: I64`). Tests, procedure bodies, binding initializers, and generic
+  parameters on procedures or bindings are compile errors. `api abi` is rejected in native
+  packages for ABI v1. A `native { ... }` block cannot be nested. Type checking and callers are
+  unchanged; per-target implementations come from root-configured `[native]` providers and the
+  compiler keeps ownership of exposed names, wrappers, and `api` boundaries. The
+  provider/plugin protocol and staging rules are specified in
+  [`design/native-packages.md`](design/native-packages.md).
 
 ### 6.2 Struct
 
 ```lt
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   address: Address?
 }
 ```
 
-- Fields are immutable and read-only from outside. There are no private fields: named-argument construction across
-  packages must be able to fill every field.
+- Fields are immutable and read-only from outside. There are no private fields: named-argument
+  construction across packages must be able to fill every field.
 - Construction **requires named arguments**, all fields required, order free:
   `User(name: "Ana", age: 30, address: None)`.
 - No constructor, no inheritance, no `override`, no `abstract`.
 - One field may be marked `embed` (see §5.4a). That is not inheritance: the field remains an
   ordinary member and widening is only one step to that field's type.
-- An empty `struct` is valid (`export Unit :: struct {}`), useful as a marker.
-- Generics attach to the name (`Box<T> :: struct`): `export Box<T> :: struct { value: T }`.
+- An empty `struct` is valid (`Unit :: struct {}`), useful as a marker.
+- Generics attach to the name (`Box<T> :: struct`): `Box<T> :: struct { value: T }`.
 - Struct names are `PascalCase`; fields are `snake_case`.
 
 ### 6.3 Procedures & receivers
@@ -709,15 +704,17 @@ Named procedures and procedure types have no `fn` keyword:
 
 ```lt
 catalog :: package {
-  list :: import "std"
+  list :: use "std"
 
-  export empty :: () -> Catalog { Catalog(books: []) }
+  empty :: () -> Catalog { Catalog(books: []) }
 
-  export add :: (c: Catalog, b: Book) -> Catalog {
+  add :: (c: Catalog, b: Book) -> Catalog {
     Catalog(books: list.push(c.books, b))
   }
 
-  export size :: (c: Catalog) -> U64 { list.len(c.books) }
+  size :: (c: Catalog) -> U64 { list.len(c.books) }
+
+  expose { add, empty, size }
 }
 ```
 
@@ -731,11 +728,11 @@ Rules:
   No special marker, no `self` (which is an ordinary identifier again).
 - The sugar `value.f(args)` only applies when a procedure named `f` exists in the package where the
   value's type is declared. There is no dynamic dispatch; the result is always `f(value, args)`.
-  For stdlib receiver functions the receiver type's home package must be imported in the
-  current package (e.g. `list` for `xs.map(f)`); importing with an alias still enables the
+  For stdlib receiver functions the receiver type's home package must be used in the
+  current package (e.g. `list` for `xs.map(f)`); using an alias still enables the
   sugar, and destructuring does not restrict enabled receiver functions. Missing the home
-  package is a compile error naming the missing import. Core conversion receivers
-  (`x.to_U8()`, `x.to_utf8()`, `x.to_bytes_le()`) need no import.
+  package is a compile error naming the missing use declaration. Core conversion receivers
+  (`x.to_U8()`, `x.to_utf8()`, `x.to_bytes_le()`) need no use declaration.
 - A receiver procedure **must** be in the same package as its receiver type
   (coherence). This is also what makes mapping to Go methods valid.
 - Overloading is only valid when the **receiver type** differs: `len :: (p: Point) -> ...` and
@@ -744,13 +741,13 @@ Rules:
 - A procedure without a struct-typed parameter is an ordinary procedure (`catalog.empty()` only if
   `empty` takes a receiver; otherwise call `empty()`).
 - Procedure names are `snake_case`; generics attach to the name (with
-  `list { List } :: import "std"` in the package for the `List` annotation):
+  `list { List } :: use "std"` in the package for the `List` annotation):
   `map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }`.
 
 ### 6.4 Enum
 
 ```lt
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
@@ -768,10 +765,12 @@ export Role :: enum {
 
 ```lt
 money :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export DEFAULT_CURRENCY :: "IDR"
+  DEFAULT_CURRENCY :: "IDR"
   LOOKUP: Map<Utf8, I64> :: map.empty()
+
+  expose { DEFAULT_CURRENCY }
 }
 ```
 
@@ -780,14 +779,15 @@ money :: package {
 - Typed package binding: `LOOKUP: Map<Utf8, I64> :: map.empty()`.
 - Package-level bindings are `UPPER_SNAKE_CASE`.
 - May refer to other bindings in the same package as long as no cycle is formed.
-- Exposed through `export` and accessed as `money.DEFAULT_CURRENCY` or through destructuring.
-- `:=` is rejected at package scope and on package declarations/items/imports.
+- Exposed by listing the binding in the package's `expose` block, then accessed as
+  `money.DEFAULT_CURRENCY` or through destructuring.
+- `:=` is rejected at package scope and on package declarations/items/use declarations.
 
 ### 6.6 Test
 
 ```lt
 money :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   formats_with_currency :: test {
     p :: Price(amount: 12.50, currency: "IDR")
@@ -799,7 +799,8 @@ money :: package {
 - `name :: test { ... }` is a package item with a single identifier name; there is no string title.
 - Test names are `snake_case`, share the package namespace and collision rules with all package
   items (casefold + underscore-insensitive), and must be unique per package.
-- `export` and `api` are rejected on tests; tests stay package-private.
+- Tests cannot be exposed: listing a test name in an `expose` block is a compile error and tests
+  stay package-private. `api` is rejected on tests.
 - Not emitted into the library package (`lt build`); only `lt test` produces test files.
 - Target test function names derive from the identifier. TypeScript `it(...)` display labels
   humanise underscores to spaces (`formats with currency`); identifiers and functions keep the
@@ -812,20 +813,25 @@ money :: package {
 ### 6.7 Contract surface (`api`)
 
 `api` marks the declarations that generated target code promises. It is
-orthogonal to `export`:
+orthogonal to **Exposure**:
 
 ```lt
-export api parse :: (s: Utf8) -> Option<Book>       // contract + importable from LT
-api encode :: (b: Book) -> Utf8                     // contract, LT-private
-export helper :: () -> I64                          // LT-only, not contract
-scratch :: () {}                                    // private to the package
+book_api :: package {
+  parse :: api (s: Utf8) -> Option<Book>   // contract + exposed to LT imports
+  encode :: api (b: Book) -> Utf8          // contract, LT-private
+  helper :: (b: Book) -> I64               // LT-only, not contract
+  scratch :: () {}                         // private to the package
+
+  expose { helper, parse }                 // encode stays LT-private
+}
 ```
 
-`api` composes only with `struct`, `enum`, `handle`, and procedures. `api` bindings,
-`api` tests, and `api` imports do not exist: a binding cannot be expressed in a target header
-without an init function, and a facade package cannot re-export contract items. A procedure
-may write `api(convert)` or `api(trap)` to override the boundary mode; a bare `api` uses the
-project default.
+`api` composes only with `struct`, `enum`, `handle`, procedures, refinements, and verification
+models. `api` bindings, `api` tests, and `api` use declarations do not exist: a binding cannot
+be expressed in a target header without an init function, and a facade package cannot mint a
+new contract declaration by importing or re-exposing an item. A procedure may write
+`api(convert)` or `api(trap)` to override the boundary mode; a bare `api` uses the project
+default.
 
 **Surface rule.** `api` is the public target-native surface, not a C ABI; the opt-in
 `api abi` refinement below adds the self-contained C ABI v1 contract. Every
@@ -833,7 +839,7 @@ named user type in an `api` signature, field, or payload must itself be declared
 `api` (explicit closure); core types (`Bool`, fixed-width integers, `Decimal<S, W>`,
 text types, `Bytes`, fixed-size arrays `T[N]`, `Option`, `Result`, `NumError`, `Pair`)
 are always allowed. Imported stdlib types (`List`, `Map`, `Set`, `Dict`, `Entry`,
-`Ordering`, `Rounding`, `Value`, `JsonNumber`) must be imported from `std` in the package when
+`Ordering`, `Rounding`, `Value`, `JsonNumber`) must be used from `std` in the package when
 named (or qualified), just like any other type annotation. Collections, fixed-width
 integers, text types, `Decimal<S, W>`, `JsonNumber`, `Bytes`, generics, fixed arrays,
 function values, and `api handle` may appear in `api` declarations. Each target emits its own native
@@ -850,14 +856,14 @@ structs, `lt_bytes`, and `lt_json_number`. An `api` type graph must still be acy
 where a target lays types out by value; recursion is rejected with a diagnostic.
 
 **Opaque handles.** A handle is an opaque host-owned value, not a pointer and not an integer
-ID. Only `Name :: handle` with `api` (for example `export api Store :: handle`) declares a
-handle. `handle` is contextual, not a reserved keyword, remains usable as an ordinary
-identifier, and `Name :: handle` without `api` is an ordinary binding. A handle has no
-fields, no constructor, and no generics. The host creates, owns, and frees it; LT never
-allocates or frees it. LT can store a handle in fields, payloads, arrays, `Option`, and
-`Result`, select, pass, and return it, and hand it to host callbacks (function pointers),
-but cannot inspect, compare, order, or display it. Types containing a handle lose
-`Eq`/`Ord`/`Display`. `Option<Handle>` is the nullable form.
+ID. Only `Name :: api handle` (for example `Store :: api handle`) declares a handle. `handle`
+is contextual, not a reserved keyword, remains usable as an ordinary identifier, and
+`Name :: handle` without `api` is an ordinary binding. A handle has no fields, no constructor,
+and no generics. The host creates, owns, and frees it; LT never allocates or frees it. LT can
+store a handle in fields, payloads, arrays, `Option`, and `Result`, select, pass, and return
+it, and hand it to host callbacks (function pointers), but cannot inspect, compare, order, or
+display it. Types containing a handle lose `Eq`/`Ord`/`Display`. `Option<Handle>` is the
+nullable form.
 
 | Target | `Handle` | `Option<Handle>` |
 |---|---|---|
@@ -904,7 +910,7 @@ only: trap-mode boundary violations, non-convertible domains/NaN/Infinity, inval
 stack overflow, out-of-memory, FFI misuse, and test-runner `expect.*` assertions.
 
 **Emission.** `api` declarations keep stable target names and use the same
-representation as non-`api` declarations. `export` without `api` stays visible
+representation as non-`api` declarations. An exposed declaration without `api` stays visible
 to LT imports and generated tests but leaves the contract namespace:
 `_lt_<package>_<name>` in TypeScript/Python, `Lt_<Package><Name>` in Go.
 Package bindings follow the `UPPER_SNAKE_CASE` target mapping in §4. Freed-keyword
@@ -938,11 +944,13 @@ runtime. The `api abi` layout v1 uses explicit tag-plus-payload values instead (
 #### `api abi` — self-contained C ABI v1
 
 `api abi` is an opt-in refinement of `api`, not a separate declaration kind and not the
-native `api` surface. Syntax is `[export] api abi Name :: ...` only; `abi` is an active
-keyword and must follow bare `api`. Bare `export abi`, `export api ffi_safe`,
-`api(convert) abi`, `api(trap) abi`, `api abi(convert)`, `api abi(trap)`, and `abi` on
-bindings, tests, imports, or `native` packages are compile errors. `export` keeps LT
-import visibility; `api abi` is contract membership plus ABI export.
+native `api` surface. Syntax is `Name [<Generics>] :: api abi ...` only (with `Name` first and
+`api abi` after `::`); `abi` is an active keyword and must follow bare `api`. Old prefix
+spellings (`export api abi Name :: ...`, `api abi Name :: ...`), bare `export abi`/bare `abi`,
+`api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`, `api abi(trap)`, and
+`abi` on bindings, tests, use declarations, or `native` packages are compile errors. Listing a
+declaration in `expose` keeps LT import visibility; `api abi` is contract membership plus ABI
+export.
 
 **ABI-safe types.** ABI safety is nominal and opt-in. Allowed built-ins are fixed-width
 integers (`I8`..`I128`, `U8`..`U128`), `Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/
@@ -996,6 +1004,60 @@ symbol versioning. C ABI v1 is export-only: importing C foreign functions into L
 collections across the ABI, and per-symbol symbol versioning are deferred beyond v1.
 See [`design/c-abi.md`](./design/c-abi.md).
 
+### 6.8 Exposure
+
+Each `package { ... }` and `native { ... }` block may end with one or more `expose`
+clauses. All exposure clauses must follow all non-exposure items; the block is the single
+source of truth for LT visibility (there is no inline `export`). **Exposure** is visibility,
+not ownership.
+
+```lt
+money :: package {
+  Price :: struct { amount: I64 }
+  format :: (p: Price) -> Utf8 { `Rp${p.amount}` }
+  secret :: () -> I64 { 1 }
+
+  expose { Price, format }                    // public exposure
+  expose { secret } to billing, wallet/audit  // qualified exposure
+}
+```
+
+- **Public exposure.** `expose { Name, ... }` is visible to any **Package** that uses the
+  exposing **Package**. Every **Package** is in the **Effective audience** of a public
+  exposure.
+- **Qualified exposure.** `expose { Name, ... } to billing, wallet/audit` is visible only to
+  the listed **Audience** **Package**s. Same-dependency audiences are written as package names
+  (`billing`); cross-dependency audiences are written `dependency/package`
+  (`wallet/audit`). Audience references are symbolic and do not require importing or loading
+  the target **Package** at declaration time. Duplicate audiences, an empty `to` list, and
+  exposing to the containing **Package** itself are compile errors.
+- **Exposed names.** Items are local identifiers only: no wildcard (`*`), no `as` alias, no
+  empty list, and no comments inside item or audience lists (comments before a clause or
+  before the closing brace are allowed). Every exposed name must be a non-test local
+  declaration or an imported local binding (including a `use` alias); package qualifiers and
+  tests cannot be exposed. Every exposed name may appear at most once across all exposure
+  clauses of a package; duplicates are compile errors. A trailing comma is accepted in the
+  item list and rejected in the `to` audience list.
+- **Re-exposure.** Listing an imported local binding in an `expose` clause re-exposes the same
+  item; it preserves the **Originating package** and nominal identity (no new type, no
+  ownership transfer). A re-exposure may not widen the declaration's **Effective audience**:
+  a qualified item cannot be publicly re-exposed, and every destination of a qualified
+  re-exposure must be in the original declaration's effective audience. Public exposure has
+  every **Package** as its effective audience, so public items may be re-exposed freely.
+  Package qualifiers are never re-exposed; only listed bindings are.
+- **Enforcement boundary.** The LT checker enforces private, public, and qualified visibility
+  for every access path (bare names, qualified paths, and receiver sugar). Host emitters still
+  emit exposed symbols host-visible so allowed consumer **Package**s can use them; qualified
+  **Exposure** is not a host security or ABI boundary, and `api` remains the host contract.
+- **Formatting.** Canonical formatting emits public exposure first, then qualified clauses
+  sorted by audience, with items sorted alphabetically inside each clause; standard
+  multiline/trailing-comma behavior applies and output is idempotent. Comments attach before
+  a clause or before the closing brace, never inside an item or audience list.
+- **Diagnostics.** Empty lists, wildcards, aliases in exposure lists, duplicate items,
+  duplicate audiences, self-audiences, exposing tests or unknown/non-local names, exposure
+  before non-exposure items, and mixing old inline `export` with an `expose` block are compile
+  errors with targeted diagnostics.
+
 ---
 
 ## 7. Statements & Expressions
@@ -1016,13 +1078,13 @@ Local forms:
 | `x = expr` | assignment (only to mutable variables) |
 
 Destructuring follows the same operators and alias direction `source as local` as
-imports: `Point { x as horizontal, y } :: p` binds local `horizontal` from field `x`;
+**Use declarations**: `Point { x as horizontal, y } :: p` binds local `horizontal` from field `x`;
 the `:=` form makes the local bindings mutable. Shorthand `Point { x, y } :: p` is
 unchanged. `::` and `:=` after the braces remain the binding mode, not alias syntax.
 `match` struct patterns are unchanged and keep `field: pattern` (`Point { x: px }`,
 `Tagged { point: Point { x, y } }`) because the right side is a subpattern, not merely
 an alias. `::` bindings cannot be assigned. `:=` is legal only for local declarations
-and is rejected at package scope, on package items, on imports, and on package
+and is rejected at package scope, on package items, on use declarations, and on package
 declarations. `=` remains assignment only.
 
 **Expressions:** literal, identifier, struct construction, procedure call, receiver call
@@ -1072,7 +1134,7 @@ local mutable variables declared with `:=`.
 | 4+ | none | `money.Price.field` = compile error |
 
 Resolution of the first segment: **local binding** → **destructuring result name** → **package
-qualifier from `import`**. If a name matches in more than one category = error, not silent
+qualifier from a `use` declaration**. If a name matches in more than one category = error, not silent
 resolution.
 
 ---
@@ -1134,18 +1196,19 @@ Fixed-width integers, `Decimal<S, W>`, the text types (`Ascii`/`Utf8`/`Utf16`/`U
   them to be overridden would break parity.
 - **`Display` can be overridden** by declaring a receiver procedure named `to_string` in the
   package where the type is declared:
-  `export to_string :: (p: Price) -> Utf8 { … }`. The canonical call is
-  `display.to_string(v)` (requires `display :: import "std"`); `v.to_string()` is
+  `to_string :: (p: Price) -> Utf8 { … }` (list it in the package's `expose` block if another
+  package needs it). The canonical call is
+  `display.to_string(v)` (requires `display :: use "std"`); `v.to_string()` is
   receiver sugar and requires `display` unless the receiver's own package declares a user
   `to_string` override.
 - Every value that has `Display` works inside `${…}` interpolation without any import
   (core `Display` protocol); `display.to_string(v)` is the explicit conversion function.
   A user `to_string` wins over the built-in version, **including inside `${…}`
   interpolation**.
-- `Ordering` is exported by `std` package `ord`: after importing `ord`,
+- `Ordering` is exposed by `std` package `ord`: after using `ord`,
   `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values, and `ord.cmp`
-  returns `Ordering` (`ord.cmp` itself requires the `ord` import). `sort`, `Map`, and
-  `Set` use it internally. `NumError` is a core enum; `Rounding` is exported by `std`
+  returns `Ordering` (`ord.cmp` itself requires the `ord` use declaration). `sort`, `Map`, and
+  `Set` use it internally. `NumError` is a core enum; `Rounding` is exposed by `std`
   package `decimal` (§5.1c). `NumError` has no payload or message function and displays
   deterministically as structural enum data.
 
@@ -1178,7 +1241,7 @@ q :: query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
   There is no auto-dedent; use `utf8.trim_indent(s)` (or receiver `s.trim_indent()`) after
   importing `utf8` from `std`.
 - **Tagged template**: the tag must be a path pointing to a **package-level function** (e.g. `query`,
-  `sql.query`), with signature `(List<Utf8>, List<T>) -> R` (the package imports `list`
+  `sql.query`), with signature `(List<Utf8>, List<T>) -> R` (the package uses `list`
   from `std` for the `List` annotations). `T` is written concretely and must not use a type
   parameter.
 - Every `${expr}` in a tagged template must be **exactly** of type `T`; there is no `Display`
@@ -1219,144 +1282,164 @@ q :: query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 
 ---
 
-## 13. Import
+## 13. Use declarations and Re-exposure
 
-Imports are source-first declarations inside the package block, before the first
-non-import item:
+**Use declarations** bind dependency **Package**s inside the package block, before the first
+non-use item. They are source-first and package-addressed:
 
 ```text
-import_decl = import_spec { "," import_spec } "::" "import" [ STRING ]
-import_spec = package_name [ "as" binding ] [ "{" import_item { "," import_item } "}" ]
-import_item = [ "export" ] name [ "as" alias ]
+use_decl   = use_spec { "," use_spec } "::" "use" [ STRING ]
+use_spec   = package_name [ "as" binding ] [ "{" use_item { "," use_item } "}" ]
+use_item   = name [ "as" alias ]
 ```
 
 ```lt
 app :: package {
   // same dependency
-  util { twice } :: import
+  util { twice } :: use
 
-  // external dependency key after :: import
-  post { Post } :: import "blog"
+  // external dependency key after :: use
+  post { Post } :: use "blog"
 
   // local qualifier differs from source: source as local
-  money as cash { Price as P } :: import "wallet"
+  money as cash { Price as P } :: use "wallet"
 
   // comma multi-import sharing one dependency key (built-in std)
-  list, map :: import "std"
-  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
-
-  // per-item re-export; qualifier is never re-exported
-  facade { export Price as PublicPrice } :: import "wallet"
+  list, map :: use "std"
+  json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use "std"
 }
 ```
 
-- **Source first.** The package name comes first. `as` is the only alias marker and
-  writes `source as local`: `money as cash { Price as P } :: import "wallet"`.
-  The old `binding :: import source` and `local :: source` item alias forms are
-  removed. `as` is contextual only in alias positions (import package binding, import
-  item alias, destructuring field alias); it is not an active keyword.
-- **One dependency per declaration.** Every spec on one line shares the trailing
-  dependency string. `:: import` without a string resolves in the same dependency;
-  `:: import "key"` selects that dependency key. `:: import "std"` selects the
-  built-in stdlib dependency key. Local and external imports, or two different
-  dependency keys, need separate declarations.
-- **`from` is gone.** It is no longer an active keyword and is an ordinary identifier.
-  Its previous role is the trailing string after `:: import`.
-- **No wildcard.** `*` is not a valid source package and `* :: import ...` is a compile
-  error. An empty item list `{}`, `export` without an item name, and `export *` are
-  compile errors.
-- Import binding/alias casing follows the bound declaration kind: package bindings are
-  `lowercase_snake`/`snake_case`, type aliases are `PascalCase`, and value/function
-  aliases are `snake_case`. Source names are only checked for existence in the target
-  package.
-- Only **packages** can be imported, not files and not loose symbols. The package name is
+- **Source first.** The package name comes first. `as` is the only alias marker and writes
+  `source as local`: `money as cash { Price as P } :: use "wallet"`. Old
+  `binding :: import source` and `local :: source` item alias forms are removed. `as` is
+  contextual only in alias positions (use package binding, use item alias, destructuring field
+  alias); it is not an active keyword.
+- **`use` is the keyword.** `use` is an active keyword. `import` is no longer a keyword: it is
+  an ordinary identifier, and old `:: import` syntax is rejected with a targeted migration
+  diagnostic. `from` remains an ordinary identifier and is not part of use syntax.
+- **One dependency per declaration.** Every spec on one line shares the trailing dependency
+  string. `:: use` without a string resolves in the same dependency; `:: use "key"` selects
+  that dependency key. `:: use "std"` selects the built-in stdlib dependency key. Local and
+  external dependencies, or two different dependency keys, need separate declarations.
+- **No wildcard.** `*` is not a valid source package and `* :: use ...` is a compile error. An
+  empty item list `{}`, a leading `export` in a use item, and trailing commas in use item lists
+  are compile errors. A use item alias is `source as alias`; old `alias :: source` item syntax
+  is rejected with a diagnostic naming the v6 form.
+- **Item names and aliases.** Use item names include the keyword-named `true`/`false` functions
+  exported by the standard `expect` package. Use binding/alias casing follows the bound
+  declaration kind: package bindings are `lowercase_snake`/`snake_case`, type aliases are
+  `PascalCase`, and value/function aliases are `snake_case`. Source names are only checked for
+  existence in the target package.
+- Only **packages** can be addressed, not files and not loose symbols. The package name is
   written explicitly and verified to exist in the target dependency.
-- Imports live **inside the importing package block** and must precede the first non-import
-  item. A package's import table is private to it; top-level imports are rejected.
-  `import (...)` groups are removed, and `:=` on an import is a compile error.
-- **Addressing.** An import spec without a dependency string resolves inside the same
-  dependency. `... :: import "<key>"` resolves the dependency key `<key>` from the
-  importing package's manifest, except `"std"`, which is the built-in stdlib dependency
-  key (no `lt.toml` entry, no lock entry, no network, no vendoring). File paths are never
-  part of an import.
-- **Package identity** is `(dependency, package name)`. Package names must be unique
-  within one dependency; two dependencies may both declare a package named `user`,
-  disambiguated by the trailing dependency key and/or a different local binding via
-  `as`.
-- **Destructuring and per-item `export`.** The item list `{ … }` is optional and may
-  only name declarations that are `export`ed or names re-exported by the target package.
-  If omitted, the package is bound as a qualifier. Destructuring does **not** disable the
-  qualifier: `money { Price } :: import` may still use `money.format(...)`. Items are
-  `name` or `source as alias`; `export name as alias` additionally re-exports the local
-  binding as part of this package's API (same nominal type, no new type). Non-exported
-  items are local-only bindings.
-- **Collisions.** Duplicate local binding names in a declaration or across declarations
-  are compile errors under the existing collision rules (there is no "local wins" rule).
-  Imported item bindings participate in the casefold + underscore-insensitive package
-  collision check; a package qualifier is a source-only name and uses exact source-name
-  uniqueness (so `user { User } :: import` remains valid).
-- **No path imports.** The v3 forms and URL specifiers are rejected. `lt migrate`
-  rewrites local paths to package names and GitHub URLs to a manifest key, rendering
-  import v5 syntax.
-- A package declared in the same file as the importer is addressed like any other package:
-  `sibling :: import` (explicit; there is no implicit visibility inside a file).
-- Using a type/procedure/binding from a package that is not imported = compile error,
-  including stdlib types/functions and missing receiver home packages.
-- **Unused imports.** An unused package spec = **compile error**, checked strictly per
-  package spec: in `list as arr, map as obj :: import "std"`, using only `arr` reports
+- Use declarations live **inside the using package block** and must precede the first non-use
+  item. A package's dependency table is private to it; top-level use declarations are rejected.
+  `use (...)` groups do not exist, and `:=` on a use declaration is a compile error.
+- **Addressing.** A use spec without a dependency string resolves inside the same dependency.
+  `... :: use "<key>"` resolves the dependency key `<key>` from the using package's manifest,
+  except `"std"`, which is the built-in stdlib dependency key (no `lt.toml` entry, no lock
+  entry, no network, no vendoring). File paths are never part of a use declaration.
+- **Package identity** is `(dependency, package name)`. Package names must be unique within one
+  dependency; two dependencies may both declare a package named `user`, disambiguated by the
+  trailing dependency key and/or a different local binding via `as`.
+- **Item lists.** The item list `{ … }` is optional and may only name declarations that are
+  exposed by the target package (public or qualified to the consuming package) or names the
+  target package explicitly re-exposes. If omitted, the package is bound as a qualifier.
+  Destructuring does **not** disable the qualifier: `money { Price } :: use` may still use
+  `money.format(...)`. Items are `name` or `source as alias`; exposed items are local bindings
+  that can themselves be listed in this package's trailing `expose` block for **Re-exposure**
+  (same nominal type, no new type). Non-exposed items are local-only bindings.
+- **Collisions.** Duplicate local binding names in a declaration or across declarations are
+  compile errors under the existing collision rules (there is no "local wins" rule). Use item
+  bindings participate in the casefold + underscore-insensitive package collision check; a
+  package qualifier is a source-only name and uses exact source-name uniqueness (so
+  `user { User } :: use` remains valid).
+- **No path use declarations.** The v3 path/URL forms are rejected. `lt migrate` rewrites local
+  paths to package names and GitHub URLs to a manifest key, rendering v6 `use` syntax and
+  trailing `expose` clauses for re-exposed legacy items.
+- A package declared in the same file as the user is addressed like any other package:
+  `sibling :: use` (explicit; there is no implicit visibility inside a file).
+- Using a type/procedure/binding from a package that is not used = compile error, including
+  stdlib types/functions and missing receiver home packages.
+- **Unused use declarations.** An unused package spec = **compile error**, checked strictly per
+  package spec: in `list as arr, map as obj :: use "std"`, using only `arr` reports
   `map as obj` as unused. A spec is used when its qualifier binding is referenced, any
-  destructured item binding is referenced, or any item marked `export` is present. The
-  item list is checked at declaration level: `json { Value, parse } :: import "std"` is
-  used when at least one binding is referenced; there is no per-item unused error for
-  non-exported items. Items marked `export` are always considered used.
-- Import cycles = compile error, with a message showing the cycle.
-- **Formatter.** One import declaration per line (comma multi-import stays on one line,
-  not exploded). Specs within one declaration are separated by `, ` and sorted
-  alphabetically by source package name. Item order inside `{ ... }` is preserved; each
-  item renders as `export name as alias` with `export` first and `alias` only when
-  different. Import declarations remain sorted by dependency/source package, preserving
-  blank-line subgroups. Comments attach at the start of a declaration line only;
-  comments between comma specs or between items are rejected by the parser/formatter.
-  Output is idempotent.
+  destructured item binding is referenced, or any listed item is re-exposed through this
+  package's `expose` block. The item list is checked at declaration level:
+  `json { Value, parse } :: use "std"` is used when at least one binding is referenced; there
+  is no per-item unused error for non-re-exposed items. Re-exposed items are always considered
+  used.
+- Use cycles = compile error, with a message showing the cycle.
+- **Comments.** Comments attach at the start of a use declaration line only; comments between
+  comma specs or between items are rejected by the parser/formatter.
+- **Formatter.** One use declaration per line (comma multi-import stays on one line, not
+  exploded). Specs within one declaration are separated by `, ` and sorted alphabetically by
+  source package name. Item order inside `{ ... }` is preserved; each item renders as
+  `name as alias` with `alias` only when different. Use declarations remain sorted by
+  dependency/source package, preserving blank-line subgroups. Output is idempotent.
 
-### Re-export
+### Re-exposure
 
-- The form is `money { export Price as P } :: import "wallet"` (with optional `as`
-  qualifier alias, and optionally no dependency string inside the same dependency).
-  `export` applies to one item inside `{ ... }`; a non-empty item list is required.
-  Prefix `export money { ... } :: import ...` is removed and rejected.
-- `export Value as JSONValue` creates local binding `JSONValue` and exports
-  `JSONValue` as part of this package's API. `parse as parse_json` is local-only and not
-  exported. The package qualifier is never re-exported; only listed items can be
-  re-exported.
-- A re-exported name becomes part of this package's API: consumers can write
-  `facade { P } :: import` or `facade.P`.
-- Re-export does not create a new type. `facade.P` and `money.Price` are the same nominal
-  type; the emitter still refers to the originating package.
-- A re-exported name must be part of the originating package's API: an `export`ed declaration or
-  an explicit re-export result from that package. A private name = error.
-- A name conflict with a local declaration or another re-export result = compile error.
-- Re-export does not propagate implicitly: a package only exposes the names it explicitly
-  re-exports. Package qualifiers are not re-exported.
+In v6, **Re-exposure** is declared only by the trailing `expose` block; per-item `export` inside
+use item lists is removed:
 
-### Rejected old forms and migration
+```lt
+money :: package {
+  Price :: struct { amount: I64 }
 
-There is no dual-grammar compatibility flag and no v4→v5 migrator. Old v4 spellings
-are compile errors with a diagnostic and an example of the v5 form:
+  expose { Price }
+}
 
-- `arr :: import list` → `list as arr :: import`
-- `post { Post } :: import from "blog"` → `post { Post } :: import "blog"`
-- `cash { P :: Price } :: import money from "wallet"` →
-  `money as cash { Price as P } :: import "wallet"`
-- `export money { P :: Price } :: import "wallet"` →
-  `money { export Price as P } :: import "wallet"`
-- Destructuring `Point { horizontal :: x } :: p` → `Point { x as horizontal } :: p`
-- Wildcards (`* :: import ...`), empty item lists, package-level `export import`,
-  `export *`, and comments inside comma/item lists are compile errors.
+facade :: package {
+  money { Price as P } :: use
 
-The existing `lt migrate` v3 path/URL migration remains supported and renders v5
-import syntax in its output; it does not attempt to migrate old v4 import spellings.
-The legacy v3 reader is kept only for that migration path, not for normal compilation.
+  expose { P }   // Re-exposure; facade.P and money.Price are the same nominal type
+}
+```
+
+- The form is `expose { P }` (public) or `expose { P } to audience` (qualified) at the end of
+  the package block. The listed name must be an imported local binding (including a `use` alias
+  such as `Price as P`) or a local declaration. Tests and package qualifiers cannot be listed.
+- A **Re-exposure** preserves the **Originating package** and nominal identity: it does not
+  create a new type or transfer ownership. `facade.P` and `money.Price` are the same nominal
+  type, and the emitter refers to the originating package.
+- A re-exposed name must be within the originating declaration's **Effective audience**: a
+  private name is an error; a qualified item cannot be publicly re-exposed; and every
+  destination of a qualified re-exposure must be in the original effective audience. A
+  re-exposure may not widen the **Effective audience**. Public exposure has every **Package**
+  in its effective audience.
+- Only listed bindings are re-exposed. The package qualifier (`money`, or an alias such as
+  `cash`) is never re-exposed.
+- A name conflict with a local declaration or another re-exposure result is a compile error.
+- Re-exposure does not propagate implicitly; only names listed in an `expose` clause are
+  visible to consumers. Consumers write `facade { P } :: use` or `facade.P` when permitted.
+
+### Rejected old forms and migration diagnostics
+
+There is no dual-grammar compatibility flag and no v5→v6 auto-migrator. Old v5 spellings are
+compile errors with targeted diagnostics naming the v6 form; `import` and `export` themselves
+are ordinary identifiers in v6:
+
+| Rejected old spelling | v6 replacement / diagnostic |
+|---|---|
+| `export f :: () -> I64 { 1 }` | `f :: () -> I64 { 1 }` plus `expose { f }`; diagnostic: "`export` was removed; expose package items in a trailing `expose { ... }` block" |
+| `export api parse :: ...` / `api encode :: ...` | `parse :: api ...` / `encode :: api ...`; diagnostic: "contract modifiers go after `::`: write `Name :: api ...`" |
+| `export api abi Book :: ...` / `api abi Book :: ...` | `Book :: api abi ...`; old prefix forms are rejected and `abi` requires `api` after `::` |
+| `util :: import`, `post { Post } :: import "blog"` | `util :: use`, `post { Post } :: use "blog"`; diagnostic: "`import` was replaced by `use`; write `:: use`" |
+| per-item `export` in a use list (`json { export Value as JSONValue } :: use "std"`) | import with `use` and list the local binding in the trailing `expose { ... }` block; diagnostic: "per-item `export` was removed; import the binding with `use` and list it in the trailing `expose { ... }` block" |
+| `... :: import from "blog"` / `... :: use from "blog"` | `... :: use "blog"`; diagnostic: "`from` was removed from use declarations; write the dependency key directly after `use`, e.g. `:: use "blog"`" |
+| `arr :: import list`, `{ P :: Price }`, `local :: source` item alias | `list as arr :: use`, `{ Price as P }`, `source as local`; diagnostics name the source-first v6 form |
+| wildcard `* :: import ...` / `*` in a list | explicit package/item names; wildcard imports and exposure are compile errors |
+
+Destructuring `Point { horizontal :: x } :: p` is also rejected with a diagnostic naming
+`Point { x as horizontal } :: p`. `lt check`/`lt fmt` reject inline `export` mixed with an
+`expose` block (`cannot mix inline `export` with an `expose` block`). `import` and `export` can
+now be declared and used as ordinary identifiers (for example a procedure named `import` or a
+field named `export`). The existing `lt migrate` v3 path/URL migration remains supported and
+renders v6 `use` syntax (and trailing `expose` clauses for migrated re-exports) in its output;
+it does not attempt to migrate old v4/v5 source spellings. The legacy v3 reader is kept only
+for that migration path, not for normal compilation.
 
 ### Manifest
 
@@ -1384,22 +1467,22 @@ members = ["packages/app", "packages/lib"]
 ts = ["node", "native/fs-plugin.mjs"]
 ```
 
-- Dependency keys follow `[a-z][a-z0-9_]*` and are used as the trailing string in `:: import "<key>"`; keys cannot contain `/`. The key `std` is reserved for the built-in standard library and cannot be declared as a user dependency; it has no manifest, lock, network, or vendor entry.
+- Dependency keys follow `[a-z][a-z0-9_]*` and are used as the trailing string in `:: use "<key>"`; keys cannot contain `/`. The key `std` is reserved for the built-in standard library and cannot be declared as a user dependency; it has no manifest, lock, network, or vendor entry.
 - `version` accepts an extended semver range (`^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, `!=`, combined with comma-separated AND), an exact tag, or a 40-hex commit. Branches are rejected. Pre-release versions match only when the requirement names a pre-release.
 - `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the dependency's package root and must contain that dependency's `lt.toml`.
 - `[package]` is all-or-nothing: when present, `name`, `version` (semver), and `license` are required for publishing.
 - `[workspace] members` lists relative member directories inside the workspace root; member `[dependencies]` tables merge with the root table (conflicting specs for one key are an error), and one `lt.lock` lives at the workspace root.
 - `[native]` is root-only executable provider configuration for `name :: native { ... }` packages: `<package>` or `<dependency>/<package>` keys map `ts`/`py`/`go`/`c`/`rs` to argv arrays or tables with `argv` and optional `cwd`/`managed` (§13, [cli.md](cli.md), [design/native-packages.md](design/native-packages.md)).
 - `[build] out` is optional and relative to the project root; it sets the default output root for `lt build`/`lt test`, and `--out` overrides it. Absolute paths and `..` are rejected. `[api] boundary` sets the default boundary mode (§6.7).
-- The project root is the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only local imports are allowed.
+- The project root is the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only local use declarations are allowed.
 
 ### Dependency resolution
 
-- `std` is built in and never resolved, locked, fetched, or vendored; only imported `std` packages are loaded from the compiler-shipped catalog.
+- `std` is built in and never resolved, locked, fetched, or vendored; only used `std` packages are loaded from the compiler-shipped catalog.
 - Resolution is **transitive**: each dependency's manifest is also read.
 - The resolver backtracks with extended semver ranges, prefers locked versions when they still satisfy all requirements and are not movable, otherwise tries the highest version, and reports conflict traces naming every involved parent, source, and range. Pre-release matching is opt-in through the requirement. One version per source per build is enforced; multi-version per source is deferred to Phase 5.
 - Sources are `git` (`https`/`ssh`), local `path`, and optional `registry` (a named registry from user config). `git` candidates are semver tags, exact tags, or 40-hex commits; branches are rejected. Path dependencies are not pinned to a commit; always live, while their transitive dependencies enter the lock.
-- Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. Registry indexes allow `file://` for local/test use and plain `http://` only on loopback or with `LT_ALLOW_INSECURE_REGISTRY=1`. URL imports do not exist. Registry archives are immutable per version, SHA-256 verified, and safely extracted.
+- Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. Registry indexes allow `file://` for local/test use and plain `http://` only on loopback or with `LT_ALLOW_INSECURE_REGISTRY=1`. URL dependencies do not exist. Registry archives are immutable per version, SHA-256 verified, and safely extracted.
 
 ### Lockfile
 
@@ -1407,7 +1490,7 @@ ts = ["node", "native/fs-plugin.mjs"]
 - `lt.lock` must be committed. Lock v1 or an incomplete lock is rejected with `lt update --all` as the repair command.
 - **Build, check, test, and vendor never write the lock.** Only `lt add`, `lt remove`, and `lt update` write `lt.lock`; `lt update <key>` re-resolves that key and its closure, and `lt update --all` re-resolves the entire graph. `lt add` writes the manifest and lock; `lt remove` prunes unreachable lock entries.
 - Source order during build: `vendor/` → cache → fetch the locked commit. `--offline` forbids network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; `LT_CACHE_DIR` overrides it. `lt vendor` copies locked git and registry sources into `vendor/`; path dependencies are not vendored.
-- `lt migrate [--write]` migrates local path specifiers, v3 dependency paths whose first segment is a manifest key, GitHub raw URLs with a tag or commit, and multi-package files, rendering v5 import syntax. Dry-run is the default. Old v4 import spellings are diagnosed, not migrated.
+- `lt migrate [--write]` migrates local path specifiers, v3 dependency paths whose first segment is a manifest key, GitHub raw URLs with a tag or commit, and multi-package files, rendering v6 `use` syntax and trailing `expose` clauses for migrated re-exports. Dry-run is the default. Old v4/v5 source spellings are diagnosed, not migrated.
 - Native provider metadata and `native/**` archive/locking rules are specified in [design/dependency-v2.md](design/dependency-v2.md) and [design/native-packages.md](design/native-packages.md); operational details are in [package-manager.md](package-manager.md).
 
 ---
@@ -1425,8 +1508,8 @@ ts = ["node", "native/fs-plugin.mjs"]
   underscores to spaces (`formats with currency`); identifiers and functions keep the source
   identifier. CLI target-specific title-slug collision validation is not needed.
 - Assertions only through the `expect` package from `std`: `expect.eq(a, b)`,
-  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`. The package must import
-  `expect :: import "std"`, and `expect.*` is valid only inside a `test` block. When
+  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`. The package must use
+  `expect :: use "std"`, and `expect.*` is valid only inside a `test` block. When
   exactly one operand of `expect.eq`/`expect.not_equal` has type
   `Result<T, NumError>`, it is unwrapped; an `Err` fails the test. If both operands are
   `Result<T, NumError>`, they are compared as values.
@@ -1439,13 +1522,18 @@ ts = ["node", "native/fs-plugin.mjs"]
 ## 15. Errors & Traps
 
 **Compile error** (rejected by the compiler): every violation in this document, including naming,
-duplicate package names within one dependency, import cycles, unused imports, a lock
+duplicate package names within one dependency, use cycles, unused use declarations, a lock
 that does not satisfy the manifest, `?` in the wrong context, non-exhaustive `match` at any
 pattern depth, unknown types, paths longer than 3 segments, lowercase JSX tags, fixed-width
 integer literals outside the target type's range, a `Decimal` scale outside `0..=28`, a
 `Decimal` coefficient width other than `I64`/`I128`, `Decimal` multiplication whose summed
 scale exceeds 28, a `Decimal` literal with a non-zero digit beyond its target scale, a
-`Decimal` rounding call with no contextual target `(S, W)`, and an invalid boundary mode.
+`Decimal` rounding call with no contextual target `(S, W)`, an invalid boundary mode, and
+invalid **Exposure** syntax/rules (empty lists, wildcards, aliases in exposure lists,
+duplicate exposed items, duplicate/self audiences, tests or unknown names exposed, exposure
+clauses before non-exposure items, or widening a **Re-exposure**). Old v5 syntax (prefix
+`export`, prefix `api`/`abi`, `:: import`, per-item `export`, `from "key"`) is rejected with
+targeted migration diagnostics; there is no dual grammar or auto-migrator.
 
 LT-level operations have no traps. Arithmetic failures are `Result<T, NumError>` values,
 absence and partial lookups are `Option`, and a missing `match` arm is a compile error.
@@ -1499,12 +1587,12 @@ normal flow.
   keep `UPPER_SNAKE_CASE` in TypeScript, Python, C, and Rust; Go emits `MaxAmount` for exported
   and `maxAmount` for private bindings. Identifiers named after freed keywords are escaped when
   the host reserves them.
-- **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
-  `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
-  `Lt_<package>_<name>` for non-api exports and private declarations. Private declarations use
-  the target's private convention (`_name` in Python/TypeScript, lowercase in Go). In the
-  TypeScript `lt test` tree private declarations are exported so generated tests can call them;
-  `lt build` keeps them module-local.
+- **Naming.** `api` declarations keep a stable target name. An exposed declaration without
+  `api` is renamed to `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in
+  Go; C uses `Lt_<package>_<name>` for exposed non-api declarations and private declarations.
+  Private declarations use the target's private convention (`_name` in Python/TypeScript,
+  lowercase in Go). In the TypeScript `lt test` tree private declarations are exported so
+  generated tests can call them; `lt build` keeps them module-local.
 - **Contract shape.** `api` and non-`api` declarations use the same target-native
   representation. Rust uses nominal low-level types (`u8`..`i128`, `Ascii`/`Utf8`/`Utf16`/
   `Utf32`/`Bytes` newtypes, `Decimal<S,W>`, `JsonNumber`) plus `Vec`/`BTreeMap`/`BTreeSet`/
@@ -1554,23 +1642,25 @@ normal flow.
 ## 17. Stdlib
 
 The standard library ships as the built-in dependency key `std`. Every stdlib package
-must be imported explicitly from `std`; there are no ambient pseudo-packages and no
-hidden `value` prelude:
+must be used explicitly from `std` with a **Use declaration**; there are no ambient
+pseudo-packages and no hidden `value` prelude:
 
 ```lt
 app :: package {
-  list, map :: import "std"
-  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+  list, map :: use "std"
+  json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use "std"
+
+  expose { JSONValue }
 }
 ```
 
 `std` needs no `lt.toml` entry, no lock entry, no network access, and no vendoring; it
 is the only reserved dependency key. A user package may be named `list`, `map`, `json`,
 `std`, or `value`; `(root, list)` and `(std, list)` are distinct. Calls use the
-qualified form `package.function(receiver, …)` after importing the package:
+qualified form `package.function(receiver, …)` after using the package:
 
 ```lt
-// in a package that imports the corresponding std packages
+// in a package that uses the corresponding std packages
 utf8.len(s)             list.map(xs, (x) => x + 1)     map.get(m, k)
 dict.get(d, "k")        set.union(a, b)                array.len(a)
 option.unwrap_or(o, d)  result.map(r, f)                display.to_string(v)
@@ -1579,44 +1669,43 @@ ord.cmp(a, b)           eq.eq(a, b)                     json.parse(text)
 bytes.len(b)
 ```
 
-**Core vs imported types.** Core types are always available without import: `Bool`,
+**Core vs library types.** Core types are always available without a use declaration: `Bool`,
 `U8`–`U128`, `I8`–`I128`, `Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`,
 `Option<T>`, `Result<T, E>`, `NumError`, and `Pair<A, B>`; `Some`, `None`, `Ok`, and
 `Err` are core expression/pattern syntax. Core operators, `?`, `match`, indexing,
-numeric/text/bytes conversion receivers, and `${...}` interpolation require no import.
-Library types are owned by `std` packages and must be imported or qualified when named:
-`List`→`list`, `Map`/`Entry`→`map`, `Dict`→`dict`, `Set`→`set`, `Ordering`→`ord`,
-`Rounding`→`decimal`, and `Value`/`JsonNumber`→`json`. Fixed-size arrays use core
-`T[N]` syntax; `array` owns only their receiver functions. Literals
+numeric/text/bytes conversion receivers, and `${...}` interpolation require no use declaration.
+Library types are owned by `std` packages and must be brought in with a `use` declaration or
+qualified when named: `List`→`list`, `Map`/`Entry`→`map`, `Dict`→`dict`, `Set`→`set`,
+`Ordering`→`ord`, `Rounding`→`decimal`, and `Value`/`JsonNumber`→`json`. Fixed-size arrays use
+core `T[N]` syntax; `array` owns only their receiver functions. Literals
 `[...]` and `[:]` still produce `List`/`Dict` values even before their type names are
-imported.
+in scope.
 
 **Receiver sugar.** Receiver sugar (`s.len()`, `xs.map(f)`, `m.get(k)`, `v.to_string()`)
 is a pure desugaring to the corresponding qualified call and is available only when the
-receiver type's home package is imported in the current package. Importing with an alias
-still enables it (`list as arr :: import "std"`), and destructuring does not restrict
+receiver type's home package is present in the current package's use declarations. Using an
+alias still enables it (`list as arr :: use "std"`), and destructuring does not restrict
 which receiver functions are enabled. Missing the home package is a compile error naming
-the missing import, e.g. `add list :: import "std" to this package`. User receiver
+the missing use declaration, e.g. `add list :: use "std" to this package`. User receiver
 procedures keep the same-package rule. Core conversion receivers (`x.to_U8()`,
-`x.to_utf8()`, `x.to_bytes_le()`) need no import.
+`x.to_utf8()`, `x.to_bytes_le()`) need no use declaration.
 
 **Display, interpolation, and `expect`.** Plain `${expr}` interpolation uses the core
-`Display` protocol and needs no import; a user receiver `to_string` override still wins,
-including inside interpolation. `display.to_string(v)` requires importing `display` from
+`Display` protocol and needs no use declaration; a user receiver `to_string` override still
+wins, including inside interpolation. `display.to_string(v)` requires using `display` from
 `std`; `x.to_string()` requires `display` unless the receiver's own package declares a
 user `to_string`. `expect.*` assertions are valid only inside a `test` block and require
-importing `expect` from `std`.
+using `expect` from `std`.
 
-**Unused imports, wildcard, and formatter.** Unused checking is strict per package spec:
-in `list as arr, map as obj :: import "std"`, using only `arr` reports `map as obj` as
+**Unused use declarations, wildcard, and formatter.** Unused checking is strict per package
+spec: in `list as arr, map as obj :: use "std"`, using only `arr` reports `map as obj` as
 unused. A spec is used when its qualifier binding is referenced, any destructured item
-binding is referenced, or any item marked `export` is present. Item lists are checked at
-declaration level (`json { Value, parse }` is used when one binding is referenced), and
-exported items are always used. There is no wildcard import. The formatter keeps one
-import declaration per line (comma multi-import stays on one line), sorts specs
-
-alphabetically by source package, preserves item order, renders items as `export name as
-alias`, and rejects comments inside comma/item lists.
+binding is referenced, or any listed item is re-exposed through the package's `expose`
+block. Item lists are checked at declaration level (`json { Value, parse }` is used when one
+binding is referenced), and re-exposed items are always used. There is no wildcard use
+declaration. The formatter keeps one use declaration per line (comma multi-import stays on
+one line), sorts specs alphabetically by source package, preserves item order, renders items
+as `name as alias`, and rejects comments inside comma/item lists.
 
 | Surface | Contents |
 |---|---|
@@ -1640,10 +1729,10 @@ alias`, and rejects comments inside comma/item lists.
 | `json` | Exports `Value`, `JsonNumber`. `parse(Utf8) -> Result<Value, Utf8>`, `stringify(Value) -> Utf8`, `pretty(Value, U64) -> Utf8`, `number(Utf8) -> Option<JsonNumber>` |
 | `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`, requires importing `expect`) |
 
-`Value` is exported by `json`: `Null`, `Bool(Bool)`, `Int(I64)`, `Number(JsonNumber)`,
+`Value` is exposed by `json`: `Null`, `Bool(Bool)`, `Int(I64)`, `Number(JsonNumber)`,
 `Str(Utf8)`, `Array(List<Value>)`, `Object(Dict<Value>)`. Core enum `NumError` is always
 available; `Ordering` (from `ord`), `Rounding` (from `decimal`), and `Value`/`JsonNumber`
-(from `json`) require their package import. The `value` prelude is removed.
+(from `json`) require their package use declarations. The `value` prelude is removed.
 
 ### Numbers
 
@@ -1707,7 +1796,7 @@ Encoding conversions return `Option`/`Result` and never substitute or round inva
 
 `utf8.len` returns a `U64` scalar-value count; `slice` and list/index lengths and indices use
 `U64`; byte values use `U8`; code points use `U32`. `utf8.chars` returns `List<Utf8>`.
-`bytes.from_utf8`/`bytes.to_utf8` (requiring `bytes :: import "std"`) replace the old
+`bytes.from_utf8`/`bytes.to_utf8` (requiring `bytes :: use "std"`) replace the old
 `from_str`/`to_str`; `to_utf8` returns `Some` only for valid UTF-8 and preserves NUL. C
 `const char *` interop is limited to boundary helpers (`utf8_to_cstr`, `utf8_from_cstr`),
 not a language type.
@@ -1715,7 +1804,7 @@ not a language type.
 ### JSON
 
 All JSON types and functions require importing `json` from `std` (as a qualifier,
-`json :: import "std"`, or with an item list, e.g. `json { Value, JsonNumber } :: import "std"`).
+`json :: use "std"`, or with an item list, e.g. `json { Value, JsonNumber } :: use "std"`).
 `json.parse(text: Utf8) -> Result<Value, Utf8>` classifies number tokens by lexeme:
 
 - An integer token fitting `I64` becomes `Value.Int(I64)`.
@@ -1748,14 +1837,15 @@ Reserved names:
 - Imported stdlib type names (`List`, `Map`, `Dict`, `Set`, `Entry`, `Ordering`,
   `Rounding`, `Value`, `JsonNumber`) are not reserved; they are ordinary exported names
   of their packages. Fixed-size arrays are core `T[N]` syntax.
-- Active syntax keywords are `package`, `import`, `export`, `api`, `struct`, `enum`,
+- Active syntax keywords are `package`, `expose`, `use`, `api`, `abi`, `struct`, `enum`,
   `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`,
-  plus `true`, `false`, `None`, `_`. `as` is contextual only in alias positions; `from` is
-  freed and is an ordinary identifier.
+  plus `true`, `false`, `None`, `_`. `to` is contextual only in exposure clauses; `as` is
+  contextual only in alias positions; `from`, `import`, and `export` are ordinary identifiers.
 
 Within a spec version, stdlib additions are not breaking changes as long as old signatures
-are preserved; v5.0 is a breaking low-level-types redesign that removes `Int`, `Str`,
-dynamic `Decimal`, and `NumError.InvalidScale`.
+are preserved; v5.0 was a breaking low-level-types redesign that removes `Int`, `Str`,
+dynamic `Decimal`, and `NumError.InvalidScale`; v6.0 is a breaking Exposure/Use/RHS
+contract-modifier cut.
 
 
 ## 18. Verification (ghost syntax)
@@ -1770,10 +1860,12 @@ The source forms are ghost-only and erased from generated libraries:
 - `spec` helpers: `name :: spec (params) -> Ret { ... }` ghost procedures.
 - Loop clauses: `invariant P` and optional `decreases M` before a loop body.
 - Struct/enum invariants: trailing `invariant P` after the closing `}`.
-- Refinements: `[export] [api] Name :: refine BaseType where predicate`
-  (with runtime `check_<name>` constructors and `Option` narrowing).
-- Models: `name :: verify.model { state: T, action: A, init: ..., actions: ...,
-  step: ..., check: ... }`.
+- Refinements: `Name [<Generics>] :: api refine BaseType where predicate`
+  (with runtime `check_<name>` constructors and `Option` narrowing); `api` is optional and
+  exposure is listed in the trailing `expose` block when needed.
+- Models: `name :: api verify.model { state: T, action: A, init: ..., actions: ...,
+  step: ..., check: ... }`; `api` is optional and exposure is listed in the trailing
+  `expose` block when needed.
 
 Obligation semantics, statuses, receipts, and the verifier subset are defined
 in [`../engineering/archive/formal-verification-design.md`](../engineering/archive/formal-verification-design.md).

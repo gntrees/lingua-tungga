@@ -4,6 +4,46 @@
 
 ### Breaking changes
 
+- **v6 Exposure, Use declarations, and RHS contract modifiers.** This is a
+  breaking syntax and visibility cut with no dual grammar and no v5→v6
+  auto-migrator:
+  - Declarations are name-first with contract modifiers after `::`:
+    `Name [<Generics>] :: api [abi] <RHS>`, retaining procedure-only boundary
+    modes `api(convert)` and `api(trap)`. Old prefix forms (`export ...`,
+    `api Name :: ...`, `api abi Name :: ...`) are compile errors with
+    diagnostics naming the v6 placement; `abi` still requires `api` before it
+    and remains rejected on bindings, tests, use declarations, and `native`
+    packages.
+  - LT visibility is a trailing `expose` block at the end of each
+    `package`/`native` block: `expose { Name, ... }` is **Public exposure** and
+    `expose { Name, ... } to billing, wallet/audit` is **Qualified exposure** to
+    listed **Audience** **Package**s (same-dependency names or
+    `dependency/package`). Exposure lists are local identifiers or imported
+    local bindings; wildcards, aliases, empty lists, duplicate items/audiences,
+    self-audiences, tests, comments inside lists, and clauses before
+    non-exposure items are compile errors. **Re-exposure** preserves the
+    **Originating package** and nominal identity and may not widen the
+    **Effective audience**; qualified exposure is enforced by the LT checker
+    (emitted host symbols stay host-visible, and `api` remains the host
+    contract). Canonical formatting emits public exposure first, then qualified
+    clauses sorted by audience, with sorted items.
+  - `use` replaces `import` in the existing source-first structure:
+    `spec, spec :: use ["key"]` with aliases, comma multi-import, item lists, a
+    trailing dependency key, same-dependency default, explicit `std` imports,
+    unused-binding errors, and cycle rejection. Per-item `export` in use lists
+    is removed; re-expose imported bindings through the trailing `expose` block.
+    `expose`, `use`, `api`, and `abi` are active keywords; `to` is contextual
+    only in exposure clauses; `as` stays contextual in alias positions; `from`
+    remains an ordinary identifier; `import` and `export` are freed as ordinary
+    identifiers. Old `:: import`, per-item `export`, `from "key"`, prefix
+    `export`, and old v4/v5 spellings are compile errors with targeted migration
+    diagnostics. `lt fmt` emits only canonical v6 syntax; `lt migrate` keeps the
+    v3 path/URL migration and now renders v6 `use` declarations (and trailing
+    `expose` clauses for migrated re-exports).
+  - Specification (`docs/spec.md`, `docs/grammar.ebnf`), guides, README,
+    playground/site metadata, editor/tree-sitter grammars, and the `.lt` corpus
+    are updated to v6. `api` boundary/ABI semantics, numeric types, stdlib
+    contents, and verification semantics are preserved.
 - **C symbol component escaping.** C generated symbols now escape underscores
   in package and item components by doubling them (`foo_bar` → `foo__bar`,
   `pkg` + `foo_bar` → `pkg_foo__bar`), making joins injective against names

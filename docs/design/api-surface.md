@@ -25,6 +25,12 @@ niche.
 > current `api` rules and target-native mappings are in spec §6.7 and the
 > [backend pages](../backends/index.md).
 
+> **v6 syntax note.** Visibility is now the trailing `expose { ... }` block
+> (§6.8 of the [specification](../spec.md)) and contract modifiers follow `::`:
+> `Name [<Generics>] :: api [abi] <RHS>`. Outer `export` and old prefix `api`
+> spellings below are historical v2.2 examples; they are rejected with
+> migration diagnostics in v6.
+
 ## Problem
 
 `export` today answers two different questions at once:

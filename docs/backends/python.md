@@ -25,7 +25,7 @@ conformance suite passes in `pytest`.
 | `Map<K,V>` | native `dict[K,V]` with sorted-key helpers for hashable primitive keys; `_lt.LMap[K,V]` ordered-entry fallback for composite/unhashable keys |
 | `Dict<V>` | native `dict[str,V]` (`Utf8` keys, insertion order) |
 | `(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
-| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`) with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `_lt.json_parse/json_stringify` |
+| `Value` | enum exported by the `json` package (`json { Value } :: use "std"`) with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `_lt.json_parse/json_stringify` |
 | `Set<T>` | native `set[T]` with sorted helpers for hashable primitive elements; `_lt.LSet[T]` ordered-entry fallback for composite/unhashable elements |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
@@ -33,7 +33,7 @@ conformance suite passes in `pytest`.
 | `Option<Handle>` | `_lt.Opt[object]` |
 | `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
 | `struct` | `@dataclass(frozen=True)`; fields become named constructor parameters, plus `lt_cmp` and `to_display`; `embed` fields remain regular fields and widens to `users.table_info` |
-| package-level functions | `def name(...)` for `api`; `def _lt_<pkg>_name(...)` for `export` without `api`; `def _name(...)` for private |
+| package-level functions | `def name(...)` for `api`; `def _lt_<pkg>_name(...)` for exposed without `api`; `def _name(...)` for private |
 | `api` boundary mode | `api(convert)` / `api(trap)` wrappers around exported parameters; default from `lt.toml` `[api] boundary` |
 | package bindings | `MAX_AMOUNT = …` / `_MAX_AMOUNT = …` (uppercase `UPPER_SNAKE_CASE` preserved; not converted with `snake()`) |
 | `package` | one module: `gen/<package>.py` |

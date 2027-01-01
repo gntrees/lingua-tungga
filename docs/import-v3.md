@@ -10,9 +10,11 @@
 > Its code examples use the pre-cut file-level `package name { ... }`,
 > `import ...`, `export fn`, and `let` forms. Current syntax is Jai-style
 > (`name :: package { ... }`, name-first declarations with `::`/`:=`); current
-> import spelling is in [`import-v5.md`](./import-v5.md) and [`spec.md`](./spec.md) §13,
-> with package identity/addressing from [`import-v4.md`](./import-v4.md) §2 and
-> dependency/lock design from [`design/dependency-v2.md`](./design/dependency-v2.md).
+> import spelling was superseded by v6 `spec :: use ["key"]` declarations and trailing
+> `expose { ... }` blocks in [`spec.md`](./spec.md) §6.8/§13 (historical v5 syntax is in
+> [`import-v5.md`](./import-v5.md)), with package identity/addressing from
+> [`import-v4.md`](./import-v4.md) §2 and dependency/lock design from
+> [`design/dependency-v2.md`](./design/dependency-v2.md).
 
 The change in one sentence: **package identity moves from a global name to
 `(dependency, path)`, external dependencies move to the manifest, and the lock

@@ -4,14 +4,16 @@ One source for pure logic and data models that behave **identically** in TypeScr
 
 ```lt
 money :: package {
-  export Price :: struct {
+  Price :: struct {
     amount: Decimal<2, I64>
     currency: Utf8
   }
 
-  export format :: (p: Price) -> Utf8 {
+  format :: (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
+
+  expose { Price, format }
 }
 ```
 
@@ -31,9 +33,9 @@ Lingua Tungga owns the part of a program that must agree everywhere: business ru
 
 - **One behavior.** Checked fixed-width integer and `Decimal<S, W>` arithmetic, comparison, display, and JSON follow one specification in every target.
 - **Ordinary output.** TypeScript, Python, Go, C, and Rust get ordinary modules, packages, headers, or crates with native host containers where the target has them. You import them like code you wrote.
-- **Explicit std packages.** Import library packages from the built-in `std` dependency (`list, map, utf8 :: import "std"`); canonical qualified calls (`utf8.len`, `list.map`, `bytes.from_utf8`) and receiver sugar (gated on importing the receiver's home package) lower to the same builtin, including `Bytes` for raw binary data.
+- **Explicit std packages.** Bind library packages from the built-in `std` dependency with **Use declarations** (`list, map, utf8 :: use "std"`); canonical qualified calls (`utf8.len`, `list.map`, `bytes.from_utf8`) and receiver sugar (gated on using the receiver's home package) lower to the same builtin, including `Bytes` for raw binary data.
 - **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
-- **Jai-style declarations.** Packages are `name :: package { ... }`, items are name-first with `::`, `:=` declares mutable locals, and `=` is assignment only.
+- **Jai-style declarations.** Packages are `name :: package { ... }`, items are name-first with `::` and contract modifiers after it (`Name :: api ...`), visibility is a trailing `expose` block (public or qualified by audience), `:=` declares mutable locals, and `=` is assignment only.
 - **Native packages and plugins.** A package may be declared `name :: native { ... }` as an interface-only contract; root-configured subprocess providers supply per-target implementations while the compiler keeps types, names, and `api` boundaries.
 - **Verification.** `lt verify` checks contracts, explicit-state models, SMT obligations, and refinements on real `.lt` source; ghost specifications are erased from the generated libraries.
 
@@ -43,7 +45,7 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.19.x — explicit stdlib imports, native packages, verification, and `api abi` C ABI v1 |
+| Phase | 0.19.x — v6 Exposure/Use syntax, explicit `std` packages, native packages, verification, and `api abi` C ABI v1 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |

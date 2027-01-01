@@ -4,12 +4,12 @@
 
 **Blocked by:** 08 — Contract old syntax and free `import`/`export`
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Specification is updated to v6 with Exposure, qualified Audience rules, no-widening Re-exposure, Use declarations, RHS contract modifiers, keyword lifecycle, and migration diagnostics.
-- [ ] Formal grammar matches the final parser for packages, use declarations, exposure clauses, RHS `api`/`abi`, and soft/contextual keyword rules.
-- [ ] README and guide/docs examples use v6 syntax and compile/check with the current compiler.
-- [ ] Editor/tree-sitter grammars and related fixtures/tests highlight and parse v6 keywords and syntax.
-- [ ] Playground/site assets or corpus reflect v6 syntax without stale v5 examples.
-- [ ] Changelog records the breaking v6 syntax/visibility cut and migration-relevant diagnostics.
-- [ ] Relevant docs checks/builds are green.
+- [x] Specification is updated to v6 with Exposure, qualified Audience rules, no-widening Re-exposure, Use declarations, RHS contract modifiers, keyword lifecycle, and migration diagnostics.
+- [x] Formal grammar matches the final parser for packages, use declarations, exposure clauses, RHS `api`/`abi`, and soft/contextual keyword rules.
+- [x] README and guide/docs examples use v6 syntax and compile/check with the current compiler.
+- [x] Editor/tree-sitter grammars and related fixtures/tests highlight and parse v6 keywords and syntax.
+- [x] Playground/site assets or corpus reflect v6 syntax without stale v5 examples.
+- [x] Changelog records the breaking v6 syntax/visibility cut and migration-relevant diagnostics.
+- [x] Relevant docs checks/builds are green.

@@ -5,7 +5,7 @@ The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a
 ```text
 lt help | -h | --help                                    show usage
 lt init [dir] [--name <pkg>] [--force]                   create a package (cwd by default)
-lt check [--offline] <path>...                           resolve imports and type check
+lt check [--offline] <path>...                           resolve use declarations and type check
 lt run [--list]                                          list scripts from the nearest lt.toml
 lt run <script> [-- <arg>...]                            run one script (argv-only, no shell)
 lt call <selector> [--args <json|@file|->] [--arg name=<json>]...
@@ -34,7 +34,7 @@ lt update <key>|--all                                    re-resolve dependencies
 lt vendor [--offline] [path]...                          copy locked sources into vendor/
 lt publish [--registry <name>] [--attestation <file>] [--oidc]  publish the current package
 lt yank <pkg>@<version> [--registry <name>]              yank a published version
-lt migrate [--write] [--split] [path]...                 migrate v3 imports to import v5 syntax
+lt migrate [--write] [--split] [path]...                 migrate v3 imports to v6 `use` syntax
 lt lsp                                                   LSP server over stdio
 lt playground                                            write the playground corpus JSON
 ```
@@ -94,7 +94,7 @@ lt check src/
 lt check --offline src/
 ```
 
-Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
+Resolves the **Use declaration** graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
 
 ## `lt run`
 
@@ -190,7 +190,7 @@ Flags:
 | `--arg name=<json>` | — | repeatable named argument; cannot be combined with `--args` |
 | `--json` | off | print the result using the type-directed JSON contract |
 | `--fuel N` | `1000000` | interpreter step budget (positive integer); accepted and ignored by `--target` |
-| `--entry <file>` | scan | repeatable entry override; loads only the given files plus imports |
+| `--entry <file>` | scan | repeatable entry override; loads only the given files plus dependencies |
 | `--offline` | off | forbid network access during dependency resolution; also respected by host backend |
 | `--target <t>`, `-t <t>` | interpreter | host backend target: `ts`, `py`, `go`, `c`, or `rs` |
 | `--keep` | off | host backend only: retain the temporary build directory and print `lt: kept build at <path>` to stderr; requires `--target` (exit `2` otherwise) |
@@ -367,7 +367,7 @@ Semver requirements support `^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, and `!=`, 
 
 A root `lt.toml` may declare `[workspace] members = ["packages/lib", "packages/app"]`. Member `[dependencies]` tables merge with the root table; the same key with a different spec is an error naming both manifests. One `lt.lock` lives at the workspace root: `lt add`, `lt remove`, and `lt update` operate on the merged table and write the root lock, and no member-local lock is created. Running `lt check`, `lt build`, `lt test`, or `lt vendor` from a member or the workspace root discovers the workspace root and its lock.
 
-See [Packages and dependencies](package-manager.md), [import v4](import-v4.md), the [import v3 dependency design](import-v3.md), and the [dependency management v2 design](design/dependency-v2.md).
+See [Packages and dependencies](package-manager.md), the [language specification](spec.md) §13 for v6 **Use declarations** and **Exposure**, [import v4](import-v4.md) for package identity and addressing, the [import v3 dependency design](import-v3.md), and the [dependency management v2 design](design/dependency-v2.md).
 
 ## Native packages and provider configuration
 
@@ -436,7 +436,7 @@ lt migrate --write --split
 lt migrate --write src/ # restrict the scan to src/
 ```
 
-With no path, `migrate` scans the current directory and skips `target/`, `out/`, `vendor/`, and `.git/`. `--write` rewrites v3 file-path specifiers to package-addressed imports in import v5 syntax and updates `lt.toml` when migration introduces a dependency. Old v4 import spellings are diagnosed, not migrated. `--split` also splits a file that contains multiple packages into one file per package. Ambiguous cases are rejected.
+With no path, `migrate` scans the current directory and skips `target/`, `out/`, `vendor/`, and `.git/`. `--write` rewrites v3 file-path specifiers to package-addressed imports in v6 `use` syntax (and trailing `expose` clauses for migrated re-exports) and updates `lt.toml` when migration introduces a dependency. Old v4/v5 source spellings are diagnosed, not migrated. `--split` also splits a file that contains multiple packages into one file per package. Ambiguous cases are rejected.
 
 ## `lt ast` and `lt ir`
 
@@ -453,7 +453,7 @@ lt ir src/money.lt
 lt lsp
 ```
 
-An LSP server over stdio: diagnostics, hover, definition, references, completion, signature help, symbols, highlights, formatting, rename, and import quick fixes.
+An LSP server over stdio: diagnostics, hover, definition, references, completion, signature help, symbols, highlights, formatting, rename, and use-declaration quick fixes.
 
 ## `lt playground`
 
@@ -478,7 +478,7 @@ corpus carries no generated code. Usage examples appear under `usage/<target>/` 
 
 Each `[[feature]]` in `playground/features.toml` declares a `group` — `basic`
 (core values, operators, bindings, functions, classes, enums, control flow),
-`advanced` (collections, generics, closures, imports, JSON/JSX, `api` contracts),
+`advanced` (collections, generics, closures, use declarations, JSON/JSX, `api` contracts),
 or `debugging` (diagnostics and test assertions). A missing or unknown group is an error.
 
 `playground/curriculum.toml` defines the tutorial order. Each `[[chapter]]` has an

@@ -8,14 +8,16 @@ dependency bootstrap.
 
 ## Entry point and prelude types
 
-`lt.config.lt` declares one `package` and exports:
+`lt.config.lt` declares one `package` and exposes `config`:
 
 ```lt
-export config :: (ctx: ConfigContext) -> ConfigOverlay
+config :: (ctx: ConfigContext) -> ConfigOverlay
+
+expose { config }
 ```
 
 The compiler provides these types to the config package; they do not need to
-be imported. The standard `list`, `map`, and `utf8` packages may be imported
+be imported. The standard `list`, `map`, and `utf8` packages may be used
 when the config needs collection helpers or string functions.
 
 ```lt
@@ -70,15 +72,15 @@ ConfigApi :: struct {
 All struct fields are required; use `None` for absent options. Note that
 `Map` values are built with the std `map` package (for example
 `map.empty().insert(...)`), and an empty `List<Utf8>` annotation requires
-`list { List } :: import "std"`.
+`list { List } :: use "std"`.
 
 Example:
 
 ```lt
 lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     out_dir: Utf8 :: match ctx.vars["out"] {
       Some(value) => value
       None => "out"
@@ -99,13 +101,15 @@ lt_config :: package {
       remove: ["scripts.obsolete"]
     )
   }
+
+  expose { config }
 }
 ```
 
 ## Purity and validation
 
-- Config `.lt` files may import only from `std`. There are no filesystem, IO,
-  network, or environment primitives; imports of local/dependency packages or
+- Config `.lt` files may use only packages from `std`. There are no filesystem, IO,
+  network, or environment primitives; use declarations for local/dependency packages or
   unavailable `std` packages such as `fs`, `net`, or `env` are errors with
   file/line diagnostics.
 - Config files are type-checked with normal LT diagnostics before evaluation

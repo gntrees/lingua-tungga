@@ -12,9 +12,18 @@ tests/conformance/audit_2026_12_rust_closures.lt
 playground/cases/classes/ord_field_order.lt
 playground/cases/functions/capture.lt
 
+# Source files that contain literal NUL bytes inside string literals cannot be
+# fed to the tree-sitter parser (its C input is NUL-terminated); `lt check`
+# parses them normally. A proper fix would need an input layer that escapes or
+# passes NUL bytes to the parser.
+
+tests/conformance/dicts.lt
+tests/conformance/text_types.lt
+
 # The playground's strict-diagnostic cases are deliberately invalid syntax:
 # `lt check` is expected to report a targeted error for them, so the grammar
 # cannot parse them either.
 
 playground/diagnostics/import_dot.lt
+playground/diagnostics/import_from.lt
 playground/diagnostics/import_path.lt
