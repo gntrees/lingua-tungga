@@ -101,7 +101,8 @@ without fear of cycles.
 ## 3. Lexical
 
 - Encoding: UTF-8. BOM is rejected.
-- Comments: `//` to end of line, `/* ... */` is not nested.
+- Comments: `//` to end of line, `/* ... */` is not nested. Inline comments sharing a line
+  with code are rejected by the compiler; put comments on their own line.
 - Statements are separated by **newline**; semicolons `;` are **rejected**. An expression may
   continue onto the next line only if it is inside `(`, `[`, `<`, `{`, or after a binary operator.
 - Number literals: decimal integers (`1_000_000`) and decimal literals (`1.5`, `1_000.50`); `_` may be used as a separator inside digit runs. No hex/octal/binary and no exponent literal (`1e3` is rejected). `1.` is field access, not a decimal literal; `.5` is invalid. Integer literals are contextually typed: a literal takes the fixed-width integer type expected by its context and must be in range for it (an out-of-range literal is a compile error); unconstrained integer literals default to `I64`. Decimal literals are contextually typed as `Decimal<S, W>`: unconstrained, `S` is the written fractional digit count (excess trailing zeros may be trimmed minimally) and `W` defaults to `I128`; a non-zero digit beyond `S` is a compile error and is never rounded. A leading `-` on a numeric literal is folded into that literal (`-1` defaults to `I64`, `-1.5` to `Decimal<1>`, and `-128` fits `I8`); it is not a `Result`-returning negation. Unary `-` on a non-literal operand is checked and returns `Result`.
@@ -222,8 +223,8 @@ The formatter (`lt fmt`) produces the canonical form:
 - `//` and `/* ... */` comments are attached to the next construct in the same body
   (file, package, block, or `match`). Comments after the last construct are printed before the
   closing `}`.
-- **Inline** comments (sharing a line with code, e.g. `x: I64 // note`) are rejected with a
-  clear message; move them to their own line.
+- **Inline** comments (sharing a line with code, e.g. `x: I64 // note`) are rejected by the
+  compiler and `lt fmt` with a clear message; move them to their own line.
 - `/* ... */` is normalized to the form `/*`, ` * ...`, ` */`. `///` is preserved.
 - Comments inside expressions (e.g. between arguments) also attach to the next construct/end of
   the body; their order is preserved but their horizontal position may shift.

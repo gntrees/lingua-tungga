@@ -126,7 +126,74 @@ fn fmt_rejects_inline_comments() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("inline comments"), "{stderr}");
+    assert!(
+        stderr.contains("inline comments are not allowed"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_rejects_inline_comments_and_accepts_standalone_comments() {
+    let dir = temp_dir("inline-check");
+    for (name, source) in [
+        (
+            "line.lt",
+            "a :: package {\n  A :: struct { x: I64 } // trailing\n}\n",
+        ),
+        (
+            "block.lt",
+            "a :: package {\n  A :: struct { x: I64 /* inline */ }\n}\n",
+        ),
+    ] {
+        let file = dir.join(name);
+        std::fs::write(&file, source).unwrap();
+        let output = Command::new(bin())
+            .arg("check")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name} should fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("inline comments are not allowed"),
+            "{name}: {stderr}"
+        );
+    }
+
+    let import_comment = dir.join("import_comment.lt");
+    std::fs::write(
+        &import_comment,
+        "a :: package {\n  list, // src\n  map :: use\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&import_comment)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("inline comments are not allowed"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("inside an import declaration"),
+        "duplicate diagnostic: {stderr}"
+    );
+
+    let standalone = dir.join("standalone.lt");
+    std::fs::write(
+        &standalone,
+        "// note\na :: package {\n  A :: struct { x: I64 }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&standalone)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
 }
 
 #[test]

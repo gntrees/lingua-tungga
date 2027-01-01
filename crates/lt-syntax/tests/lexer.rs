@@ -176,7 +176,7 @@ fn string_escapes() {
 #[test]
 fn comments_are_skipped() {
     assert_eq!(
-        kinds("// line\nx :: 1 /* inline */ + 2"),
+        kinds("// line\nx :: 1\n/* standalone */\n+ 2"),
         vec![
             TokenKind::Ident("x".into()),
             TokenKind::ColonColon,
@@ -184,6 +184,43 @@ fn comments_are_skipped() {
             TokenKind::Plus,
             TokenKind::Int,
         ]
+    );
+}
+
+#[test]
+fn inline_comments_are_rejected_and_standalone_comments_are_allowed() {
+    for src in [
+        "x :: 1 // trailing",
+        "x :: 1 /* inline */ + 2",
+        "a /*\n*/ <b",
+        "/*\n*/ x",
+        "a /* c1 */ /* c2 */ b",
+    ] {
+        let (_, errors) = tokenize(src);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("inline comments are not allowed")),
+            "expected inline comment error for {src:?}, got {errors:#?}"
+        );
+    }
+    for src in [
+        "// line\nx :: 1",
+        "/* standalone */\nx :: 1",
+        "x :: 1\n/* c1 */ /* c2 */\n",
+        "x :: 1\n/*\nmulti\n*/\n",
+    ] {
+        let (_, errors) = tokenize(src);
+        assert!(errors.is_empty(), "{src:?}: {errors:#?}");
+    }
+    let many = (0..600).map(|_| "/* c */").collect::<Vec<_>>().join(" ");
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many);
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(
+        started.elapsed().as_secs_f64() < 2.0,
+        "many comments on one line took {:?}",
+        started.elapsed()
     );
 }
 
@@ -522,7 +559,7 @@ fn line_wrapped_comparisons_stay_lt_tokens() {
         "(\n a\n <b\n)",
         "[\n a\n <b\n]",
         "`x ${a\n<b}`",
-        "a /*\n*/ <b",
+        "a\n/*\n*/\n<b",
     ] {
         let ks = kinds(src);
         assert!(
