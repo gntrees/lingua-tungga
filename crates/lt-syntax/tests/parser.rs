@@ -1,5 +1,5 @@
 use lt_syntax::ast::*;
-use lt_syntax::parse;
+use lt_syntax::{format_file, parse};
 
 fn parse_ok(src: &str) -> File {
     let out = parse(src);
@@ -2438,7 +2438,7 @@ fn export_api_ffi_safe_is_not_a_marker() {
 
 #[test]
 fn bitwise_binds_tighter_than_comparison() {
-    let file = parse_ok(
+    let bare = parse_ok(
         r#"
 a :: package {
   f :: (a: I64, b: I64, c: I64) -> Bool {
@@ -2447,19 +2447,17 @@ a :: package {
 }
 "#,
     );
-    let stmts = body_stmts(first_package(&file), "f");
-    let Stmt::Expr(Expr::Binary { op, lhs, rhs, .. }) = &stmts[0] else {
-        panic!("expected comparison, got {:?}", stmts[0]);
-    };
-    assert_eq!(*op, BinOp::Eq);
-    assert!(matches!(
-        lhs.as_ref(),
-        Expr::Binary {
-            op: BinOp::BitAnd,
-            ..
-        }
-    ));
-    assert!(matches!(rhs.as_ref(), Expr::Ident { name, .. } if name == "c"));
+    let grouped = parse_ok(
+        r#"
+a :: package {
+  f :: (a: I64, b: I64, c: I64) -> Bool {
+    (a & b) == c
+  }
+}
+"#,
+    );
+    assert_eq!(format_file(&bare), format_file(&grouped));
+    assert!(format_file(&bare).contains("a & b == c"));
 }
 
 #[test]
@@ -2473,28 +2471,25 @@ a :: package {
 }
 "#,
     );
-    let stmts = body_stmts(first_package(&file), "f");
-    assert!(format!("{:?}", stmts[0]).contains("0xFF"));
-    assert!(format!("{:?}", stmts[0]).contains("0b1010"));
-    assert!(format!("{:?}", stmts[0]).contains("0o17"));
+    let formatted = format_file(&file);
+    assert!(formatted.contains("0xFF + 0b1010 + 0o17"), "{formatted}");
 }
 
 #[test]
 fn trailing_comma_is_allowed_in_use_item_lists() {
     let file = parse_ok("a :: package {\n  json { Value, parse, } :: use \"std\"\n}\n");
-    let package = first_package(&file);
-    assert_eq!(package.imports[0].items.len(), 2);
+    let formatted = format_file(&file);
+    assert!(
+        formatted.contains("json { Value, parse } :: use \"std\""),
+        "{formatted}"
+    );
 }
 
 #[test]
 fn bytes_literal_parses_to_bytes_expression() {
     let file = parse_ok("a :: package {\n  B :: b\"hi\\x00\"\n}\n");
-    let PackageItem::Binding(binding) = &first_package(&file).items[0] else {
-        panic!("expected binding");
-    };
-    assert!(
-        matches!(binding.value.as_ref(), Some(Expr::Bytes { value, .. }) if value == &vec![b'h', b'i', 0])
-    );
+    let formatted = format_file(&file);
+    assert!(formatted.contains("b\"hi\\x00\""), "{formatted}");
 }
 
 #[test]
@@ -2502,17 +2497,9 @@ fn nested_struct_destructuring_parses_recursively() {
     let file = parse_ok(
         "a :: package {\n  f :: (t: Tagged) {\n    Tagged { point: Point { x as px, y }, label } :: t\n  }\n}\n",
     );
-    let stmts = body_stmts(first_package(&file), "f");
-    let Stmt::LetDestructure { fields, .. } = &stmts[0] else {
-        panic!("expected destructuring");
-    };
-    assert!(matches!(
-        &fields[0],
-        DestructureField::Nested { field, path, fields: inner, .. }
-            if field == "point" && path == &vec!["Point".to_string()] && inner.len() == 2
-    ));
-    assert!(matches!(
-        &fields[1],
-        DestructureField::Binding { field, alias: None, .. } if field == "label"
-    ));
+    let formatted = format_file(&file);
+    assert!(
+        formatted.contains("Tagged { point: Point { x as px, y }, label } :: t"),
+        "{formatted}"
+    );
 }

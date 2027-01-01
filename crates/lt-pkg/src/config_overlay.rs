@@ -709,7 +709,7 @@ fn validate_supported_config_types(
         collect_unsupported_ast_spans(&module.ast, &mut found);
     }
     found.sort_by_key(|(start, end, _)| (*start, *end));
-    found.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+    found.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     let diagnostics: Vec<Diagnostic> = found
         .into_iter()
         .map(|(start, end, message)| {
@@ -763,14 +763,11 @@ fn collect_unsupported_ast_spans(
     package: &ast::PackageDecl,
     out: &mut Vec<(usize, usize, String)>,
 ) {
-    let add_type = |ty: &ast::Type, out: &mut Vec<(usize, usize, String)>| {
-        collect_unsupported_type(ty, out);
-    };
     for item in &package.items {
         match item {
             ast::PackageItem::Struct(decl) => {
                 for field in &decl.fields {
-                    add_type(&field.ty, out);
+                    collect_unsupported_type(&field.ty, out);
                 }
                 if let Some(invariant) = &decl.invariant {
                     collect_expr_types(invariant, out);
@@ -779,7 +776,7 @@ fn collect_unsupported_ast_spans(
             ast::PackageItem::Enum(decl) => {
                 for variant in &decl.variants {
                     for payload in &variant.payload {
-                        add_type(payload, out);
+                        collect_unsupported_type(payload, out);
                     }
                 }
                 if let Some(invariant) = &decl.invariant {
@@ -788,10 +785,10 @@ fn collect_unsupported_ast_spans(
             }
             ast::PackageItem::Fn(decl) => {
                 for param in &decl.params {
-                    add_type(&param.ty, out);
+                    collect_unsupported_type(&param.ty, out);
                 }
                 if let Some(ret) = &decl.ret {
-                    add_type(ret, out);
+                    collect_unsupported_type(ret, out);
                 }
                 for clause in &decl.clauses {
                     collect_expr_types(&clause.expr, out);
@@ -805,7 +802,7 @@ fn collect_unsupported_ast_spans(
             }
             ast::PackageItem::Binding(decl) => {
                 if let Some(ty) = &decl.ty {
-                    add_type(ty, out);
+                    collect_unsupported_type(ty, out);
                 }
                 if let Some(value) = &decl.value {
                     collect_expr_types(value, out);
@@ -813,12 +810,12 @@ fn collect_unsupported_ast_spans(
             }
             ast::PackageItem::Test(decl) => collect_block_types(&decl.body, out),
             ast::PackageItem::Refine(decl) => {
-                add_type(&decl.base, out);
+                collect_unsupported_type(&decl.base, out);
                 collect_expr_types(&decl.predicate, out);
             }
             ast::PackageItem::VerifyModel(decl) => {
-                add_type(&decl.state, out);
-                add_type(&decl.action, out);
+                collect_unsupported_type(&decl.state, out);
+                collect_unsupported_type(&decl.action, out);
                 collect_expr_types(&decl.init, out);
                 collect_expr_types(&decl.actions, out);
                 collect_expr_types(&decl.step, out);

@@ -105,7 +105,13 @@ Mid High }` compares `Low < Mid < High`, struct fields compare in source
 declaration order). Remaining stdlib gaps are explicit
 `unknown: unsupported-construct` errors: Decimal arithmetic and
 `utf8.parse_decimal` (`Decimal` is outside the verifier value model), Bytes
-endian helpers and text/bytes conversions, JSON, and array builtins.
+endian helpers and text/bytes conversions, JSON, and array builtins. The Wave 1
+additions `utf8.byte_len`, `utf8.utf16_len`, `utf8.find`, `utf8.lines`,
+`utf8.repeat`, `dict.empty`, `set.is_subset`, `set.is_superset`,
+`set.symmetric_difference`, `int.abs`, and `expect.contains` are intentionally
+unsupported in the verification harness (`collection_method_arity` does not
+whitelist them), so verifying a program that uses them reports
+`unknown: unsupported-construct` rather than duplicating divergent semantics.
 
 ## CLI
 

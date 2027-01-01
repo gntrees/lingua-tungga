@@ -7746,7 +7746,12 @@ impl<'a> Checker<'a> {
                                 );
                                 continue;
                             }
-                            self.check_struct_pattern_path(path, &nested_name, *nested_span);
+                            self.check_nested_destructure_path(
+                                path,
+                                &nested_name,
+                                field_name,
+                                *nested_span,
+                            );
                             let nested_decl = self.program.struct_of(&nested_name).cloned();
                             let nested_subst: Subst = nested_decl
                                 .map(|decl| {
@@ -7777,6 +7782,58 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn check_nested_destructure_path(
+        &mut self,
+        path: &[String],
+        expected: &TypeName,
+        field_name: &str,
+        span: Span,
+    ) {
+        let written = path.join(".");
+        let Some((last, qualifier)) = path.split_last() else {
+            return;
+        };
+        if path.len() > 2 {
+            self.diag(
+                span,
+                format!(
+                    "nested destructuring path `{written}` has too many segments; write `Type` or `package.Type`"
+                ),
+            );
+            return;
+        }
+        if last != &expected.name {
+            self.diag(
+                span,
+                format!(
+                    "nested destructuring type `{written}` does not match field `{field_name}` of type `{}`",
+                    expected.name
+                ),
+            );
+            return;
+        }
+        if let Some(package) = qualifier.first() {
+            match self.package_ref(package) {
+                Some(module) if module == expected.module => {}
+                Some(_) => {
+                    let expected_name = self
+                        .program
+                        .modules
+                        .get(expected.module)
+                        .map(|module| format!("{}.{}", module.name, expected.name))
+                        .unwrap_or_else(|| expected.name.clone());
+                    self.diag(
+                        span,
+                        format!(
+                            "nested destructuring type `{written}` does not match field `{field_name}` of type `{expected_name}`"
+                        ),
+                    );
+                }
+                None => self.diag(span, format!("unknown package `{package}`")),
             }
         }
     }

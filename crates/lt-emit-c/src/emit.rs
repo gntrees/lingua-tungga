@@ -1436,13 +1436,11 @@ impl<'a> Ctx<'a> {
                             has
                         }
                         Ty::Set(inner) => {
-                            let elem = self.type_ref(inner);
                             let has = self.temp("has");
                             let src =
                                 self.container_temp(&mut prelude, &rendered[0], &hay_ty, "set");
                             let arg = self.addr_temp(&mut prelude, inner, &rendered[1]);
                             prelude.push(format!("bool {has} = lt_set_contains(&{src}, &{arg});"));
-                            let _ = elem;
                             has
                         }
                         Ty::Map(key, _) => {

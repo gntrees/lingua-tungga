@@ -321,9 +321,38 @@ pub enum FixedInt {
     U128,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IntegerLiteralError {
+    MissingDigits,
+    BadUnderscores,
+    InvalidDigit { digit: char, radix: u32 },
+    Overflow,
+}
+
+impl IntegerLiteralError {
+    pub fn message(&self) -> String {
+        match self {
+            IntegerLiteralError::MissingDigits => "integer literal is missing digits".to_string(),
+            IntegerLiteralError::BadUnderscores => {
+                "numeric literal underscores must sit between digits".to_string()
+            }
+            IntegerLiteralError::InvalidDigit { digit, radix } => {
+                format!("invalid digit `{digit}` for base-{radix} integer literal")
+            }
+            IntegerLiteralError::Overflow => "integer literal is too large".to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for IntegerLiteralError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+
 /// Parse a source integer literal (decimal, `0x`, `0b`, or `0o`) into its
 /// unsigned magnitude. Underscores are allowed only between digits.
-pub fn parse_integer_magnitude(raw: &str) -> Result<u128, String> {
+pub fn parse_integer_magnitude(raw: &str) -> Result<u128, IntegerLiteralError> {
     let (radix, digits) = if let Some(rest) = raw.strip_prefix("0x") {
         (16u32, rest)
     } else if let Some(rest) = raw.strip_prefix("0b") {
@@ -334,7 +363,7 @@ pub fn parse_integer_magnitude(raw: &str) -> Result<u128, String> {
         (10u32, raw)
     };
     if digits.is_empty() {
-        return Err("integer literal is missing digits".to_string());
+        return Err(IntegerLiteralError::MissingDigits);
     }
     let chars: Vec<char> = digits.chars().collect();
     let mut magnitude = 0u128;
@@ -346,21 +375,19 @@ pub fn parse_integer_magnitude(raw: &str) -> Result<u128, String> {
                 || previous_underscore
                 || chars[index + 1] == '_'
             {
-                return Err("numeric literal underscores must sit between digits".to_string());
+                return Err(IntegerLiteralError::BadUnderscores);
             }
             previous_underscore = true;
             continue;
         }
         previous_underscore = false;
         let Some(digit) = ch.to_digit(radix) else {
-            return Err(format!(
-                "invalid digit `{ch}` for base-{radix} integer literal"
-            ));
+            return Err(IntegerLiteralError::InvalidDigit { digit: ch, radix });
         };
         magnitude = magnitude
             .checked_mul(radix as u128)
             .and_then(|value| value.checked_add(digit as u128))
-            .ok_or_else(|| "integer literal is too large".to_string())?;
+            .ok_or(IntegerLiteralError::Overflow)?;
     }
     Ok(magnitude)
 }
@@ -439,20 +466,14 @@ impl FixedInt {
     pub fn parse_literal(self, raw: &str, negative: bool) -> Result<u128, String> {
         let magnitude = match parse_integer_magnitude(raw) {
             Ok(value) => value,
-            Err(message)
-                if message.contains("invalid digit")
-                    || message.contains("underscores")
-                    || message.contains("missing digits") =>
-            {
-                return Err(message);
-            }
-            Err(_) => {
+            Err(IntegerLiteralError::Overflow) => {
                 return Err(format!(
                     "integer literal does not fit in `{}` ({} bits)",
                     self.name(),
                     self.bits()
                 ));
             }
+            Err(error) => return Err(error.message()),
         };
         if negative {
             if !self.signed() {

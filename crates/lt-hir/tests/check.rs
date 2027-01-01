@@ -5383,3 +5383,177 @@ fn abi_procedures_reject_boundary_modes_and_native_packages() {
         "{messages:#?}"
     );
 }
+
+#[test]
+fn nested_destructuring_reports_invalid_fields_and_paths() {
+    let missing = r#"
+Inner :: struct {
+  x: I64
+}
+Outer :: struct {
+  inner: Inner
+  n: I64
+}
+
+bad :: (o: Outer) -> I64 {
+  Outer { inner: Inner { missing }, n } :: o
+  0
+}
+
+expose { Outer, bad }
+"#;
+    assert_has(
+        &one("nested_missing", missing),
+        "nested_missing.lt",
+        "has no field `missing`",
+    );
+
+    let duplicate_field = r#"
+Inner :: struct {
+  x: I64
+}
+Outer :: struct {
+  inner: Inner
+  n: I64
+}
+
+bad :: (o: Outer) -> I64 {
+  Outer { inner: Inner { x }, inner: Inner { x }, n } :: o
+  0
+}
+
+expose { Outer, bad }
+"#;
+    assert_has(
+        &one("nested_duplicate_field", duplicate_field),
+        "nested_duplicate_field.lt",
+        "field `inner` is destructured twice",
+    );
+
+    let non_struct = r#"
+Inner :: struct {
+  x: I64
+}
+Outer :: struct {
+  inner: Inner
+  n: I64
+}
+
+bad :: (o: Outer) -> I64 {
+  Outer { n: Inner { x }, inner } :: o
+  0
+}
+
+expose { Outer, bad }
+"#;
+    assert_has(
+        &one("nested_non_struct", non_struct),
+        "nested_non_struct.lt",
+        "must be a struct, found `I64`",
+    );
+
+    let duplicate_binding = r#"
+Inner :: struct {
+  x: I64
+}
+Outer :: struct {
+  inner: Inner
+  n: I64
+}
+
+bad :: (o: Outer) -> I64 {
+  Outer { inner: Inner { x }, n as x } :: o
+  x
+}
+
+expose { Outer, bad }
+"#;
+    assert_has(
+        &one("nested_duplicate_binding", duplicate_binding),
+        "nested_duplicate_binding.lt",
+        "`x` is already declared in this scope",
+    );
+
+    let wrong_path = r#"
+Inner :: struct {
+  x: I64
+}
+Other :: struct {
+  x: I64
+}
+Outer :: struct {
+  inner: Inner
+  n: I64
+}
+
+bad :: (o: Outer) -> I64 {
+  Outer { inner: Other { x }, n } :: o
+  x
+}
+
+expose { Outer, bad }
+"#;
+    assert_has(
+        &one("nested_wrong_path", wrong_path),
+        "nested_wrong_path.lt",
+        "nested destructuring type `Other` does not match field `inner` of type `Inner`",
+    );
+}
+
+#[test]
+fn expect_contains_rejects_bad_calls() {
+    let arity = r#"
+expect :: use "std"
+
+bad :: test {
+  expect.contains([1, 2])
+}
+"#;
+    assert_has(
+        &one("contains_arity", arity),
+        "contains_arity.lt",
+        "`expect.contains` expects 2 arguments",
+    );
+
+    let haystack = r#"
+expect :: use "std"
+
+bad :: test {
+  expect.contains(1, 2)
+}
+"#;
+    assert_has(
+        &one("contains_haystack", haystack),
+        "contains_haystack.lt",
+        "`expect.contains` needs a List, Utf8, Map, Dict, or Set haystack",
+    );
+
+    let needle = r#"
+expect :: use "std"
+
+bad :: test {
+  expect.contains([1, 2], "x")
+}
+"#;
+    assert_has(
+        &one("contains_needle", needle),
+        "contains_needle.lt",
+        "as the `expect.contains` needle",
+    );
+
+    let outside = r#"
+expect :: use "std"
+
+f :: () -> I64 {
+  expect.contains([1], 1)
+  0
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("contains_outside", outside),
+        "contains_outside.lt",
+        "only available inside",
+    );
+}

@@ -1076,10 +1076,9 @@ fn extract_limits(expr: &sast::Expr) -> (Option<i64>, Option<i64>) {
             let Some(raw) = int_raw(&item.value) else {
                 continue;
             };
-            if let Ok(v) = lt_hir::parse_integer_magnitude(raw)
+            if let Some(v) = lt_hir::parse_integer_magnitude(raw)
                 .ok()
                 .and_then(|magnitude| i64::try_from(magnitude).ok())
-                .ok_or(())
             {
                 if item.name == "max_states" {
                     max_states = Some(v);

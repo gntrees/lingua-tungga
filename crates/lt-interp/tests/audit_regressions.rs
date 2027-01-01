@@ -195,3 +195,20 @@ fn json_number_set_ordering_uses_exact_lexemes() {
     let canonical = canonicalize_json(&ty, &input, &ir).expect("canonical set");
     assert_eq!(canonical.to_string(), "[1,1.0]");
 }
+
+#[test]
+fn expect_contains_failure_message_is_deterministic() {
+    let error = lt_interp::ir_interp::eval_expect(
+        "contains",
+        &[Val::List(vec![Val::Int(1), Val::Int(2)]), Val::Int(3)],
+    )
+    .expect_err("missing needle must fail");
+    assert_eq!(error, "expectation failed: container does not contain 3");
+
+    let error = lt_interp::ir_interp::eval_expect(
+        "contains",
+        &[Val::Str("hello".into()), Val::Str("ell".into())],
+    )
+    .expect("substring present");
+    assert_eq!(pretty(&error), "()");
+}

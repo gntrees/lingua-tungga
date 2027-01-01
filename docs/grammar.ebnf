@@ -442,13 +442,21 @@ IntLit         = decimal_int
    A non-zero digit beyond S is a compile error, never rounded. *)
 DecimalLit     = digit , { digit | "_" } , "." , digit , { digit | "_" } ;
 
+decimal_int    = digit , { digit | "_" } ;
+hex_digit      = digit | "a" | "b" | "c" | "d" | "e" | "f"
+               | "A" | "B" | "C" | "D" | "E" | "F" ;
+bin_digit      = "0" | "1" ;
+oct_digit      = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" ;
+
 BoolLit        = "true" | "false" ;
 
 StringLit      = '"' , { StringChar } , '"' ;   (* produces Utf8; \u{0} allowed *)
 
 (* Bytes literals accept printable ASCII and \\, \", \n, \r, \t, \xHH escapes;
    raw non-ASCII and \u{...} are rejected. *)
-BytesLit       = "b" , '"' , { ByteChar } , '"' ;
+BytesLit       = "b" , '"' , { ByteChar | ByteEscape } , '"' ;
+ByteChar       = printable_ascii - ('"' | "\\") ;
+ByteEscape     = "\\\\" | "\"" | "n" | "r" | "t" | "x" , hex_digit , hex_digit ;
 
 StringChar     = ordinary_char | Escape ;
 
