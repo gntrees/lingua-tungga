@@ -1718,6 +1718,43 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrPredicate::Unary { op, value, .. } => {
+                if matches!(op, UnOp::Neg) {
+                    if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                        match ty {
+                            Ty::Fixed(kind) => {
+                                if kind.bits() > 64 {
+                                    return Err(format!(
+                                        "negation of `{kind:?}` is not supported in a predicate"
+                                    ));
+                                }
+                                let bits = kind.parse_literal(raw, true).map_err(|error| {
+                                    format!("invalid integer literal `-{raw}`: {error}")
+                                })?;
+                                return Ok(go_fixed_literal(*kind, bits));
+                            }
+                            Ty::Int => {
+                                let value = lt_hir::parse_integer_magnitude(raw)
+                                    .ok()
+                                    .and_then(|magnitude| {
+                                        if magnitude == (i64::MAX as u128) + 1 {
+                                            Some(i64::MIN)
+                                        } else if magnitude <= i64::MAX as u128 {
+                                            Some(-(magnitude as i64))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .ok_or_else(|| format!("invalid integer literal `-{raw}`"))?;
+                                return Ok(if value == i64::MIN {
+                                    "int64(-9223372036854775808)".to_string()
+                                } else {
+                                    format!("int64({value})")
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
@@ -3720,29 +3757,36 @@ impl<'a> Emitter<'a> {
                     .collect();
                 if name == "contains" {
                     let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    // Evaluate both arguments once, left to right, so the
+                    // needle is not repeated by the condition and message.
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}{hay} := {}", rendered[0]));
+                    prelude.push(format!("{pad}{needle} := {}", rendered[1]));
                     let cond = match &hay_ty {
-                        Ty::Text(_) => format!("lt.Utf8Contains({}, {})", rendered[0], rendered[1]),
-                        Ty::List(_) => format!("lt.ListContains({}, {})", rendered[0], rendered[1]),
+                        Ty::Text(_) => format!("lt.Utf8Contains({hay}, {needle})"),
+                        Ty::List(_) => format!("lt.ListContains({hay}, {needle})"),
                         Ty::Set(inner) => {
                             if self.native_key(inner) {
-                                format!("lt.SetContains({}, {})", rendered[0], rendered[1])
+                                format!("lt.SetContains({hay}, {needle})")
                             } else {
-                                format!("{}.Contains({})", rendered[0], rendered[1])
+                                format!("{hay}.Contains({needle})")
                             }
                         }
                         Ty::Map(key, _) => {
                             if self.native_key(key) {
-                                format!("lt.MapContainsKey({}, {})", rendered[0], rendered[1])
+                                format!("lt.MapContainsKey({hay}, {needle})")
                             } else {
-                                format!("{}.ContainsKey({})", rendered[0], rendered[1])
+                                format!("{hay}.ContainsKey({needle})")
                             }
                         }
-                        Ty::Dict(_) => format!("{}.ContainsKey({})", rendered[0], rendered[1]),
+                        Ty::Dict(_) => format!("{hay}.ContainsKey({needle})"),
                         _ => "false".to_string(),
                     };
                     return Frag {
                         prelude,
-                        code: format!("lt.ExpectContains({cond}, {})", rendered[1]),
+                        code: format!("lt.ExpectContains({cond}, {needle})"),
                     };
                 }
                 let function = match name.as_str() {

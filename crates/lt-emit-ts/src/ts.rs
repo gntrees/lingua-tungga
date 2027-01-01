@@ -3504,21 +3504,22 @@ impl<'a> Emitter<'a> {
                     .collect();
                 if name == "contains" {
                     let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}const {hay} = {};", rendered[0]));
+                    prelude.push(format!("{pad}const {needle} = {};", rendered[1]));
                     let cond = match &hay_ty {
-                        Ty::Text(_) => format!("lt.utf8Contains({}, {})", rendered[0], rendered[1]),
-                        Ty::List(_) => format!("lt.listContains({}, {})", rendered[0], rendered[1]),
-                        Ty::Set(_) => format!("lt.setContains({}, {})", rendered[0], rendered[1]),
-                        Ty::Map(_, _) => {
-                            format!("lt.mapContainsKey({}, {})", rendered[0], rendered[1])
-                        }
-                        Ty::Dict(_) => {
-                            format!("lt.dictContainsKey({}, {})", rendered[0], rendered[1])
-                        }
+                        Ty::Text(_) => format!("lt.utf8Contains({hay}, {needle})"),
+                        Ty::List(_) => format!("lt.listContains({hay}, {needle})"),
+                        Ty::Set(_) => format!("lt.setContains({hay}, {needle})"),
+                        Ty::Map(_, _) => format!("lt.mapContainsKey({hay}, {needle})"),
+                        Ty::Dict(_) => format!("lt.dictContainsKey({hay}, {needle})"),
                         _ => "false".to_string(),
                     };
                     return Frag {
                         prelude,
-                        code: format!("lt.expectContains({cond}, {})", rendered[1]),
+                        code: format!("lt.expectContains({cond}, {needle})"),
                     };
                 }
                 let function = match name.as_str() {

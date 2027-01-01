@@ -476,6 +476,58 @@ fn utf8_repeat_length_overflow_is_consistent_across_targets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn find_in_dir(dir: &Path, needle: &str) -> usize {
+    let mut count = 0;
+    fn walk(dir: &Path, needle: &str, count: &mut usize) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, needle, count);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                *count += text.matches(needle).count();
+            }
+        }
+    }
+    walk(dir, needle, &mut count);
+    count
+}
+
+#[test]
+fn expect_contains_evaluates_needle_once_across_targets() {
+    let dir = temp_dir("expect-contains-once");
+    let entry = dir.join("expect_contains_once.lt");
+    std::fs::write(
+        &entry,
+        r#"expect_contains_once :: package {
+  expect :: use "std"
+
+  needle_once :: test {
+    expect.contains([1, 2, 3], 2)
+    expect.contains("hello", "needle-sentinel-once")
+  }
+}
+"#,
+    )
+    .unwrap();
+    for target in ["c", "go", "rs", "py", "ts"] {
+        let out = dir.join(format!("out-{target}"));
+        let status = Command::new(bin())
+            .args(["test", "-t", target])
+            .arg(&entry)
+            .arg("--out")
+            .arg(&out)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{target}: emit failed");
+        let count = find_in_dir(&out, "needle-sentinel-once");
+        assert_eq!(
+            count, 1,
+            "{target}: needle expression must be evaluated once in emitted code"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn expect_contains_failure_names_missing_value_across_targets() {
     let dir = temp_dir("expect-contains-failure");

@@ -3036,24 +3036,20 @@ impl<'a> Emitter<'a> {
                 if name == "contains" {
                     let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
                     let needle_ty = tys.get(1).cloned().unwrap_or(Ty::Error);
+                    let hay = self.helper_local("haystack");
+                    let needle = self.helper_local("needle");
                     let cond = match &hay_ty {
-                        Ty::Text(_) => format!(
-                            "crate::lt::utf8_contains(&({}), &({}))",
-                            rendered[0], rendered[1]
-                        ),
-                        Ty::List(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
-                        Ty::Set(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
-                        Ty::Map(_, _) => {
-                            format!("({}).contains_key(&({}))", rendered[0], rendered[1])
-                        }
-                        Ty::Dict(_) => {
-                            format!("({}).get(&({})).is_some()", rendered[0], rendered[1])
-                        }
+                        Ty::Text(_) => format!("crate::lt::utf8_contains(&({hay}), &({needle}))"),
+                        Ty::List(_) => format!("({hay}).contains(&({needle}))"),
+                        Ty::Set(_) => format!("({hay}).contains(&({needle}))"),
+                        Ty::Map(_, _) => format!("({hay}).contains_key(&({needle}))"),
+                        Ty::Dict(_) => format!("({hay}).get(&({needle})).is_some()"),
                         _ => "false".to_string(),
                     };
-                    let disp = self.display_code(&needle_ty, &rendered[1]);
+                    let disp = self.display_code(&needle_ty, &needle);
                     return format!(
-                        "{{ if !({cond}) {{ panic!(\"assertion failed: expected container to contain {{}}\", {disp}); }} }}"
+                        "{{ let {hay} = {}; let {needle} = {}; if !({cond}) {{ panic!(\"assertion failed: expected container to contain {{}}\", {disp}); }} }}",
+                        rendered[0], rendered[1]
                     );
                 }
                 match name.as_str() {

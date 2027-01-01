@@ -3725,35 +3725,34 @@ impl<'a> Emitter<'a> {
                     .collect();
                 if name == "contains" {
                     let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}{hay} = {}", rendered[0]));
+                    prelude.push(format!("{pad}{needle} = {}", rendered[1]));
                     let cond = match &hay_ty {
-                        Ty::Text(_) => {
-                            format!("_lt.utf8_contains({}, {})", rendered[0], rendered[1])
-                        }
-                        Ty::List(_) => {
-                            format!("_lt.list_contains({}, {})", rendered[0], rendered[1])
-                        }
+                        Ty::Text(_) => format!("_lt.utf8_contains({hay}, {needle})"),
+                        Ty::List(_) => format!("_lt.list_contains({hay}, {needle})"),
                         Ty::Set(inner) => {
                             if self.native_key(inner) {
-                                format!("_lt.set_contains({}, {})", rendered[0], rendered[1])
+                                format!("_lt.set_contains({hay}, {needle})")
                             } else {
-                                format!("{}.contains({})", rendered[0], rendered[1])
+                                format!("{hay}.contains({needle})")
                             }
                         }
                         Ty::Map(key, _) => {
                             if self.native_key(key) {
-                                format!("_lt.map_contains_key({}, {})", rendered[0], rendered[1])
+                                format!("_lt.map_contains_key({hay}, {needle})")
                             } else {
-                                format!("{}.contains_key({})", rendered[0], rendered[1])
+                                format!("{hay}.contains_key({needle})")
                             }
                         }
-                        Ty::Dict(_) => {
-                            format!("_lt.dict_contains_key({}, {})", rendered[0], rendered[1])
-                        }
+                        Ty::Dict(_) => format!("_lt.dict_contains_key({hay}, {needle})"),
                         _ => "False".to_string(),
                     };
                     return Frag {
                         prelude,
-                        code: format!("_lt.expect_contains({cond}, {})", rendered[1]),
+                        code: format!("_lt.expect_contains({cond}, {needle})"),
                     };
                 }
                 let function = match name.as_str() {

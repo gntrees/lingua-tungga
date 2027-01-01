@@ -166,6 +166,39 @@ fn predicate_arithmetic_is_checked_at_fixed_width() {
 }
 
 #[test]
+fn predicate_negative_minimum_literals_render_without_overflow() {
+    let source = r#"pred_min_c :: package {
+  I8Min :: refine I8 where self >= -0x80
+  I64Min :: refine I64 where self >= -9223372036854775808
+
+  expose { I8Min, I64Min }
+}"#;
+    let ir = lower(&[("pred_min_c.lt", source)], "pred_min_c.lt");
+    let files = emit_package(&ir);
+    let header = find(&files, "lt_api.h");
+    let symbol_for = |signature: &str| {
+        header
+            .lines()
+            .find(|line| line.contains(signature))
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|item| item.split('(').next())
+            .unwrap_or_else(|| panic!("missing `{signature}` in {header}"))
+            .to_string()
+    };
+    let i8_check = symbol_for("(int8_t l_n)");
+    let i64_check = symbol_for("(int64_t l_n)");
+    let consumer = format!(
+        "#include \"lt_api.h\"\n#include <assert.h>\nint main(void) {{\n  assert({i8_check}(-128).tag == 1);\n  assert({i8_check}(127).tag == 1);\n  assert({i64_check}(-9223372036854775807 - 1).tag == 1);\n  return 0;\n}}\n"
+    );
+    let mut files = files;
+    files.push(EmittedFile {
+        path: PathBuf::from("consumer.c"),
+        contents: consumer,
+    });
+    compile_and_run("pred-neg-min", &files, None);
+}
+
+#[test]
 fn unit_equality_and_assertions_compile() {
     let source = r#"unit_c :: package {
   expect :: use "std"

@@ -599,6 +599,23 @@ impl<'a> Ctx<'a> {
                 })
             }
             IrPredicate::Unary { op, value, .. } => {
+                if matches!(op, UnOp::Neg) {
+                    if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                        if let Ty::Fixed(kind) = ty {
+                            if kind.bits() > 64 {
+                                return Err(format!(
+                                    "negation of `{}` is not supported in a predicate",
+                                    kind.name()
+                                ));
+                            }
+                            let bits = kind.parse_literal(raw, true).map_err(|error| {
+                                format!("invalid integer literal `-{raw}`: {error}")
+                            })?;
+                            let literal = c_fixed_literal(*kind, bits);
+                            return Ok(self.predicate_leaf(literal, ty));
+                        }
+                    }
+                }
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
@@ -1413,52 +1430,48 @@ impl<'a> Ctx<'a> {
                     .collect();
                 if name == "contains" {
                     let hay_ty = self.resolve(&tys.first().cloned().unwrap_or(Ty::Error));
-                    let needle_ty = tys.get(1).cloned().unwrap_or(Ty::Error);
+                    let needle_ty = self.resolve(&tys.get(1).cloned().unwrap_or(Ty::Error));
+                    // Evaluate both arguments once, left to right. In
+                    // particular the needle must not be re-evaluated by the
+                    // membership loop or reused for the failure message.
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    let hay_c = self.type_ref(&hay_ty);
+                    let needle_c = self.type_ref(&needle_ty);
+                    prelude.push(format!("{hay_c} {hay} = {};", rendered[0]));
+                    prelude.push(format!("{needle_c} {needle} = {};", rendered[1]));
                     let cond = match &hay_ty {
-                        Ty::Text(kind) => format!(
-                            "lt_{}_contains({}, {})",
-                            crate::c_text_name(*kind),
-                            rendered[0],
-                            rendered[1]
-                        ),
+                        Ty::Text(kind) => {
+                            format!("lt_{}_contains({hay}, {needle})", crate::c_text_name(*kind))
+                        }
                         Ty::List(inner) => {
                             let eq = self.meta_name(inner, MetaKind::Eq);
                             let elem = self.type_ref(inner);
                             let has = self.temp("has");
                             let index = self.temp("i");
-                            let src = self.temp("src");
-                            prelude.push(format!("lt_list {src} = {};", rendered[0]));
                             prelude.push(format!("bool {has} = false;"));
                             prelude.push(format!(
-                                "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {has} = true; break; }} }}",
-                                rendered[1]
+                                "for (size_t {index} = 0; {index} < lt_list_len(&{hay}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{hay}, {index}); if ({eq}(*e, {needle})) {{ {has} = true; break; }} }}"
                             ));
                             has
                         }
                         Ty::Set(inner) => {
                             let has = self.temp("has");
-                            let src =
-                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "set");
-                            let arg = self.addr_temp(&mut prelude, inner, &rendered[1]);
-                            prelude.push(format!("bool {has} = lt_set_contains(&{src}, &{arg});"));
+                            let arg = self.addr_temp(&mut prelude, inner, &needle);
+                            prelude.push(format!("bool {has} = lt_set_contains(&{hay}, &{arg});"));
                             has
                         }
                         Ty::Map(key, _) => {
                             let has = self.temp("has");
-                            let src =
-                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "map");
-                            let arg = self.addr_temp(&mut prelude, key, &rendered[1]);
+                            let arg = self.addr_temp(&mut prelude, key, &needle);
                             prelude
-                                .push(format!("bool {has} = lt_map_get(&{src}, &{arg}) != NULL;"));
+                                .push(format!("bool {has} = lt_map_get(&{hay}, &{arg}) != NULL;"));
                             has
                         }
                         Ty::Dict(_) => {
                             let has = self.temp("has");
-                            let src =
-                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "dict");
                             prelude.push(format!(
-                                "bool {has} = lt_dict_get(&{src}, {}) != NULL;",
-                                rendered[1]
+                                "bool {has} = lt_dict_get(&{hay}, {needle}) != NULL;"
                             ));
                             has
                         }
@@ -1468,8 +1481,7 @@ impl<'a> Ctx<'a> {
                     return Frag {
                         prelude,
                         code: format!(
-                            "lt_expect_contains({cond}, {disp}({}), {})",
-                            rendered[1],
+                            "lt_expect_contains({cond}, {disp}({needle}), {})",
                             c_string("test")
                         ),
                     };
