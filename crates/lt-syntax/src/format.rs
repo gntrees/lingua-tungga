@@ -1784,9 +1784,19 @@ fn generics_text(generics: &[String]) -> String {
 }
 
 fn type_text(ty: &Type) -> String {
+    let has_suffix = !ty.array_dims.is_empty() || ty.optional;
     let mut out = if ty.is_fn {
         let args: Vec<String> = ty.args.iter().map(type_text).collect();
-        format!("({})", args.join(", "))
+        let mut fn_text = format!("({})", args.join(", "));
+        if let Some(ret) = &ty.ret {
+            fn_text.push_str(" -> ");
+            fn_text.push_str(&type_text(ret));
+        }
+        if has_suffix {
+            format!("({fn_text})")
+        } else {
+            fn_text
+        }
     } else {
         let mut out = ty.path.join(".");
         if !ty.decimal_args.is_empty() {
@@ -1801,10 +1811,6 @@ fn type_text(ty: &Type) -> String {
         }
         out
     };
-    if let Some(ret) = &ty.ret {
-        out.push_str(" -> ");
-        out.push_str(&type_text(ret));
-    }
     for length in &ty.array_dims {
         out.push('[');
         out.push_str(&length.to_string());

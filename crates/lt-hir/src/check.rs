@@ -2586,6 +2586,14 @@ fn resolve_type(
                 "a function type cannot take or return another function type".to_string(),
             );
         }
+        if !ty.array_dims.is_empty() {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function type cannot be an array outside an `api` position".to_string(),
+            );
+        }
         if ty.optional {
             diag(
                 diagnostics,

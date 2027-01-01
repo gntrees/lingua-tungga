@@ -320,7 +320,9 @@ be inferred from context.
   `Option`, `Result`, or an `api` procedure signature. Only a top-level `api` procedure can be used as its
   value; a lambda is rejected.
 - `Option<(A, B) -> R>` is nullable: `None` is `NULL` and `Some` is the pointer
-  in both C and Rust. A bare function pointer is never null.
+  in both C and Rust. In `api` positions `((A, B) -> R)?` is the same optional type,
+  and `((A, B) -> R)[N]` is a fixed array of function pointers; those grouped suffixes
+  are rejected outside `api` positions. A bare function pointer is never null.
 - A struct or enum containing a function pointer has no `Eq`, `Ord`, or `Display`.
 - Functions cannot be compared or converted with `to_string`.
 - A lambda captures values; later mutations of an outer `:=` local are invisible inside it.

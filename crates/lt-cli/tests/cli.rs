@@ -130,6 +130,85 @@ fn fmt_rejects_inline_comments() {
 }
 
 #[test]
+fn check_accepts_grouped_function_type_suffixes_in_api() {
+    let dir = temp_dir("fnptr-suffix");
+    let file = dir.join("callbacks.lt");
+    std::fs::write(
+        &file,
+        "a :: package {\n  Callbacks :: api struct {\n    direct: (I64) -> I64\n    many: ((I64) -> I64)[2]\n    maybe: ((I64) -> I64)?\n  }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn check_rejects_function_type_suffixes_outside_api() {
+    let dir = temp_dir("fnptr-suffix-non-api");
+    let cases = [
+        (
+            "optional.lt",
+            "a :: package {\n  f :: (x: ((I64) -> I64)?) -> I64 { 0 }\n}\n",
+            "cannot be optional",
+        ),
+        (
+            "array.lt",
+            "a :: package {\n  f :: (xs: ((I64) -> I64)[2]) -> I64 { 0 }\n}\n",
+            "cannot be an array",
+        ),
+    ];
+    for (name, source, expected) in cases {
+        let file = dir.join(name);
+        std::fs::write(&file, source).unwrap();
+        let output = Command::new(bin())
+            .arg("check")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name} should fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "{name}: {stderr}");
+    }
+}
+
+#[test]
+fn fmt_preserves_grouped_function_type_suffixes() {
+    let dir = temp_dir("fnptr-suffix-fmt");
+    let file = dir.join("callbacks.lt");
+    std::fs::write(
+        &file,
+        "a :: package {\n  Callbacks :: api struct {\n    many: ((I64)->I64)[2]\n    maybe: ((I64)->I64)?\n  }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let formatted = std::fs::read_to_string(&file).unwrap();
+    assert!(formatted.contains("many: ((I64) -> I64)[2]"), "{formatted}");
+    assert!(formatted.contains("maybe: ((I64) -> I64)?"), "{formatted}");
+    let second = Command::new(bin())
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(second.status.code(), Some(0));
+}
+
+#[test]
 fn check_reports_diagnostics() {
     let dir = temp_dir("broken");
     let file = dir.join("bad.lt");

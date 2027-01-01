@@ -2718,6 +2718,16 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
+            if ret.is_none()
+                && params.len() == 1
+                && params[0].is_fn
+                && (self.at(&TokenKind::LBracket) || self.at(&TokenKind::Question))
+            {
+                let mut grouped = params.pop().expect("one function type");
+                self.parse_type_suffixes(&mut grouped);
+                grouped.span = Span::new(open.span.start, self.last_end);
+                return Some(grouped);
+            }
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
@@ -2772,7 +2782,22 @@ impl<'a> Parser<'a> {
             self.expect_gt("to close type arguments")?;
         }
 
-        let mut array_dims = Vec::new();
+        let mut ty = Type {
+            path,
+            args,
+            is_fn: false,
+            decimal_args,
+            array_dims: Vec::new(),
+            optional: false,
+            ret: None,
+            span: Span::new(fspan.start, self.last_end),
+        };
+        self.parse_type_suffixes(&mut ty);
+        ty.span = Span::new(fspan.start, self.last_end);
+        Some(ty)
+    }
+
+    fn parse_type_suffixes(&mut self, ty: &mut Type) {
         while self.at(&TokenKind::LBracket) {
             self.bump();
             let token = self.peek().clone();
@@ -2789,7 +2814,7 @@ impl<'a> Parser<'a> {
                     token.line,
                     token.col,
                 ),
-                Ok(length) => array_dims.push(length),
+                Ok(length) => ty.array_dims.push(length),
                 Err(_) => self.error(
                     "an array length does not fit in 64 bits".to_string(),
                     token.span,
@@ -2797,24 +2822,18 @@ impl<'a> Parser<'a> {
                     token.col,
                 ),
             }
-            self.expect(TokenKind::RBracket, "to close an array length")?;
+            if self
+                .expect(TokenKind::RBracket, "to close an array length")
+                .is_none()
+            {
+                return;
+            }
         }
 
-        let optional = self.eat(&TokenKind::Question).is_some();
-        if optional && self.at(&TokenKind::LBracket) {
+        ty.optional = self.eat(&TokenKind::Question).is_some();
+        if ty.optional && self.at(&TokenKind::LBracket) {
             self.error_here("write the array length before `?`: `Item[3]?`");
         }
-
-        Some(Type {
-            path,
-            args,
-            is_fn: false,
-            decimal_args,
-            array_dims,
-            optional,
-            ret: None,
-            span: Span::new(fspan.start, self.last_end),
-        })
     }
 
     // -------------------------------------------------------- statements

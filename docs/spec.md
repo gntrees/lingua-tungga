@@ -565,7 +565,9 @@ Restrictions that keep `Eq`/`Ord` total:
   ABI-safe types when refined as `api abi`), and the value crosses the contract boundary
   as a plain host function pointer. In the target-native `api` surface,
   `Option<(A, B) -> R>` is a nullable pointer: `None` is `NULL` and `Some` is the
-  pointer, in both C and Rust. The `api abi` layout v1 uses an explicit tag plus payload
+  pointer, in both C and Rust; in `api` positions `((A, B) -> R)?` is accepted as the same
+  optional construct, and `((A, B) -> R)[N]` is a fixed array of thin function pointers.
+  Grouped function-type suffixes are rejected outside `api` positions. The `api abi` layout v1 uses an explicit tag plus payload
   with no NULL niche (§6.7). A non-`Option` pointer is never null. Only a top-level `api` procedure can be used as such a value.
 - Functions cannot be compared (`==`, `<`) or `to_string`-ed; a struct or
   enum that contains a function pointer loses `Eq`/`Ord`/`Display`.
