@@ -11626,7 +11626,16 @@ impl<'a> Checker<'a> {
                         };
                         match self.resolve_deep(&result) {
                             Ty::Option(got) => {
-                                let _ = self.unify(&inner, &got);
+                                if !self.unify(&inner, &got) {
+                                    let expected = self.display_ty(&Ty::option(inner.clone()));
+                                    let actual = self.display_ty(&Ty::option(*got));
+                                    self.diag(
+                                        items[0].span(),
+                                        format!(
+                                            "`or_else` needs a lambda returning `{expected}`, found `{actual}`"
+                                        ),
+                                    );
+                                }
                                 Ty::option(inner)
                             }
                             other => {
@@ -11729,7 +11738,16 @@ impl<'a> Checker<'a> {
                         };
                         match self.resolve_deep(&result) {
                             Ty::Result(got_ok, got_err) => {
-                                let _ = self.unify(&ok, &got_ok);
+                                if !self.unify(&ok, &got_ok) {
+                                    let expected = self.display_ty(&ok);
+                                    let actual = self.display_ty(&got_ok);
+                                    self.diag(
+                                        items[0].span(),
+                                        format!(
+                                            "`or_else` needs a lambda returning `Result<{expected}, _>`, found `Result<{actual}, _>`"
+                                        ),
+                                    );
+                                }
                                 Ty::result(ok.clone(), *got_err)
                             }
                             other => {

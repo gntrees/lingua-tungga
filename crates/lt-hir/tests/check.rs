@@ -6039,8 +6039,136 @@ expose { bad }
 expect :: use "std"
 
 bad :: test {
-  expect.some(Option<I64>::)
+  expect.some(42)
 }
 "#;
-    let _ = wrong_shape;
+    assert_has(
+        &one("expect_shape_wrong", wrong_shape),
+        "expect_shape_wrong.lt",
+        "needs an `Option` value",
+    );
+}
+
+#[test]
+fn receiver_sugar_hex_base64_resolves_single_import_and_rejects_ambiguity() {
+    let hex_only = r#"
+expect, hex as h :: use "std"
+
+roundtrip :: test {
+  expect.eq(b"\x00\xff".encode(), "00ff")
+  expect.eq("00FF".decode(), Some(b"\x00\xff"))
+  expect.eq("0".decode(), None)
+}
+"#;
+    assert_ok(&one("hex_receiver_only", hex_only), "hex_receiver_only.lt");
+
+    let base64_only = r#"
+expect, base64 { encode, decode } :: use "std"
+
+roundtrip :: test {
+  expect.eq(b"foobar".encode(), "Zm9vYmFy")
+  expect.eq("Zm9vYmFy".decode(), Some(b"foobar"))
+  expect.eq("Zg=".decode(), None)
+}
+"#;
+    assert_ok(
+        &one("base64_receiver_only", base64_only),
+        "base64_receiver_only.lt",
+    );
+
+    let no_import = r#"
+f :: (b: Bytes) -> Utf8 {
+  b.encode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("hex_receiver_missing", no_import),
+        "hex_receiver_missing.lt",
+        "add `hex :: use \"std\"` or `base64 :: use \"std\"` to this package",
+    );
+
+    let no_import_decode = r#"
+f :: (s: Utf8) -> Option<Bytes> {
+  s.decode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("base64_receiver_missing", no_import_decode),
+        "base64_receiver_missing.lt",
+        "add `hex :: use \"std\"` or `base64 :: use \"std\"` to this package",
+    );
+
+    let ambiguous = r#"
+hex, base64 :: use "std"
+
+f :: (b: Bytes) -> Utf8 {
+  b.encode()
+}
+
+expose { f }
+"#;
+    let messages = run(
+        &one("hex_base64_ambiguous", ambiguous),
+        "hex_base64_ambiguous.lt",
+    );
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("ambiguous")
+                && message.contains("`hex`")
+                && message.contains("`base64`")
+        }),
+        "expected ambiguity diagnostic naming both packages, got {messages:#?}"
+    );
+
+    let ambiguous_decode = r#"
+hex, base64 :: use "std"
+
+f :: (s: Utf8) -> Option<Bytes> {
+  s.decode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("hex_base64_ambiguous_decode", ambiguous_decode),
+        "hex_base64_ambiguous_decode.lt",
+        "ambiguous",
+    );
+}
+
+#[test]
+fn or_else_rejects_mismatched_payload_types() {
+    let option_bad = r#"
+option :: use "std"
+
+bad :: () -> Option<I64> {
+  Some(1).or_else(() => Some("x"))
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("or_else_option_mismatch", option_bad),
+        "or_else_option_mismatch.lt",
+        "`or_else` needs a lambda returning `Option<I64>`",
+    );
+
+    let result_bad = r#"
+result :: use "std"
+
+bad :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> {
+  r.or_else((e) => Ok("x"))
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("or_else_result_mismatch", result_bad),
+        "or_else_result_mismatch.lt",
+        "`or_else` needs a lambda returning `Result<I64, _>`",
+    );
 }
