@@ -231,7 +231,9 @@ TestDecl       = Identifier , "::" , "test" , Block ;
    `((A) -> B)?`); those suffixes are valid only in `api` positions. *)
 Type           = BaseType , { "[" , IntLit , "]" } , [ "?" ]
                | FnType
-               | "(" , FnType , ")" , { "[" , IntLit , "]" } , [ "?" ] ;
+               | "(" , FnType , ")" ,
+                 ( "[" , IntLit , "]" , { "[" , IntLit , "]" } , [ "?" ]
+                 | "?" ) ;
 FnType         = "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* `Decimal<S, W>` is a built-in special form, not a general const generic:

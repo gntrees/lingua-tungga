@@ -165,6 +165,11 @@ fn check_rejects_function_type_suffixes_outside_api() {
             "a :: package {\n  f :: (xs: ((I64) -> I64)[2]) -> I64 { 0 }\n}\n",
             "cannot be an array",
         ),
+        (
+            "nested_grouped.lt",
+            "a :: package {\n  Callbacks :: api struct {\n    weird: (((I64) -> I64)?)[2]\n  }\n}\n",
+            "already-suffixed",
+        ),
     ];
     for (name, source, expected) in cases {
         let file = dir.join(name);
@@ -197,8 +202,8 @@ fn fmt_preserves_grouped_function_type_suffixes() {
         String::from_utf8_lossy(&output.stderr)
     );
     let formatted = std::fs::read_to_string(&file).unwrap();
-    assert!(formatted.contains("many: ((I64) -> I64)[2]"), "{formatted}");
-    assert!(formatted.contains("maybe: ((I64) -> I64)?"), "{formatted}");
+    let expected = "a :: package {\n  Callbacks :: api struct {\n    many: ((I64) -> I64)[2]\n    maybe: ((I64) -> I64)?\n  }\n}\n";
+    assert_eq!(formatted, expected);
     let second = Command::new(bin())
         .arg("fmt")
         .arg("--check")

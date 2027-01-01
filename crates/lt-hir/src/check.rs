@@ -2599,7 +2599,7 @@ fn resolve_type(
                 diagnostics,
                 source,
                 ty.span,
-                "a function type cannot be optional; use a plain `(A) -> B`".to_string(),
+                "a function type cannot be optional outside an `api` position; use a plain `(A) -> B`".to_string(),
             );
         }
         return Ty::function(params, ret);

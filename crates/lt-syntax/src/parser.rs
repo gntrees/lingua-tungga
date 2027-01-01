@@ -2723,8 +2723,14 @@ impl<'a> Parser<'a> {
                 && params[0].is_fn
                 && (self.at(&TokenKind::LBracket) || self.at(&TokenKind::Question))
             {
+                if !params[0].array_dims.is_empty() || params[0].optional {
+                    self.error_here(
+                        "a grouped function type cannot wrap an already-suffixed function type; write the suffix once",
+                    );
+                    return None;
+                }
                 let mut grouped = params.pop().expect("one function type");
-                self.parse_type_suffixes(&mut grouped);
+                self.parse_type_suffixes(&mut grouped)?;
                 grouped.span = Span::new(open.span.start, self.last_end);
                 return Some(grouped);
             }
@@ -2792,12 +2798,12 @@ impl<'a> Parser<'a> {
             ret: None,
             span: Span::new(fspan.start, self.last_end),
         };
-        self.parse_type_suffixes(&mut ty);
+        self.parse_type_suffixes(&mut ty)?;
         ty.span = Span::new(fspan.start, self.last_end);
         Some(ty)
     }
 
-    fn parse_type_suffixes(&mut self, ty: &mut Type) {
+    fn parse_type_suffixes(&mut self, ty: &mut Type) -> Option<()> {
         while self.at(&TokenKind::LBracket) {
             self.bump();
             let token = self.peek().clone();
@@ -2822,18 +2828,14 @@ impl<'a> Parser<'a> {
                     token.col,
                 ),
             }
-            if self
-                .expect(TokenKind::RBracket, "to close an array length")
-                .is_none()
-            {
-                return;
-            }
+            self.expect(TokenKind::RBracket, "to close an array length")?;
         }
 
-        ty.optional = self.eat(&TokenKind::Question).is_some();
+        ty.optional = ty.optional || self.eat(&TokenKind::Question).is_some();
         if ty.optional && self.at(&TokenKind::LBracket) {
             self.error_here("write the array length before `?`: `Item[3]?`");
         }
+        Some(())
     }
 
     // -------------------------------------------------------- statements

@@ -318,10 +318,10 @@ module.exports = grammar({
       prec(1, seq($.type_path, "<", commaSep1($._type), ">")),
 
     array_type: ($) =>
-      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "[", $.integer, "]")),
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type, $.function_type), "[", $.integer, "]")),
 
     optional_type: ($) =>
-      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "?")),
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type, $.function_type), "?")),
 
     function_type: ($) =>
       prec(3, seq("(", commaSep($._type), ")", optional(seq("->", field("return_type", $._type))))),
