@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `lt check`/`lt build`/config evaluation rejects config or profile `.lt` using unsupported types/helpers before running the interpreter.
-- [ ] Diagnostics identify the file/line and the unsupported type/helper clearly.
-- [ ] Supported `map`/`list`/`utf8` (except `parse_decimal`)/`option`/`result`-style pure config usage continues to work.
-- [ ] Validation accepts only helpers that the interpreter can actually execute, not merely any `std` package name.
-- [ ] Documentation of pure-LT config overlays lists the supported surface and the preflight rule.
-- [ ] CLI-seam tests cover rejected and accepted config overlays.
+- [x] `lt check`/`lt build`/config evaluation rejects config or profile `.lt` using unsupported types/helpers before running the interpreter.
+- [x] Diagnostics identify the file/line and the unsupported type/helper clearly.
+- [x] Supported `map`/`list`/`utf8` (except `parse_decimal`)/`option`/`result`-style pure config usage continues to work.
+- [x] Validation accepts only helpers that the interpreter can actually execute, not merely any `std` package name.
+- [x] Documentation of pure-LT config overlays lists the supported surface and the preflight rule.
+- [x] CLI-seam tests cover rejected and accepted config overlays.
