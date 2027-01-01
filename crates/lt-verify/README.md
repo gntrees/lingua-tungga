@@ -277,16 +277,17 @@ composite subset used by the conformance fixtures:
   explicit `unknown: unsupported-construct` in target-generated harnesses
   rather than diverging; the shared verifier IR interpreter evaluates them.
 
-Remaining native harness gaps are intentional and stay on the Rust engine
-fallback in runtime `--level contracts` receipts (their target entry is cloned
-from the Rust result rather than turned into a spurious runner error): generic
-procedures themselves (`unknown: generic` per D11), host-only non-contract types
-(`Decimal`, `JsonNumber`, `Bytes`, `hex`/`base64`, `utf8.parse_decimal`) and
-other unsupported types (`Utf16`/`Utf32`, arrays, functions/handles), and
-contract expression forms outside the subset above (explicit `return`/`break`/
-`continue` inside contract blocks, loops, and unsupported helpers/lambdas).
-`--emit-tests` still emits the harness with only the supported procedures'
-obligations.
+Remaining native harness gaps are intentional and are reported per target
+rather than executed by the generated harnesses: generic procedures report
+`unknown: generic` (per D11), and contracts using host-only non-contract types
+(`Decimal`, `JsonNumber`, `Bytes`, `hex`/`base64`, `utf8.parse_decimal`) or
+other unsupported types/forms (`Utf16`/`Utf32`, arrays, functions/handles,
+explicit `return`/`break`/`continue` inside contract blocks, loops, and
+unsupported helpers/lambdas) produce per-target synthetic
+`unknown: unsupported-construct` results for skipped contracts instead of
+cloning a shared-interpreter/Rust baseline as `tested`. The shared verifier IR
+interpreter still evaluates host-only contracts. `--emit-tests` still emits the
+harness with only the supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 
