@@ -382,12 +382,13 @@ pub fn dec_div(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
     if scale > MAX_SCALE as u32 {
         return Err(NumError::ScaleOverflow);
     }
-    let factor = pow10_i128(scale - base_scale as u32).ok_or(NumError::Overflow)?;
-    let scaled = numerator.checked_mul(factor).ok_or(NumError::Overflow)?;
-    if scaled % denominator != 0 {
+    let power = pow10_i128(scale).ok_or(NumError::Overflow)?;
+    if power % denominator != 0 {
         return Err(NumError::NonTerminating);
     }
-    Ok((scaled / denominator, scale as u8))
+    let factor = power / denominator;
+    let scaled = numerator.checked_mul(factor).ok_or(NumError::Overflow)?;
+    Ok((scaled, scale as u8))
 }
 
 pub fn dec_rem(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
