@@ -807,6 +807,18 @@ fn import_can_name_a_source_package_in_every_use_form() {
             "read :: () -> import.X { import.X(x: 1) }\n  use_util :: () -> util.Y { util.Y(y: 2) }",
             "read, use_util",
         ),
+        (
+            "d.lt",
+            "import :: use",
+            "read :: () -> import.X { import.X(x: 1) }",
+            "read",
+        ),
+        (
+            "e.lt",
+            "import as ip :: use",
+            "read :: () -> ip.X { ip.X(x: 1) }",
+            "read",
+        ),
     ] {
         let package = file.trim_end_matches(".lt");
         std::fs::write(

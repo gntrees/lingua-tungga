@@ -414,10 +414,7 @@ impl<'a> Parser<'a> {
         let mut packages = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
-            let legacy_import_prefix = self.at_contextual("import")
-                && is_soft_name_token(&self.peek_at(1).kind)
-                && !is_contextual_word(&self.peek_at(1).kind, "as");
-            let old_import_start = legacy_import_prefix
+            let old_import_start = self.at_legacy_import_prefix()
                 || (self.at_contextual("export")
                     && (is_contextual_word(&self.peek_at(1).kind, "import")
                         || matches!(self.peek_at(1).kind, TokenKind::Use)));
@@ -643,6 +640,27 @@ impl<'a> Parser<'a> {
     /// also matched so the parser can reject it with a targeted diagnostic.
     fn at_legacy_export_prefix(&self) -> bool {
         is_legacy_export_prefix_at(&self.tokens, self.pos)
+    }
+
+    /// `import` can name a source package or declaration in v6 when the next
+    /// token continues that name (`as`, `{`, `,`, `:`, `::`, `:=`, `<`).
+    /// Anything else (e.g. an old group `import ( ... )`) is the removed
+    /// legacy prefix.
+    fn at_legacy_import_prefix(&self) -> bool {
+        if !self.at_contextual("import") {
+            return false;
+        }
+        let next = &self.peek_at(1).kind;
+        let import_is_name = matches!(
+            next,
+            TokenKind::Colon
+                | TokenKind::ColonColon
+                | TokenKind::ColonEq
+                | TokenKind::Lt
+                | TokenKind::LBrace
+                | TokenKind::Comma
+        ) || is_contextual_word(next, "as");
+        !import_is_name
     }
 
     fn starts_import_decl(&self) -> bool {
@@ -1478,10 +1496,7 @@ impl<'a> Parser<'a> {
                 exposure_order_reported = true;
                 self.error_here("expose clauses must appear after all other package items");
             }
-            let legacy_import_prefix = self.at_contextual("import")
-                && is_soft_name_token(&self.peek_at(1).kind)
-                && !is_contextual_word(&self.peek_at(1).kind, "as");
-            let legacy_import_line = legacy_import_prefix
+            let legacy_import_line = self.at_legacy_import_prefix()
                 || (self.at_contextual("export")
                     && (is_contextual_word(&self.peek_at(1).kind, "import")
                         || matches!(self.peek_at(1).kind, TokenKind::Use)));
