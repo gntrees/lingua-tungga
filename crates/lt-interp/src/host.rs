@@ -398,7 +398,12 @@ pub fn dec_rem(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
     let scale = a.1.max(b.1);
     let left = dec_align(a.0, a.1, scale).ok_or(NumError::Overflow)?;
     let right = dec_align(b.0, b.1, scale).ok_or(NumError::Overflow)?;
-    Ok((left % right, scale))
+    let rem = if right == -1 {
+        0
+    } else {
+        left.checked_rem(right).ok_or(NumError::Overflow)?
+    };
+    Ok((rem, scale))
 }
 
 pub fn dec_round_scaled(args: &[Val], mode: &Val) -> Result<(i128, u8), NumError> {

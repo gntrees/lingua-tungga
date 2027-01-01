@@ -2102,12 +2102,15 @@ fn round_rational(num: i128, den: i128, mode: &str) -> Result<i128, NumError> {
         return Err(NumError::DivisionByZero);
     }
     let (num, den) = if den < 0 {
-        (num.checked_neg().ok_or(NumError::Overflow)?, -den)
+        (
+            num.checked_neg().ok_or(NumError::Overflow)?,
+            den.checked_neg().ok_or(NumError::Overflow)?,
+        )
     } else {
         (num, den)
     };
-    let q = num / den;
-    let r = num % den;
+    let q = num.checked_div(den).ok_or(NumError::Overflow)?;
+    let r = num.checked_rem(den).ok_or(NumError::Overflow)?;
     if r == 0 {
         return Ok(q);
     }
@@ -2115,41 +2118,41 @@ fn round_rational(num: i128, den: i128, mode: &str) -> Result<i128, NumError> {
     let twice = r.unsigned_abs().checked_mul(2).ok_or(NumError::Overflow)?;
     let den_u = den.unsigned_abs();
     let away = if negative { -1 } else { 1 };
-    Ok(match mode {
+    match mode {
         "HalfUp" => {
             if twice >= den_u {
-                q + away
+                q.checked_add(away).ok_or(NumError::Overflow)
             } else {
-                q
+                Ok(q)
             }
         }
         "HalfEven" => {
             if twice > den_u {
-                q + away
+                q.checked_add(away).ok_or(NumError::Overflow)
             } else if twice < den_u {
-                q
+                Ok(q)
             } else if q % 2 == 0 {
-                q
+                Ok(q)
             } else {
-                q + away
+                q.checked_add(away).ok_or(NumError::Overflow)
             }
         }
         "Floor" => {
             if negative {
-                q - 1
+                q.checked_sub(1).ok_or(NumError::Overflow)
             } else {
-                q
+                Ok(q)
             }
         }
         "Ceil" => {
             if negative {
-                q
+                Ok(q)
             } else {
-                q + 1
+                q.checked_add(1).ok_or(NumError::Overflow)
             }
         }
-        _ => q,
-    })
+        _ => Ok(q),
+    }
 }
 
 fn fixed_div_exact(a: i128, b: i128, scale: u8) -> Result<i128, NumError> {
@@ -3041,8 +3044,13 @@ fn eval_builtin_method(
             let (b, _, _) = as_decimal(args.first().unwrap_or(&Val::Unit))?;
             let result = if b == 0 {
                 Err(NumError::DivisionByZero)
+            } else if b == -1 {
+                fixed_decimal_value(0, *scale, *width)
             } else {
-                fixed_decimal_value(a % b, *scale, *width)
+                match a.checked_rem(b) {
+                    Some(rem) => fixed_decimal_value(rem, *scale, *width),
+                    None => Err(NumError::Overflow),
+                }
             };
             wrap_arith_result(ty, result)
         }

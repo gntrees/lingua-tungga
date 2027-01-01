@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
-use lt_hir::{check_entries, MapLoader};
-use lt_interp::host::dec_div;
+use lt_hir::{check_entries, DecimalWidth, MapLoader};
+use lt_interp::host::{dec_div, dec_rem};
 use lt_interp::{
-    fixed, invoke_fn, new_ctx, none, some, val_eq, IntType, IntValue, NumError, Val,
+    err, fixed, invoke_fn, new_ctx, none, num_error, ok, some, val_eq, IntType, IntValue,
+    NumError, Val,
 };
 use lt_ir::{lower_program, IrProgram};
 
@@ -122,4 +123,73 @@ fn contextual_parse_accepts_signed_minima_and_rejects_overflow() {
             "parse_u128({input}): {actual:?}"
         );
     }
+}
+
+#[test]
+fn decimal_and_fixed_remainder_handle_signed_minimum() {
+    assert_eq!(dec_rem((i128::MIN, 1), (-1, 1)), Ok((0, 1)));
+    assert_eq!(dec_rem((-700, 2), (200, 2)), Ok((-100, 2)));
+    assert_eq!(
+        dec_rem((100, 1), (0, 1)),
+        Err(NumError::DivisionByZero)
+    );
+
+    let ir = lower(
+        &[(
+            "decimal_fixed.lt",
+            r#"decimal_fixed :: package {
+  decimal :: use "std"
+  rem :: (a: Decimal<1>, b: Decimal<1>) -> Result<Decimal<1>, NumError> { a % b }
+  div_round :: (a: Decimal<0>, b: Decimal<0>) -> Result<Decimal<0>, NumError> {
+    decimal.div_round(a, b, decimal.Rounding.Trunc)
+  }
+
+  expose { div_round, rem }
+}"#,
+        )],
+        "decimal_fixed.lt",
+    );
+    let min_scale_one = Val::Decimal {
+        coef: i128::MIN,
+        scale: 1,
+        width: DecimalWidth::I128,
+    };
+    let neg_tenth = Val::Decimal {
+        coef: -1,
+        scale: 1,
+        width: DecimalWidth::I128,
+    };
+    let rem = invoke(
+        &ir,
+        "decimal_fixed",
+        "rem",
+        vec![min_scale_one.clone(), neg_tenth],
+    );
+    assert!(
+        val_eq(
+            &rem,
+            &ok(Val::Decimal {
+                coef: 0,
+                scale: 1,
+                width: DecimalWidth::I128,
+            })
+        ),
+        "DecimalFixedRem min % -0.1: {rem:?}"
+    );
+
+    let min_scale_zero = Val::Decimal {
+        coef: i128::MIN,
+        scale: 0,
+        width: DecimalWidth::I128,
+    };
+    let one = Val::Decimal {
+        coef: 1,
+        scale: 0,
+        width: DecimalWidth::I128,
+    };
+    let divided = invoke(&ir, "decimal_fixed", "div_round", vec![one, min_scale_zero]);
+    assert!(
+        val_eq(&divided, &err(num_error(NumError::Overflow))),
+        "round_rational with i128::MIN denominator: {divided:?}"
+    );
 }
