@@ -5557,3 +5557,34 @@ expose { f }
         "only available inside",
     );
 }
+
+#[test]
+fn radix_literals_work_in_array_lengths_and_decimal_scale() {
+    let body = r#"
+Holder :: struct {
+  cells: I64[0x4]
+}
+
+Money :: struct {
+  amount: Decimal<0b10, I64>
+}
+
+read :: (h: Holder) -> Option<I64> {
+  h.cells[0]
+}
+
+expose { Holder, Money, read }
+"#;
+    assert_ok(&one("radix_positions", body), "radix_positions.lt");
+
+    let too_large = r#"
+Bad :: struct {
+  amount: Decimal<0x1D, I64>
+}
+"#;
+    assert_has(
+        &one("radix_scale", too_large),
+        "radix_scale.lt",
+        "scale must be an integer in 0..=28",
+    );
+}

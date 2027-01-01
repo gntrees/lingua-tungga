@@ -94,8 +94,10 @@ checkout :: package {
   `:: use "key"` selects that dependency key; `:: use "std"` selects the built-in
   standard library key. Local/external or different-key use declarations need
   separate declarations.
-- **No wildcard.** `* :: use ...`, empty item lists `{}`, and trailing commas in use
-  item lists are compile errors. `import` and `export` are ordinary identifiers;
+- **No wildcard.** `* :: use ...` and empty item lists `{}` are compile errors.
+  A trailing comma is allowed in a use item list (but not in an exposure `to`
+  audience list); the formatter removes the redundant comma from its one-line
+  output. `import` and `export` are ordinary identifiers;
   old `:: import` and per-item `export` spellings are rejected with migration
   diagnostics.
 - **Destructuring and aliases.** The optional item list may only name declarations

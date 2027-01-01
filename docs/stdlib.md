@@ -82,6 +82,21 @@ receiver functions it enables.
 | `json` | — | `Value`, `JsonNumber` | `parse`, `stringify`, `pretty`, `number` |
 | `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains` (valid only in tests) |
 
+## Tooling support status
+
+The short-lived pure IR interpreter (`lt check` config evaluation and test
+tooling) implements all Wave 1 helper additions: `utf8.byte_len`,
+`utf8.utf16_len`, `utf8.find`, `utf8.lines`, `utf8.repeat`, `dict.empty`,
+`set.is_subset`, `set.is_superset`, `set.symmetric_difference`, `int.abs`, and
+`expect.contains`. It intentionally does **not** implement `utf8.parse_decimal`;
+pure config overlay preflight rejects that helper and `Decimal`/`Bytes`/JSON
+values before evaluation.
+
+The `lt verify` verification harness supports the older fragment methods listed
+in `crates/lt-verify/README.md` and leaves every Wave 1 helper addition as an
+explicit `unknown: unsupported-construct` result rather than duplicating
+semantics; see that README for the exact supported-fragment list.
+
 ## Receiver sugar
 
 A receiver call `xs.map(f)` is sugar for the canonical `list.map(xs, f)` call,
@@ -168,6 +183,7 @@ function forms below require `int :: use "std"`:
 |---|---|
 | `add(a, b)`, `sub(a, b)`, `mul(a, b)`, `div(a, b)`, `rem(a, b)` | `Result<T, NumError>` for fixed-width operand type `T` |
 | `neg(a)` | `Result<T, NumError>`; minimum value is `Err(Overflow)` |
+| `abs(a)` | `Result<T, NumError>`; unsigned returns `Ok(a)`, signed minimum returns `Err(Overflow)` |
 
 `+ - * / %` and unary `-` are sugar for these functions. Overflow (including
 `MIN / -1`) is `Err(Overflow)`; `/0` and `%0` are `Err(DivisionByZero)`;
@@ -287,11 +303,13 @@ The other text packages expose unit-level operations after using them from
 
 ## `Bytes` (`bytes`)
 
-`Bytes` is a core immutable byte sequence with no encoding or NUL invariant and
-no literal syntax. Equality and ordering compare unsigned bytes
-lexicographically; `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is
-not JSON data. The functions below require `bytes :: use "std"` (or a
-qualifier/item use declaration).
+`Bytes` is a core immutable byte sequence with no encoding or NUL invariant.
+It has a core literal `b"..."` whose content is printable ASCII, `\`, `\"`,
+`\n`, `\r`, `\t`, or `\xHH` escapes; raw non-ASCII and other escapes are
+rejected, and the formatter canonicalizes `\xHH` to lowercase. Equality and
+ordering compare unsigned bytes lexicographically; `Display` is `Bytes(1, 2)`
+(`Bytes()` when empty). `Bytes` is not JSON data. The functions below require
+`bytes :: use "std"` (or a qualifier/item use declaration).
 
 | Method (`bytes.*`) | Result |
 |---|---|

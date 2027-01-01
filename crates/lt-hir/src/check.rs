@@ -2657,10 +2657,11 @@ fn resolve_type(
             );
             ok = false;
         }
-        let scale = ty
-            .decimal_args
-            .first()
-            .and_then(|raw| raw.parse::<u32>().ok());
+        let scale = ty.decimal_args.first().and_then(|raw| {
+            parse_integer_magnitude(raw)
+                .ok()
+                .and_then(|magnitude| u32::try_from(magnitude).ok())
+        });
         let scale = match scale {
             Some(value) if value <= 28 => value as u8,
             _ => {

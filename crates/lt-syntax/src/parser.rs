@@ -7,6 +7,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
+use crate::ints::{parse_integer_magnitude, IntegerLiteralError};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 
@@ -2796,7 +2797,7 @@ impl<'a> Parser<'a> {
                 self.error_here("Decimal scale must be a decimal integer literal");
             } else {
                 self.bump();
-                decimal_args.push(scale.span.text(self.src).replace('_', ""));
+                decimal_args.push(scale.span.text(self.src).to_string());
             }
             if self.eat(&TokenKind::Comma).is_some() {
                 let width = self.peek().clone();
@@ -2849,16 +2850,30 @@ impl<'a> Parser<'a> {
             }
             self.bump();
             let raw = token.span.text(self.src);
-            match raw.replace('_', "").parse::<u64>() {
+            match parse_integer_magnitude(raw) {
                 Ok(0) => self.error(
                     "an array length must be at least 1".to_string(),
                     token.span,
                     token.line,
                     token.col,
                 ),
-                Ok(length) => ty.array_dims.push(length),
-                Err(_) => self.error(
+                Ok(magnitude) => match u64::try_from(magnitude) {
+                    Ok(length) => ty.array_dims.push(length),
+                    Err(_) => self.error(
+                        "an array length does not fit in 64 bits".to_string(),
+                        token.span,
+                        token.line,
+                        token.col,
+                    ),
+                },
+                Err(IntegerLiteralError::Overflow) => self.error(
                     "an array length does not fit in 64 bits".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                ),
+                Err(_) => self.error(
+                    "an array length must be an integer literal".to_string(),
                     token.span,
                     token.line,
                     token.col,

@@ -5,6 +5,7 @@
 pub mod ast;
 pub mod diagnostics;
 pub mod format;
+pub mod ints;
 pub mod lexer;
 pub mod parser;
 pub mod span;
@@ -13,6 +14,7 @@ pub mod token;
 pub use ast::*;
 pub use diagnostics::{Diagnostic, Severity};
 pub use format::{format_file, format_file_with_comments, CommentError};
+pub use ints::{parse_integer_magnitude, IntegerLiteralError};
 pub use lexer::{LexOutput, Lexer};
 pub use parser::{parse, ParseOutput};
 pub use span::Span;

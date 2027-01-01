@@ -370,7 +370,7 @@ Arithmetic is checked and returns `Result<T, NumError>`; there is no wrapping an
 Operators `+ - * / %` and unary `-` are core and are sugar for canonical checked
 functions; explicit calls require importing the corresponding `std` package:
 
-- `int.add`, `int.sub`, `int.mul`, `int.div`, `int.rem`, `int.neg` (import `int`) →
+- `int.add`, `int.sub`, `int.mul`, `int.div`, `int.rem`, `int.neg`, `int.abs` (import `int`) →
   `Result<T, NumError>` for the fixed-width operand type `T`.
 - `decimal.add`, `decimal.sub`, `decimal.mul`, `decimal.div`, `decimal.rem`,
   `decimal.neg`, `decimal.abs` (import `decimal`) → `Result<Decimal<S, W>, NumError>`
@@ -1785,7 +1785,7 @@ Fixed-width arithmetic operators `+ - * / %` and unary `-` are core and return
 `Err(DivisionByZero)`; `MIN % -1` is `Ok(0)`. Division truncates toward zero and `%`
 follows the sign of the dividend. No operation wraps. Bitwise `& | ^ ~` are core and use the
 same fixed-width type; `<< >>` take `U64` counts and use `n % width`, with arithmetic right
-shift for signed and logical right shift for unsigned. Explicit `int.add/sub/mul/div/rem/neg`
+shift for signed and logical right shift for unsigned. Explicit `int.add/sub/mul/div/rem/neg/abs`
 require importing `int` from `std`. Conversions use core receivers `x.to_<T>()` and
 `x.try_to_<T>()`; there are no `to_int`/`from_int` helpers.
 

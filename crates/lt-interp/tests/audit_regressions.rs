@@ -212,3 +212,82 @@ fn expect_contains_failure_message_is_deterministic() {
     .expect("substring present");
     assert_eq!(pretty(&error), "()");
 }
+
+#[test]
+fn wave1_helpers_in_interpreter_and_parse_decimal_unsupported() {
+    let ir = lower(
+        &[(
+            "wave1.lt",
+            r#"wave1 :: package {
+  dict { Dict }, int, list { List }, set { Set }, utf8 :: use "std"
+
+  byte_len :: () -> U64 { utf8.byte_len("é") }
+  utf16_len :: () -> U64 { utf8.utf16_len("😀") }
+  find_idx :: () -> Option<U64> { utf8.find("héllo", "é") }
+  line_count :: () -> U64 { list.len(utf8.lines("a\r\nb\n")) }
+  repeated :: () -> Utf8 { utf8.repeat("x", 3) }
+  empty_dict :: () -> Dict<I64> { dict.empty() }
+  subset :: () -> Bool {
+    set.empty().insert(1).is_subset(set.empty().insert(1).insert(2))
+  }
+  symmetric :: () -> Set<I64> {
+    set.empty().insert(1).insert(2).symmetric_difference(set.empty().insert(2).insert(3))
+  }
+  abs_val :: () -> Result<I64, NumError> { int.abs(-5) }
+  parsed_decimal :: () -> Option<Decimal<2>> { "1.25".parse_decimal() }
+
+  expose { abs_val, byte_len, empty_dict, find_idx, line_count, parsed_decimal, repeated, subset, symmetric, utf16_len }
+}"#,
+        )],
+        "wave1.lt",
+    );
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "byte_len", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "utf16_len", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "find_idx", vec![]),
+        &some(u64_val(1))
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "line_count", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "repeated", vec![]),
+        &Val::Str("xxx".into())
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "empty_dict", vec![]),
+        &Val::Dict(vec![])
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "subset", vec![]),
+        &Val::Bool(true)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "symmetric", vec![]),
+        &Val::Set(vec![Val::Int(1), Val::Int(3)])
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "abs_val", vec![]),
+        &ok(Val::Int(5))
+    ));
+
+    let module = ir
+        .modules
+        .iter()
+        .position(|module| module.name == "wave1")
+        .expect("root module");
+    let mut ctx = new_ctx(100_000);
+    let error = invoke_fn(&ir, module, "parsed_decimal", vec![], &mut ctx)
+        .expect_err("parse_decimal is intentionally unsupported in the interpreter");
+    assert!(
+        error.message.contains("parse_decimal") && error.message.contains("not implemented"),
+        "{error:?}"
+    );
+}

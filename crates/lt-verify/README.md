@@ -259,7 +259,9 @@ composite subset used by the conformance fixtures:
   Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`/`map`/
   `map_err`/`and_then`, and text methods `.trim`/`.trim_indent`/`.lower`/
   `.upper`/`.chars`/`.slice`/`.split`/`.starts_with`/`.ends_with`/`.replace`/
-  `.parse_int`/`.to_ascii`/`.to_utf8`/`.to_utf16`/`.to_utf32`.
+  `.parse_int`/`.to_ascii`/`.to_utf8`/`.to_utf16`/`.to_utf32`. Methods not
+  listed here — including every Wave 1 addition listed above — are unsupported
+  in the native harness and produce `unknown: unsupported-construct`.
 
 Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned

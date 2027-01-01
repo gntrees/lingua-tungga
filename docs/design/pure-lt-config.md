@@ -111,8 +111,9 @@ lt_config :: package {
 Before evaluation, config and profile overlays are preflighted against the pure
 interpreter's supported surface. `Decimal`, `Bytes`, `JsonNumber`, JSON/Decimal/Bytes
 packages or operations, and `utf8.parse_decimal` are rejected with file/line diagnostics
-rather than type-checking and then failing at runtime. `map`, `list`, and `utf8` (except
-`parse_decimal`) helpers and the config prelude types remain available. Any overlay that
+rather than type-checking and then failing at runtime. `map`, `list`, `utf8` (except
+`parse_decimal`), `option`, and `result` helpers and the config prelude types
+remain available. Any overlay that
 passes preflight is evaluable deterministically by the same interpreter.
 
 ## Purity and validation
