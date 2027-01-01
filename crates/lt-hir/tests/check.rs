@@ -804,7 +804,11 @@ fn one_name_cannot_be_imported_twice() {
             ),
         ),
     ];
-    assert_has(&files, "beta.lt", "`f` is imported twice in this file");
+    assert_has(
+        &files,
+        "beta.lt",
+        "`f` is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
@@ -826,7 +830,11 @@ fn destructured_name_cannot_repeat_the_qualifier() {
             ),
         ),
     ];
-    assert_has(&files, "beta.lt", "`alpha` is imported twice in this file");
+    assert_has(
+        &files,
+        "beta.lt",
+        "`alpha` is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
@@ -955,7 +963,11 @@ fn duplicate_import_items_are_checked_on_collision_key() {
             ),
         ),
     ];
-    assert_has(&files, "app.lt", "is imported twice in this file");
+    assert_has(
+        &files,
+        "app.lt",
+        "is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
@@ -5001,7 +5013,7 @@ expose { Point, show, to_string }
     assert_has(
         &one("display_unused_override", body),
         "display_unused_override.lt",
-        "import `display` is never used",
+        "use `display` is never used",
     );
 }
 

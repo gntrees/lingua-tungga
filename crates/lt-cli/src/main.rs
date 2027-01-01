@@ -4477,6 +4477,7 @@ fn migrate_multi_package(
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
         let mut lines = Vec::new();
+        let mut reexports: Vec<String> = Vec::new();
         for import in &file.imports {
             let keep = used.contains(import.binding())
                 || import
@@ -4485,6 +4486,14 @@ fn migrate_multi_package(
                     .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
+            }
+            for item in &import.items {
+                if item.is_export {
+                    let binding = item.binding().to_string();
+                    if !reexports.contains(&binding) {
+                        reexports.push(binding);
+                    }
+                }
             }
             let (from, _) = legacy_target(import, manifest)?;
             lines.push(render_import_decl(import, from.as_deref()));
@@ -4518,7 +4527,23 @@ fn migrate_multi_package(
         if !lines.is_empty() {
             out.push('\n');
         }
-        out.push_str(tail);
+        let mut tail = tail.to_string();
+        if !reexports.is_empty() {
+            if let Some(close) = tail.rfind('}') {
+                let line_start = tail[..close]
+                    .rfind('\n')
+                    .map(|index| index + 1)
+                    .unwrap_or(close);
+                let prefix = &tail[line_start..close];
+                if prefix.trim().is_empty() {
+                    let insert = format!("{prefix}  expose {{ {} }}\n", reexports.join(", "));
+                    tail.insert_str(line_start, &insert);
+                } else {
+                    tail.insert_str(close, &format!(" expose {{ {} }} ", reexports.join(", ")));
+                }
+            }
+        }
+        out.push_str(&tail);
         out.push('\n');
         if index + 1 == file.packages.len() {
             let tail = trivia(package.span.end, source.len());

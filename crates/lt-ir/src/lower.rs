@@ -712,6 +712,7 @@ fn destructured_import(
 
 fn std_origin(
     program: &Program,
+    viewer: ModuleId,
     module_id: ModuleId,
     name: &str,
 ) -> Option<(&'static str, String)> {
@@ -725,7 +726,10 @@ fn std_origin(
     for import in &program.modules[module_id].imports {
         for item in &import.items {
             if item.is_export && item.binding == name {
-                if let Some(found) = std_origin(program, import.module, &item.name) {
+                if !lt_hir::visible_to(program, module_id, name, viewer) {
+                    return None;
+                }
+                if let Some(found) = std_origin(program, viewer, import.module, &item.name) {
                     return Some(found);
                 }
             }
@@ -742,7 +746,7 @@ fn std_imported_item(
     for import in &program.modules[module_id].imports {
         for item in &import.items {
             if item.binding == binding {
-                if let Some(found) = std_origin(program, import.module, &item.name) {
+                if let Some(found) = std_origin(program, module_id, import.module, &item.name) {
                     return Some(found);
                 }
             }
@@ -1767,7 +1771,7 @@ impl<'a> Lowerer<'a> {
             }
             return None;
         }
-        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+        if let Some((pkg, item)) = std_origin(self.program, self.module, module, name) {
             if lt_hir::std_catalog::has_type(pkg, &item) {
                 let prelude = self.program.prelude()?;
                 if let Some(decl) = self.program.find_enum(prelude, &item) {
@@ -2072,7 +2076,7 @@ impl<'a> Lowerer<'a> {
             self.diag(
                 span,
                 format!(
-                    "generic {kind} `{name}` is not supported for `api`/`export` (unsupported-generic)"
+                    "generic {kind} `{name}` is not supported for `api`/`expose` (unsupported-generic)"
                 ),
             );
             return;
@@ -3760,8 +3764,12 @@ impl<'a> Lowerer<'a> {
                 if let Ty::Named(type_name, _) = &receiver_ty {
                     let program = self.program;
                     if let Some(decl) = program.find_fn(type_name.module, name) {
-                        let is_receiver = (decl.is_export || type_name.module == self.module)
-                            && decl.params.first().is_some_and(|(_, ty, _)| {
+                        let is_receiver = lt_hir::visible_to(
+                            program,
+                            type_name.module,
+                            &decl.name,
+                            self.module,
+                        ) && decl.params.first().is_some_and(|(_, ty, _)| {
                                 matches!(ty, Ty::Named(first, _) if first.module == type_name.module && first.name == type_name.name)
                             });
                         if is_receiver {

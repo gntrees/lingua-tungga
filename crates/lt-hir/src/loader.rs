@@ -524,7 +524,7 @@ impl<'a> Loader<'a> {
             self.diagnostics.push((
                 path.clone(),
                 Diagnostic::error(
-                    "imports must be inside a `package` block; move this import into the package that uses it"
+                    "use declarations must be inside a `package` block; move this use declaration into the package that uses it"
                         .to_string(),
                     decl.span,
                     line,
@@ -607,7 +607,7 @@ impl<'a> Loader<'a> {
                         path.clone(),
                         Diagnostic::error(
                             format!(
-                                "path import `{}` is not supported; write `{} :: use` or `{} :: use \"<key>\"`",
+                                "path use `{}` is not supported; write `{} :: use` or `{} :: use \"<key>\"`",
                                 decl.path, decl.package, decl.package
                             ),
                             decl.span,
@@ -625,7 +625,7 @@ impl<'a> Loader<'a> {
                             self.diagnostics.push((
                                 path.clone(),
                                 Diagnostic::error(
-                                    format!("`{binding}` is imported twice in this package"),
+                                    format!("`{binding}` is bound twice by use declarations in this package"),
                                     decl.span,
                                     line,
                                     col,
@@ -833,7 +833,7 @@ fn check_import_cycles(modules: &[Module], diagnostics: &mut Vec<(PathBuf, Diagn
                     diagnostics.push((
                         module.path.clone(),
                         Diagnostic::error(
-                            format!("import cycle: {}", chain.join(" -> ")),
+                            format!("use cycle: {}", chain.join(" -> ")),
                             module.ast.span,
                             loc.line,
                             loc.col,

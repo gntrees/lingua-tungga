@@ -525,3 +525,160 @@ fn import_and_export_are_ordinary_identifiers() {
     let (ok, stdout, stderr) = check_source("import-export-identifiers", source);
     assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
 }
+
+#[test]
+fn qualified_receiver_function_is_not_visible_to_other_packages() {
+    let dir = temp_dir("qualified-receiver");
+    std::fs::write(
+        dir.join("a.lt"),
+        "a :: package {\n  Point :: struct { x: I64 }\n\n  ext :: (p: Point) -> I64 { p.x }\n\n  expose { Point }\n  expose { ext } to b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { Point } :: use\n\n  ok :: () -> I64 { Point(x: 1).ext() }\n\n  expose { ok }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "b.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    std::fs::write(
+        dir.join("c.lt"),
+        "c :: package {\n  a { Point } :: use\n\n  bad :: () -> I64 { Point(x: 1).ext() }\n\n  expose { bad }\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "c.lt");
+    assert!(!ok, "expected qualified receiver call to be rejected");
+    assert!(stderr.contains("private to package `a`"), "{stderr}");
+}
+
+#[test]
+fn qualified_std_reexport_is_not_visible_to_other_packages() {
+    let dir = temp_dir("qualified-std-reexport");
+    std::fs::write(
+        dir.join("facade.lt"),
+        "facade :: package {\n  display { to_string } :: use \"std\"\n\n  expose { to_string } to b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  facade { to_string } :: use\n\n  ok :: (n: I64) -> Utf8 { to_string(n) }\n\n  expose { ok }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "b.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    std::fs::write(
+        dir.join("c.lt"),
+        "c :: package {\n  facade { to_string } :: use\n\n  bad :: (n: I64) -> Utf8 { to_string(n) }\n\n  expose { bad }\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "c.lt");
+    assert!(!ok, "expected qualified std re-export to be rejected");
+    assert!(stderr.contains("private to package `facade`"), "{stderr}");
+}
+
+#[test]
+fn import_and_export_work_as_generic_names_and_source_package_names() {
+    let dir = temp_dir("freed-identifiers");
+    std::fs::write(
+        dir.join("export_pkg.lt"),
+        "export :: package {\n  X :: struct { x: I64 }\n\n  expose { X }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.lt"),
+        "m :: package {\n  export { X } :: use\n\n  make :: () -> X { X(x: 1) }\n\n  expose { make }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("generic.lt"),
+        "g :: package {\n  import<T> :: (x: T) -> T { x }\n  export<T> :: (x: T) -> T { x }\n\n  call_import :: () -> I64 { import(1) }\n  call_export :: () -> I64 { export(2) }\n\n  expose { call_export, call_import }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "main.lt");
+    assert!(ok, "main.lt stdout:\n{stdout}\nstderr:\n{stderr}");
+    let (ok, stdout, stderr) = run_check(&dir, "generic.lt");
+    assert!(ok, "generic.lt stdout:\n{stdout}\nstderr:\n{stderr}");
+}
+
+#[test]
+fn empty_expose_diagnostic_points_at_the_clause() {
+    let source = "m :: package {\n  A :: struct { x: I64 }\n\n  expose {}\n}\n";
+    let (ok, _, stderr) = check_source("empty-expose-location", source);
+    assert!(!ok);
+    assert!(
+        stderr.contains(":4:3"),
+        "expected line 4 col 3 in:\n{stderr}"
+    );
+}
+
+#[test]
+fn fmt_wraps_long_expose_lists_with_trailing_commas() {
+    let dir = temp_dir("expose-multiline");
+    let file = dir.join("main.lt");
+    let names = [
+        "alpha_one",
+        "alpha_two",
+        "alpha_three",
+        "alpha_four",
+        "alpha_five",
+        "alpha_six",
+        "alpha_seven",
+        "alpha_eight",
+    ];
+    let declarations: String = names
+        .iter()
+        .map(|name| format!("  {name} :: () -> I64 {{ 1 }}\n"))
+        .collect();
+    let expose = format!(
+        "  expose {{ {} }} to billing, wallet/audit\n",
+        names.join(", ")
+    );
+    let source = format!("m :: package {{\n{declarations}\n{expose}}}\n");
+    std::fs::write(&file, source).unwrap();
+    let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let formatted = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        formatted.contains("  expose {\n    alpha_eight,\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("  } to billing, wallet/audit\n"),
+        "{formatted}"
+    );
+    let check = Command::new(bin())
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
+#[test]
+fn migrate_split_preserves_re_exports() {
+    let dir = temp_dir("migrate-split-reexport");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("multi.lt"),
+        "export import util { value as P }\n\napp :: package {\n  use_p :: () -> I64 { P() }\n}\n\nother :: package {\n  other_fn :: () -> I64 { 2 }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "--split", "src"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
+    assert!(app.contains("util { value as P } :: use"), "{app}");
+    assert!(app.contains("expose { P }"), "{app}");
+}

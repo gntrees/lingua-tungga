@@ -130,7 +130,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
     assert!(
         messages
             .iter()
-            .any(|message| message.contains("imported twice")),
+            .any(|message| message.contains("bound twice")),
         "{messages:#?}"
     );
 }

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use lt_syntax::Diagnostic;
 
-pub use check::check_program;
+pub use check::{check_program, visible_to};
 pub use loader::{
     is_config_lt_path, load, load_with_dependencies, load_with_dependency_entries, normalize,
     DependencyEntry, DependencyResolver, FsLoader, MapLoader, NoDependencies, ResolvedDependency,

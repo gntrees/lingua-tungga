@@ -990,7 +990,7 @@ fn quick_fix_removes_an_unused_import() {
             "start": {"line": 0, "character": 0},
             "end": {"line": 0, "character": 20}
         },
-        "message": "import `lib` is never used; remove it or reference one of its names",
+        "message": "use `lib` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let responses = open(
@@ -1032,7 +1032,7 @@ fn unused_import_fix_removes_an_import_next_to_a_comment() {
             "start": {"line": 2, "character": 2},
             "end": {"line": 2, "character": 17}
         },
-        "message": "import `lib` is never used; remove it or reference one of its names",
+        "message": "use `lib` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let responses = open(
@@ -1077,7 +1077,7 @@ fn unused_import_fix_keeps_an_unresolved_sibling_import() {
             "start": {"line": 2, "character": 2},
             "end": {"line": 2, "character": 17}
         },
-        "message": "import `lib` is never used; remove it or reference one of its names",
+        "message": "use `lib` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let responses = open(
@@ -1256,7 +1256,7 @@ fn code_actions_target_the_package_at_the_diagnostic() {
     let uri = file_uri(&main);
     let diagnostic = json!({
         "range": {"start": {"line": 9, "character": 2}, "end": {"line": 9, "character": 23}},
-        "message": "import `lib` is never used; remove it or reference one of its names",
+        "message": "use `lib` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let responses = open(
@@ -1758,7 +1758,7 @@ fn unused_import_fix_removes_one_spec_from_a_multi_import() {
             "start": {"line": 1, "character": lib_col},
             "end": {"line": 1, "character": lib_col + "lib { double }".len()}
         },
-        "message": "import `lib` is never used; remove it or reference one of its names",
+        "message": "use `lib` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let extra_diag = json!({
@@ -1766,7 +1766,7 @@ fn unused_import_fix_removes_one_spec_from_a_multi_import() {
             "start": {"line": 1, "character": extra_col},
             "end": {"line": 1, "character": extra_col + "extra { triple }".len()}
         },
-        "message": "import `extra` is never used; remove it or reference one of its names",
+        "message": "use `extra` is never used; remove it or reference one of its names",
         "severity": 1
     });
     let responses = open(
@@ -2040,5 +2040,107 @@ dep = { path = "dep_b" }
         "startup --profile b must analyze against dep_b"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completion_and_rename_follow_v6_keyword_lifecycle() {
+    let text = "demo :: package {\n  double :: (n: I64) -> I64 { n }\n\n  expose { double }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let decl_line = lines
+        .iter()
+        .position(|line| line.contains("double ::"))
+        .unwrap();
+    let decl_col = lines[decl_line].find("double").unwrap();
+    let responses = open_text("keywords-v6", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": decl_line, "character": 2}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": decl_line, "character": decl_col + 1},
+                "newName": "use"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": decl_line, "character": decl_col + 1},
+                "newName": "import"
+            }}),
+        ]
+    });
+    let labels: Vec<String> = response(&responses, 2)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str().map(str::to_string))
+        .collect();
+    assert!(labels.contains(&"use".to_string()), "keywords: {labels:?}");
+    assert!(
+        labels.contains(&"expose".to_string()),
+        "keywords: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"import".to_string()),
+        "keywords: {labels:?}"
+    );
+    assert!(
+        !labels.contains(&"export".to_string()),
+        "keywords: {labels:?}"
+    );
+
+    let rejected = raw_response(&responses, 3);
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("keyword"),
+        "use is an active keyword: {rejected}"
+    );
+    let accepted = raw_response(&responses, 4);
+    assert!(
+        accepted.get("result").is_some(),
+        "import is an ordinary identifier: {accepted}"
+    );
+}
+
+#[test]
+fn definition_does_not_resolve_qualified_items_hidden_from_current_package() {
+    let dir = temp_dir("qualified-definition");
+    let lib = dir.join("a.lt");
+    let app = dir.join("c.lt");
+    std::fs::write(
+        &lib,
+        "a :: package {\n  secret :: () -> I64 { 1 }\n\n  expose { secret } to b\n}\n",
+    )
+    .unwrap();
+    let text = "c :: package {\n  a { secret } :: use\n\n  read :: () -> I64 { secret() }\n\n  expose { read }\n}\n";
+    std::fs::write(&app, text).unwrap();
+    let call_line = text
+        .lines()
+        .position(|line| line.contains("secret()"))
+        .unwrap();
+    let call_col = text
+        .lines()
+        .nth(call_line)
+        .unwrap()
+        .find("secret()")
+        .unwrap();
+    let responses = open(
+        &file_uri(&app),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": file_uri(&app)},
+                "position": {"line": call_line, "character": call_col + 1}
+            }}),
+        ],
+    );
+    let definition = response(&responses, 2);
+    assert!(
+        definition.is_null() || definition.as_array().is_some_and(|items| items.is_empty()),
+        "qualified item hidden from c must not resolve to a.lt: {definition:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

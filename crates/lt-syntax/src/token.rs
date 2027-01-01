@@ -27,7 +27,6 @@ pub enum TokenKind {
     In,
     While,
     Match,
-    Import,
     Use,
     True,
     False,

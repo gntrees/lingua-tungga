@@ -1,7 +1,9 @@
 import_from :: package {
-  user :: import "./user"
+  user :: use "./user"
 
-  export Account :: struct {
+  Account :: struct {
     owner: Utf8
   }
+
+  expose { Account }
 }

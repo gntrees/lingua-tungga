@@ -2448,9 +2448,11 @@ fn resolve_fn(
     }
 }
 
-/// Follow exports/imports until reaching a std package export.
+/// Follow exports/imports until reaching a std package export visible to
+/// `viewer`.
 fn std_origin(
     program: &Program,
+    viewer: ModuleId,
     module_id: ModuleId,
     name: &str,
 ) -> Option<(&'static str, String)> {
@@ -2464,7 +2466,10 @@ fn std_origin(
     for import in &program.modules[module_id].imports {
         for item in &import.items {
             if item.is_export && item.binding == name {
-                if let Some(found) = std_origin(program, import.module, &item.name) {
+                if !visible_to(program, module_id, name, viewer) {
+                    return None;
+                }
+                if let Some(found) = std_origin(program, viewer, import.module, &item.name) {
                     return Some(found);
                 }
             }
@@ -2483,7 +2488,7 @@ pub(crate) fn std_imported_item(
     for import in &program.modules[module_id].imports {
         for item in &import.items {
             if item.binding == binding {
-                if let Some(found) = std_origin(program, import.module, &item.name) {
+                if let Some(found) = std_origin(program, module_id, import.module, &item.name) {
                     return Some(found);
                 }
             }
@@ -2500,7 +2505,7 @@ fn imported_std_package(
 ) -> Option<(&'static str, String)> {
     if let Some(qualifier) = qualifier {
         let module = qualifier_module(program, module_id, qualifier)?;
-        let (pkg, item) = std_origin(program, module, name)?;
+        let (pkg, item) = std_origin(program, module_id, module, name)?;
         return crate::std_catalog::has_type(pkg, &item).then_some((pkg, item));
     }
     let (pkg, item) = std_imported_item(program, module_id, name)?;
@@ -3082,7 +3087,8 @@ fn declared_visibility<'a>(
 ) -> DeclaredVisibility<'a> {
     let target = &program.modules[module];
     if target.ast.exposures.is_empty() {
-        // Legacy inline `export` packages and synthetic std modules are public.
+        // Synthetic std/prelude modules have no exposure list; user packages
+        // always expose through an `expose` block.
         return DeclaredVisibility::Public;
     }
     for exposure in &target.ast.exposures {
@@ -3156,7 +3162,7 @@ fn audience_identity(
     (dependency, audience.package.clone())
 }
 
-pub(crate) fn visible_to(
+pub fn visible_to(
     program: &Program,
     source_module: ModuleId,
     name: &str,
@@ -3693,7 +3699,7 @@ fn check_imports(
                     module_id,
                     Diagnostic::error(
                         format!(
-                            "import binding `{}` must be `snake_case` (lowercase, digits, `_`)",
+                            "use binding `{}` must be `snake_case` (lowercase, digits, `_`)",
                             import.binding
                         ),
                         import.span,
@@ -3734,7 +3740,7 @@ fn check_imports(
                         diagnostics.push((
                             module_id,
                             Diagnostic::error(
-                                format!("`{name}` is imported twice in this file"),
+                                format!("`{name}` is bound twice by use declarations in this file"),
                                 span,
                                 loc.line,
                                 loc.col,
@@ -3761,7 +3767,7 @@ fn check_imports(
                     diagnostics.push((
                         module_id,
                         Diagnostic::error(
-                            format!("`{name}` is imported twice in this file"),
+                            format!("`{name}` is bound twice by use declarations in this file"),
                             span,
                             loc.line,
                             loc.col,
@@ -3774,7 +3780,9 @@ fn check_imports(
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
-                if let Some((pkg, origin_name)) = std_origin(program, import.module, &item.name) {
+                if let Some((pkg, origin_name)) =
+                    std_origin(program, module_id, import.module, &item.name)
+                {
                     let is_type = crate::std_catalog::has_type(pkg, &origin_name);
                     let is_value = !is_type && crate::std_catalog::has_function(pkg, &origin_name);
                     if !is_type && !is_value {
@@ -3805,7 +3813,7 @@ fn check_imports(
                                 module_id,
                                 Diagnostic::error(
                                     format!(
-                                        "import alias `{alias}` for {kind} `{}` must be `{expected}`",
+                                        "use alias `{alias}` for {kind} `{}` must be `{expected}`",
                                         item.name
                                     ),
                                     item.span,
@@ -3889,7 +3897,7 @@ fn check_imports(
                                 module_id,
                                 Diagnostic::error(
                                     format!(
-                                        "import alias `{alias}` for {kind} `{}` must be `{expected}`",
+                                        "use alias `{alias}` for {kind} `{}` must be `{expected}`",
                                         item.name
                                     ),
                                     item.span,
@@ -3912,7 +3920,13 @@ fn check_imports(
                         .any(|decl| decl.name == item.name)
                     || target.bindings.iter().any(|decl| decl.name == item.name)
                     || target.refines.iter().any(|decl| decl.name == item.name)
-                    || target.models.iter().any(|decl| decl.name == item.name);
+                    || target.models.iter().any(|decl| decl.name == item.name)
+                    || target.imports.iter().any(|import| {
+                        import
+                            .items
+                            .iter()
+                            .any(|it| it.is_export && it.binding == item.name)
+                    });
 
                 let loc = line_col_at(&module.source, item.span.start);
                 let message = if private {
@@ -3963,7 +3977,7 @@ fn check_unused_imports(
                 module_id,
                 Diagnostic::error(
                     format!(
-                        "import `{}` is never used; remove it or reference one of its names",
+                        "use `{}` is never used; remove it or reference one of its names",
                         import.binding
                     ),
                     import.span,
@@ -4095,7 +4109,7 @@ fn used_import_bindings(
                 ty,
                 Ty::Named(type_name, _)
                     if program.find_fn(type_name.module, "to_string").is_some_and(|decl| {
-                        let visible = decl.is_export || type_name.module == module_id;
+                        let visible = visible_to(program, type_name.module, "to_string", module_id);
                         let receiver_matches = decl.params.first().is_some_and(|(_, param, _)| {
                             receiver_pattern_matches(param, ty, &decl.generics)
                         });
@@ -7730,7 +7744,7 @@ impl<'a> Checker<'a> {
             }
             return None;
         }
-        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+        if let Some((pkg, item)) = std_origin(self.program, self.module, module, name) {
             if crate::std_catalog::has_type(pkg, &item) {
                 if let Some(prelude) = self.program.prelude() {
                     if let Some(decl) = self.program.find_struct(prelude, &item) {
@@ -7772,7 +7786,7 @@ impl<'a> Checker<'a> {
             }
             return None;
         }
-        if let Some((pkg, item)) = std_origin(self.program, module, name) {
+        if let Some((pkg, item)) = std_origin(self.program, self.module, module, name) {
             if crate::std_catalog::has_type(pkg, &item) {
                 if let Some(prelude) = self.program.prelude() {
                     if let Some(decl) = self.program.find_enum(prelude, &item) {
@@ -9067,7 +9081,7 @@ impl<'a> Checker<'a> {
         if let Ty::Named(type_name, _) = &receiver_ty {
             if let Some(decl) = self.program.find_fn(type_name.module, name) {
                 let decl = decl.clone();
-                let visible = decl.is_export || type_name.module == self.module;
+                let visible = visible_to(self.program, type_name.module, name, self.module);
                 if visible {
                     if let Some(subst) = self.receiver_subst(&decl, &receiver_ty, type_name) {
                         receiver_fn = Some((decl, subst));
@@ -9079,8 +9093,9 @@ impl<'a> Checker<'a> {
         if receiver_fn.is_none() {
             if let Ty::Named(type_name, _) = &receiver_ty {
                 let hidden = self.program.find_fn(type_name.module, name).cloned();
-                let hidden =
-                    hidden.filter(|decl| !decl.is_export && type_name.module != self.module);
+                let hidden = hidden.filter(|decl| {
+                    !visible_to(self.program, type_name.module, &decl.name, self.module)
+                });
                 let hidden = match hidden {
                     Some(decl)
                         if self

@@ -49,6 +49,22 @@ fn is_contextual_word(kind: &TokenKind, word: &str) -> bool {
     matches!(kind, TokenKind::Ident(name) if name == word)
 }
 
+/// True when `export` at `index` is the removed v5 prefix rather than an
+/// ordinary identifier (e.g. `export<T> ::` or source package `export { X }`).
+fn is_legacy_export_prefix_at(tokens: &[Token], index: usize) -> bool {
+    if !tokens
+        .get(index)
+        .is_some_and(|token| is_contextual_word(&token.kind, "export"))
+    {
+        return false;
+    }
+    match tokens.get(index + 1).map(|token| &token.kind) {
+        Some(TokenKind::Api | TokenKind::Abi) => true,
+        Some(kind) if is_soft_name_token(kind) && !is_contextual_word(kind, "as") => true,
+        _ => false,
+    }
+}
+
 /// Cap on parser recursion so deeply nested input reports a diagnostic instead
 /// of overflowing the stack.
 const MAX_PARSE_DEPTH: u32 = 64;
@@ -401,7 +417,7 @@ impl<'a> Parser<'a> {
             let import_named_decl = self.at_contextual("import")
                 && matches!(
                     self.peek_at(1).kind,
-                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq
+                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
                 );
             let old_import_start = (self.at_contextual("import") && !import_named_decl)
                 || (self.at_contextual("export")
@@ -627,10 +643,14 @@ impl<'a> Parser<'a> {
     /// `spec ("," spec)* "::" "import"`, where a spec is
     /// `package ["as" binding] ["{" items "}"]`. The leading `export` shape is
     /// also matched so the parser can reject it with a targeted diagnostic.
+    fn at_legacy_export_prefix(&self) -> bool {
+        is_legacy_export_prefix_at(&self.tokens, self.pos)
+    }
+
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
         while self.tokens.get(index).is_some_and(|token| {
-            is_contextual_word(&token.kind, "export")
+            is_legacy_export_prefix_at(&self.tokens, index)
                 || matches!(token.kind, TokenKind::Api | TokenKind::Abi)
         }) {
             index += 1;
@@ -714,7 +734,7 @@ impl<'a> Parser<'a> {
         }
 
         loop {
-            if self.at_contextual("export") {
+            if self.at_legacy_export_prefix() {
                 let export = self.bump();
                 self.error(
                     "`export` was removed; re-expose imported bindings in the trailing `expose { ... }` block and use `:: use`"
@@ -765,7 +785,6 @@ impl<'a> Parser<'a> {
                     }
                     let before = self.pos;
                     let item_start = self.peek().span.start;
-                    let item_export = false;
                     if self.at_contextual("export") {
                         let token = self.bump();
                         self.error(
@@ -862,7 +881,7 @@ impl<'a> Parser<'a> {
                     items.push(ImportItem {
                         name,
                         alias: item_alias,
-                        is_export: item_export,
+                        is_export: false,
                         span: Span::new(item_start, self.last_end),
                     });
                     if self.eat(&TokenKind::Comma).is_some() {
@@ -1157,12 +1176,13 @@ impl<'a> Parser<'a> {
         }
         let close = self.expect(TokenKind::RBrace, "to close the exposure list")?;
         if items.is_empty() {
+            let (line, col) = self.position(start);
             self.error(
                 "an empty exposure list does nothing; remove the clause or name at least one item"
                     .to_string(),
                 Span::new(start, close.span.end),
-                self.peek().line,
-                self.peek().col,
+                line,
+                col,
             );
         }
         let mut audiences = Vec::new();
@@ -1452,7 +1472,7 @@ impl<'a> Parser<'a> {
             let import_named_decl = self.at_contextual("import")
                 && matches!(
                     self.peek_at(1).kind,
-                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq
+                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
                 );
             let legacy_import_line = (self.at_contextual("import") && !import_named_decl)
                 || (self.at_contextual("export")
@@ -1690,12 +1710,7 @@ impl<'a> Parser<'a> {
         let mut boundary_span = None;
 
         loop {
-            if self.at_contextual("export")
-                && !matches!(
-                    self.peek_at(1).kind,
-                    TokenKind::ColonColon | TokenKind::Colon
-                )
-            {
+            if self.at_legacy_export_prefix() {
                 let export = self.bump();
                 self.error(
                     "`export` was removed; list exposed declarations in the trailing `expose { ... }` block"
