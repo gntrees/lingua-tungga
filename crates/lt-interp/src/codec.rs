@@ -181,13 +181,7 @@ fn ensure_representable_rec(
     visiting: &mut Vec<(usize, String)>,
 ) -> Result<(), CodecError> {
     match ty {
-        Ty::Decimal | Ty::DecimalFixed { .. } => Err(unsupported(format!(
-            "interpreter cannot represent `{ty}` values"
-        ))),
-        Ty::JsonNumber => Err(unsupported(
-            "interpreter cannot represent `JsonNumber` values",
-        )),
-        Ty::Bytes => Err(unsupported("interpreter cannot represent `Bytes` values")),
+        Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Bytes => Ok(()),
         Ty::Fn(..) | Ty::FnPtr(..) => Err(unsupported(format!(
             "function value type `{ty}` is not supported by `lt call`"
         ))),
@@ -1565,6 +1559,51 @@ fn canon_to_val(ir: &IrProgram, ty: &Ty, json: &Json, path: &str) -> Result<Val,
             Ok(fixed(target, value))
         }
         Ty::Str => Ok(str_(require_str(json, path, "string")?)),
+        Ty::DecimalFixed { scale, width } => {
+            let text = require_str(json, path, "canonical decimal string")?;
+            let coef = crate::host::dec_parse_fixed(text, *scale, *width)
+                .ok_or_else(|| invalid(path, format!("invalid canonical decimal `{text}`")))?;
+            Ok(Val::Decimal {
+                coef,
+                scale: *scale,
+                width: *width,
+            })
+        }
+        Ty::Decimal => {
+            let text = require_str(json, path, "canonical decimal string")?;
+            let (coef, scale) = crate::host::dec_parse_dynamic(text)
+                .ok_or_else(|| invalid(path, format!("invalid canonical decimal `{text}`")))?;
+            Ok(Val::Decimal {
+                coef,
+                scale,
+                width: DecimalWidth::I128,
+            })
+        }
+        Ty::JsonNumber => {
+            let raw = match json {
+                Json::RawNum(text) | Json::Str(text) => text.clone(),
+                Json::Num(n) => n.to_string(),
+                _ => return Err(invalid(path, "internal canonical json number mismatch")),
+            };
+            Ok(Val::JsonNumber(raw))
+        }
+        Ty::Bytes => {
+            let items = require_arr(json, path)?;
+            let mut out = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let byte = match item {
+                    Json::Num(n) if (0..=255).contains(n) => *n as u8,
+                    _ => {
+                        return Err(invalid(
+                            &format!("{path}[{index}]"),
+                            "internal byte mismatch",
+                        ))
+                    }
+                };
+                out.push(byte);
+            }
+            Ok(Val::Bytes(out))
+        }
         Ty::Text(kind) => {
             let text = require_str(json, path, "string")?;
             if *kind == TextType::Ascii && text.chars().any(|ch| ch as u32 > 0x7F) {
@@ -1721,18 +1760,11 @@ fn canon_to_val(ir: &IrProgram, ty: &Ty, json: &Json, path: &str) -> Result<Val,
                 )))
             }
         }
-        Ty::Decimal
-        | Ty::DecimalFixed { .. }
-        | Ty::JsonNumber
-        | Ty::Bytes
-        | Ty::Fn(..)
-        | Ty::FnPtr(..)
-        | Ty::Handle(_)
-        | Ty::Generic(_)
-        | Ty::Var(_)
-        | Ty::Error => Err(unsupported(format!(
-            "interpreter cannot represent `{ty}` values"
-        ))),
+        Ty::Fn(..) | Ty::FnPtr(..) | Ty::Handle(_) | Ty::Generic(_) | Ty::Var(_) | Ty::Error => {
+            Err(unsupported(format!(
+                "interpreter cannot represent `{ty}` values"
+            )))
+        }
     }
 }
 
@@ -1808,9 +1840,31 @@ fn val_to_raw_json(ir: &IrProgram, ty: &Ty, val: &Val, path: &str) -> Result<Jso
             let value = val_fixed_value(val, target, path)?;
             Ok(Json::Str(value.to_string_radix10()))
         }
-        Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Bytes => Err(unsupported(
-            format!("interpreter cannot represent `{ty}` values"),
-        )),
+        Ty::Decimal | Ty::DecimalFixed { .. } => match val {
+            Val::Decimal { coef, scale, .. } => {
+                Ok(Json::Str(crate::host::dec_format(*coef, *scale)))
+            }
+            other => Err(invalid(
+                path,
+                format!("expected Decimal value, got {}", val_kind(other)),
+            )),
+        },
+        Ty::JsonNumber => match val {
+            Val::JsonNumber(raw) => Ok(Json::RawNum(raw.clone())),
+            other => Err(invalid(
+                path,
+                format!("expected JsonNumber value, got {}", val_kind(other)),
+            )),
+        },
+        Ty::Bytes => match val {
+            Val::Bytes(items) => Ok(Json::Arr(
+                items.iter().map(|b| Json::Num(*b as i64)).collect(),
+            )),
+            other => Err(invalid(
+                path,
+                format!("expected Bytes value, got {}", val_kind(other)),
+            )),
+        },
         Ty::Str => match val {
             Val::Str(s) => Ok(Json::Str(s.clone())),
             other => Err(invalid(
@@ -2164,6 +2218,9 @@ fn val_kind(val: &Val) -> &'static str {
         Val::Set(_) => "set",
         Val::Struct { .. } => "struct",
         Val::Variant { .. } => "variant",
+        Val::Decimal { .. } => "decimal",
+        Val::Bytes(_) => "bytes",
+        Val::JsonNumber(_) => "json number",
         Val::Fn(_) | Val::IrFn(_) => "function",
     }
 }
@@ -2344,11 +2401,15 @@ mod tests {
             .is_invalid());
         assert!(matches!(
             decode_json(&dec2, &parse_json("\"12.50\"").unwrap(), ir),
-            Err(CodecError::Unsupported { .. })
+            Ok(Val::Decimal {
+                coef: 1250,
+                scale: 2,
+                ..
+            })
         ));
         assert!(matches!(
             encode_val(&dec2, &unit(), ir),
-            Err(CodecError::Unsupported { .. })
+            Err(CodecError::Invalid { .. })
         ));
 
         let scale0 = Ty::DecimalFixed {
@@ -2371,7 +2432,7 @@ mod tests {
             .is_invalid());
         assert!(matches!(
             decode_json(&Ty::JsonNumber, &parse_json("1").unwrap(), ir),
-            Err(CodecError::Unsupported { .. })
+            Ok(Val::JsonNumber(raw)) if raw == "1"
         ));
     }
 
@@ -2403,7 +2464,7 @@ mod tests {
             .is_invalid());
         assert!(matches!(
             decode_json(&Ty::Bytes, &parse_json("[1]").unwrap(), ir),
-            Err(CodecError::Unsupported { .. })
+            Ok(Val::Bytes(bytes)) if bytes == vec![1]
         ));
 
         let list = Ty::list(Ty::Fixed(FixedInt::U8));

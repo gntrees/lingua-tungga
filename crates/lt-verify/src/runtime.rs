@@ -901,6 +901,9 @@ fn val_kind(v: &Val) -> &'static str {
         Val::Set(_) => "set",
         Val::Struct { .. } => "struct",
         Val::Variant { .. } => "variant",
+        Val::Decimal { .. } => "decimal",
+        Val::Bytes(_) => "bytes",
+        Val::JsonNumber(_) => "json number",
         Val::Fn(_) | Val::IrFn(_) => "fn",
     }
 }

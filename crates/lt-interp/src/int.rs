@@ -148,6 +148,8 @@ impl IntType {
 pub enum NumError {
     DivisionByZero,
     Overflow,
+    ScaleOverflow,
+    NonTerminating,
 }
 
 impl NumError {
@@ -155,6 +157,8 @@ impl NumError {
         match self {
             NumError::DivisionByZero => "DivisionByZero",
             NumError::Overflow => "Overflow",
+            NumError::ScaleOverflow => "ScaleOverflow",
+            NumError::NonTerminating => "NonTerminating",
         }
     }
 }

@@ -372,6 +372,7 @@ fn host_call_parity_and_host_only_types() {
       "value":{"Object":{"a":{"Array":[{"Int":1},{"Number":2.50},{"Number":1.5e2},{"Str":"x"},{"Bool":true},"Null"]}}}
     }}"#;
     let host_only_expected = "{\"dec\":\"1.50\",\"dec_wide\":\"123.450\",\"dec_num\":\"2.50\",\"bytesv\":[0,1,255],\"num_plain\":2.50,\"num_exp\":1.5e2,\"num_big\":123456789012345678901234567890.12345,\"arrayv\":[\"1\",\"2\",\"3\"],\"value\":{\"Object\":{\"a\":{\"Array\":[{\"Int\":\"1\"},{\"Number\":2.50},{\"Number\":1.5e2},{\"Str\":\"x\"},{\"Bool\":true},\"Null\"]}}}}\n";
+    let host_only_pretty = "HostOnly(arrayv: List(1, 2, 3), bytesv: Bytes(0, 1, 255), dec: 1.50, dec_num: 2.50, dec_wide: 123.450, num_big: 123456789012345678901234567890.12345, num_exp: 1.5e2, num_plain: 2.50, value: Value.Object(Dict(a: Value.Array(List(Value.Int(1), Value.Number(2.50), Value.Number(1.5e2), Value.Str(x), Value.Bool(true), Value.Null)))))\n";
     assert_eq!(
         expect_ok(
             &dir,
@@ -399,19 +400,16 @@ fn host_call_parity_and_host_only_types() {
                 host_only_args,
             ]
         ),
-        host_only_expected
+        host_only_pretty
     );
 
-    // Interpreter still rejects host-only types clearly.
-    let interp_err = expect_code(
-        &dir,
-        &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#],
-        1,
-    );
-    assert!(
-        stderr(&interp_err).contains("not supported") || stderr(&interp_err).contains("cannot"),
-        "{}",
-        stderr(&interp_err)
+    // The pure interpreter supports the same host-only values.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#]
+        ),
+        "1.50\n"
     );
 }
 

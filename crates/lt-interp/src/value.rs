@@ -4,6 +4,7 @@ use crate::int::*;
 use crate::ir_interp::call_ir_fn_val;
 use crate::json::{quote, Json};
 use crate::runtime::{CallCtx, EvalResult, InterpRuntime, UNSUPPORTED_CONSTRUCT};
+use lt_hir::DecimalWidth;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -54,6 +55,13 @@ pub enum Val {
     },
     Bool(bool),
     Str(String),
+    Decimal {
+        coef: i128,
+        scale: u8,
+        width: DecimalWidth,
+    },
+    Bytes(Vec<u8>),
+    JsonNumber(String),
     Unit,
     List(Vec<Val>),
     /// Ordered map sorted by typed `Ord` key order.
@@ -220,6 +228,9 @@ pub fn val_cmp_with_ir(a: &Val, b: &Val, ir: Option<&lt_ir::IrProgram>) -> std::
             Val::Struct { .. } => 8,
             Val::Variant { .. } => 9,
             Val::Fn(_) | Val::IrFn(_) => 10,
+            Val::Decimal { .. } => 0,
+            Val::Bytes(_) => 11,
+            Val::JsonNumber(_) => 12,
         }
     };
     let ra = rank(a);
@@ -230,6 +241,20 @@ pub fn val_cmp_with_ir(a: &Val, b: &Val, ir: Option<&lt_ir::IrProgram>) -> std::
     match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => x.cmp(y),
         (Val::Str(x), Val::Str(y)) => x.cmp(y),
+        (
+            Val::Decimal {
+                coef: ac,
+                scale: as_,
+                ..
+            },
+            Val::Decimal {
+                coef: bc,
+                scale: bs,
+                ..
+            },
+        ) => crate::host::dec_cmp((*ac, *as_), (*bc, *bs)),
+        (Val::Bytes(x), Val::Bytes(y)) => x.cmp(y),
+        (Val::JsonNumber(x), Val::JsonNumber(y)) => x.cmp(y),
         (Val::Unit, Val::Unit) => Ordering::Equal,
         (Val::List(xs), Val::List(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
         (Val::Map(xs), Val::Map(ys)) => cmp_pairs_with_ir(xs, ys, ir),
@@ -427,6 +452,12 @@ pub fn pretty(v: &Val) -> String {
         Val::Fixed { value, .. } => value.to_string_radix10(),
         Val::Bool(b) => b.to_string(),
         Val::Str(s) => s.clone(),
+        Val::Decimal { coef, scale, .. } => crate::host::dec_format(*coef, *scale),
+        Val::Bytes(items) => {
+            let parts: Vec<String> = items.iter().map(|b| b.to_string()).collect();
+            format!("Bytes({})", parts.join(", "))
+        }
+        Val::JsonNumber(raw) => raw.clone(),
         Val::Unit => "()".to_string(),
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(pretty).collect();
@@ -496,6 +527,24 @@ pub fn canonical(v: &Val) -> String {
         Val::Fixed { value, .. } => format!("i:{}", value),
         Val::Bool(b) => format!("b:{}", b),
         Val::Str(s) => format!("s:{}", quote(s)),
+        Val::Decimal { coef, scale, .. } => {
+            let mut coef = *coef;
+            let mut scale = *scale;
+            while scale > 0 && coef % 10 == 0 {
+                coef /= 10;
+                scale -= 1;
+            }
+            format!("d:{}:{}", coef, scale)
+        }
+        Val::Bytes(items) => format!(
+            "y:[{}]",
+            items
+                .iter()
+                .map(|b| b.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Val::JsonNumber(raw) => format!("j:{}", raw),
         Val::Unit => "u".to_string(),
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(canonical).collect();
@@ -554,6 +603,9 @@ pub fn value_to_json(v: &Val) -> Json {
         Val::Fixed { value, .. } => Json::Str(value.to_string_radix10()),
         Val::Bool(b) => Json::Bool(*b),
         Val::Str(s) => Json::Str(s.clone()),
+        Val::Decimal { coef, scale, .. } => Json::Str(crate::host::dec_format(*coef, *scale)),
+        Val::Bytes(items) => Json::Arr(items.iter().map(|b| Json::Num(*b as i64)).collect()),
+        Val::JsonNumber(raw) => Json::RawNum(raw.clone()),
         Val::Unit => Json::Null,
         Val::List(items) => Json::Arr(items.iter().map(value_to_json).collect()),
         Val::Map(entries) | Val::Dict(entries) => Json::Arr(
@@ -693,6 +745,21 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
                 | "to_bytes_be"
         ),
         Val::Fixed { .. } => method.starts_with("to_") || method.starts_with("try_to_"),
+        Val::Decimal { .. } => matches!(method, "to_int" | "scale" | "to_string"),
+        Val::Bytes(_) => matches!(
+            method,
+            "len"
+                | "get"
+                | "slice"
+                | "concat"
+                | "to_utf8"
+                | "to_ascii"
+                | "to_utf16_le"
+                | "to_utf16_be"
+                | "to_utf32_le"
+                | "to_utf32_be"
+        ),
+        Val::JsonNumber(_) => matches!(method, "to_decimal" | "parse_decimal" | "to_string"),
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,
@@ -1341,6 +1408,20 @@ pub fn call_method(
                     Err(_) => Ok(none()),
                 },
                 _ => Err("parse_int() expects Utf8".to_string()),
+            }
+        }
+        "parse_decimal" => {
+            expect_arg(args, 0, "parse_decimal")?;
+            match base {
+                Val::Str(s) => match crate::host::dec_parse_dynamic(&s) {
+                    Some((coef, scale)) => Ok(some(Val::Decimal {
+                        coef,
+                        scale,
+                        width: DecimalWidth::I128,
+                    })),
+                    None => Ok(none()),
+                },
+                _ => Err("parse_decimal() expects Utf8".to_string()),
             }
         }
         "byte_len" => {

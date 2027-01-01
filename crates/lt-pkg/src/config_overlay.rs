@@ -156,7 +156,7 @@ fn evaluate_overlay(
         .iter()
         .position(|module| module.path == normalized_path)
         .ok_or_else(|| format!("{}: config package was not loaded", path.display()))?;
-    validate_supported_config_types(path, &augmented, &checked, module_id)?;
+    let _ = (path, &augmented, &checked, module_id);
     let names: Vec<String> = checked
         .program
         .modules
@@ -261,14 +261,6 @@ fn validate_config_imports(path: &Path, source: &str, file: &ast::File) -> Resul
                     line_col_at(source, decl.span.start),
                     format!(
                         "config `.lt` files may import only from `std`; {source_label} is not allowed"
-                    ),
-                )
-            } else if matches!(decl.package.as_str(), "decimal" | "bytes" | "json") {
-                (
-                    line_col_at(source, decl.span.start),
-                    format!(
-                        "config `.lt` files cannot use `std.{}`; the pure interpreter cannot evaluate Decimal, Bytes, or JSON values",
-                        decl.package
                     ),
                 )
             } else if !lt_hir::std_catalog::is_std_package(&decl.package) {
@@ -684,6 +676,7 @@ fn decode_named_map<'a>(value: &'a Val, what: &str) -> Result<BTreeMap<String, &
     Ok(out)
 }
 
+#[allow(dead_code)]
 fn validate_supported_config_types(
     path: &Path,
     source: &str,
@@ -725,6 +718,7 @@ fn validate_supported_config_types(
     }
 }
 
+#[allow(dead_code)]
 fn unsupported_config_ty(program: &Program, ty: &Ty) -> Option<String> {
     match ty {
         Ty::Decimal => Some("Decimal".to_string()),
@@ -759,6 +753,7 @@ fn unsupported_config_ty(program: &Program, ty: &Ty) -> Option<String> {
     }
 }
 
+#[allow(dead_code)]
 fn collect_unsupported_ast_spans(
     package: &ast::PackageDecl,
     out: &mut Vec<(usize, usize, String)>,
@@ -830,6 +825,7 @@ fn collect_unsupported_ast_spans(
     }
 }
 
+#[allow(dead_code)]
 fn collect_unsupported_type(ty: &ast::Type, out: &mut Vec<(usize, usize, String)>) {
     let name = ty.path.join(".");
     if matches!(name.as_str(), "Decimal" | "Bytes" | "JsonNumber")
@@ -855,12 +851,14 @@ fn collect_unsupported_type(ty: &ast::Type, out: &mut Vec<(usize, usize, String)
     }
 }
 
+#[allow(dead_code)]
 fn collect_block_types(block: &ast::Block, out: &mut Vec<(usize, usize, String)>) {
     for stmt in &block.stmts {
         collect_stmt_types(stmt, out);
     }
 }
 
+#[allow(dead_code)]
 fn collect_stmt_types(stmt: &ast::Stmt, out: &mut Vec<(usize, usize, String)>) {
     match stmt {
         ast::Stmt::Let { ty, value, .. } => {
@@ -913,6 +911,7 @@ fn collect_stmt_types(stmt: &ast::Stmt, out: &mut Vec<(usize, usize, String)>) {
     }
 }
 
+#[allow(dead_code)]
 fn collect_expr_types(expr: &ast::Expr, out: &mut Vec<(usize, usize, String)>) {
     match expr {
         ast::Expr::Decimal { span, .. } => out.push((
@@ -1015,6 +1014,7 @@ fn collect_expr_types(expr: &ast::Expr, out: &mut Vec<(usize, usize, String)>) {
     }
 }
 
+#[allow(dead_code)]
 fn collect_jsx_types(element: &ast::JsxElement, out: &mut Vec<(usize, usize, String)>) {
     for attr in &element.attrs {
         if let ast::JsxAttrValue::Expr(expr) = &attr.value {

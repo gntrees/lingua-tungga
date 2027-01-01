@@ -375,45 +375,52 @@ fn host_call_parity_and_host_only_types() {
         );
     }
 
-    // Host-only types: canonical JSON output; default falls back to raw
-    // canonical JSON when the interpreter cannot represent the result.
-    for (selector, args, expected) in [
-        ("app.dec_echo", r#"{"d": "1.50"}"#, "\"1.50\"\n"),
-        ("app.dec_wide_echo", r#"{"d": "123.450"}"#, "\"123.450\"\n"),
-        ("app.bytes_echo", r#"{"b": [0, 1, 255]}"#, "[0,1,255]\n"),
+    // Host-only types: canonical JSON output, structural Display by default.
+    for (selector, args, pretty, json) in [
+        ("app.dec_echo", r#"{"d": "1.50"}"#, "1.50\n", "\"1.50\"\n"),
+        (
+            "app.dec_wide_echo",
+            r#"{"d": "123.450"}"#,
+            "123.450\n",
+            "\"123.450\"\n",
+        ),
+        (
+            "app.bytes_echo",
+            r#"{"b": [0, 1, 255]}"#,
+            "Bytes(0, 1, 255)\n",
+            "[0,1,255]\n",
+        ),
         (
             "app.json_num_echo",
             r#"{"n": 123456789012345678901234567890.12345}"#,
             "123456789012345678901234567890.12345\n",
+            "123456789012345678901234567890.12345\n",
         ),
-        ("app.json_num_echo", r#"{"n": 2.50}"#, "2.50\n"),
-        ("app.json_num_echo", r#"{"n": 1.5e2}"#, "1.5e2\n"),
+        ("app.json_num_echo", r#"{"n": 2.50}"#, "2.50\n", "2.50\n"),
+        ("app.json_num_echo", r#"{"n": 1.5e2}"#, "1.5e2\n", "1.5e2\n"),
     ] {
         assert_eq!(
             expect_ok(
                 &dir,
                 &["call", "--target", "go", selector, "--args", args, "--json",]
             ),
-            expected,
+            json,
             "host-only json {selector}"
         );
         assert_eq!(
             expect_ok(&dir, &["call", "--target", "go", selector, "--args", args]),
-            expected,
-            "host-only default fallback {selector}"
+            pretty,
+            "host-only default {selector}"
         );
     }
 
-    // Interpreter rejects host-only types clearly; host backend accepts them.
-    let interp_err = expect_code(
-        &dir,
-        &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#],
-        1,
-    );
-    assert!(
-        stderr(&interp_err).contains("not supported") || stderr(&interp_err).contains("cannot"),
-        "{}",
-        stderr(&interp_err)
+    // The pure interpreter supports the same host-only values.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#]
+        ),
+        "1.50\n"
     );
 
     // Invalid host args are caught on the Rust side with exit 2 and no stdout.

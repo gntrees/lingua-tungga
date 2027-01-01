@@ -2087,7 +2087,8 @@ impl<'a> Parser<'a> {
             .next()
             .is_some_and(|ch| ch.is_ascii_uppercase())
             && name.chars().any(|ch| ch.is_ascii_lowercase())
-            && matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::LParen);
+            && matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::LParen)
+            && !(is_api && is_contextual_word(&self.peek().kind, "handle"));
         if alias_candidate {
             if is_abi {
                 let (line, col) = self.position(name_span.start);

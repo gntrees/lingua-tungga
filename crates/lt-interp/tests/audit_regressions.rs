@@ -285,12 +285,15 @@ fn wave1_helpers_in_interpreter_and_parse_decimal_unsupported() {
         .position(|module| module.name == "wave1")
         .expect("root module");
     let mut ctx = new_ctx(100_000);
-    let error = invoke_fn(&ir, module, "parsed_decimal", vec![], &mut ctx)
-        .expect_err("parse_decimal is intentionally unsupported in the interpreter");
-    assert!(
-        error.message.contains("parse_decimal") && error.message.contains("not implemented"),
-        "{error:?}"
-    );
+    let parsed = invoke_fn(&ir, module, "parsed_decimal", vec![], &mut ctx)
+        .expect("parse_decimal is supported in the interpreter");
+    assert!(matches!(
+        parsed,
+        Val::Variant { ref ty, ref variant, ref payload }
+            if ty == "Option"
+                && variant == "Some"
+                && matches!(payload.first(), Some(Val::Decimal { coef: 125, scale: 2, .. }))
+    ));
     let mut ctx = new_ctx(100_000);
     let error = invoke_fn(&ir, module, "overflow_repeat", vec![], &mut ctx)
         .expect_err("huge repeat must fail deterministically");

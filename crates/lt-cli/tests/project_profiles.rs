@@ -4936,14 +4936,13 @@ fn config_overlay_rejects_unsupported_std_packages_before_evaluation() {
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  json :: use "std"
+  fs :: use "std"
   map { Map } :: use "std"
 
   config :: (ctx: ConfigContext) -> ConfigOverlay {
     deps: Map<Utf8, ConfigDependency> :: map.empty()
     native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
     scripts: Map<Utf8, ConfigScript> :: map.empty()
-    parsed :: json.parse("null")
     ConfigOverlay(
       build: None,
       dependencies: deps,
@@ -4963,28 +4962,29 @@ fn config_overlay_rejects_unsupported_std_packages_before_evaluation() {
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     let err = stderr(&output);
     assert!(
-        err.contains("std.json") && err.contains("pure interpreter"),
+        err.contains("std.fs") || err.contains("has no package `fs`"),
         "unexpected diagnostic:\n{err}"
     );
 }
 
 #[test]
-fn config_overlay_rejects_parse_decimal_type_before_evaluation() {
-    let dir = temp_project("config-unsupported-decimal");
+fn config_overlay_accepts_host_only_values() {
+    let dir = temp_project("config-host-only-values");
     write(&dir, "lt.toml", "[dependencies]\n");
     write(&dir, "app.lt", APP);
     write(
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: use "std"
-  utf8 :: use "std"
+  bytes, json, map { Map }, utf8 :: use "std"
 
   config :: (ctx: ConfigContext) -> ConfigOverlay {
     deps: Map<Utf8, ConfigDependency> :: map.empty()
     native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
     scripts: Map<Utf8, ConfigScript> :: map.empty()
-    parsed: Option<Decimal<2>> :: utf8.parse_decimal("1.50")
+    parsed: Option<Decimal<2, I64>> :: utf8.parse_decimal("1.50")
+    encoded: Bytes :: bytes.from_utf8("ok")
+    value :: json.parse("{\"a\":1}")
     ConfigOverlay(
       build: None,
       dependencies: deps,
@@ -5001,10 +5001,11 @@ fn config_overlay_rejects_parse_decimal_type_before_evaluation() {
     );
 
     let output = run_in(&dir, &["build", "app.lt"]);
-    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
-    let err = stderr(&output);
-    assert!(
-        err.contains("Decimal") && err.contains("not supported in pure config overlays"),
-        "unexpected diagnostic:\n{err}"
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        stdout(&output),
+        stderr(&output)
     );
 }

@@ -342,6 +342,7 @@ fn host_call_parity_and_host_only_types() {
         "valuev":{"Object":{"a":{"Array":[{"Int":1},{"Number":2.50},{"Number":1.5e2},{"Str":"x"},{"Bool":true},"Null"]}}}
     }}"#;
     let host_expected = "{\"decv\":\"1.50\",\"decwide\":\"123.450\",\"decscale\":\"9.75\",\"bytesv\":[0,1,255],\"jsonnum\":2.50,\"valuev\":{\"Object\":{\"a\":{\"Array\":[{\"Int\":\"1\"},{\"Number\":2.50},{\"Number\":1.5e2},{\"Str\":\"x\"},{\"Bool\":true},\"Null\"]}}}}\n";
+    let host_pretty = "HostOnly(bytesv: Bytes(0, 1, 255), decscale: 9.75, decv: 1.50, decwide: 123.450, jsonnum: 2.50, valuev: Value.Object(Dict(a: Value.Array(List(Value.Int(1), Value.Number(2.50), Value.Number(1.5e2), Value.Str(x), Value.Bool(true), Value.Null)))))\n";
     assert_eq!(
         expect_ok(
             &dir,
@@ -369,8 +370,8 @@ fn host_call_parity_and_host_only_types() {
                 host_args,
             ]
         ),
-        host_expected,
-        "host-only default fallback"
+        host_pretty,
+        "host-only default"
     );
 
     // Pure function and bindings, including private items, in both output modes.
@@ -472,6 +473,20 @@ fn host_call_parity_and_host_only_types() {
                 "call",
                 "--target",
                 "c",
+                "app.bytes_echo",
+                "--args",
+                r#"{"b": [0, 1, 255]}"#
+            ]
+        ),
+        "Bytes(0, 1, 255)\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "--target",
+                "c",
                 "app.value_echo",
                 "--args",
                 r#"{"v":{"Object":{"a":{"Array":[{"Int":1},{"Number":2.50},{"Number":1.5e2},{"Str":"x"},{"Bool":true},"Null"]}}}}"#,
@@ -481,26 +496,20 @@ fn host_call_parity_and_host_only_types() {
         "{\"Object\":{\"a\":{\"Array\":[{\"Int\":\"1\"},{\"Number\":2.50},{\"Number\":1.5e2},{\"Str\":\"x\"},{\"Bool\":true},\"Null\"]}}}\n"
     );
 
-    // Interpreter rejects host-only types clearly; host backend accepts them.
-    let interp_err = expect_code(
-        &dir,
-        &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#],
-        1,
+    // The pure interpreter supports the same host-only values.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.dec_echo", "--args", r#"{"d": "1.50"}"#]
+        ),
+        "1.50\n"
     );
-    assert!(
-        stderr(&interp_err).contains("not supported") || stderr(&interp_err).contains("cannot"),
-        "{}",
-        stderr(&interp_err)
-    );
-    let interp_bytes = expect_code(
-        &dir,
-        &["call", "app.bytes_echo", "--args", r#"{"b": [1, 2]}"#],
-        1,
-    );
-    assert!(
-        stderr(&interp_bytes).contains("not supported") || stderr(&interp_bytes).contains("cannot"),
-        "{}",
-        stderr(&interp_bytes)
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.bytes_echo", "--args", r#"{"b": [1, 2]}"#]
+        ),
+        "Bytes(1, 2)\n"
     );
 }
 
