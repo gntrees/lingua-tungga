@@ -1291,28 +1291,31 @@ fn recursive_helper_in_method_lambda_argument_is_bounded() {
 }
 
 #[test]
-fn wave1_helpers_are_explicitly_unsupported_in_verification() {
+fn wave1_helpers_are_supported_in_verification() {
     let src = r#"wave1_verify_status :: package {
-  dict { Dict }, int, list { List }, set { Set }, utf8 :: use "std"
+  dict { Dict }, int, result, set { Set }, utf8 :: use "std"
   empty_dict :: () -> Dict<I64> { dict.empty() }
 
   abs_contract :: api (x: I64) -> I64
     requires true
-    ensures int.abs(x) == int.abs(x)
+    ensures int.abs(-5) == Ok(5)
+    ensures int.abs(x).is_ok() == (x != -9223372036854775808)
   { x }
 
   utf8_contract :: api (s: Utf8) -> Bool
     requires true
-    ensures utf8.byte_len(s) == utf8.byte_len(s)
-    ensures utf8.utf16_len(s) == utf8.utf16_len(s)
-    ensures utf8.find(s, "a") == utf8.find(s, "a")
-    ensures utf8.lines(s).len() == utf8.lines(s).len()
+    ensures utf8.byte_len(s) == s.byte_len()
+    ensures utf8.utf16_len("😀") == 2
+    ensures utf8.find("abc", "b") == Some(1)
+    ensures utf8.lines("a\nb\n") == ["a", "b"]
+    ensures utf8.repeat("ab", 2) == "abab"
     ensures utf8.repeat(s, 0) == ""
   { true }
 
   utf8_method_contract :: api (s: Utf8) -> Bool
     requires true
-    ensures s.byte_len() == utf8.byte_len(s)
+    ensures "A👍é".byte_len() == 7
+    ensures "A👍é".utf16_len() == 4
   { true }
 
   set_method_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
@@ -1327,6 +1330,7 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
     ensures set.is_subset(a, a)
     ensures set.is_superset(a, a)
     ensures set.symmetric_difference(a, a).len() == 0
+    ensures set.is_subset(set.intersect(a, a), a)
   { true }
 
   dict_contract :: api () -> Bool
@@ -1356,7 +1360,7 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
             ob.id,
             ob.status
         );
-        assert_ne!(ob.status, Status::Failed, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
     assert_eq!(
         outcome
@@ -1364,7 +1368,7 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
             .iter()
             .filter(|o| o.id.contains("#ensures"))
             .count(),
-        14,
+        18,
         "unexpected obligations: {:#?}",
         outcome.obligations
     );
@@ -1386,24 +1390,24 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
 }
 
 #[test]
-fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
+fn wave1_helper_aliases_and_selective_imports_are_supported() {
     let src = r#"wave1_alias_status :: package {
   dict { Dict, empty as empty_dict }, int { abs }, set as ss { Set, is_subset as subset }, utf8 as text { byte_len as byte_size } :: use "std"
   dict_value :: () -> Dict<I64> { empty_dict() }
 
   alias_module_utf8 :: api (s: Utf8) -> Bool
     requires true
-    ensures text.byte_len(s) == text.byte_len(s)
+    ensures text.byte_len("é") == 2
   { true }
 
   alias_item_utf8 :: api (s: Utf8) -> Bool
     requires true
-    ensures byte_size(s) == byte_size(s)
+    ensures byte_size("é") == 2
   { true }
 
   alias_item_int :: api (x: I64) -> Bool
     requires true
-    ensures abs(x) == abs(x)
+    ensures abs(-5) == Ok(5)
   { true }
 
   alias_item_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
@@ -1414,6 +1418,7 @@ fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
   alias_module_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
     ensures ss.is_subset(a, a)
+    ensures ss.is_superset(a, a)
   { true }
 
   alias_item_dict :: api () -> Bool
@@ -1447,7 +1452,7 @@ fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
             ob.id,
             ob.status
         );
-        assert_ne!(ob.status, Status::Failed, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
     assert_eq!(
         outcome
@@ -1455,7 +1460,7 @@ fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
             .iter()
             .filter(|o| o.id.contains("#ensures"))
             .count(),
-        6
+        7
     );
 
     let smt = Verifier::new(&pkg, "wave1_alias.lt").verify_all_smts();
@@ -1503,7 +1508,7 @@ fn solver_method_forms_report_unsupported_construct_before_strings() {
 }
 
 #[test]
-fn wave1_helper_reexports_are_classified_unsupported() {
+fn wave1_helper_reexports_are_resolved_supported() {
     let dir = temp_dir("wave1-reexport");
     let facade = write(
         &dir,
@@ -1523,7 +1528,7 @@ fn wave1_helper_reexports_are_classified_unsupported() {
 
   item_call :: api (s: Utf8) -> Bool
     requires true
-    ensures bs(s) == bs(s)
+    ensures bs("é") == 2
   { true }
 
   expose { item_call }
@@ -1553,7 +1558,7 @@ fn wave1_helper_reexports_are_classified_unsupported() {
             ob.id,
             ob.status
         );
-        assert_ne!(ob.status, Status::Failed, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
 
     let smt = Verifier::new(&app_pkg.pkg, "app_pkg.lt").verify_all_smts();

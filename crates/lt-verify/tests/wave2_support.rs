@@ -30,41 +30,71 @@ fn wave2_portable_helpers_are_supported_in_shared_interpreter_and_harnesses() {
 
   parse_h :: spec (s: Utf8) -> Option<I64> { utf8.parse(s) }
 
-  bool_contract :: api (s: Utf8) -> Bool
+  bool_contract :: api () -> Bool
     requires true
-    ensures utf8.parse_bool(s) == utf8.parse_bool(s)
-    ensures s.parse_bool() == utf8.parse_bool(s)
+    ensures utf8.parse_bool(" true ") == Some(true)
+    ensures utf8.parse_bool(" false ") == Some(false)
+    ensures "TRUE".parse_bool() == None
+    ensures utf8.parse_bool("1") == None
+    ensures utf8.parse_bool("") == None
   { true }
 
-  parse_contract :: api (s: Utf8) -> Bool
+  parse_contract :: api () -> Bool
     requires true
-    ensures parse_h(s) == parse_h(s)
+    ensures parse_h("42") == Some(42)
+    ensures parse_h(" -9223372036854775808 ") == Some(-9223372036854775808)
+    ensures parse_h("9223372036854775808") == None
+    ensures parse_h("1_0") == None
   { true }
 
   option_contract :: api (o: Option<I64>) -> Bool
     requires true
     ensures option.ok_or(o, 9).is_ok() == o.is_some()
-    ensures option.filter(o, (x) => x > 0).is_some() == option.filter(o, (x) => x > 0).is_some()
-    ensures option.or_else(o, () => None).is_some() == o.is_some()
+    ensures option.filter(Some(3), (x) => x > 0) == Some(3)
+    ensures option.filter(Some(-1), (x) => x > 0) == None
+    ensures option.filter(o, (x) => true) == o
+    ensures option.or_else(Some(3), () => Some(9)) == Some(3)
+    ensures option.or_else(None, () => Some(9)) == Some(9)
   { true }
+
+  ok3 :: spec () -> Result<I64, I64> { Ok(3) }
+  ok7 :: spec () -> Result<I64, I64> { Ok(7) }
+  err7 :: spec () -> Result<I64, I64> { Err(7) }
+  is_ok3 :: spec (x: Result<I64, I64>) -> Bool {
+    match x {
+      Ok(v) => v == 3
+      Err(_) => false
+    }
+  }
+  is_ok7 :: spec (x: Result<I64, I64>) -> Bool {
+    match x {
+      Ok(v) => v == 7
+      Err(_) => false
+    }
+  }
 
   result_contract :: api (r: Result<I64, I64>) -> Bool
     requires true
-    ensures result.or_else(r, (e) => Err(e)).is_err() == r.is_err()
-    ensures result.unwrap_or_else(r, (e) => e) == result.unwrap_or_else(r, (e) => e)
+    ensures is_ok3(result.or_else(ok3(), (e) => err7()))
+    ensures is_ok7(result.or_else(err7(), (e) => ok7()))
+    ensures result.unwrap_or_else(ok3(), (e) => e) == 3
+    ensures result.unwrap_or_else(err7(), (e) => e) == 7
+    ensures result.or_else(r, (e) => err7()).is_err() == r.is_err()
   { true }
 
   set_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
-    ensures set.is_subset(a, b) == set.is_subset(a, b)
-    ensures set.is_superset(a, b) == set.is_superset(a, b)
-    ensures set.symmetric_difference(a, b).len() == set.symmetric_difference(a, b).len()
+    ensures set.is_subset(a, a)
+    ensures set.is_superset(a, a)
+    ensures set.is_subset(set.intersect(a, b), a)
+    ensures set.symmetric_difference(a, a).len() == 0
     ensures a.is_subset(b) == set.is_subset(a, b)
   { true }
 
   int_contract :: api (x: I64) -> Bool
     requires true
-    ensures int.abs(x) == int.abs(x)
+    ensures int.abs(-5) == Ok(5)
+    ensures int.abs(x).is_ok() == (x != -9223372036854775808)
   { true }
 }"#;
     check_tested(src, "wave2_verify.lt");
@@ -78,34 +108,21 @@ fn wave2_portable_helpers_are_supported_in_shared_interpreter_and_harnesses() {
     for target in ["ts", "py", "go", "c", "rs"] {
         let spec =
             lt_verify::harness::build_harness_spec(target, &pkg, "wave2_verify.lt", ir, 10, 1);
-        assert!(
-            spec.supported_ids
-                .iter()
-                .any(|id| id.contains("wave2_verify.bool_contract")),
-            "{target} should support parse_bool contracts: skipped {:?}",
-            spec.skipped_ids
-        );
-        assert!(
-            spec.supported_ids
-                .iter()
-                .any(|id| id.contains("wave2_verify.option_contract")),
-            "{target} should support option combinators: skipped {:?}",
-            spec.skipped_ids
-        );
-        assert!(
-            spec.supported_ids
-                .iter()
-                .any(|id| id.contains("wave2_verify.result_contract")),
-            "{target} should support result combinators: skipped {:?}",
-            spec.skipped_ids
-        );
-        assert!(
-            spec.supported_ids
-                .iter()
-                .any(|id| id.contains("wave2_verify.set_contract")),
-            "{target} should support set helpers: skipped {:?}",
-            spec.skipped_ids
-        );
+        for contract in [
+            "bool_contract",
+            "parse_contract",
+            "option_contract",
+            "result_contract",
+            "set_contract",
+            "int_contract",
+        ] {
+            let id = format!("wave2_verify.{contract}#ensures[0]");
+            assert!(
+                spec.supported_ids.contains(&id),
+                "{target} should support {contract}: skipped {:?}",
+                spec.skipped_ids
+            );
+        }
     }
 }
 
@@ -115,30 +132,56 @@ fn host_only_values_work_in_shared_interpreter_and_stay_skipped_by_harnesses() {
   bytes, hex, base64, utf8, decimal, json, result :: use "std"
 
   pd :: spec (s: Utf8) -> Option<Decimal<2>> { utf8.parse_decimal(s) }
+  round_half_even :: spec (d: Decimal<1>) -> Result<Decimal<0>, NumError> {
+    decimal.round(d, decimal.Rounding.HalfEven)
+  }
+  from_i64_h :: spec (x: I64) -> Result<Decimal<2>, NumError> {
+    decimal.from_I64(x)
+  }
+  json_to_dec :: spec (s: Utf8) -> Option<Decimal<2>> {
+    match json.number(s) {
+      Some(n) => n.to_decimal()
+      None => None
+    }
+  }
 
   bytes_contract :: api (b: Bytes) -> Bool
     requires true
     ensures hex.decode(hex.encode(b)) == Some(b)
     ensures base64.decode(base64.encode(b)) == Some(b)
+    ensures hex.encode(bytes.from_utf8("hi")) == "6869"
+    ensures base64.encode(bytes.from_utf8("hi")) == "aGk="
+    ensures hex.decode("zz") == None
+    ensures base64.decode("aGk") == None
     ensures b.len() == bytes.len(b)
     ensures b.slice(0, b.len()) == b
     ensures bytes.to_utf8(bytes.from_utf8("ok")) == Some("ok")
+    ensures utf8.utf16_len("😀") == 2
   { true }
 
   decimal_contract :: api (d: Decimal<2>) -> Bool
     requires true
-    ensures d == d
     ensures decimal.add(d, d).is_ok()
+    ensures decimal.add(1.50, 2.50) == Ok(4.00)
+    ensures decimal.sub(5.00, 1.25) == Ok(3.75)
+    ensures decimal.rem(-7.00, 2.00) == Ok(-1.00)
+    ensures round_half_even(2.5) == Ok(2.0)
+    ensures round_half_even(3.5) == Ok(4.0)
+    ensures from_i64_h(-5) == Ok(-5.00)
   { true }
 
   parse_contract :: api (s: Utf8) -> Bool
     requires true
-    ensures pd(s) == pd(s)
+    ensures pd("1.50") == Some(1.50)
+    ensures pd("1.555") == None
+    ensures pd(" 1.50") == None
+    ensures json_to_dec("1.50") == Some(1.50)
+    ensures json_to_dec("1.555") == None
   { true }
 
-  json_contract :: api (s: Utf8) -> Bool
+  json_contract :: api () -> Bool
     requires true
-    ensures json.number(s) == json.number(s)
+    ensures json.number("+1.5") == None
     ensures match json.parse("1") {
       Ok(v) => json.stringify(v) == "1"
       Err(_) => false
@@ -183,4 +226,8 @@ fn host_only_values_work_in_shared_interpreter_and_stay_skipped_by_harnesses() {
             .unwrap_or_else(|| panic!("missing catalog entry {pkg_name}.{item}"));
         assert!(helper.host_only, "{pkg_name}.{item} should be host-only");
     }
+    let hex = module_helper("hex", "encode").unwrap();
+    assert_eq!(hex.method, "encode");
+    let b64 = module_helper("base64", "decode").unwrap();
+    assert_eq!(b64.method, "decode");
 }
