@@ -841,6 +841,49 @@ nested :: package {
 }
 
 #[test]
+fn nested_literal_patterns_indent_their_bodies() {
+    let source = r#"
+nested_literal :: package {
+  Bundle :: struct {
+    text: Utf8
+    count: I64
+  }
+
+  pick :: (o: Option<Utf8>) -> Utf8 {
+    match o {
+      Some("a") => "a"
+      Some(_) => "some"
+      None => "none"
+    }
+  }
+
+  pick_bundle :: (b: Bundle) -> Utf8 {
+    match b {
+      Bundle { text: "a", count: 1 } => "exact"
+      _ => "other"
+    }
+  }
+
+  expose { Bundle, pick, pick_bundle }
+}
+"#;
+    let files = emit(&[("nested_literal.lt", source)], "nested_literal.lt", false);
+    let module = find(&files, "gen/nested_literal.py");
+    assert!(
+        module.contains(
+            "    if not matched and match_value.tag == \"some\":\n        if match_value.values[0] == \"a\":\n            return \"a\""
+        ),
+        "{module}"
+    );
+    assert!(
+        module.contains(
+            "    if not matched:\n        if match_value.text == \"a\":\n            if match_value.count == 1:\n                return \"exact\""
+        ),
+        "{module}"
+    );
+}
+
+#[test]
 fn an_irrefutable_arm_drops_later_arms() {
     let source = r#"
 catch_all :: package {

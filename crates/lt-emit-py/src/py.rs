@@ -344,7 +344,8 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
             .iter()
             .map(|(_, _, pattern)| pattern_depth(pattern))
             .sum(),
-        _ => 0,
+        IrPattern::Literal { .. } => 1,
+        IrPattern::Wildcard | IrPattern::Binding { .. } => 0,
     }
 }
 
