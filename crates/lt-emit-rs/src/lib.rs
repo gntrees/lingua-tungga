@@ -3157,27 +3157,17 @@ impl<'a> Emitter<'a> {
                 let mut out = format!("match {scrutinee} {{\n");
                 for arm in arms {
                     let saved_vars = self.vars.clone();
-                    let mut pattern = self.pattern(&arm.pattern, &scrut_ty);
-                    let mut literal_guard: Option<String> = None;
-                    if let IrPattern::Literal { value: lit, ty } = &arm.pattern {
-                        let primitive = matches!(ty, Ty::Bool | Ty::Int | Ty::Fixed(_));
-                        if !primitive {
-                            let local = self.helper_local("lit");
-                            let lit_code = self.expr(lit);
-                            literal_guard = Some(format!("({local} == {lit_code})"));
-                            pattern = local;
-                        }
+                    self.declare_pattern_bindings(&arm.pattern);
+                    let (pattern, mut conditions) =
+                        self.pattern_with_guards(&arm.pattern, &scrut_ty);
+                    if let Some(extra) = arm.guard.as_ref().map(|guard| self.expr(guard)) {
+                        conditions.push(format!("({extra})"));
                     }
-                    let arm_guard = arm.guard.as_ref().map(|guard| self.expr(guard));
-                    let guard_condition = match (literal_guard, arm_guard) {
-                        (Some(literal), Some(extra)) => Some(format!("({literal}) && ({extra})")),
-                        (Some(literal), None) => Some(literal),
-                        (None, Some(extra)) => Some(extra),
-                        (None, None) => None,
+                    let guard = if conditions.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" if {}", conditions.join(" && "))
                     };
-                    let guard = guard_condition
-                        .map(|guard| format!(" if {guard}"))
-                        .unwrap_or_default();
                     let inline = match arm.body.stmts.as_slice() {
                         [IrStmt::Expr(expr)]
                             if is_void_expr(expr) || matches!(self.expr_ty(expr), Ty::Unit) =>
@@ -4456,18 +4446,45 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn pattern(&mut self, pattern: &IrPattern, ty: &Ty) -> String {
+    fn declare_pattern_bindings(&mut self, pattern: &IrPattern) {
         match pattern {
-            IrPattern::Wildcard => "_".to_string(),
+            IrPattern::Binding { name, ty } => {
+                self.vars.insert(name.clone(), ty.clone());
+            }
+            IrPattern::Struct { fields, .. } => {
+                for (_, _, child) in fields {
+                    self.declare_pattern_bindings(child);
+                }
+            }
+            IrPattern::Variant { args, .. } => {
+                for child in args {
+                    self.declare_pattern_bindings(child);
+                }
+            }
+            IrPattern::Wildcard | IrPattern::Literal { .. } => {}
+        }
+    }
+
+    /// Render an arm pattern and collect structural guard conditions for
+    /// literal patterns Rust cannot express directly (Utf8, Bytes, Decimal,
+    /// JsonNumber). Non-primitive literals bind a helper local in the pattern
+    /// and compare it in the guard; bindings and nesting stay intact.
+    fn pattern_with_guards(&mut self, pattern: &IrPattern, ty: &Ty) -> (String, Vec<String>) {
+        match pattern {
+            IrPattern::Wildcard => ("_".to_string(), Vec::new()),
             IrPattern::Literal { value, .. } => match value {
-                IrExpr::Bool(value) => value.to_string(),
-                IrExpr::Int(value) => int_literal(*value),
-                IrExpr::FixedInt { ty, bits } => fixed_literal(*ty, *bits),
-                _ => "_".to_string(),
+                IrExpr::Bool(value) => (value.to_string(), Vec::new()),
+                IrExpr::Int(value) => (int_literal(*value), Vec::new()),
+                IrExpr::FixedInt { ty, bits } => (fixed_literal(*ty, *bits), Vec::new()),
+                _ => {
+                    let local = self.helper_local("lit");
+                    let lit_code = self.expr(value);
+                    (local.clone(), vec![format!("({local} == {lit_code})")])
+                }
             },
             IrPattern::Binding { name, ty } => {
                 self.vars.insert(name.clone(), ty.clone());
-                ident(name)
+                (ident(name), Vec::new())
             }
             IrPattern::Struct {
                 ty: struct_ty,
@@ -4475,13 +4492,14 @@ impl<'a> Emitter<'a> {
             } => {
                 let name = self.ty(struct_ty);
                 let prefix = name;
-                let mut rendered = fields
-                    .iter()
-                    .map(|(field_name, field_ty, child)| {
-                        format!("{}: {}", ident(field_name), self.pattern(child, field_ty))
-                    })
-                    .collect::<std::vec::Vec<_>>()
-                    .join(", ");
+                let mut rendered = Vec::new();
+                let mut guards = Vec::new();
+                for (field_name, field_ty, child) in fields {
+                    let (child_pattern, child_guards) = self.pattern_with_guards(child, field_ty);
+                    rendered.push(format!("{}: {}", ident(field_name), child_pattern));
+                    guards.extend(child_guards);
+                }
+                let mut rendered = rendered.join(", ");
                 let total = match struct_ty {
                     Ty::Named(name, _) => self
                         .program
@@ -4499,31 +4517,37 @@ impl<'a> Emitter<'a> {
                     }
                     rendered.push_str("..");
                 }
-                format!("{prefix} {{ {rendered} }}")
+                (format!("{prefix} {{ {rendered} }}"), guards)
             }
             IrPattern::Variant { variant, args, .. } => match ty {
                 Ty::Option(_) => {
                     if variant == "Some" || variant == "some" {
-                        format!("Some({})", self.pattern(&args[0], &option_inner(ty)))
+                        let (inner, guards) = self.pattern_with_guards(&args[0], &option_inner(ty));
+                        (format!("Some({inner})"), guards)
                     } else {
-                        "None".to_string()
+                        ("None".to_string(), Vec::new())
                     }
                 }
                 Ty::Result(_, _) => {
                     if variant == "Ok" || variant == "ok" {
-                        format!("Ok({})", self.pattern(&args[0], &result_ok(ty)))
+                        let (inner, guards) = self.pattern_with_guards(&args[0], &result_ok(ty));
+                        (format!("Ok({inner})"), guards)
                     } else {
-                        format!("Err({})", self.pattern(&args[0], &result_err(ty)))
+                        let (inner, guards) = self.pattern_with_guards(&args[0], &result_err(ty));
+                        (format!("Err({inner})"), guards)
                     }
                 }
                 Ty::Named(name, _) => {
                     if self.prelude_id() == Some(name.module)
                         && matches!(name.name.as_str(), "NumError" | "Rounding")
                     {
-                        return format!(
-                            "crate::lt::{}::{}",
-                            type_ident(&name.name),
-                            type_ident(variant)
+                        return (
+                            format!(
+                                "crate::lt::{}::{}",
+                                type_ident(&name.name),
+                                type_ident(variant)
+                            ),
+                            Vec::new(),
                         );
                     }
                     let (_, payload) = self.variant_info(ty, variant);
@@ -4538,20 +4562,21 @@ impl<'a> Emitter<'a> {
                         )
                     };
                     if payload.is_empty() {
-                        path
+                        (path, Vec::new())
                     } else {
-                        let rendered = args
-                            .iter()
-                            .enumerate()
-                            .map(|(index, child)| {
-                                self.pattern(child, payload.get(index).unwrap_or(&Ty::Error))
-                            })
-                            .collect::<std::vec::Vec<_>>()
-                            .join(", ");
-                        format!("{path}({rendered})")
+                        let mut rendered = Vec::new();
+                        let mut guards = Vec::new();
+                        for (index, child) in args.iter().enumerate() {
+                            let payload_ty = payload.get(index).unwrap_or(&Ty::Error);
+                            let (child_pattern, child_guards) =
+                                self.pattern_with_guards(child, payload_ty);
+                            rendered.push(child_pattern);
+                            guards.extend(child_guards);
+                        }
+                        (format!("{path}({})", rendered.join(", ")), guards)
                     }
                 }
-                _ => "_".to_string(),
+                _ => ("_".to_string(), Vec::new()),
             },
         }
     }

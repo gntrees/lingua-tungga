@@ -39,6 +39,70 @@ wave2_literal_patterns :: package {
     }
   }
 
+  Bundle :: struct {
+    text: Utf8
+    data: Bytes
+    amount: Decimal<2, I64>
+  }
+
+  Tagged :: struct {
+    text: Utf8
+    count: I64
+  }
+
+  pick_wrapped_text :: (o: Option<Utf8>) -> Utf8 {
+    match o {
+      Some("a") => "a"
+      Some("b") => "b"
+      Some(_) => "some"
+      None => "none"
+    }
+  }
+
+  pick_wrapped_bytes :: (o: Option<Bytes>) -> Utf8 {
+    match o {
+      Some(b"\x00\xff") => "magic"
+      Some(b"") => "empty"
+      Some(_) => "some"
+      None => "none"
+    }
+  }
+
+  pick_wrapped_decimal :: (o: Option<Decimal<2, I64>>) -> Utf8 {
+    match o {
+      Some(1.50) => "known"
+      Some(-0.25) => "neg"
+      Some(_) => "some"
+      None => "none"
+    }
+  }
+
+  pick_bundle :: (b: Bundle) -> Utf8 {
+    match b {
+      Bundle { text: "a", data: b"\x00", amount: 1.50 } => "exact"
+      Bundle { text: "a", data: b"\x01" } => "a-one"
+      Bundle { text: "a" } => "a"
+      _ => "other"
+    }
+  }
+
+  pick_guarded_nested :: (o: Option<Utf8>, flag: Bool) -> Utf8 {
+    match o {
+      Some("a") if flag => "a-true"
+      Some("a") => "a-false"
+      Some("b") if flag => "b-true"
+      _ => "other"
+    }
+  }
+
+  pick_guarded_tagged :: (t: Tagged, flag: Bool) -> Utf8 {
+    match t {
+      Tagged { text: "a", count } if flag => `yes-${count}`
+      Tagged { text: "a", count } => `old-${count}`
+      _ => "other"
+    }
+  }
+
   literal_patterns :: test {
     expect.eq(pick_bool(true), "yes")
     expect.eq(pick_bool(false), "no")
@@ -56,5 +120,28 @@ wave2_literal_patterns :: package {
     expect.eq(pick_bytes(b"\x00\xff"), "magic")
     expect.eq(pick_bytes(b""), "empty")
     expect.eq(pick_bytes(b"\x01"), "other")
+    expect.eq(pick_wrapped_text(Some("a")), "a")
+    expect.eq(pick_wrapped_text(Some("b")), "b")
+    expect.eq(pick_wrapped_text(Some("c")), "some")
+    expect.eq(pick_wrapped_text(None), "none")
+    expect.eq(pick_wrapped_bytes(Some(b"\x00\xff")), "magic")
+    expect.eq(pick_wrapped_bytes(Some(b"")), "empty")
+    expect.eq(pick_wrapped_bytes(Some(b"\x01")), "some")
+    expect.eq(pick_wrapped_bytes(None), "none")
+    expect.eq(pick_wrapped_decimal(Some(1.50)), "known")
+    expect.eq(pick_wrapped_decimal(Some(-0.25)), "neg")
+    expect.eq(pick_wrapped_decimal(Some(2.00)), "some")
+    expect.eq(pick_wrapped_decimal(None), "none")
+    expect.eq(pick_bundle(Bundle(text: "a", data: b"\x00", amount: 1.50)), "exact")
+    expect.eq(pick_bundle(Bundle(text: "a", data: b"\x01", amount: 2.00)), "a-one")
+    expect.eq(pick_bundle(Bundle(text: "a", data: b"\x02", amount: 2.00)), "a")
+    expect.eq(pick_bundle(Bundle(text: "z", data: b"\x00", amount: 1.50)), "other")
+    expect.eq(pick_guarded_nested(Some("a"), true), "a-true")
+    expect.eq(pick_guarded_nested(Some("a"), false), "a-false")
+    expect.eq(pick_guarded_nested(Some("b"), true), "b-true")
+    expect.eq(pick_guarded_nested(Some("b"), false), "other")
+    expect.eq(pick_guarded_tagged(Tagged(text: "a", count: 5), true), "yes-5")
+    expect.eq(pick_guarded_tagged(Tagged(text: "a", count: 5), false), "old-5")
+    expect.eq(pick_guarded_tagged(Tagged(text: "z", count: 5), true), "other")
   }
 }
