@@ -2777,6 +2777,7 @@ impl<'a> Parser<'a> {
                 is_fn: true,
                 decimal_args: Vec::new(),
                 array_dims: Vec::new(),
+                array_dim_spellings: Vec::new(),
                 optional: false,
                 ret,
                 span: Span::new(open.span.start, self.last_end),
@@ -2794,7 +2795,7 @@ impl<'a> Parser<'a> {
         if path == ["Decimal"] && self.eat(&TokenKind::Lt).is_some() {
             let scale = self.peek().clone();
             if !matches!(scale.kind, TokenKind::Int) {
-                self.error_here("Decimal scale must be a decimal integer literal");
+                self.error_here("Decimal scale must be an integer literal");
             } else {
                 self.bump();
                 decimal_args.push(scale.span.text(self.src).to_string());
@@ -2831,6 +2832,7 @@ impl<'a> Parser<'a> {
             is_fn: false,
             decimal_args,
             array_dims: Vec::new(),
+            array_dim_spellings: Vec::new(),
             optional: false,
             ret: None,
             span: Span::new(fspan.start, self.last_end),
@@ -2845,7 +2847,7 @@ impl<'a> Parser<'a> {
             self.bump();
             let token = self.peek().clone();
             if !matches!(token.kind, TokenKind::Int) {
-                self.error_here("an array length must be a decimal integer literal");
+                self.error_here("an array length must be an integer literal");
                 break;
             }
             self.bump();
@@ -2858,7 +2860,10 @@ impl<'a> Parser<'a> {
                     token.col,
                 ),
                 Ok(magnitude) => match u64::try_from(magnitude) {
-                    Ok(length) => ty.array_dims.push(length),
+                    Ok(length) => {
+                        ty.array_dims.push(length);
+                        ty.array_dim_spellings.push(raw.to_string());
+                    }
                     Err(_) => self.error(
                         "an array length does not fit in 64 bits".to_string(),
                         token.span,

@@ -1094,6 +1094,14 @@ fn array_lengths_accept_digit_separators() {
 }
 
 #[test]
+fn array_lengths_accept_radix_and_formatter_preserves_spelling() {
+    let file = parse_ok("a :: package {\n  S :: struct {\n    xs: I64[0x4][0b10][0o7]\n  }\n}\n");
+    assert_eq!(first_struct(&file).fields[0].ty.array_dims, vec![4, 2, 7]);
+    let formatted = format_file(&file);
+    assert!(formatted.contains("I64[0x4][0b10][0o7]"), "{formatted}");
+}
+
+#[test]
 fn jsx_braces_continue_expressions_across_lines() {
     let file = parse_ok(
         "a :: package {\n  f :: (a: Bool, b: Bool) -> Element {\n    <B value={a\n      && b}>{a\n      && b}</B>\n  }\n}\n",

@@ -1791,9 +1791,13 @@ fn type_text(ty: &Type) -> String {
         }
         out
     };
-    for length in &ty.array_dims {
+    for (index, length) in ty.array_dims.iter().enumerate() {
         out.push('[');
-        out.push_str(&length.to_string());
+        if let Some(raw) = ty.array_dim_spellings.get(index) {
+            out.push_str(raw);
+        } else {
+            out.push_str(&length.to_string());
+        }
         out.push(']');
     }
     if ty.optional {

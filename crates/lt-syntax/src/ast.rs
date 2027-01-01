@@ -339,6 +339,9 @@ pub struct Type {
     /// `T[3]`: an array of three elements. Dimensions are written outermost
     /// first, so `T[3][4]` is three rows of four.
     pub array_dims: Vec<u64>,
+    /// Written spelling for each array dimension (for example `0x4`), so the
+    /// formatter can preserve radix literals; empty for synthetic types.
+    pub array_dim_spellings: Vec<String>,
     /// `T?` sugar for `Option<T>`.
     pub optional: bool,
     /// Return type of `(A, B) -> R`; `None` for every other type.

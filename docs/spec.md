@@ -479,7 +479,8 @@ Inserting an existing key preserves its position and overwrites its value.
 `T[N]` is core array syntax; its receiver functions belong to `std` package
 `array` (`array :: use "std"`), and there is no separate `Array<T, N>` type
 name. The length is part of the type. Dimensions are written outermost first: `I64[2][4]` is two rows of four.
-`N` is a decimal integer literal and must be at least 1.
+`N` is an integer literal (decimal or lowercase `0x`/`0b`/`0o`) and must be at
+least 1; the formatter preserves its written spelling.
 
 ```lt
 Point :: struct {

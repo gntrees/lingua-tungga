@@ -305,6 +305,148 @@ int main(void) {
     assert!(Command::new(&binary).status().unwrap().success());
 }
 
+fn rewrite_ts_runtime_imports(source: &str) -> String {
+    let mut rewritten = String::with_capacity(source.len() + 32);
+    let mut rest = source;
+    while let Some(pos) = rest.find("from \"./") {
+        let after = &rest[pos + "from \"./".len()..];
+        let Some(quote) = after.find('"') else {
+            break;
+        };
+        let module = &after[..quote];
+        let with_ext = if module.ends_with(".ts") {
+            module.to_string()
+        } else {
+            format!("{module}.ts")
+        };
+        rewritten.push_str(&rest[..pos]);
+        rewritten.push_str("from \"./");
+        rewritten.push_str(&with_ext);
+        rewritten.push('"');
+        rest = &after[quote + 1..];
+    }
+    rewritten.push_str(rest);
+    rewritten
+}
+
+fn output_text(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn run_emitted_failing_test(
+    dir: &Path,
+    entry: &Path,
+    package: &str,
+    test_fn: &str,
+    target: &str,
+    expected: &[&str],
+) {
+    let output = match target {
+        "c" | "go" | "rs" => {
+            let out = dir.join(format!("out-{target}-{package}"));
+            Command::new(bin())
+                .args(["test", "-t", target, "--run"])
+                .arg(entry)
+                .arg("--out")
+                .arg(&out)
+                .output()
+                .unwrap()
+        }
+        "py" => {
+            let out = dir.join(format!("out-py-{package}"));
+            let status = Command::new(bin())
+                .args(["test", "-t", "py"])
+                .arg(entry)
+                .arg("--out")
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(status.success(), "py emit failed");
+            let script = format!(
+                "import sys; sys.path.insert(0, {:?}); from tests.test_{package} import test_{test_fn}; test_{test_fn}()",
+                out.join("py").to_string_lossy()
+            );
+            Command::new("python3")
+                .args(["-c", &script])
+                .output()
+                .unwrap()
+        }
+        "ts" => {
+            let out = dir.join(format!("out-ts-{package}"));
+            let status = Command::new(bin())
+                .args(["test", "-t", "ts"])
+                .arg(entry)
+                .arg("--out")
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(status.success(), "ts emit failed");
+            let run_dir = dir.join(format!("ts-run-{package}"));
+            let runtime_dst = run_dir.join("_lingua_rt");
+            let tests_dst = run_dir.join("tests");
+            std::fs::create_dir_all(&runtime_dst).unwrap();
+            std::fs::create_dir_all(&tests_dst).unwrap();
+            let emitted = out.join("ts");
+            for item in std::fs::read_dir(emitted.join("_lingua_rt")).unwrap() {
+                let path = item.unwrap().path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    std::fs::write(
+                        runtime_dst.join(path.file_name().unwrap()),
+                        rewrite_ts_runtime_imports(&source),
+                    )
+                    .unwrap();
+                }
+            }
+            for item in std::fs::read_dir(emitted.join("tests")).unwrap() {
+                let path = item.unwrap().path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    let source =
+                        source.replace("from \"../_lingua_rt\"", "from \"../_lingua_rt/index.ts\"");
+                    std::fs::write(tests_dst.join(path.file_name().unwrap()), source).unwrap();
+                }
+            }
+            let vitest = run_dir.join("node_modules").join("vitest");
+            std::fs::create_dir_all(&vitest).unwrap();
+            std::fs::write(
+                vitest.join("package.json"),
+                r#"{"name":"vitest","type":"module","main":"index.js"}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                vitest.join("index.js"),
+                "export function describe(name, fn) { fn(); }\nexport function it(name, fn) { fn(); }\n",
+            )
+            .unwrap();
+            Command::new("node")
+                .args([
+                    "--experimental-strip-types",
+                    &format!("tests/{package}.test.ts"),
+                ])
+                .current_dir(&run_dir)
+                .output()
+                .unwrap()
+        }
+        other => panic!("unsupported target {other}"),
+    };
+    let text = output_text(&output);
+    assert!(
+        !output.status.success(),
+        "{target}: expected failing test, got success:\n{text}"
+    );
+    for needle in expected {
+        assert!(
+            text.contains(needle),
+            "{target}: expected {needle:?} in output:\n{text}"
+        );
+    }
+}
+
 #[test]
 fn utf8_repeat_length_overflow_is_consistent_across_targets() {
     let dir = temp_dir("repeat-overflow");
@@ -321,120 +463,44 @@ fn utf8_repeat_length_overflow_is_consistent_across_targets() {
 "#,
     )
     .unwrap();
-
-    for target in ["c", "go", "rs"] {
-        let out = dir.join(format!("out-{target}"));
-        let output = Command::new(bin())
-            .args(["test", "-t", target, "--run"])
-            .arg(&entry)
-            .arg("--out")
-            .arg(&out)
-            .output()
-            .unwrap();
-        assert!(
-            !output.status.success(),
-            "{target}: expected overflow failure, got success"
-        );
-        let combined = format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            combined.contains("utf8.repeat length overflow"),
-            "{target}: {combined}"
+    for target in ["c", "go", "rs", "py", "ts"] {
+        run_emitted_failing_test(
+            &dir,
+            &entry,
+            "repeat_overflow",
+            "overflow",
+            target,
+            &["utf8.repeat length overflow"],
         );
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
-    let py_out = dir.join("out-py");
-    let status = Command::new(bin())
-        .args(["test", "-t", "py"])
-        .arg(&entry)
-        .arg("--out")
-        .arg(&py_out)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let py_script = format!(
-        "import sys; sys.path.insert(0, {:?}); import lt_runtime as lt; lt.utf8_repeat('ab', 18446744073709551615)",
-        py_out.join("py").to_string_lossy()
-    );
-    let output = Command::new("python3")
-        .args(["-c", &py_script])
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "py: expected overflow failure");
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        combined.contains("utf8.repeat length overflow"),
-        "py: {combined}"
-    );
+#[test]
+fn expect_contains_failure_names_missing_value_across_targets() {
+    let dir = temp_dir("expect-contains-failure");
+    let entry = dir.join("expect_contains_fail.lt");
+    std::fs::write(
+        &entry,
+        r#"expect_contains_fail :: package {
+  expect :: use "std"
 
-    let ts_out = dir.join("out-ts");
-    let status = Command::new(bin())
-        .args(["test", "-t", "ts"])
-        .arg(&entry)
-        .arg("--out")
-        .arg(&ts_out)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let runtime_src = ts_out.join("ts").join("_lingua_rt");
-    let runtime_dst = dir.join("ts_runtime");
-    std::fs::create_dir_all(&runtime_dst).unwrap();
-    for item in std::fs::read_dir(&runtime_src).unwrap() {
-        let path = item.unwrap().path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
-            let name = path.file_name().unwrap();
-            let source = std::fs::read_to_string(&path).unwrap();
-            let mut rewritten = String::with_capacity(source.len() + 32);
-            let mut rest = source.as_str();
-            while let Some(pos) = rest.find("from \"./") {
-                let after = &rest[pos + "from \"./".len()..];
-                if let Some(quote) = after.find('"') {
-                    let module = &after[..quote];
-                    let with_ext = if module.ends_with(".ts") {
-                        module.to_string()
-                    } else {
-                        format!("{module}.ts")
-                    };
-                    rewritten.push_str(&rest[..pos]);
-                    rewritten.push_str("from \"./");
-                    rewritten.push_str(&with_ext);
-                    rewritten.push('"');
-                    rest = &after[quote + 1..];
-                } else {
-                    break;
-                }
-            }
-            rewritten.push_str(rest);
-            std::fs::write(runtime_dst.join(name), rewritten).unwrap();
-        }
+  missing :: test {
+    expect.contains("hello", "zzz")
+  }
+}
+"#,
+    )
+    .unwrap();
+    for target in ["c", "go", "rs", "py", "ts"] {
+        run_emitted_failing_test(
+            &dir,
+            &entry,
+            "expect_contains_fail",
+            "missing",
+            target,
+            &["expected container to contain", "zzz"],
+        );
     }
-    let output = Command::new("node")
-        .args([
-            "--experimental-strip-types",
-            "--input-type=module",
-            "-e",
-            "import('./index.ts').then((m) => { m.utf8Repeat('ab', 18446744073709551615n); });",
-        ])
-        .current_dir(&runtime_dst)
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "ts: expected overflow failure");
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        combined.contains("utf8.repeat length overflow"),
-        "ts: {combined}"
-    );
-
     let _ = std::fs::remove_dir_all(&dir);
 }
