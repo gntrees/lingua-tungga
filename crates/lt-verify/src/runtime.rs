@@ -212,7 +212,7 @@ fn eval_int_builtin(op: &str, args: &[Val]) -> EvalResult<Val> {
                 _ => unreachable!(),
             }
         }
-        other => return Err(format!("unknown int builtin '{}'", other)),
+        other => return Err(unsupported_wave1_error(&format!("int.{other}"))),
     };
     match res {
         Ok(v) => Ok(ok(fixed(ty, v))),
@@ -895,6 +895,9 @@ fn eval_call(
         }
     }
     if let ExprKind::Field { base, name } = &callee.kind {
+        if is_unsupported_wave1_method(name) {
+            return Err(unsupported_wave1_error(name));
+        }
         let base_val = eval_expr(base, env, rt, ctx)?;
         return call_method(base_val, name, &args, rt.ir, rt, ctx);
     }
@@ -914,7 +917,13 @@ fn eval_call(
                 };
             }
             let method = parts.last().unwrap().as_str();
+            if is_unsupported_wave1_method(method) {
+                return Err(unsupported_wave1_error(method));
+            }
             return call_method(cur, method, &args, rt.ir, rt, ctx);
+        }
+        if is_unsupported_wave1_module_call(parts) {
+            return Err(unsupported_wave1_error(&parts.join(".")));
         }
         let name = parts.join(".");
         if name == "Some" || name == "Ok" || name == "Err" {
@@ -1144,6 +1153,49 @@ fn eval_call(
         _ => Err("callee is not callable".to_string()),
     }
 }
+/// Wave 1 helper additions are explicitly unsupported in the verifier's
+/// contract/spec evaluator. They must surface as `unknown: unsupported-construct`
+/// instead of being evaluated through the shared interpreter dispatcher or
+/// failing with a misleading arity/runtime error.
+pub(crate) fn is_unsupported_wave1_module_call(parts: &[String]) -> bool {
+    parts.len() == 2
+        && matches!(
+            (parts[0].as_str(), parts[1].as_str()),
+            ("utf8", "byte_len")
+                | ("utf8", "utf16_len")
+                | ("utf8", "find")
+                | ("utf8", "lines")
+                | ("utf8", "repeat")
+                | ("dict", "empty")
+                | ("set", "is_subset")
+                | ("set", "is_superset")
+                | ("set", "symmetric_difference")
+                | ("int", "abs")
+                | ("expect", "contains")
+        )
+}
+
+pub(crate) fn is_unsupported_wave1_method(method: &str) -> bool {
+    matches!(
+        method,
+        "byte_len"
+            | "utf16_len"
+            | "find"
+            | "lines"
+            | "repeat"
+            | "is_subset"
+            | "is_superset"
+            | "symmetric_difference"
+    )
+}
+
+fn unsupported_wave1_error(label: &str) -> String {
+    format!(
+        "{}: builtin `{label}` is not implemented",
+        UNSUPPORTED_CONSTRUCT
+    )
+}
+
 fn builtin_module_call(
     owner: &str,
     method: &str,

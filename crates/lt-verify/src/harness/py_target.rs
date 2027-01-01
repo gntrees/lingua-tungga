@@ -634,10 +634,14 @@ def ltvMethod(base, name, arg_list):
             return ltvStr("".join(chars[start:end]))
         if name == "parse_int" and len(args) == 0:
             trimmed = _ltv_trim_ascii(text)
+            negative = trimmed[:1] == "-"
             digits = trimmed[1:] if trimmed[:1] in ("+", "-") else trimmed
             if not digits or not all("0" <= ch <= "9" for ch in digits):
                 return ltvNone()
-            value = int(trimmed)
+            significant = digits.lstrip("0") or "0"
+            if len(significant) > 19:
+                return ltvNone()
+            value = -int(significant) if negative else int(significant)
             if value < -9223372036854775808 or value > 9223372036854775807:
                 return ltvNone()
             return ltvSome(("int", value))

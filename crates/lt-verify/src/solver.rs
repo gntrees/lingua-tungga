@@ -939,6 +939,9 @@ fn is_unimplemented_builtin_call(parts: &[String]) -> bool {
     if parts.len() < 2 {
         return false;
     }
+    if crate::runtime::is_unsupported_wave1_module_call(parts) {
+        return true;
+    }
     let first = parts[0].as_str();
     let last = parts[parts.len() - 1].as_str();
     if matches!(
@@ -1096,6 +1099,9 @@ fn eval_method_sym(
 ) -> UR<SV> {
     for a in args {
         eval_sym(&a.e, env, ctx, mode)?;
+    }
+    if crate::runtime::is_unsupported_wave1_method(method) {
+        return Err(Unknown::new("unsupported-construct"));
     }
     match method {
         "is_some" => match base {

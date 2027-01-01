@@ -529,6 +529,55 @@ fn expect_contains_evaluates_needle_once_across_targets() {
 }
 
 #[test]
+fn python_parse_int_handles_long_digit_strings() {
+    let dir = temp_dir("parse-int-long-py");
+    let entry = dir.join("parse_long.lt");
+    let long_digits = "9".repeat(5000);
+    let leading_zero_digits = format!("{}1", "0".repeat(5000));
+    let source = r#"parse_long_py :: package {
+  expect, utf8 :: use "std"
+
+  long_cases :: test {
+    expect.eq(utf8.parse_int("__LONG_DIGITS__"), None)
+    expect.eq(utf8.parse_int("__ZERO_DIGITS__"), Some(1))
+  }
+}
+"#
+    .replace("__LONG_DIGITS__", &long_digits)
+    .replace("__ZERO_DIGITS__", &leading_zero_digits);
+    std::fs::write(&entry, source).unwrap();
+    let out = dir.join("out-py");
+    let emit = Command::new(bin())
+        .args(["test", "-t", "py"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        emit.status.success(),
+        "py emit failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&emit.stdout),
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let script = format!(
+        "import sys; sys.path.insert(0, {:?}); from tests.test_parse_long_py import test_long_cases; test_long_cases()",
+        out.join("py").to_string_lossy()
+    );
+    let output = Command::new("python3")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "py parse_int long digits failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn expect_contains_failure_names_missing_value_across_targets() {
     let dir = temp_dir("expect-contains-failure");
     let entry = dir.join("expect_contains_fail.lt");

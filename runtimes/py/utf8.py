@@ -427,10 +427,16 @@ def utf8_repeat(value: str, count: int) -> str:
 
 def utf8_parse_int(value: str) -> Opt[int]:
     text = _trim_ascii(value)
+    negative = text[:1] == "-"
     digits = text[1:] if text[:1] in ("+", "-") else text
     if not digits or not all(char in "0123456789" for char in digits):
         return None_()
-    parsed = int(text)
+    # Bound the digit count before calling int(): Python 3.11+ rejects very
+    # long digit strings with ValueError instead of parsing them.
+    significant = digits.lstrip("0") or "0"
+    if len(significant) > 19:
+        return None_()
+    parsed = -int(significant) if negative else int(significant)
     if parsed < -(1 << 63) or parsed > (1 << 63) - 1:
         return None_()
     return Some(parsed)
