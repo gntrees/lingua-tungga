@@ -3087,9 +3087,13 @@ fn declared_visibility<'a>(
 ) -> DeclaredVisibility<'a> {
     let target = &program.modules[module];
     if target.ast.exposures.is_empty() {
-        // Synthetic std/prelude modules have no exposure list; user packages
-        // always expose through an `expose` block.
-        return DeclaredVisibility::Public;
+        // Synthetic std modules have no exposure list; user packages always
+        // expose through an `expose` block.
+        return if target.is_stdlib {
+            DeclaredVisibility::Public
+        } else {
+            DeclaredVisibility::Private
+        };
     }
     for exposure in &target.ast.exposures {
         for item in &exposure.items {
