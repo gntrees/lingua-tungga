@@ -599,8 +599,8 @@ fn comment_before_a_multi_import_stays_before_the_line() {
 #[test]
 fn formatter_rejects_comments_inside_import_specs_and_items() {
     for src in [
-        "a :: package {\n  list, // between specs\n  map :: use\n}\n",
-        "a :: package {\n  list { A, // between items\n  B } :: use\n}\n",
+        "a :: package {\n  list,\n  // between specs\n  map :: use\n}\n",
+        "a :: package {\n  list { A,\n  // between items\n  B } :: use\n}\n",
     ] {
         let lexed = lt_syntax::tokenize_full(src);
         let out = parse(src);
@@ -611,6 +611,15 @@ fn formatter_rejects_comments_inside_import_specs_and_items() {
             "{error:?}"
         );
     }
+    let inline = "a :: package {\n  list, // between specs\n  map :: use\n}\n";
+    let lexed = lt_syntax::tokenize_full(inline);
+    let out = parse(inline);
+    let error =
+        lt_syntax::format_file_with_comments(&out.file, inline, &lexed.comments).unwrap_err();
+    assert!(
+        error.message.contains("inline comments are not allowed"),
+        "{error:?}"
+    );
 }
 
 #[test]

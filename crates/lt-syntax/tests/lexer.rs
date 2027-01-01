@@ -222,6 +222,24 @@ fn inline_comments_are_rejected_and_standalone_comments_are_allowed() {
         "many comments on one line took {:?}",
         started.elapsed()
     );
+    let many_lines = "x :: 1 // c\n".repeat(2000);
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many_lines);
+    assert_eq!(errors.len(), 2000);
+    assert!(
+        started.elapsed().as_secs_f64() < 1.0,
+        "many inline comments took {:?}",
+        started.elapsed()
+    );
+    let many_inline = format!("{}x", "a /* c */ + ".repeat(600));
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many_inline);
+    assert_eq!(errors.len(), 600);
+    assert!(
+        started.elapsed().as_secs_f64() < 1.0,
+        "many inline block comments took {:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! three different things (block end, interpolation end, JSX expression end)
 //! without the parser having to re-lex anything.
 
-use crate::span::{line_col_at, Span};
+use crate::span::{line_cols_at, Span};
 use crate::token::{LexError, Token, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,15 +177,19 @@ impl<'a> Lexer<'a> {
             }
         }
         let inline = inline_comment_flags(self.src, &self.comments);
-        let inline_errors: Vec<LexError> = self
+        let inline_spans: Vec<&Span> = self
             .comments
             .iter()
             .zip(inline)
             .filter(|(_, is_inline)| *is_inline)
-            .map(|(span, _)| {
-                let pos = line_col_at(self.src, span.start);
-                LexError::error(INLINE_COMMENT_MESSAGE, *span, pos.line, pos.col)
-            })
+            .map(|(span, _)| span)
+            .collect();
+        let offsets: Vec<usize> = inline_spans.iter().map(|span| span.start).collect();
+        let positions = line_cols_at(self.src, &offsets);
+        let inline_errors: Vec<LexError> = inline_spans
+            .iter()
+            .zip(positions)
+            .map(|(span, pos)| LexError::error(INLINE_COMMENT_MESSAGE, **span, pos.line, pos.col))
             .collect();
         self.errors.extend(inline_errors);
         LexOutput {
