@@ -1578,6 +1578,7 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NameRule {
     PascalCase,
+    TypeAlias,
     SnakeCase,
     UpperSnakeCase,
     LowercaseSnake,
@@ -1659,6 +1660,10 @@ fn is_pascal_case(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+fn is_type_alias_name(name: &str) -> bool {
+    is_pascal_case(name) && name.chars().any(|ch| ch.is_ascii_lowercase())
+}
+
 fn is_snake_case(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -1704,7 +1709,7 @@ fn decl_name(
     } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), NameRule::UpperSnakeCase));
     } else if let Some(declaration) = module.aliases.iter().find(|item| item.span == decl) {
-        found = Some((declaration.name.clone(), NameRule::PascalCase));
+        found = Some((declaration.name.clone(), NameRule::TypeAlias));
     } else {
         for strukt in &module.structs {
             if let Some(field) = strukt.fields.iter().find(|item| item.span == decl) {
@@ -1877,7 +1882,7 @@ fn rename_target(
             module
                 .aliases
                 .iter()
-                .map(|item| (&item.name, item.span, NameRule::PascalCase)),
+                .map(|item| (&item.name, item.span, NameRule::TypeAlias)),
         );
     for (name, decl, name_rule) in items {
         if name != &word {
@@ -2070,6 +2075,16 @@ fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String
     match target.name_rule {
         NameRule::PascalCase if !is_pascal_case(new_name) => {
             return Err(format!("type `{new_name}` must be `PascalCase`"));
+        }
+        NameRule::TypeAlias if !is_pascal_case(new_name) => {
+            return Err(format!(
+                "type alias `{new_name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`)"
+            ));
+        }
+        NameRule::TypeAlias if !is_type_alias_name(new_name) => {
+            return Err(format!(
+                "type alias `{new_name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names are reserved for `UPPER_SNAKE_CASE` bindings"
+            ));
         }
         NameRule::SnakeCase if !is_snake_case(new_name) => {
             return Err(format!("name `{new_name}` must be `snake_case`"));

@@ -2216,3 +2216,57 @@ fn type_alias_hover_definition_rename_and_symbols() {
         "declaration and both uses renamed: {changes:?}"
     );
 }
+
+#[test]
+fn type_alias_rename_requires_lowercase_without_restricting_other_types() {
+    let text = r#"a :: package {
+  Name :: Utf8
+  Box :: struct { x: I64 }
+
+  expose { Name, Box }
+}
+"#;
+    let alias_line = text
+        .lines()
+        .position(|line| line.contains("Name :: Utf8"))
+        .unwrap();
+    let alias_col = text.lines().nth(alias_line).unwrap().find("Name").unwrap();
+    let struct_line = text
+        .lines()
+        .position(|line| line.contains("Box :: struct"))
+        .unwrap();
+    let struct_col = text.lines().nth(struct_line).unwrap().find("Box").unwrap();
+    let responses = open_text("alias-name-rule", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": alias_line, "character": alias_col + 1},
+                "newName": "URL"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": alias_line, "character": alias_col + 1},
+                "newName": "ID"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": struct_line, "character": struct_col + 1},
+                "newName": "URL"
+            }}),
+        ]
+    });
+    for id in [2, 3] {
+        let rejected = raw_response(&responses, id);
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("at least one lowercase letter")),
+            "uppercase-only alias rename must be rejected: {rejected}"
+        );
+    }
+    let accepted = raw_response(&responses, 4);
+    assert!(
+        accepted.get("result").is_some(),
+        "struct rename keeps ordinary PascalCase: {accepted}"
+    );
+}
