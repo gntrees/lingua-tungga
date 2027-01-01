@@ -3,7 +3,9 @@ api_shape :: package {
     value: I64
   }
 
-  export api reveal :: (s: Secret) -> I64 {
+  reveal :: api (s: Secret) -> I64 {
     s.value
   }
+
+  expose { reveal }
 }

@@ -80,13 +80,15 @@ fn run_python(dir: &Path, script: &str) {
 #[test]
 fn json_number_only_packages_select_option_and_import() {
     let source = r#"json_only :: package {
-  json { JsonNumber } :: import "std"
+  json { JsonNumber } :: use "std"
 
-  export Raw :: struct {
+  Raw :: struct {
     raw: JsonNumber
   }
 
-  export api echo :: (value: JsonNumber) -> JsonNumber { value }
+  echo :: api (value: JsonNumber) -> JsonNumber { value }
+
+  expose { Raw, echo }
 }
 "#;
     let (dir, files) = emit_source(source, "json_only");
@@ -105,9 +107,11 @@ fn json_number_only_packages_select_option_and_import() {
 #[test]
 fn utf16_supports_all_ordering_comparisons() {
     let source = r#"text_order :: package {
-  export api ordered :: (a: Utf16, b: Utf16) -> Bool {
+  ordered :: api (a: Utf16, b: Utf16) -> Bool {
     a < b && a <= b && b > a && b >= a && !(b < a) && !(a > b) && !(b <= a) && !(a >= b)
   }
+
+  expose { ordered }
 }
 "#;
     let (dir, _files) = emit_source(source, "text_order");
@@ -133,8 +137,10 @@ fn specialized_generic_to_string_override_matches_exact_instantiation() {
 
   to_string :: (w: Wrap<I64>) -> Utf8 { "int-wrap" }
 
-  export api wrap_specialized :: () -> Utf8 { `${Wrap(value: 7)}` }
-  export api wrap_plain :: () -> Utf8 { `${Wrap(value: "s")}` }
+  wrap_specialized :: api () -> Utf8 { `${Wrap(value: 7)}` }
+  wrap_plain :: api () -> Utf8 { `${Wrap(value: "s")}` }
+
+  expose { wrap_plain, wrap_specialized }
 }
 "#;
     let (dir, _files) = emit_source(source, "special_override");
@@ -156,8 +162,10 @@ fn generic_to_string_override_applies_to_every_instantiation() {
 
   to_string<T> :: (b: Boxed<T>) -> Utf8 { "generic" }
 
-  export api wrap_int :: () -> Utf8 { `${Boxed(value: 7)}` }
-  export api wrap_str :: () -> Utf8 { `${Boxed(value: "s")}` }
+  wrap_int :: api () -> Utf8 { `${Boxed(value: 7)}` }
+  wrap_str :: api () -> Utf8 { `${Boxed(value: "s")}` }
+
+  expose { wrap_int, wrap_str }
 }
 "#;
     let (dir, _files) = emit_source(source, "generic_override");
@@ -173,12 +181,12 @@ assert m.wrap_str() == "generic", m.wrap_str()
 #[test]
 fn shadowed_match_and_lambda_bindings_restore_outer_types() {
     let source = r#"scope_vars :: package {
-  export api E :: enum {
+  E :: api enum {
     A
     B
   }
 
-  export api variant_shadow :: () -> Utf8 {
+  variant_shadow :: api () -> Utf8 {
     x: I64 :: 7
     match Some(true) {
       Some(x) => `${x}`
@@ -186,7 +194,7 @@ fn shadowed_match_and_lambda_bindings_restore_outer_types() {
     }
   }
 
-  export api arm_restore :: () -> Utf8 {
+  arm_restore :: api () -> Utf8 {
     x: Bool :: true
     n :: match Some(5) {
       Some(x) => `${x}`
@@ -195,13 +203,13 @@ fn shadowed_match_and_lambda_bindings_restore_outer_types() {
     `${n}:${x}`
   }
 
-  export api lambda_shadow :: () -> Utf8 {
+  lambda_shadow :: api () -> Utf8 {
     x: I64 :: 7
     y :: ((x: Bool) => `${x}`)(true)
     `${y}:${x}`
   }
 
-  export api catchall_restore :: (e: E) -> Utf8 {
+  catchall_restore :: api (e: E) -> Utf8 {
     x: Bool :: true
     y :: match e {
       E.A => "a"
@@ -209,6 +217,8 @@ fn shadowed_match_and_lambda_bindings_restore_outer_types() {
     }
     `${y}:${x}`
   }
+
+  expose { E, arm_restore, catchall_restore, lambda_shadow, variant_shadow }
 }
 "#;
     let (dir, _files) = emit_source(source, "scope_vars");
@@ -227,16 +237,18 @@ assert m.catchall_restore(m.E.b) == "E.B:true", m.catchall_restore(m.E.b)
 #[test]
 fn handle_bearing_api_structs_copy_mutable_fields_at_the_boundary() {
     let source = r#"handle_copy :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export api Opaque :: handle
+  Opaque :: api handle
 
-  export api Session :: struct {
+  Session :: api struct {
     conn: Opaque
     flags: List<Bool>
   }
 
-  export api echo :: (s: Session) -> Session { s }
+  echo :: api (s: Session) -> Session { s }
+
+  expose { Opaque, Session, echo }
 }
 "#;
     let (dir, _files) = emit_source(source, "handle_copy");
@@ -266,8 +278,10 @@ fn specialized_override_matches_after_generic_constructor_return() {
 
   mk<T> :: (x: T) -> Wrap<T> { Wrap(value: x) }
 
-  export api via_mk_int :: () -> Utf8 { `${mk(7)}` }
-  export api via_mk_str :: () -> Utf8 { `${mk("s")}` }
+  via_mk_int :: api () -> Utf8 { `${mk(7)}` }
+  via_mk_str :: api () -> Utf8 { `${mk("s")}` }
+
+  expose { via_mk_int, via_mk_str }
 }
 "#;
     let (dir, _files) = emit_source(source, "generic_ctor_override");
@@ -283,13 +297,15 @@ assert m.via_mk_str() == "Wrap(value: s)", m.via_mk_str()
 #[test]
 fn nested_generic_instantiations_copy_mutable_fields_at_the_boundary() {
     let source = r#"nested_copy :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export api Wrap<T> :: struct {
+  Wrap<T> :: api struct {
     inner: T
   }
 
-  export api echo :: (w: Wrap<Wrap<List<Bool>>>) -> Wrap<Wrap<List<Bool>>> { w }
+  echo :: api (w: Wrap<Wrap<List<Bool>>>) -> Wrap<Wrap<List<Bool>>> { w }
+
+  expose { Wrap, echo }
 }
 "#;
     let (dir, _files) = emit_source(source, "nested_copy");
@@ -310,7 +326,7 @@ assert value.inner.inner == [True], value.inner.inner
 #[test]
 fn nested_named_metadata_survives_generic_container_returns() {
     let source = r#"nested_meta :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
   Wrap<T> :: struct {
     value: T
@@ -321,20 +337,22 @@ fn nested_named_metadata_survives_generic_container_returns() {
   opt_mk<T> :: (x: T) -> Option<Wrap<T>> { Some(Wrap(value: x)) }
   list_mk<T> :: (x: T) -> List<Wrap<T>> { [Wrap(value: x)] }
 
-  export api option_match :: () -> Utf8 {
+  option_match :: api () -> Utf8 {
     match opt_mk(7) {
       Some(w) => `${w}`
       None => "none"
     }
   }
 
-  export api list_loop :: () -> Utf8 {
+  list_loop :: api () -> Utf8 {
     found: Utf8 := "none"
     for w in list_mk(7) {
       found = `${w}`
     }
     found
   }
+
+  expose { list_loop, option_match }
 }
 "#;
     let (dir, _files) = emit_source(source, "nested_meta");
@@ -350,7 +368,7 @@ assert m.list_loop() == "int-wrap", m.list_loop()
 #[test]
 fn named_metadata_survives_builtin_and_try_unwrapping() {
     let source = r#"payload_meta :: package {
-  option :: import "std"
+  option :: use "std"
 
   Wrap<T> :: struct {
     value: T
@@ -360,13 +378,15 @@ fn named_metadata_survives_builtin_and_try_unwrapping() {
 
   opt_mk<T> :: (x: T) -> Option<Wrap<T>> { Some(Wrap(value: x)) }
 
-  export api unwrap_interpolate :: () -> Utf8 {
+  unwrap_interpolate :: api () -> Utf8 {
     `${option.unwrap_or(opt_mk(7), Wrap(value: 0))}`
   }
 
-  export api try_interpolate :: () -> Option<Utf8> {
+  try_interpolate :: api () -> Option<Utf8> {
     Some(`${opt_mk(7)?}`)
   }
+
+  expose { try_interpolate, unwrap_interpolate }
 }
 "#;
     let (dir, _files) = emit_source(source, "payload_meta");

@@ -3,7 +3,8 @@
 Status: research note, updated 2026-12-30 from the 2026-12-06 note. The five
 shipped targets are TypeScript, Python, Go, C, and Rust
 ([backends](../backends/index.md)). This note scores the remaining 15 plus
-those five against current v5 language and contract semantics. Companion to the
+those five against current v6 language and contract semantics (v6 Exposure/Use
+syntax and RHS contract modifiers; see [spec.md](../spec.md)). Companion to the
 `api` contract in [api-surface.md](api-surface.md), the target-native `api`
 mapping in [native-types.md](native-types.md), the low-level types in
 [low-level-types.md](low-level-types.md), and the type semantics in
@@ -44,8 +45,8 @@ semantics are:
 
 The contract surface is the current `api` surface: fixed-width integers,
 `Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, `Unit`,
-`Option`, `Result`, `T[N]`, thin `(A, B) -> R` function pointers, `api struct`,
-`api enum`, `api handle`, and `api` types that satisfy the target-native closure
+`Option`, `Result`, `T[N]`, thin `(A, B) -> R` function pointers, `api`-marked `struct`,
+`enum`, `handle`, and `api` types that satisfy the target-native closure
 rule ([api-surface.md](api-surface.md), [native-types.md](native-types.md)).
 Collections such as `List`, `Map`, `Dict`, `Set`, and `JsonNumber` are normal
 `api`-named types with target-native or documented fallback representations.
@@ -105,7 +106,7 @@ emitter and a thin runtime, **L** ≈ new object model or marshalling layer.
 A narrower probe than the matrix above: a struct field of type `R (*)(A, B)`
 (thin pointer, no captured environment), the struct passed and returned by
 value across the C ABI, and the pointer called or produced without a runtime
-trampoline. Current v5 `api` position `(A, B) -> R` is a thin `FnPtr`; C and Rust
+trampoline. Current v6 `api` position `(A, B) -> R` is a thin `FnPtr`; C and Rust
 target-native output uses thin C function pointers, while TypeScript, Python,
 and Go use the host function value. The opt-in C ABI profile uses the thin
 pointer representation.
@@ -138,7 +139,7 @@ struct value is native inside Go, but crossing `c-shared` marshals it.
   syntax: the backend emits a tag plus payload struct. `c-shared` is a real C
   ABI but links the Go runtime and GC.
 - **C.** The reference runtime-free profile: structs, array wrapper structs, and
-  tag+union enums are plain aggregates. Current v5 emits length-prefixed text
+  tag+union enums are plain aggregates. Current v6 emits length-prefixed text
   structs (`lt_utf8 {ptr,len}`, etc.), checked arithmetic helpers returning
   `Result<T, NumError>`, a runtime arena for dynamic values, and explicit text
   boundary helpers; signed overflow UB is never exposed to LT semantics.
@@ -205,7 +206,7 @@ once target work is authorized.
 
 **Existing baseline (S):** TypeScript, Python, Go, C, and Rust are the shipped
 five targets. Do not re-port; keep them as the conformance baseline and the
-reference for current v5 semantics (checked arithmetic, text types,
+reference for current v6 semantics (checked arithmetic, text types,
 `Decimal<S, W>`, `JsonNumber`, handles, thin `FnPtr`, explicit std imports).
 
 **Best future candidates (deferred; no selection made):**
@@ -247,7 +248,7 @@ Deferred with target expansion; none of these is scheduled.
    for fixed-width checked operations returning `Result<T, NumError>`,
    `Decimal<S, W>`, `JsonNumber`, and `Utf8`/`Ascii`/`Utf16`/`Utf32`/`Bytes` on
    Rust, Swift, C#, and C, with no reliance on host wrap or trap defaults.
-3. **C# NativeAOT ABI spike.** One `api struct` with an `InlineArray`, one
+3. **C# NativeAOT ABI spike.** One `api`-marked `struct` with an `InlineArray`, one
    manual tag+payload sum, a `Handle`, a thin `FnPtr`, and one `Utf8` as
    `{byte*, len}`; export via `UnmanagedCallersOnly` and call it from C.
    Confirms blittability and the text ownership rule.

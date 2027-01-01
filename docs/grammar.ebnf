@@ -1,23 +1,39 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v5.0 (low-level types; breaking post-v4)
+   Lingua Tungga — Grammar v6.0 (Exposure, Use declarations, RHS contract modifiers)
    Scope: `name :: package { ... }` and `name :: native { ... }` packages,
-   `[export] [api] Name [<Generics>] :: <declaration>` package items
-   (and the `[export] api abi` C ABI refinement),
-   `::` immutable bindings/definitions, `:=` mutable locals, `=`
-   assignment only, and no `let`/`fn` keywords.
-   v5 adds fixed-width integer types U8..U128, text types Ascii/Utf8/
-   Utf16/Utf32, fixed-scale Decimal<S[,W]> built-in syntax, bitwise/shift
-   operators, receiver conversions (ordinary method calls such as
-   `to_U8`/`try_to_I32`), `api(convert)`/`api(trap)` procedure modifiers,
-   and the `api abi` self-contained C ABI v1 refinement. `Int`, `Str`, and
-   dynamic `Decimal` are removed.
-   See docs/spec.md §5.1a-§5.1c, §6.7, and docs/design/low-level-types.md.
-   Import v5 amendment: several packages per file, imports scoped to a
-   package block, package-addressed imports, source-first import specs,
-   comma multi-import, contextual `as`, per-item `export`, and a trailing
-   dependency key string (`"std"` is the built-in stdlib dependency key).
-   `from` is no longer a keyword. Destructuring aliases use `source as local`.
-   See docs/spec.md §13, docs/import-v5.md, and docs/stdlib.md.
+   `Name [<Generics>] :: [api [abi] | api(convert) | api(trap)] <RHS>`
+   package items, trailing `expose { ... } [to Audience, ...]` clauses,
+   `::` immutable bindings/definitions, `:=` mutable locals, `=` assignment
+   only, and no `let`/`fn` keywords.
+   v6 is a breaking syntax and visibility cut:
+   - Contract modifiers `api`, `api abi`, and procedure boundary modes
+     `api(convert)`/`api(trap)` move after `::`. `api` precedes `abi`.
+   - Visibility is centralized in one or more trailing `expose` clauses at
+     the end of every package/native block:
+       expose { Name, ... }                    (* public exposure *)
+       expose { Name, ... } to billing, wallet/audit  (* qualified exposure *)
+     Exposed names are local declarations or imported local bindings listed
+     for Re-exposure. Wildcards, aliases, empty lists, duplicate items,
+     duplicate audiences, self-audiences, and comments inside lists are
+     compile errors.
+   - `use` replaces `import` in the existing source-first declaration shape:
+       spec, spec :: use ["key"]
+     `use` declarations stay inside the package block before the first
+     non-use item and share one dependency key per declaration.
+   - `expose`, `use`, `api`, and `abi` are active keywords. `to` is
+     contextual only in exposure clauses. `as` is contextual only in alias
+     positions. `from` remains an ordinary identifier. `import` and `export`
+     are freed ordinary identifiers; old v5 spellings are rejected with
+     targeted migration diagnostics and there is no dual grammar or
+     auto-migrator.
+   - v5 low-level types remain: fixed-width integer types U8..U128, text
+     types Ascii/Utf8/Utf16/Utf32, fixed-scale Decimal<S[,W]> built-in
+     syntax, bitwise/shift operators, receiver conversions (ordinary method
+     calls such as `to_U8`/`try_to_I32`), and the `api abi` self-contained
+     C ABI v1 refinement. `Int`, `Str`, and dynamic `Decimal` are removed.
+   See docs/spec.md §3, §6, §6.7, §6.8, §13, §17, docs/adr/0009-exposure-use-syntax-v6.md,
+   docs/design/low-level-types.md, docs/import-v5.md (historical syntax),
+   and docs/stdlib.md.
    Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
            `|` = alternative.
    ===================================================================== *)
@@ -27,126 +43,169 @@
 Program        = { PackageDecl } , EOF ;
 
 (* A file contains only package declarations; one or more per file. There are
-   no bare declarations and no top-level imports. A package declaration is
-   `name :: package { ... }` or the interface-only `name :: native { ... }`,
-   and takes no `export`, `api`, or `:=`. `native` is contextual after `::` in
-   a package header. The package name is `lowercase_snake`: [a-z][a-z0-9_]*. *)
+   no bare declarations and no top-level use declarations. A package
+   declaration is `name :: package { ... }` or the interface-only
+   `name :: native { ... }`, and takes no `export`, `api`, or `:=`. `native`
+   is contextual after `::` in a package header. The package name is
+   `lowercase_snake`: [a-z][a-z0-9_]*. *)
 PackageDecl    = PackageBlock | NativePackageBlock ;
-PackageBlock   = Identifier , "::" , "package" , "{" , { ImportDecl } , { PackageItem } , "}" ;
-NativePackageBlock = Identifier , "::" , "native" , "{" , { ImportDecl } , { NativeItem } , "}" ;
+PackageBlock   = Identifier , "::" , "package" , "{" ,
+                 { UseDecl } , { PackageItem } , { ExposureDecl } , "}" ;
+NativePackageBlock = Identifier , "::" , "native" , "{" ,
+                 { UseDecl } , { NativeItem } , { ExposureDecl } , "}" ;
 NativeItem     = StructDecl | EnumDecl | HandleDecl | NativeProcDecl | NativeBindingDecl ;
 
-(* Imports are declarations inside the package block and must precede the first
-   non-import item. `import (...)` groups do not exist; `:=` on an import is a
-   compile error (it is not in this production). A declaration holds one or
+(* Use declarations are inside the package block and must precede the first
+   non-use item. `use(...)` groups do not exist; `:=` on a use declaration is
+   a compile error (it is not in this production). A declaration holds one or
    more comma-separated specs sharing one trailing dependency key string.
 
    - Source package comes first: `source [as local] [{ items }]`.
    - `as` is contextual in alias positions only: package binding
-     (`source as local`) and import item alias (`source as local`), plus
+     (`source as local`) and use item alias (`source as local`), plus
      destructuring field alias. It is not an active keyword.
-   - The trailing string is the dependency key (`:: import "key"`); no string
+   - The trailing string is the dependency key (`:: use "key"`); no string
      resolves in the same dependency. `"std"` selects the built-in stdlib
      dependency (no lt.toml or lock entry). One dependency per declaration.
-   - `export` is per item inside `{ ... }`; it cannot prefix the declaration:
-       json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+   - `import` and `export` are ordinary identifiers in v6; old `:: import`,
+     per-item `export`, prefix `export`, and old v4/v5 forms are rejected
+     with targeted migration diagnostics.
    - Examples:
-       util :: import
-       post { Post } :: import "blog"
-       money as cash { Price as P } :: import "wallet"
-       list as arr, dict as obj :: import "std"
+       util :: use
+       post { Post } :: use "blog"
+       money as cash { Price as P } :: use "wallet"
+       list as arr, dict as obj :: use "std"
+       json { Value as JSONValue, parse }, utf8 { len as text_len } :: use "std"
    - No wildcard: `*` is not a valid source package. An empty item list is a
-     compile error. Old v4 spellings are rejected.
+     compile error, and a use item alias is `source as alias` (never
+     `alias :: source`). Use item lists have no trailing comma. Use item
+     names include the keyword-named `true`/`false` functions exported by
+     the standard `expect` package.
    - Item alias casing follows the bound declaration kind (types PascalCase,
      values/functions/packages snake_case). The package qualifier is never
-     re-exported. *)
-ImportDecl     = ImportSpec , { "," , ImportSpec } ,
-                 "::" , "import" , [ StringLit ] ;
+     re-exported.
+   - Comments are allowed before a use declaration, never inside it. *)
+UseDecl        = UseSpec , { "," , UseSpec } ,
+                 "::" , "use" , [ StringLit ] ;
 
-ImportSpec     = Identifier , [ "as" , Identifier ] ,
-                 [ "{" , ImportList , "}" ] ;
+UseSpec        = Identifier , [ "as" , Identifier ] ,
+                 [ "{" , UseList , "}" ] ;
 
-ImportList     = ImportItem , { "," , ImportItem } ;
+UseList        = UseItem , { "," , UseItem } ;
 
-ImportItem     = [ "export" ] , Identifier , [ "as" , Identifier ] ;
+UseItem        = ( SoftName | "true" | "false" ) ,
+                 [ "as" , Identifier ] ;
 
-(* Every value-bearing package item is name-first with `::`. `export` and `api`
-   are prefix modifiers in canonical order `export api` on package items;
-   import declarations use per-item `export` inside `{ ... }` instead. The ABI
-   contract refinement is written `export api abi` (the only accepted spelling
-   of `abi`). `struct`, `enum`, `handle`, `binding`, `procedure`, and `test`
-   are the allowed package-item RHS declaration forms. `api` applies to struct,
-   enum, handle, and procedure only; it does not apply to bindings, tests, or
-   imports. Procedures may write `api(convert)` or `api(trap)` to override the
-   boundary mode (§6.7). `abi` is an active keyword, applies only to struct,
-   enum, handle, and procedures, is rejected after `api(convert)`/`api(trap)`,
-   and is rejected on bindings, tests, imports, and `native` packages. Bare
-   `export abi` and `export api ffi_safe` are rejected. *)
+(* Every value-bearing package item is name-first with `::`. Contract
+   modifiers follow `::`; visibility is never written on an item and comes
+   only from the trailing exposure block. The canonical contract forms are
+   `Name :: api ...`, `Name :: api abi ...`, `Name :: api(convert) ...`, and
+   `Name :: api(trap) ...`. `api` must precede `abi`; `api(convert)`/`api(trap)`
+   are procedure-only and cannot be combined with `abi`. `struct`, `enum`,
+   `handle`, `binding`, `procedure`, `test`, `refine`, and `verify.model` are
+   the allowed package-item RHS declaration forms, plus ghost `spec` helpers
+   for `lt verify`. `api` applies to struct, enum, handle, procedures,
+   refinements, and verification models, never to bindings, tests, or use
+   declarations. `handle` declarations require `api`. `api abi` applies only
+   to non-generic struct, enum, handle, and procedures and is rejected in
+   `native` packages. Old prefix spellings (`export`, prefix `api`/`abi`, and
+   `api ffi_safe`) are compile errors with migration diagnostics. *)
 PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | GhostProcDecl
                | BindingDecl | TestDecl | RefineDecl | ModelDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
    `[api] boundary` default in lt.toml ("convert" when absent). `api abi` is the
    strict self-contained C ABI v1 refinement; it takes no convert/trap mode.
-   Struct, enum, and handle declarations allow bare `api` or `api abi` only. *)
+   Struct, enum, handle, refine, and model declarations allow bare `api` or
+   (for non-generic struct/enum/handle) `api abi` only. *)
 ContractModifier = "api" , [ "abi" ] ;
 
 ApiModifier    = "api" , [ ( "(" , ( "convert" | "trap" ) , ")" ) | "abi" ] ;
 
+(* ---------- Exposure ---------- *)
+
+(* One or more exposure clauses end each package/native block, after all
+   non-exposure items. `expose { ... }` is public exposure; an optional `to`
+   audience list makes it qualified exposure. Audience references are
+   same-dependency package names or `dependency/package` across dependencies;
+   they are symbolic and need not be imported or loaded. Exposure items are
+   local identifiers only: wildcards and `as` aliases are rejected. Comments
+   before a clause or before the closing brace are allowed; comments inside
+   an item or audience list are rejected. A trailing comma is allowed in the
+   item list, not in the `to` audience list. Every exposed name appears at
+   most once across all clauses of a package; tests cannot be exposed.
+   Canonical formatting puts public exposure first, then qualified clauses
+   sorted by audience, with items sorted alphabetically inside each clause. *)
+ExposureDecl   = "expose" , "{" , ExposureList , "}" ,
+                 [ "to" , AudienceList ] ;
+
+ExposureList   = ExposureItem , { "," , ExposureItem } , [ "," ] ;
+
+ExposureItem   = SoftName ;
+
+AudienceList   = AudienceRef , { "," , AudienceRef } ;
+
+AudienceRef    = SoftName , [ "/" , SoftName ] ;
+
 (* ---------- Declarations ---------- *)
 
-StructDecl     = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
-                 "::" , "struct" , "{" , { FieldDecl } , "}" , [ "invariant" , Expr ] ;
+StructDecl     = Identifier , [ Generics ] ,
+                 "::" , [ ContractModifier ] ,
+                 "struct" , "{" , { FieldDecl } , "}" , [ "invariant" , Expr ] ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
-EnumDecl       = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
-                 "::" , "enum" , "{" , { Variant } , "}" , [ "invariant" , Expr ] ;
+EnumDecl       = Identifier , [ Generics ] ,
+                 "::" , [ ContractModifier ] ,
+                 "enum" , "{" , { Variant } , "}" , [ "invariant" , Expr ] ;
 
-(* Opaque handles are contract types: `[export] api [abi] Name :: handle`.
-   `api` is required; `Name :: handle` without `api` is an ordinary binding.
-   `api abi` makes the handle ABI-safe and ABI-exported. `handle` is
-   contextual after `::`, not a reserved keyword, and remains usable as an
-   ordinary identifier; only `api ... :: handle` declares a handle. Handles
-   take no generics, fields, or constructor.
-   Example: `export api Store :: handle`; `export api abi Store :: handle`. *)
-HandleDecl     = [ "export" ] , ContractModifier , Identifier , "::" , "handle" ;
+(* Opaque handles are contract types: `Name :: api handle` or
+   `Name :: api abi handle`. `api` is required; `Name :: handle` without
+   `api` is an ordinary binding. `api abi` makes the handle ABI-safe and
+   ABI-exported. `handle` is contextual after `:: api`, not a reserved
+   keyword, and remains usable as an ordinary identifier; only
+   `api ... :: handle` declares a handle. Handles take no generics, fields,
+   or constructor. *)
+HandleDecl     = Identifier , "::" , ContractModifier , "handle" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
-(* Native package items: struct/enum/handle/import declarations keep their
+(* Native package items: struct/enum/handle/use declarations keep their
    normal form, but procedures have no body, bindings require a type and have
    no initializer, tests are rejected, and procedures/bindings take no type
    parameters. `api abi` is rejected in native packages for ABI v1. A
    `native { ... }` package block cannot be nested inside another package.
    See docs/design/native-packages.md. *)
-NativeProcDecl    = [ "export" ] , [ ApiModifier ] , Identifier ,
-                    "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses ;
-NativeBindingDecl = [ "export" ] , Identifier , ":" , Type ;
+NativeProcDecl    = Identifier ,
+                    "::" , [ ApiModifier ] ,
+                    "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses ;
+NativeBindingDecl = Identifier , ":" , Type ;
 
 (* Procedures have no `fn` keyword. Generics attach to the name:
      format_price :: (p: Price) -> Utf8 { ... }
      map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
+     parse :: api(convert) (s: Utf8) -> Option<I64> { ... }
    `-> Ret` is optional for Unit/no result.
    Receiver functions are ordinary procedures whose first parameter is of
    struct/enum type, and they must live in the same package as that type.
    Ghost verification clauses (`requires`/`ensures`/`assume`/`decreases`) are
    optional and erased from codegen. *)
 Clauses        = { ( "requires" | "ensures" | "assume" | "decreases" ) , Expr } ;
-ProcDecl       = [ "export" ] , [ ApiModifier ] , Identifier , [ Generics ] ,
-                 "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
+ProcDecl       = Identifier , [ Generics ] ,
+                 "::" , [ ApiModifier ] ,
+                 "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
 
 (* Verification-only ghost declarations accepted by `lt verify` and erased
    from generated libraries. See docs/spec.md §18 and
    engineering/archive/formal-verification-design.md. *)
-GhostProcDecl  = [ "export" ] , Identifier , "::" , "spec" ,
+GhostProcDecl  = Identifier , "::" , "spec" ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
-RefineDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
-                 "::" , "refine" , Type , "where" , Expr ;
-ModelDecl      = [ "export" ] , [ "api" ] , Identifier ,
-                 "::" , "verify" , "." , "model" , "{" , { ModelField } , "}" ;
+RefineDecl     = Identifier , [ Generics ] ,
+                 "::" , [ "api" ] , "refine" , Type , "where" , Expr ;
+ModelDecl      = Identifier ,
+                 "::" , [ "api" ] , "verify" , "." , "model" , "{" , { ModelField } , "}" ;
 ModelField     = ( "state" | "action" ) , ":" , Type
                | ( "init" | "actions" | "step" | "check" | "limits" ) , ":" , Expr ;
 
@@ -156,11 +215,12 @@ Param          = Identifier , ":" , Type ;
 
 (* Package-level binding: immutable, eager, and without initialization cycles.
    Typed form: `lookup: Map<Utf8, I64> :: map.empty()`. `::` may contain a
-   runtime expression; it is not a compile-time-only constant. *)
-BindingDecl    = [ "export" ] , Identifier , [ ":" , Type ] , "::" , Expr ;
+   runtime expression; it is not a compile-time-only constant. Contract
+   modifiers are not accepted on bindings. *)
+BindingDecl    = Identifier , [ ":" , Type ] , "::" , Expr ;
 
 (* Tests have a single snake_case identifier name (no string title), share the
-   package namespace, and reject `export`/`api`. *)
+   package namespace, reject `api`/contract modifiers, and cannot be exposed. *)
 TestDecl       = Identifier , "::" , "test" , Block ;
 
 (* ---------- Types ---------- *)
@@ -194,7 +254,7 @@ TextType       = "Ascii" | "Utf8" | "Utf16" | "Utf32" ;
    NumError) parse as ordinary TypePath identifiers and are built in. Imported
    stdlib types (List, Map, Dict, Set, Entry, Ordering, Rounding, Value,
    JsonNumber) also parse as TypePath identifiers and require their `std`
-   package import or qualifier. *)
+   use declaration or qualifier. *)
 PrimitiveType  = FixedIntType | TextType | "Bool" | "Bytes" ;
 
 (* At most 3 segments: package.Type , package.Type.Variant , package.fn.
@@ -216,7 +276,7 @@ Stmt           = LocalDecl | DestructureDecl | AssignStmt | ReturnStmt
 LocalDecl      = Identifier , [ ":" , Type ] , ( "::" | ":=" ) , Expr ;
 
 (* Destructuring uses the same operators and alias direction `source as local`
-   as imports:
+   as use declarations:
      Point { x as horizontal, y } :: p
      Point { x as horizontal, y } := p
    The second form makes the local bindings mutable. `match` struct patterns
@@ -387,12 +447,19 @@ Comment        = "//" , { any - newline } , newline
 
 (* ---------- Keywords (reserved) ---------- *)
 (* Active keyword set:
-   package import export api abi struct enum test break continue return
-   if else for in while match true false None _
+   package expose use api abi struct enum test break continue return if else
+   for in while match true false None _
    `abi` is active only as the `api abi` refinement and never replaces bare
-   `api`; bare `abi` is not a declaration modifier.
-   `as` is contextual only in alias positions (import package binding, import
-   item alias, and destructuring field alias); it is not an active keyword.
+   `api`; bare `abi` is not a declaration modifier. `api` and `abi` are only
+   contract modifiers and are rejected on bindings, tests, and use
+   declarations. `expose` and `use` are active keywords. `import` and `export`
+   are no longer keywords: they are ordinary identifiers, and old syntax using
+   them is rejected with targeted migration diagnostics.
+   `to` is contextual only in an exposure clause (`expose { ... } to ...`);
+   everywhere else it is an ordinary identifier, including fields,
+   parameters, bindings, and calls.
+   `as` is contextual only in alias positions (use package binding, use item
+   alias, and destructuring field alias); it is not an active keyword.
    `convert` and `trap` are contextual only inside `api(...)`. `native` is
    contextual only in a package header after `::`. `test` is contextual after
    `::`; `handle` is contextual after `::` only with `api` (`Name :: handle`
@@ -404,20 +471,22 @@ Comment        = "//" , { any - newline } , newline
    stdlib type names are not reserved.
 *)
 
-(* `in` remains soft-name capable in name positions. `from` is no longer an
-   active or contextual keyword: it is freed and is an ordinary Identifier.
-   Freed identifiers (no longer keywords): let fn mut class pub static self and
-   from. They are ordinary identifiers and can be used as source names. *)
+(* `in` remains soft-name capable in name positions. `from` is not an active
+   or contextual keyword: it is an ordinary Identifier. `import` and `export`
+   are also ordinary identifiers. Freed identifiers (no longer keywords):
+   let fn mut class pub static self from import export. They are ordinary
+   identifiers and can be used as declaration, field, parameter, and expression
+   names. *)
 
 (* `embed` is not a full keyword: it is only a marker when followed by a name
    and `:` inside a struct body; `embed` can still be a field name. *)
 
 (* Soft keywords (see spec §3). Positions that are definitely names accept
    keywords: after ".", and before ":" (field, label, parameter, JSX attribute).
-   Function/procedure/binding/package names and import items accept `in` in
-   addition to ordinary identifiers; `from` and the other freed dead keywords
-   are ordinary identifiers. *)
-NameAfterDot   = Identifier | Keyword ;   (* b.from, b.match *)
+   Function/procedure/binding/package names and use/exposure items accept `in`
+   in addition to ordinary identifiers; `from`, `import`, `export`, and the
+   other freed dead keywords are ordinary identifiers. *)
+NameAfterDot   = Identifier | Keyword ;   (* b.from, b.match, b.import *)
 
 SoftName       = Identifier | "in" ;
 

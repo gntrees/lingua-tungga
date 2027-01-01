@@ -25,6 +25,12 @@ C-compatible FFI profile is specified separately in
 > the default `api` surface remains target-native as summarized in spec §6.7 and
 > [backends/index.md](../backends/index.md).
 
+> **v6 syntax note.** Current declarations use RHS contract modifiers
+> (`Name :: api [abi] <RHS>`), **Use declarations** (`:: use`), and trailing
+> `expose { ... } [to ...]` **Exposure** blocks (see [spec.md](../spec.md) §6/§13 and
+> [ADR 0009](../adr/0009-exposure-use-syntax-v6.md)). Prefix `export`/`api` spellings
+> and older type names in this historical note are superseded.
+
 ## Implementation status
 
 Landed in the tree at the time of this note (historical M1–M5 record; see the

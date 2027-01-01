@@ -63,7 +63,7 @@ fn messages(output: &lt_hir::CheckOutput) -> Vec<String> {
         .collect()
 }
 
-const USER: &str = "user :: package {\n  export User :: struct { name: Utf8 }\n}\n";
+const USER: &str = "user :: package {\n  User :: struct { name: Utf8 }\n\n  expose { User }\n}\n";
 
 #[test]
 fn dependency_imports_resolve_relative_to_their_root() {
@@ -71,12 +71,12 @@ fn dependency_imports_resolve_relative_to_their_root() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user as acme_user { User } :: import \"acme\"\n\n  export App :: struct { user: User }\n}\n",
+                "app :: package {\n  user as acme_user { User } :: use \"acme\"\n\n  App :: struct { user: User }\n\n  expose { App }\n}\n",
             ),
             ("acme/user.lt", USER),
             (
                 "acme/helper.lt",
-                "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+                "helper :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
             ),
         ],
         FakeDependencies::new(".").edge(".", "acme", "acme"),
@@ -97,7 +97,7 @@ fn two_dependencies_may_share_a_package_name() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user as acme_user { User as A } :: import \"acme\"\n  user as other_user { User as B } :: import \"other\"\n\n  export App :: struct {\n    a: A\n    b: B\n  }\n}\n",
+                "app :: package {\n  user as acme_user { User as A } :: use \"acme\"\n  user as other_user { User as B } :: use \"other\"\n\n  App :: struct {\n    a: A\n    b: B\n  }\n\n  expose { App }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -116,7 +116,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user { User as A } :: import \"acme\"\n  user { User as B } :: import \"other\"\n\n  export App :: struct { a: A, b: B }\n}\n",
+                "app :: package {\n  user { User as A } :: use \"acme\"\n  user { User as B } :: use \"other\"\n\n  App :: struct { a: A, b: B }\n\n  expose { App }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -130,7 +130,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
     assert!(
         messages
             .iter()
-            .any(|message| message.contains("imported twice")),
+            .any(|message| message.contains("bound twice")),
         "{messages:#?}"
     );
 }
@@ -141,7 +141,7 @@ fn unused_import_is_an_error() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+                "app :: package {\n  user :: use \"acme\"\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
             ),
             ("acme/user.lt", USER),
         ],
@@ -162,7 +162,7 @@ fn external_import_needs_a_manifest() {
     let output = check(
         &[(
             "app.lt",
-            "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+            "app :: package {\n  user :: use \"acme\"\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
         )],
         FakeDependencies::new("."),
         "app.lt",
@@ -182,15 +182,15 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  a :: import \"a\"\n  bee :: import \"bee\"\n  export f :: () -> Result<I64, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
+                "app :: package {\n  a :: use \"a\"\n  bee :: use \"bee\"\n  f :: () -> Result<I64, NumError> {\n    a.value() + bee.value()\n  }\n\n  expose { f }\n}\n",
             ),
             (
                 "a/a.lt",
-                "a :: package {\n  bee :: import \"bee\"\n  export value :: () -> I64 { bee.value() }\n}\n",
+                "a :: package {\n  bee :: use \"bee\"\n  value :: () -> I64 { bee.value() }\n\n  expose { value }\n}\n",
             ),
             (
                 "bee/bee.lt",
-                "bee :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+                "bee :: package {\n  value :: () -> I64 { 1 }\n\n  expose { value }\n}\n",
             ),
         ],
         FakeDependencies::new(".")
@@ -214,7 +214,7 @@ fn built_in_std_resolves_without_a_manifest_dependency() {
     let output = check(
         &[(
             "app.lt",
-            "app :: package {\n  list { List } :: import \"std\"\n\n  export f :: (xs: List<I64>) -> U64 {\n    xs.len()\n  }\n}\n",
+            "app :: package {\n  list { List } :: use \"std\"\n\n  f :: (xs: List<I64>) -> U64 {\n    xs.len()\n  }\n\n  expose { f }\n}\n",
         )],
         FakeDependencies::new(".").edge(".", "std", "evil"),
         "app.lt",
@@ -242,7 +242,7 @@ fn built_in_std_resolves_without_a_manifest_dependency() {
 #[test]
 fn unknown_std_package_is_rejected() {
     let output = check(
-        &[("app.lt", "app :: package {\n  nope :: import \"std\"\n}\n")],
+        &[("app.lt", "app :: package {\n  nope :: use \"std\"\n}\n")],
         FakeDependencies::new("."),
         "app.lt",
     );
@@ -261,11 +261,11 @@ fn dependency_parse_error_is_reported_when_package_lookup_fails() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user :: import \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
+                "app :: package {\n  user :: use \"acme\"\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
             ),
             (
                 "acme/broken.lt",
-                "user :: package {\n  export x :: () -> I64 {\n",
+                "user :: package {\n  x :: () -> I64 {\n",
             ),
         ],
         FakeDependencies::new(".").edge(".", "acme", "acme"),

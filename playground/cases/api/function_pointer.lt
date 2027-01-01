@@ -1,24 +1,24 @@
 api_fn_ptr :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  api Handler :: struct {
+  Handler :: api struct {
     tag: I64
     run: (I64, I64) -> I64
     maybe: Option<(I64) -> I64>
   }
 
-  export api add :: (a: I64, b: I64) -> I64 {
+  add :: api (a: I64, b: I64) -> I64 {
     match a + b {
       Ok(value) => value
       Err(_) => 0
     }
   }
 
-  export api make :: (tag: I64, f: (I64, I64) -> I64) -> Handler {
+  make :: api (tag: I64, f: (I64, I64) -> I64) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
-  export api call :: (h: Handler, x: I64) -> I64 {
+  call :: api (h: Handler, x: I64) -> I64 {
     h.run(h.tag, x)
   }
 
@@ -31,4 +31,6 @@ api_fn_ptr :: package {
       Some(_) => expect.true(false)
     }
   }
+
+  expose { add, call, make }
 }

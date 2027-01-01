@@ -1,14 +1,14 @@
 json_case :: package {
-  dict, expect, json { Value }, list :: import "std"
+  dict, expect, json { Value }, list :: use "std"
 
-  export round_trip :: (text: Utf8) -> Utf8 {
+  round_trip :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => `error: ${message}`
     }
   }
 
-  export kind :: (text: Utf8) -> Utf8 {
+  kind :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
@@ -54,7 +54,10 @@ json_case :: package {
     expect.eq(round_trip("9223372036854775808"), "9223372036854775808")
     expect.eq(round_trip("-9223372036854775809"), "-9223372036854775809")
     expect.eq(kind("9223372036854775808"), "number 9223372036854775808")
-    expect.eq(round_trip("170141183460469231731687303715884105728"), "170141183460469231731687303715884105728")
+    expect.eq(
+      round_trip("170141183460469231731687303715884105728"),
+      "170141183460469231731687303715884105728",
+    )
   }
 
   malformed_numbers_are_rejected :: test {
@@ -68,4 +71,6 @@ json_case :: package {
       true,
     )
   }
+
+  expose { kind, round_trip }
 }

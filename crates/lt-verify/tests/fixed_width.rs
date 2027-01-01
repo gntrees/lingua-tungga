@@ -21,7 +21,7 @@ fn i8v(v: i128) -> Val {
 
 const RT_SRC: &str = r#"
 rt_demo :: package {
-  int, result :: import "std"
+  int, result :: use "std"
   add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
   sub8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.sub(a, b) }
   mul8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.mul(a, b) }
@@ -264,51 +264,53 @@ fn cex_i128(o: &Obligation, key: &str) -> i128 {
 
 const SMT_SRC: &str = r#"
 fixed_smt :: package {
-  export api bounded_u8_add :: (x: U8, y: U8) -> U8
+  bounded_u8_add :: api (x: U8, y: U8) -> U8
     requires x <= 100 && y <= 100
     ensures out == x + y
   { x + y }
 
-  export api unbounded_u8_add :: (x: U8, y: U8) -> U8
+  unbounded_u8_add :: api (x: U8, y: U8) -> U8
     ensures out == x + y
   { x + y }
 
-  export api bounded_i8_add :: (x: I8, y: I8) -> I8
+  bounded_i8_add :: api (x: I8, y: I8) -> I8
     requires x >= -10 && x <= 10 && y >= -10 && y <= 10
     ensures out == x + y
   { x + y }
 
-  export api unbounded_i8_add :: (x: I8, y: I8) -> I8
+  unbounded_i8_add :: api (x: I8, y: I8) -> I8
     ensures out == x + y
   { x + y }
 
-  export api bounded_i64_add :: (x: I64, y: I64) -> I64
+  bounded_i64_add :: api (x: I64, y: I64) -> I64
     requires x >= 0 && x <= 100 && y >= 0 && y <= 100
     ensures out == x + y
   { x + y }
 
-  export api unbounded_i64_add :: (x: I64, y: I64) -> I64
+  unbounded_i64_add :: api (x: I64, y: I64) -> I64
     ensures out == x + y
   { x + y }
 
-  export api div_min_i8 :: (x: I8) -> I8
+  div_min_i8 :: api (x: I8) -> I8
     requires x == -128
     ensures out == 0
   { x / -1 }
 
-  export api rem_min_i8 :: (x: I8) -> I8
+  rem_min_i8 :: api (x: I8) -> I8
     requires x == -128
     ensures out == 0
   { x % -1 }
 
-  export api div_by_zero :: (x: I64) -> I64
+  div_by_zero :: api (x: I64) -> I64
     ensures true
   { x / 0 }
 
-  export api safe_div :: (x: I64, y: I64) -> I64
+  safe_div :: api (x: I64, y: I64) -> I64
     requires y > 0
     ensures out == x
   { x / y }
+
+  expose { bounded_i64_add, bounded_i8_add, bounded_u8_add, div_by_zero, div_min_i8, rem_min_i8, safe_div, unbounded_i64_add, unbounded_i8_add, unbounded_u8_add }
 }
 "#;
 
@@ -408,7 +410,7 @@ all_widths :: package {
 fn runtime_typed_let_contextual_literal_is_checked() {
     let src = r#"
 typed_let :: package {
-  int :: import "std"
+  int :: use "std"
   div_min :: () -> Result<I8, NumError> {
     a: I8 := -128
     int.div(a, -1)

@@ -3,9 +3,9 @@
 // locals, and package-level names, and `UPPER_SNAKE_CASE` bindings keep their
 // target mapping.
 freed_keywords :: package {
-  expect, int :: import "std"
+  expect, int :: use "std"
 
-  export Keywords :: struct {
+  Keywords :: struct {
     let: I64
     fn: I64
     mut: I64
@@ -16,24 +16,47 @@ freed_keywords :: package {
     self: I64
   }
 
-  export MAX_AMOUNT: I64 :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
 
   LIMIT: I64 :: 42
 
-  let :: (x: I64) -> Result<I64, NumError> { int.add(x, 1) }
-  fn :: (x: I64) -> Result<I64, NumError> { int.add(x, 2) }
-  mut :: (x: I64) -> Result<I64, NumError> { int.add(x, 3) }
-  as :: (x: I64) -> Result<I64, NumError> { int.add(x, 4) }
-  class :: (x: I64) -> Result<I64, NumError> { int.add(x, 5) }
-  pub :: (x: I64) -> Result<I64, NumError> { int.add(x, 6) }
-  static :: (x: I64) -> Result<I64, NumError> { int.add(x, 7) }
-  self :: (x: I64) -> Result<I64, NumError> { int.add(x, 8) }
+  let :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 1)
+  }
 
-  export use_freed_parameters :: (let: I64, fn: I64, mut: I64, as: I64, class: I64, pub: I64, static: I64, self: I64) -> Keywords {
+  fn :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 2)
+  }
+
+  mut :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 3)
+  }
+
+  as :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 4)
+  }
+
+  class :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 5)
+  }
+
+  pub :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 6)
+  }
+
+  static :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 7)
+  }
+
+  self :: (x: I64) -> Result<I64, NumError> {
+    int.add(x, 8)
+  }
+
+  use_freed_parameters :: (let: I64, fn: I64, mut: I64, as: I64, class: I64, pub: I64, static: I64, self: I64) -> Keywords {
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
   }
 
-  export use_freed_locals :: () -> Keywords {
+  use_freed_locals :: () -> Keywords {
     let: I64 :: 1
     fn: I64 :: 2
     mut: I64 :: 3
@@ -45,27 +68,21 @@ freed_keywords :: package {
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
   }
 
-  export call_freed_functions :: () -> Result<I64, NumError> {
+  call_freed_functions :: () -> Result<I64, NumError> {
     int.add(
-      int.add(
-        int.add(let(0)?, fn(0)?)?,
-        int.add(mut(0)?, as(0)?)?
-      )?,
-      int.add(
-        int.add(class(0)?, pub(0)?)?,
-        int.add(static(0)?, self(0)?)?
-      )?
+      int.add(int.add(let(0)?, fn(0)?)?, int.add(mut(0)?, as(0)?)?)?,
+      int.add(int.add(class(0)?, pub(0)?)?, int.add(static(0)?, self(0)?)?)?,
     )
   }
 
-  export ignore :: (x: I64) {}
+  ignore :: (x: I64) {}
 
-  export apply_unit :: (f: (I64)) -> I64 {
+  apply_unit :: (f: (I64)) -> I64 {
     f(0)
     42
   }
 
-  export read_bindings :: () -> Result<I64, NumError> {
+  read_bindings :: () -> Result<I64, NumError> {
     int.add(MAX_AMOUNT, LIMIT)
   }
 
@@ -91,5 +108,16 @@ freed_keywords :: package {
     expect.eq(call_freed_functions(), 36)
     expect.eq(apply_unit(ignore), 42)
     expect.eq(read_bindings(), 1_000_042)
+  }
+
+  expose {
+    Keywords,
+    MAX_AMOUNT,
+    apply_unit,
+    call_freed_functions,
+    ignore,
+    read_bindings,
+    use_freed_locals,
+    use_freed_parameters,
   }
 }

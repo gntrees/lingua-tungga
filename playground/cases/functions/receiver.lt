@@ -1,11 +1,11 @@
 receiver :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Counter :: struct {
+  Counter :: api struct {
     value: I64
   }
 
-  export api bump :: (c: Counter) -> Counter {
+  bump :: api (c: Counter) -> Counter {
     value :: match c.value + 1 {
       Ok(next) => next
       Err(_) => c.value
@@ -20,4 +20,6 @@ receiver :: package {
   calls_as_a_method :: test {
     expect.eq(Counter(value: 1).bump(), Counter(value: 2))
   }
+
+  expose { Counter, bump }
 }

@@ -1,35 +1,49 @@
 xmod_probe :: package {
-  xmod_base as dep :: import
+  xmod_base as dep :: use
 
-  export api Wrap :: struct {
+  Wrap :: api struct {
     point: dep.Point
     tag: dep.Tag
   }
 
-  export api sample :: (p: dep.Point, w: Wrap, t: dep.Tag) -> I64
+  sample :: api (p: dep.Point, w: Wrap, t: dep.Tag) -> I64
     requires p.x >= -100
     ensures true
-  { 0 }
+  {
+    0
+  }
 
-  export api use_point :: (p: dep.Point) -> dep.Point
+  use_point :: api (p: dep.Point) -> dep.Point
     requires p.x >= -100
     ensures out == p
-  { dep.id_point(p) }
+  {
+    dep.id_point(p)
+  }
 
-  export api wrap_echo :: (w: Wrap) -> Wrap
+  wrap_echo :: api (w: Wrap) -> Wrap
     ensures out == w
-  { w }
+  {
+    w
+  }
 
-  export api tag_echo :: (t: dep.Tag) -> dep.Tag
+  tag_echo :: api (t: dep.Tag) -> dep.Tag
     ensures out == t
-  { t }
+  {
+    t
+  }
 
-  export api make_point :: (x: I64, y: I64) -> dep.Point
+  make_point :: api (x: I64, y: I64) -> dep.Point
     ensures out.x == x && out.y == y
-  { dep.Point(x: x, y: y) }
+  {
+    dep.Point(x: x, y: y)
+  }
 
-  export api bad_point :: (p: dep.Point) -> I64
+  bad_point :: api (p: dep.Point) -> I64
     requires p.x >= 0
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
+
+  expose { Wrap, bad_point, make_point, sample, tag_echo, use_point, wrap_echo }
 }

@@ -1,14 +1,21 @@
 len_probe :: package {
-  list { List } :: import "std"
-  export api Bag :: struct {
+  list { List } :: use "std"
+
+  Bag :: api struct {
     xs: List<I64>
   }
 
-  export api xs_len :: (xs: List<I64>) -> U64
+  xs_len :: api (xs: List<I64>) -> U64
     ensures out == xs.len()
-  { xs.len() }
+  {
+    xs.len()
+  }
 
-  export api bag_len :: (p: Bag) -> U64
+  bag_len :: api (p: Bag) -> U64
     ensures out == p.xs.len()
-  { p.xs.len() }
+  {
+    p.xs.len()
+  }
+
+  expose { Bag, bag_len, xs_len }
 }

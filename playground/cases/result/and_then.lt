@@ -1,24 +1,23 @@
 result_and_then :: package {
-  expect, result :: import "std"
+  expect, result :: use "std"
 
-  export api halve :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
-    value.and_then((x) =>
-      match x % 2 {
+  halve :: api (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
+    value.and_then(
+      (x) => (match x % 2 {
         Err(_) => Err("numeric error")
-        Ok(remainder) =>
-          if remainder == 0 {
-            match x / 2 {
-              Ok(half) => Ok(half)
-              Err(_) => Err("numeric error")
-            }
-          } else {
-            Err("odd")
+        Ok(remainder) => if remainder == 0 {
+          match x / 2 {
+            Ok(half) => Ok(half)
+            Err(_) => Err("numeric error")
           }
-      }
+        } else {
+          Err("odd")
+        }
+      }),
     )
   }
 
-  export api status :: (value: Result<I64, Utf8>) -> Utf8 {
+  status :: api (value: Result<I64, Utf8>) -> Utf8 {
     if value.is_ok() {
       "ok"
     } else if value.is_err() {
@@ -28,7 +27,7 @@ result_and_then :: package {
     }
   }
 
-  export api fallback :: (value: Result<I64, Utf8>) -> I64 {
+  fallback :: api (value: Result<I64, Utf8>) -> I64 {
     value.unwrap_or(0)
   }
 
@@ -50,4 +49,6 @@ result_and_then :: package {
     expect.eq(fallback(Ok(5)), 5)
     expect.eq(fallback(Err("bad")), 0)
   }
+
+  expose { fallback, halve, status }
 }

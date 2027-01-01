@@ -1,5 +1,5 @@
 list_query :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   index_of :: (xs: List<I64>, needle: I64) -> Option<U64> {
     xs.index_of(needle)
@@ -13,23 +13,23 @@ list_query :: package {
     xs.any((x) => x > 1)
   }
 
-  export api position :: (a: I64, b: I64, needle: I64) -> Option<U64> {
+  position :: api (a: I64, b: I64, needle: I64) -> Option<U64> {
     index_of([a, b], needle)
   }
 
-  export api value_at :: (a: I64, b: I64, index: U64) -> Option<I64> {
+  value_at :: api (a: I64, b: I64, index: U64) -> Option<I64> {
     at([a, b], index)
   }
 
-  export api any_big :: (a: I64, b: I64) -> Bool {
+  any_big :: api (a: I64, b: I64) -> Bool {
     has_big([a, b])
   }
 
-  export api has :: (a: I64, b: I64, c: I64, needle: I64) -> Bool {
+  has :: api (a: I64, b: I64, c: I64, needle: I64) -> Bool {
     [a, b, c].contains(needle)
   }
 
-  export api all_big :: (a: I64, b: I64) -> Bool {
+  all_big :: api (a: I64, b: I64) -> Bool {
     [a, b].all((x) => x > 1)
   }
 
@@ -47,4 +47,6 @@ list_query :: package {
     expect.true(any_big(1, 2))
     expect.false(all_big(1, 2))
   }
+
+  expose { all_big, any_big, has, position, value_at }
 }

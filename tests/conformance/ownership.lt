@@ -1,11 +1,11 @@
 ownership :: package {
-  dict { Dict }, expect, list { List }, map { Map }, result :: import "std"
+  dict { Dict }, expect, list { List }, map { Map }, result :: use "std"
 
-  export Holder :: struct {
+  Holder :: struct {
     xs: List<I64>
   }
 
-  export push_loop :: (n: I64) -> Result<U64, NumError> {
+  push_loop :: (n: I64) -> Result<U64, NumError> {
     xs: List<I64> := []
     i: I64 := 0
     while i < n {
@@ -15,7 +15,7 @@ ownership :: package {
     Ok(xs.len())
   }
 
-  export map_loop :: (n: I64) -> Result<U64, NumError> {
+  map_loop :: (n: I64) -> Result<U64, NumError> {
     m: Map<I64, I64> := map.empty()
     i: I64 := 0
     while i < n {
@@ -25,7 +25,7 @@ ownership :: package {
     Ok(m.len())
   }
 
-  export dict_loop :: (n: I64) -> Result<U64, NumError> {
+  dict_loop :: (n: I64) -> Result<U64, NumError> {
     d: Dict<I64> := [:]
     i: I64 := 0
     while i < n {
@@ -35,7 +35,7 @@ ownership :: package {
     Ok(d.len())
   }
 
-  export remove_loop :: (n: I64) -> Result<U64, NumError> {
+  remove_loop :: (n: I64) -> Result<U64, NumError> {
     m: Map<I64, I64> := map.empty()
     i: I64 := 0
     while i < n {
@@ -46,14 +46,14 @@ ownership :: package {
     Ok(m.len())
   }
 
-  export alias_keeps_old_value :: (k: I64) -> U64 {
+  alias_keeps_old_value :: (k: I64) -> U64 {
     xs: List<I64> := []
     other := xs
     xs = xs.push(k)
     other.len()
   }
 
-  export alias_then_fresh:: (k: I64) -> Result<U64, NumError> {
+  alias_then_fresh :: (k: I64) -> Result<U64, NumError> {
     xs: List<I64> := []
     other := xs
     xs = xs.push(k)
@@ -61,47 +61,47 @@ ownership :: package {
     Ok((xs.len() + other.len())?)
   }
 
-  export capture_is_a_snapshot :: (k: I64) -> Result<U64, NumError> {
+  capture_is_a_snapshot :: (k: I64) -> Result<U64, NumError> {
     xs: List<I64> := []
     seen :: (value: U64) => result.unwrap_or(value + xs.len(), 0)
     xs = xs.push(k)
     Ok(seen(0))
   }
 
-  export param_is_read_only :: (xs: List<I64>, k: I64) -> Result<U64, NumError> {
+  param_is_read_only :: (xs: List<I64>, k: I64) -> Result<U64, NumError> {
     ys: List<I64> := xs
     ys = ys.push(k)
     Ok((ys.len() + xs.len())?)
   }
 
-  export struct_field_is_a_snapshot :: (k: I64) -> U64 {
+  struct_field_is_a_snapshot :: (k: I64) -> U64 {
     xs: List<I64> := []
     holder := Holder(xs: xs)
     xs = xs.push(k)
     holder.xs.len()
   }
 
-  export dict_alias_keeps_old_value :: (k: I64) -> U64 {
+  dict_alias_keeps_old_value :: (k: I64) -> U64 {
     d: Dict<I64> := [:]
     other := d
     d = d.insert("a", k)
     other.len()
   }
 
-  export map_alias_keeps_old_value :: (k: I64) -> U64 {
+  map_alias_keeps_old_value :: (k: I64) -> U64 {
     m: Map<I64, I64> := map.empty()
     other := m
     m = m.insert(k, k)
     other.len()
   }
 
-  export map_value_is_fresh :: () -> Result<U64, NumError> {
+  map_value_is_fresh :: () -> Result<U64, NumError> {
     m: Map<I64, I64> := map.empty().insert(1, 1).insert(2, 2)
     m = m.remove(1)
     Ok(m.len())
   }
 
-  export key_order_after_in_place_inserts :: () -> Result<List<Utf8>, NumError> {
+  key_order_after_in_place_inserts :: () -> Result<List<Utf8>, NumError> {
     d: Dict<I64> := [:]
     i: I64 := 0
     while i < 3 {
@@ -111,7 +111,7 @@ ownership :: package {
     Ok(d.keys())
   }
 
-  export map_order_after_in_place_inserts :: () -> Result<List<I64>, NumError> {
+  map_order_after_in_place_inserts :: () -> Result<List<I64>, NumError> {
     m: Map<I64, I64> := map.empty()
     j: I64 := 0
     while j < 3 {
@@ -139,5 +139,23 @@ ownership :: package {
     expect.eq(dict_alias_keeps_old_value(1), 0)
     expect.eq(map_alias_keeps_old_value(1), 0)
     expect.eq(map_value_is_fresh(), Ok(1))
+  }
+
+  expose {
+    Holder,
+    alias_keeps_old_value,
+    alias_then_fresh,
+    capture_is_a_snapshot,
+    dict_alias_keeps_old_value,
+    dict_loop,
+    key_order_after_in_place_inserts,
+    map_alias_keeps_old_value,
+    map_loop,
+    map_order_after_in_place_inserts,
+    map_value_is_fresh,
+    param_is_read_only,
+    push_loop,
+    remove_loop,
+    struct_field_is_a_snapshot,
   }
 }

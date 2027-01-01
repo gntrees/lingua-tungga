@@ -19,7 +19,7 @@ const PUBLIC = join(HERE, "../public");
 hljs.registerLanguage("lt", () => ({
   name: "Lingua Tungga",
   keywords:
-    "package import from export api struct enum test break continue return if else for in while match true false None",
+    "package expose use api abi struct enum test break continue return if else for in while match true false None",
   contains: [
     hljs.C_LINE_COMMENT_MODE,
     hljs.C_BLOCK_COMMENT_MODE,

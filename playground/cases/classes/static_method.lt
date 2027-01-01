@@ -1,11 +1,13 @@
 static_method :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api double :: (x: I64) -> Result<I64, NumError> {
+  double :: api (x: I64) -> Result<I64, NumError> {
     x * 2
   }
 
   calls_package_function :: test {
     expect.eq(double(21), 42)
   }
+
+  expose { double }
 }

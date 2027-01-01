@@ -49,6 +49,22 @@ fn is_contextual_word(kind: &TokenKind, word: &str) -> bool {
     matches!(kind, TokenKind::Ident(name) if name == word)
 }
 
+/// True when `export` at `index` is the removed v5 prefix rather than an
+/// ordinary identifier (e.g. `export<T> ::` or source package `export { X }`).
+fn is_legacy_export_prefix_at(tokens: &[Token], index: usize) -> bool {
+    if !tokens
+        .get(index)
+        .is_some_and(|token| is_contextual_word(&token.kind, "export"))
+    {
+        return false;
+    }
+    match tokens.get(index + 1).map(|token| &token.kind) {
+        Some(TokenKind::Api | TokenKind::Abi) => true,
+        Some(kind) if is_soft_name_token(kind) && !is_contextual_word(kind, "as") => true,
+        _ => false,
+    }
+}
+
 /// Cap on parser recursion so deeply nested input reports a diagnostic instead
 /// of overflowing the stack.
 const MAX_PARSE_DEPTH: u32 = 64;
@@ -398,17 +414,25 @@ impl<'a> Parser<'a> {
         let mut packages = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
-            if self.at(&TokenKind::Import)
-                || (self.at(&TokenKind::Export)
-                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
-            {
+            let old_import_start = self.at_legacy_import_prefix()
+                || (self.at_contextual("export")
+                    && (is_contextual_word(&self.peek_at(1).kind, "import")
+                        || matches!(self.peek_at(1).kind, TokenKind::Use)));
+            if self.at(&TokenKind::Use) || old_import_start {
+                self.error_here(if self.at_contextual("import") || self.at_contextual("export") {
+                    "imports must be declared inside a package, before the first non-import item; the `import` keyword is now `use`"
+                } else {
+                    "use declarations must be declared inside a package, before the first non-use item"
+                });
+                self.skip_line();
+            } else if self.at(&TokenKind::Expose) {
                 self.error_here(
-                    "imports must be declared inside a package, before the first non-import item",
+                    "`expose` clauses must be declared inside a package, after its items",
                 );
                 self.skip_line();
-            } else if self.at(&TokenKind::Export) || self.at(&TokenKind::Api) {
+            } else if self.at(&TokenKind::Api) {
                 self.error_here(
-                    "package declarations take no `export` or `api` modifiers; write `name :: package { ... }`",
+                    "package declarations take no `api` modifiers; write `name :: package { ... }`",
                 );
                 self.skip_line();
             } else if self.at(&TokenKind::Abi) {
@@ -420,6 +444,11 @@ impl<'a> Parser<'a> {
                 if let Some(package) = self.parse_package() {
                     packages.push(package);
                 }
+            } else if self.at_contextual("export") {
+                self.error_here(
+                    "`export` was removed; expose package items in a trailing `expose { ... }` block",
+                );
+                self.skip_line();
             } else {
                 self.error_here(
                     "expected a package declaration: `name :: package { ... }` or `name :: native { ... }`",
@@ -609,12 +638,37 @@ impl<'a> Parser<'a> {
     /// `spec ("," spec)* "::" "import"`, where a spec is
     /// `package ["as" binding] ["{" items "}"]`. The leading `export` shape is
     /// also matched so the parser can reject it with a targeted diagnostic.
+    fn at_legacy_export_prefix(&self) -> bool {
+        is_legacy_export_prefix_at(&self.tokens, self.pos)
+    }
+
+    /// `import` can name a source package or declaration in v6 when the next
+    /// token continues that name (`as`, `{`, `,`, `:`, `::`, `:=`, `<`).
+    /// Anything else (e.g. an old group `import ( ... )`) is the removed
+    /// legacy prefix.
+    fn at_legacy_import_prefix(&self) -> bool {
+        if !self.at_contextual("import") {
+            return false;
+        }
+        let next = &self.peek_at(1).kind;
+        let import_is_name = matches!(
+            next,
+            TokenKind::Colon
+                | TokenKind::ColonColon
+                | TokenKind::ColonEq
+                | TokenKind::Lt
+                | TokenKind::LBrace
+                | TokenKind::Comma
+        ) || is_contextual_word(next, "as");
+        !import_is_name
+    }
+
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
-        while matches!(
-            self.tokens.get(index).map(|t| &t.kind),
-            Some(TokenKind::Export) | Some(TokenKind::Api) | Some(TokenKind::Abi)
-        ) {
+        while self.tokens.get(index).is_some_and(|token| {
+            is_legacy_export_prefix_at(&self.tokens, index)
+                || matches!(token.kind, TokenKind::Api | TokenKind::Abi)
+        }) {
             index += 1;
         }
         if !self
@@ -647,10 +701,9 @@ impl<'a> Parser<'a> {
         matches!(
             self.tokens.get(index).map(|t| &t.kind),
             Some(TokenKind::ColonColon) | Some(TokenKind::ColonEq)
-        ) && matches!(
-            self.tokens.get(index + 1).map(|t| &t.kind),
-            Some(TokenKind::Import)
-        )
+        ) && self.tokens.get(index + 1).is_some_and(|token| {
+            matches!(token.kind, TokenKind::Use) || is_contextual_word(&token.kind, "import")
+        })
     }
 
     /// Advance past the optional `as binding` and optional `{ items }` of an
@@ -683,7 +736,8 @@ impl<'a> Parser<'a> {
     fn star_import_follows(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Star)
             && matches!(self.peek_at(1).kind, TokenKind::ColonColon)
-            && matches!(self.peek_at(2).kind, TokenKind::Import)
+            && (matches!(self.peek_at(2).kind, TokenKind::Use)
+                || is_contextual_word(&self.peek_at(2).kind, "import"))
     }
 
     fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
@@ -696,9 +750,11 @@ impl<'a> Parser<'a> {
         }
 
         loop {
-            if let Some(export) = self.eat(&TokenKind::Export) {
+            if self.at_legacy_export_prefix() {
+                let export = self.bump();
                 self.error(
-                    "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `money { export P } :: import`".to_string(),
+                    "`export` was removed; re-expose imported bindings in the trailing `expose { ... }` block and use `:: use`"
+                        .to_string(),
                     export.span,
                     export.line,
                     export.col,
@@ -745,13 +801,29 @@ impl<'a> Parser<'a> {
                     }
                     let before = self.pos;
                     let item_start = self.peek().span.start;
-                    let mut item_export = false;
-                    if self.eat(&TokenKind::Export).is_some() {
-                        item_export = true;
+                    let legacy_item_export = self.at_contextual("export")
+                        && !matches!(
+                            self.peek_at(1).kind,
+                            TokenKind::RBrace
+                                | TokenKind::Comma
+                                | TokenKind::ColonColon
+                                | TokenKind::ColonEq
+                        )
+                        && !is_contextual_word(&self.peek_at(1).kind, "as");
+                    if legacy_item_export {
+                        let token = self.bump();
+                        self.error(
+                            "per-item `export` was removed; import the binding with `use` and list it in the trailing `expose { ... }` block"
+                                .to_string(),
+                            token.span,
+                            token.line,
+                            token.col,
+                        );
                         if self.at(&TokenKind::Star) {
                             let token = self.bump();
                             self.error(
-                                "`export *` is not supported in imports; list each exported item explicitly".to_string(),
+                                "wildcard exposure is not supported; list each exposed item explicitly"
+                                    .to_string(),
                                 token.span,
                                 token.line,
                                 token.col,
@@ -763,7 +835,7 @@ impl<'a> Parser<'a> {
                         }
                         if self.at(&TokenKind::RBrace) || self.at(&TokenKind::Comma) {
                             self.error_here(
-                                "`export` in an import item needs a name: write `export Name`",
+                                "`export` in a use item needs a name; list the binding in `expose { ... }`",
                             );
                             if self.eat(&TokenKind::Comma).is_some() {
                                 continue;
@@ -817,7 +889,7 @@ impl<'a> Parser<'a> {
                             )
                         } else {
                             format!(
-                                    "old import item alias `{first_name} :: {source}` is not supported; write `{source} as {first_name}`"
+                                    "old use item alias `{first_name} :: {source}` is not supported; write `{source} as {first_name}`"
                                 )
                         };
                         self.error(message, Span::new(item_start, self.last_end), line, col);
@@ -834,7 +906,7 @@ impl<'a> Parser<'a> {
                     items.push(ImportItem {
                         name,
                         alias: item_alias,
-                        is_export: item_export,
+                        is_export: false,
                         span: Span::new(item_start, self.last_end),
                     });
                     if self.eat(&TokenKind::Comma).is_some() {
@@ -887,21 +959,33 @@ impl<'a> Parser<'a> {
         }
 
         if self.at(&TokenKind::ColonEq) {
-            self.error_here("`:=` is not allowed on imports; write `::`");
+            self.error_here("`:=` is not allowed on use declarations; write `::`");
             self.bump();
         } else if self.at(&TokenKind::ColonColon) {
             self.bump();
         } else {
-            self.error_here("expected `::` before `import` in an import declaration");
+            self.error_here("expected `::` before `use` in a use declaration");
             self.skip_line();
             return Vec::new();
         }
-        if self
-            .expect(TokenKind::Import, "in an import declaration")
-            .is_none()
-        {
-            self.skip_line();
-            return Vec::new();
+        match self.peek().kind.clone() {
+            TokenKind::Use => {
+                self.bump();
+            }
+            _ if is_contextual_word(&self.peek().kind, "import") => {
+                let token = self.bump();
+                self.error(
+                    "`import` was replaced by `use`; write `:: use`".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
+            }
+            _ => {
+                self.error_here("expected `use` in a use declaration");
+                self.skip_line();
+                return Vec::new();
+            }
         }
 
         let import_line = self.last_end_line;
@@ -924,7 +1008,7 @@ impl<'a> Parser<'a> {
                 let (line, col) = self.position(at.start);
                 self.error(
                     format!(
-                        "`from` was removed from imports; write the dependency key directly after `import`, e.g. `:: import \"{value}\"`"
+                        "`from` was removed from use declarations; write the dependency key directly after `use`, e.g. `:: use \"{value}\"`"
                     ),
                     at,
                     line,
@@ -942,16 +1026,16 @@ impl<'a> Parser<'a> {
                     .map(|spec| spec.1.clone().unwrap_or_else(|| spec.0.clone()))
                     .unwrap_or_else(|| "local".to_string());
                 let suggestion = if trailing == local {
-                    format!("{trailing} :: import")
+                    format!("{trailing} :: use")
                 } else {
-                    format!("{trailing} as {local} :: import")
+                    format!("{trailing} as {local} :: use")
                 };
                 let message = if trailing == "from" {
                     format!(
-                        "`from` is no longer part of import syntax; put the source package first and write the dependency key directly after `import`, e.g. `{suggestion} \"key\"`"
+                        "`from` is no longer part of use syntax; put the source package first and write the dependency key directly after `use`, e.g. `{suggestion} \"key\"`"
                     )
                 } else {
-                    format!("import source must come before `:: import`; write `{suggestion}`")
+                    format!("use source must come before `:: use`; write `{suggestion}`")
                 };
                 self.error(message, token.span, token.line, token.col);
                 self.skip_line();
@@ -1040,6 +1124,315 @@ impl<'a> Parser<'a> {
 
     // --------------------------------------------------------- packages
 
+    fn parse_expose_clause(&mut self) -> Option<ExposureDecl> {
+        let start = self.peek().span.start;
+        let token_start = self.pos;
+        self.bump(); // `expose`
+        if !self.at(&TokenKind::LBrace) {
+            self.error_here("expected `{` after `expose`");
+            self.skip_line();
+            return None;
+        }
+        self.bump(); // `{`
+        let mut items = Vec::new();
+        loop {
+            if self.at(&TokenKind::RBrace) {
+                break;
+            }
+            if self.at_eof() {
+                self.error_here("unexpected end of file in an exposure list");
+                break;
+            }
+            if self.at(&TokenKind::Star) {
+                let token = self.bump();
+                self.error(
+                    "wildcard exposure is not supported; name each exposed item explicitly"
+                        .to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+                continue;
+            }
+            let item_start = self.peek().span.start;
+            let Some((name, name_span)) = self.expect_soft_name("as an exposed name") else {
+                while !self.at_eof() && !self.at(&TokenKind::Comma) && !self.at(&TokenKind::RBrace)
+                {
+                    self.bump();
+                }
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+                continue;
+            };
+            let mut item_end = name_span.end;
+            if self.at_contextual("as") {
+                self.error_here(
+                    "aliases are not allowed in exposure lists; alias the binding at `use` instead",
+                );
+                self.bump();
+                if let Some((_, alias_span)) = self.expect_soft_name("as an alias") {
+                    item_end = alias_span.end;
+                }
+            }
+            items.push(ExposureItem {
+                name,
+                span: Span::new(item_start, item_end),
+            });
+            if self.eat(&TokenKind::Comma).is_some() {
+                if self.at(&TokenKind::RBrace) {
+                    break;
+                }
+                continue;
+            }
+            if !self.at(&TokenKind::RBrace) {
+                self.error_here("expected `,` or `}` in an exposure list");
+                while !self.at_eof() && !self.at(&TokenKind::Comma) && !self.at(&TokenKind::RBrace)
+                {
+                    self.bump();
+                }
+                if self.eat(&TokenKind::Comma).is_some() {
+                    continue;
+                }
+            }
+        }
+        let close = self.expect(TokenKind::RBrace, "to close the exposure list")?;
+        if items.is_empty() {
+            let (line, col) = self.position(start);
+            self.error(
+                "an empty exposure list does nothing; remove the clause or name at least one item"
+                    .to_string(),
+                Span::new(start, close.span.end),
+                line,
+                col,
+            );
+        }
+        let mut audiences = Vec::new();
+        let to_follows = self.at_contextual("to")
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
+            );
+        if to_follows {
+            self.bump(); // `to`
+            loop {
+                if self.at_eof() || !is_soft_name_token(&self.peek().kind) {
+                    self.error_here("expected an audience package after `to`");
+                    break;
+                }
+                let audience_start = self.peek().span.start;
+                let Some((first, _)) = self.expect_soft_name("as an audience package") else {
+                    break;
+                };
+                let (dependency, package) = if self.eat(&TokenKind::Slash).is_some() {
+                    let Some((package, _)) = self.expect_soft_name("as an audience package") else {
+                        break;
+                    };
+                    (Some(first), package)
+                } else {
+                    (None, first)
+                };
+                audiences.push(AudienceRef {
+                    dependency,
+                    package,
+                    span: Span::new(audience_start, self.last_end),
+                });
+                if self.eat(&TokenKind::Comma).is_some() {
+                    if self.at_eof() || !is_soft_name_token(&self.peek().kind) {
+                        self.error_here("expected an audience package after `,` in a `to` list");
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        self.reject_exposure_interior_comments(token_start, self.pos);
+        Some(ExposureDecl {
+            items,
+            audiences,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    fn reject_exposure_interior_comments(&mut self, token_start: usize, token_end: usize) {
+        if token_end <= token_start + 1 || token_end > self.tokens.len() {
+            return;
+        }
+        for index in token_start..token_end - 1 {
+            let gap_start = self.tokens[index].span.end;
+            let gap_end = self.tokens[index + 1].span.start;
+            if gap_start >= gap_end || gap_end > self.src.len() {
+                continue;
+            }
+            let gap = &self.src[gap_start..gap_end];
+            if let Some(rel) = gap.find(|c: char| !c.is_whitespace()) {
+                let at = gap_start + rel;
+                let (line, col) = self.position(at);
+                self.error(
+                    "comments are not allowed inside an exposure clause; put the comment on its own line before the clause"
+                        .to_string(),
+                    Span::new(at, gap_end),
+                    line,
+                    col,
+                );
+                break;
+            }
+        }
+    }
+
+    fn apply_exposures(
+        &mut self,
+        package_name: &str,
+        imports: &mut [ImportDecl],
+        items: &mut [PackageItem],
+        exposures: &[ExposureDecl],
+    ) {
+        if exposures.is_empty() {
+            return;
+        }
+        for exposure in exposures {
+            let mut seen_audiences: Vec<(Option<String>, String)> = Vec::new();
+            for audience in &exposure.audiences {
+                let key = (audience.dependency.clone(), audience.package.clone());
+                if audience.dependency.is_none() && audience.package == package_name {
+                    let (line, col) = self.position(audience.span.start);
+                    self.error(
+                        format!(
+                            "cannot qualified-expose to package `{package_name}` itself; remove the `to` target"
+                        ),
+                        audience.span,
+                        line,
+                        col,
+                    );
+                } else if seen_audiences.contains(&key) {
+                    let (line, col) = self.position(audience.span.start);
+                    self.error(
+                        format!(
+                            "audience package `{}` is listed more than once",
+                            audience.package
+                        ),
+                        audience.span,
+                        line,
+                        col,
+                    );
+                } else {
+                    seen_audiences.push(key);
+                }
+            }
+        }
+        let has_inline = items.iter().any(|item| match item {
+            PackageItem::Struct(decl) => decl.is_export,
+            PackageItem::Enum(decl) => decl.is_export,
+            PackageItem::Handle(decl) => decl.is_export,
+            PackageItem::Fn(decl) => decl.is_export,
+            PackageItem::Binding(decl) => decl.is_export,
+            PackageItem::Refine(decl) => decl.is_export,
+            PackageItem::VerifyModel(decl) => decl.is_export,
+            PackageItem::Test(_) => false,
+        }) || imports
+            .iter()
+            .any(|import| import.items.iter().any(|item| item.is_export));
+        if has_inline {
+            let span = exposures[0].span;
+            let (line, col) = self.position(span.start);
+            self.error(
+                "cannot mix inline `export` with an `expose` block; move all exposed names into the exposure block"
+                    .to_string(),
+                span,
+                line,
+                col,
+            );
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for exposure in exposures {
+            for exposed in &exposure.items {
+                if seen.contains(&exposed.name) {
+                    let (line, col) = self.position(exposed.span.start);
+                    self.error(
+                        format!("`{}` is exposed more than once", exposed.name),
+                        exposed.span,
+                        line,
+                        col,
+                    );
+                } else {
+                    seen.push(exposed.name.clone());
+                }
+            }
+        }
+        for exposure in exposures {
+            for exposed in &exposure.items {
+                let mut found = false;
+                for item in items.iter_mut() {
+                    match item {
+                        PackageItem::Struct(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Enum(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Handle(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Fn(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Binding(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Refine(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::VerifyModel(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Test(decl) if decl.name == exposed.name => {
+                            found = true;
+                            let (line, col) = self.position(exposed.span.start);
+                            self.error(
+                                "tests cannot be exposed; tests stay package-private".to_string(),
+                                exposed.span,
+                                line,
+                                col,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                for import in imports.iter_mut() {
+                    for import_item in &mut import.items {
+                        if import_item.binding() == exposed.name {
+                            import_item.is_export = true;
+                            found = true;
+                        }
+                    }
+                }
+                if !found {
+                    let (line, col) = self.position(exposed.span.start);
+                    self.error(
+                        format!(
+                            "`{}` is not a local declaration or imported binding in this package",
+                            exposed.name
+                        ),
+                        exposed.span,
+                        line,
+                        col,
+                    );
+                }
+            }
+        }
+    }
+
     fn parse_package(&mut self) -> Option<PackageDecl> {
         let start = self.peek().span.start;
         let (name, _) = self.expect_soft_name("as package name")?;
@@ -1072,6 +1465,9 @@ impl<'a> Parser<'a> {
 
         let mut imports = Vec::new();
         let mut items = Vec::new();
+        let mut exposures = Vec::new();
+        let mut saw_exposure = false;
+        let mut exposure_order_reported = false;
         let mut last_import_line: Option<u32> = None;
         let mut imports_closed = false;
         loop {
@@ -1085,24 +1481,44 @@ impl<'a> Parser<'a> {
             }
 
             let before = self.pos;
-            if self.at(&TokenKind::Import)
-                || (self.at(&TokenKind::Export)
-                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
-            {
-                if self.at(&TokenKind::Export) {
+            if self.at(&TokenKind::Expose) {
+                if let Some(exposure) = self.parse_expose_clause() {
+                    exposures.push(exposure);
+                }
+                saw_exposure = true;
+                imports_closed = true;
+                if self.pos == before {
+                    self.bump();
+                }
+                continue;
+            }
+            if saw_exposure && !exposure_order_reported {
+                exposure_order_reported = true;
+                self.error_here("expose clauses must appear after all other package items");
+            }
+            let legacy_import_line = self.at_legacy_import_prefix()
+                || (self.at_contextual("export")
+                    && (is_contextual_word(&self.peek_at(1).kind, "import")
+                        || matches!(self.peek_at(1).kind, TokenKind::Use)));
+            if self.at(&TokenKind::Use) || legacy_import_line {
+                if self.at_contextual("import") {
                     self.error_here(
-                        "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `pkg { export Item } :: import`",
+                        "`import` was replaced by `use`; write `source as local :: use` or `source { items } :: use` inside the package",
+                    );
+                } else if self.at_contextual("export") {
+                    self.error_here(
+                        "`export` prefix was removed; re-expose imported bindings in the trailing `expose { ... }` block and use `:: use`",
                     );
                 } else {
                     self.error_here(
-                        "imports are declarations inside the package: write `source as local :: import` or `source { items } :: import`; import groups are removed",
+                        "use declarations are inside the package: write `source as local :: use` or `source { items } :: use`; use groups are removed",
                     );
                 }
                 self.skip_line();
                 imports_closed = true;
             } else if self.at(&TokenKind::Star) && self.star_import_follows() {
                 self.error_here(
-                    "wildcard imports are not supported; name each imported package explicitly, e.g. `list :: import \"std\"`",
+                    "wildcard use declarations are not supported; name each used package explicitly, e.g. `list :: use \"std\"`",
                 );
                 self.skip_line();
                 imports_closed = true;
@@ -1120,7 +1536,7 @@ impl<'a> Parser<'a> {
                         None => (self.peek().span, self.peek().line, self.peek().col),
                     };
                     self.error(
-                        "imports must appear before the first non-import item in a package"
+                        "use declarations must appear before the first non-use item in a package"
                             .to_string(),
                         span,
                         line,
@@ -1141,11 +1557,13 @@ impl<'a> Parser<'a> {
             }
         }
 
+        self.apply_exposures(&name, &mut imports, &mut items, &exposures);
         Some(PackageDecl {
             name,
             kind,
             imports,
             items,
+            exposures,
             span: Span::new(start, self.last_end),
         })
     }
@@ -1157,9 +1575,10 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.at(&TokenKind::ColonEq) {
-            let next_is_import = same_kind(&self.peek_at(1).kind, &TokenKind::Import);
-            self.error_here(if next_is_import {
-                "`:=` is not allowed on imports; write `::`"
+            let next_is_use = matches!(self.peek_at(1).kind, TokenKind::Use)
+                || is_contextual_word(&self.peek_at(1).kind, "import");
+            self.error_here(if next_is_use {
+                "`:=` is not allowed on use declarations; write `::`"
             } else {
                 "`:=` is only allowed for local declarations; package items are immutable, use `::`"
             });
@@ -1175,6 +1594,132 @@ impl<'a> Parser<'a> {
         );
     }
 
+    fn parse_rhs_contract_modifiers(
+        &mut self,
+        is_api: &mut bool,
+        api_explicit: &mut bool,
+        is_abi: &mut bool,
+        abi_span: &mut Option<Span>,
+        boundary: &mut Option<ApiBoundary>,
+        boundary_span: &mut Option<Span>,
+    ) {
+        let mut saw_modifier = false;
+        loop {
+            if self.at(&TokenKind::Api) {
+                let token = self.peek().clone();
+                if *is_api {
+                    self.error_here("`api` must be written once: write `Name :: api …`");
+                } else if *is_abi {
+                    self.error_here("`api` comes before `abi`: write `Name :: api abi …`");
+                }
+                self.bump();
+                *is_api = true;
+                *api_explicit = true;
+                saw_modifier = true;
+                if self.at(&TokenKind::LParen)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(self.peek_at(2).kind, TokenKind::RParen)
+                {
+                    self.bump();
+                    if let Some((mode, span)) = self.expect_ident("as boundary mode") {
+                        *boundary = Some(match mode.as_str() {
+                            "convert" => ApiBoundary::Convert,
+                            "trap" => ApiBoundary::Trap,
+                            other => {
+                                let (line, col) = self.position(span.start);
+                                self.error(
+                                    format!(
+                                        "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                                    ),
+                                    span,
+                                    line,
+                                    col,
+                                );
+                                ApiBoundary::Convert
+                            }
+                        });
+                    } else {
+                        while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                            self.bump();
+                        }
+                    }
+                    if self
+                        .expect(TokenKind::RParen, "to close api boundary mode")
+                        .is_some()
+                        && boundary.is_some()
+                    {
+                        *boundary_span = Some(Span::new(token.span.start, self.last_end));
+                    }
+                }
+                continue;
+            }
+            if self.at(&TokenKind::Abi) {
+                let token = self.peek().clone();
+                if *is_abi {
+                    self.error_here(
+                        "`abi` must be written once, after `api`: write `Name :: api abi …`",
+                    );
+                } else if abi_span.is_none() {
+                    *abi_span = Some(token.span);
+                }
+                self.bump();
+                *is_abi = true;
+                saw_modifier = true;
+                if self.at(&TokenKind::LParen)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(self.peek_at(2).kind, TokenKind::RParen)
+                {
+                    let mode_start = self.peek().span.start;
+                    self.bump();
+                    while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                        self.bump();
+                    }
+                    if self
+                        .expect(TokenKind::RParen, "to close `abi` mode")
+                        .is_some()
+                    {
+                        let span = Span::new(mode_start, self.last_end);
+                        let (line, col) = self.position(span.start);
+                        self.error(
+                            "`abi` procedures are always strict and take no boundary mode",
+                            span,
+                            line,
+                            col,
+                        );
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+        if saw_modifier {
+            if *is_abi && !*is_api {
+                let span = abi_span.unwrap_or_else(|| self.peek().span);
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`abi` requires `api`: write `Name :: api abi …`",
+                    span,
+                    line,
+                    col,
+                );
+                *is_api = true;
+            }
+            if *is_abi && boundary.is_some() {
+                if let Some(span) = *boundary_span {
+                    let (line, col) = self.position(span.start);
+                    self.error(
+                        "`api(convert)`/`api(trap)` cannot be combined with `abi`: `abi` procedures are always strict",
+                        span,
+                        line,
+                        col,
+                    );
+                }
+                *boundary = None;
+                *boundary_span = None;
+            }
+        }
+    }
+
     fn parse_package_item(&mut self, is_native: bool) -> Option<PackageItem> {
         let start = self.peek().span.start;
         // canonical order only: `[export] [api] abi`
@@ -1187,25 +1732,31 @@ impl<'a> Parser<'a> {
         let mut boundary_span = None;
 
         loop {
-            if self.at(&TokenKind::Export) {
-                if is_api || is_abi {
-                    self.error_here("`export` comes before `api`: write `export api Name :: …`");
-                } else if is_export {
-                    self.error_here("`export` must be written once: write `export api Name :: …`");
-                }
-                self.bump();
+            if self.at_legacy_export_prefix() {
+                let export = self.bump();
+                self.error(
+                    "`export` was removed; list exposed declarations in the trailing `expose { ... }` block"
+                        .to_string(),
+                    export.span,
+                    export.line,
+                    export.col,
+                );
                 is_export = true;
                 continue;
             }
             if self.at(&TokenKind::Api) {
                 let token = self.peek().clone();
                 if is_api {
-                    self.error_here(
-                        "`api` must be written once, after `export`: `export api Name :: …`",
-                    );
+                    self.error_here("`api` must be written once: write `Name :: api …`");
                 } else if is_abi {
-                    self.error_here("`abi` comes after `api`: write `api abi Name :: …`");
+                    self.error_here("`api` comes before `abi`: write `Name :: api abi …`");
                 }
+                self.error(
+                    "contract modifiers go after `::`: write `Name :: api ...`".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
                 self.bump();
                 is_api = true;
                 api_explicit = true;
@@ -1246,11 +1797,17 @@ impl<'a> Parser<'a> {
                 let token = self.peek().clone();
                 if is_abi {
                     self.error_here(
-                        "`abi` must be written once, after `api`: write `api abi Name :: …`",
+                        "`abi` must be written once, after `api`: write `Name :: api abi …`",
                     );
                 } else if abi_span.is_none() {
                     abi_span = Some(token.span);
                 }
+                self.error(
+                    "`abi` goes after `:: api`: write `Name :: api abi ...`".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
                 self.bump();
                 is_abi = true;
                 if self.at(&TokenKind::LParen) {
@@ -1305,18 +1862,6 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        if is_native && is_abi {
-            let span = abi_span.unwrap_or(name_span);
-            let (line, col) = self.position(span.start);
-            self.error(
-                "`api abi` is not supported in a `native` package; v1 supports ordinary packages only",
-                span,
-                line,
-                col,
-            );
-            is_abi = false;
-        }
-
         // Typed package binding: `name: Type :: expr`, or `name: Type` in a
         // native package (no initializer).
         if self.eat(&TokenKind::Colon).is_some() {
@@ -1326,16 +1871,16 @@ impl<'a> Parser<'a> {
                     "generics are only allowed on struct, enum, and procedure declarations",
                 );
             }
-            if is_abi {
-                self.error_here(
-                    "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
-                );
-            } else if api_explicit {
-                self.error_here(
-                    "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
-                );
-            }
             let value = if is_native {
+                if is_abi {
+                    self.error_here(
+                        "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                } else if api_explicit {
+                    self.error_here(
+                        "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                }
                 if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
                     let mutable_op = self.at(&TokenKind::ColonEq);
                     if mutable_op {
@@ -1360,6 +1905,23 @@ impl<'a> Parser<'a> {
                 }
             } else {
                 self.expect_package_def_op();
+                self.parse_rhs_contract_modifiers(
+                    &mut is_api,
+                    &mut api_explicit,
+                    &mut is_abi,
+                    &mut abi_span,
+                    &mut boundary,
+                    &mut boundary_span,
+                );
+                if is_abi {
+                    self.error_here(
+                        "`abi` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                } else if api_explicit {
+                    self.error_here(
+                        "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                    );
+                }
                 Some(self.parse_expr()?)
             };
             return Some(PackageItem::Binding(BindingDecl {
@@ -1372,6 +1934,25 @@ impl<'a> Parser<'a> {
         }
 
         self.expect_package_def_op();
+        self.parse_rhs_contract_modifiers(
+            &mut is_api,
+            &mut api_explicit,
+            &mut is_abi,
+            &mut abi_span,
+            &mut boundary,
+            &mut boundary_span,
+        );
+        if is_native && is_abi {
+            let span = abi_span.unwrap_or(name_span);
+            let (line, col) = self.position(span.start);
+            self.error(
+                "`api abi` is not supported in a `native` package; v1 supports ordinary packages only",
+                span,
+                line,
+                col,
+            );
+            is_abi = false;
+        }
 
         if self.refine_follows() {
             if is_abi {
@@ -1508,7 +2089,7 @@ impl<'a> Parser<'a> {
                 );
             }
             if self.at(&TokenKind::LBrace) {
-                self.error_here("a handle has no fields; write `api Name :: handle`");
+                self.error_here("a handle has no fields; write `Name :: api handle`");
             }
             return Some(PackageItem::Handle(HandleDecl {
                 is_export,
@@ -1517,13 +2098,15 @@ impl<'a> Parser<'a> {
                 span: Span::new(start, self.last_end),
             }));
         }
-        if self.at(&TokenKind::Import) {
-            self.error_here(if is_abi {
-                "`abi` does not apply to imports: an `abi` marker applies only to declarations"
+        if self.at(&TokenKind::Use) || self.at_contextual("import") {
+            self.error_here(if self.at_contextual("import") {
+                "`import` was replaced by `use`; write `source :: use` and keep it before the first non-use item"
+            } else if is_abi {
+                "`abi` does not apply to use declarations: an `abi` marker applies only to declarations"
             } else if api_explicit {
-                "`api` does not apply to imports: a facade package cannot re-export contract items"
+                "`api` does not apply to use declarations: a facade package cannot re-expose contract items"
             } else {
-                "imports must appear before the first non-import item in a package"
+                "use declarations must appear before the first non-use item in a package"
             });
             return None;
         }

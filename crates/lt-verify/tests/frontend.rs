@@ -47,7 +47,7 @@ fn smt_levels() -> Levels {
 }
 
 const REAL_SRC: &str = r#"demo :: package {
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
     ensures out <= hi
@@ -55,13 +55,13 @@ const REAL_SRC: &str = r#"demo :: package {
     if x < lo { lo } else if x > hi { hi } else { x }
   }
 
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: refine U8 where self >= 1 && self <= 12
 
-  export api mk_month :: (n: U8) -> Month
+  mk_month :: api (n: U8) -> Month
     requires n >= 1 && n <= 12
   { n }
 
-  export api broken_month :: (n: U8) -> Month
+  broken_month :: api (n: U8) -> Month
   { n }
 
   Door :: enum {
@@ -86,6 +86,8 @@ const REAL_SRC: &str = r#"demo :: package {
     check: (s) => s.door == Door.Shut
     limits: Limits(max_states: 20)
   }
+
+  expose { Month, broken_month, clamp, mk_month }
 }
 "#;
 
@@ -139,24 +141,28 @@ fn real_lt_contracts_models_refines_flow_through_lt_syntax_and_hir_to_receipt() 
 }
 
 const BASE_SRC: &str = r#"base :: package {
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
-  export same :: (p: Point) -> I64
+  same :: (p: Point) -> I64
     requires p.x >= 0
     ensures out == p.x
   { p.x }
+
+  expose { Point, same }
 }
 "#;
 
 const APP_SRC: &str = r#"app :: package {
-  base as b :: import
+  base as b :: use
 
-  export call_base :: (p: b.Point) -> I64
+  call_base :: (p: b.Point) -> I64
     requires p.x >= 0
     ensures out == p.x
   { b.same(p) }
+
+  expose { call_base }
 }
 "#;
 
@@ -185,16 +191,16 @@ fn package_qualified_imports_resolve_within_provided_files() {
 #[test]
 fn unsupported_constructs_are_unknown_not_parse_failures() {
     let src = r#"unsup :: package {
-  export bits :: (x: I64) -> I64
+  bits :: (x: I64) -> I64
     requires x >= 0
     ensures true
   { x << 1 }
 
-  export dec :: () -> Decimal<1>
+  dec :: () -> Decimal<1>
     ensures true
   { 1.5 }
 
-  export pick :: (o: Option<I64>) -> I64
+  pick :: (o: Option<I64>) -> I64
     ensures true
   {
     match o {
@@ -203,9 +209,11 @@ fn unsupported_constructs_are_unknown_not_parse_failures() {
     }
   }
 
-  export try_it :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  try_it :: (r: Result<I64, NumError>) -> Result<I64, NumError>
     ensures true
   { Ok(r?) }
+
+  expose { bits, dec, pick, try_it }
 }
 "#;
     assert!(parse_program(src).is_ok(), "real LT must parse/check");
@@ -234,51 +242,53 @@ fn unsupported_constructs_are_unknown_not_parse_failures() {
 #[test]
 fn a7_minimum_constructs_convert_and_run() {
     let src = r#"a7 :: package {
-  list { List }, map { Map }, utf8 :: import "std"
-  export Shape :: enum {
+  list { List }, map { Map }, utf8 :: use "std"
+  Shape :: enum {
     Dot
     Box(I64)
   }
 
-  export Cell :: struct {
+  Cell :: struct {
     shape: Shape
     label: Utf8
   }
 
-  export option_value :: (x: I64) -> Option<I64>
+  option_value :: (x: I64) -> Option<I64>
     requires x >= 0
     ensures true
   {
     if x > 0 { Some(x) } else { None }
   }
 
-  export result_value :: (x: I64) -> Result<I64, NumError>
+  result_value :: (x: I64) -> Result<I64, NumError>
     ensures true
   {
     if x > 0 { Ok(x) } else { Err(NumError.Overflow) }
   }
 
-  export list_len :: (xs: List<I64>) -> U64
+  list_len :: (xs: List<I64>) -> U64
     requires xs.len() >= 0
     ensures out == xs.len()
   { xs.len() }
 
-  export list_map :: (xs: List<I64>) -> List<I64>
+  list_map :: (xs: List<I64>) -> List<I64>
     ensures out.len() == xs.len()
   { list.map(xs, (v) => v) }
 
-  export map_ops :: () -> Map<Utf8, I64>
+  map_ops :: () -> Map<Utf8, I64>
     ensures out.len() == 1
   { map.empty().insert("k", 7) }
 
-  export text_len :: (s: Utf8) -> U64
+  text_len :: (s: Utf8) -> U64
     ensures out == s.len()
   { s.len() }
 
-  export cell_label :: (c: Cell) -> Utf8
+  cell_label :: (c: Cell) -> Utf8
     requires c.label.len() >= 0
     ensures out == c.label
   { c.label }
+
+  expose { Cell, Shape, cell_label, list_len, list_map, map_ops, option_value, result_value, text_len }
 }
 "#;
     let pkg = parse_program(src).expect("A7 constructs parse/check");
@@ -313,40 +323,40 @@ fn syntax_and_type_diagnostics_are_reported_by_strict_frontend() {
 }
 
 const A7_EXTENDED_SRC: &str = r#"a7m :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   BASE: I64 :: 10
-  export LIMIT: I64 :: 3
+  LIMIT: I64 :: 3
   PICKED: I64 :: BASE
   FLAG: Bool :: true
   COND: I64 :: if FLAG { 1 } else { 2 }
 
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
-  export Shape :: enum {
+  Shape :: enum {
     Dot
     Box(I64)
     Pair(I64, I64)
   }
 
-  export use_bindings :: () -> I64
+  use_bindings :: () -> I64
     requires true
     ensures out == 10
   { BASE }
 
-  export use_picked :: () -> I64
+  use_picked :: () -> I64
     requires true
     ensures out == 10
   { PICKED }
 
-  export use_cond :: () -> I64
+  use_cond :: () -> I64
     requires true
     ensures true
   { COND }
 
-  export describe :: (s: Shape) -> I64
+  describe :: (s: Shape) -> I64
     requires true
     ensures true
   {
@@ -358,7 +368,7 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     }
   }
 
-  export pick :: (o: Option<I64>) -> I64
+  pick :: (o: Option<I64>) -> I64
     requires true
     ensures true
   {
@@ -369,7 +379,7 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     }
   }
 
-  export result_or :: (r: Result<I64, NumError>) -> I64
+  result_or :: (r: Result<I64, NumError>) -> I64
     requires true
     ensures true
   {
@@ -380,7 +390,7 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     }
   }
 
-  export try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires true
     ensures true
   {
@@ -388,7 +398,7 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     Ok(v)
   }
 
-  export try_option :: (o: Option<I64>) -> Option<I64>
+  try_option :: (o: Option<I64>) -> Option<I64>
     requires true
     ensures true
   {
@@ -396,7 +406,7 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     Some(v)
   }
 
-  export sum_until :: (xs: List<I64>) -> Result<I64, NumError>
+  sum_until :: (xs: List<I64>) -> Result<I64, NumError>
     requires true
     ensures true
   {
@@ -409,18 +419,20 @@ const A7_EXTENDED_SRC: &str = r#"a7m :: package {
     Ok(total)
   }
 
-  export first :: (xs: List<I64>) -> Option<I64>
+  first :: (xs: List<I64>) -> Option<I64>
     requires true
     ensures true
   { xs[0] }
 
-  export first_x :: (p: Point) -> I64
+  first_x :: (p: Point) -> I64
     requires true
     ensures true
   {
     Point { x, y } :: p
     x
   }
+
+  expose { LIMIT, Point, Shape, describe, first, first_x, pick, result_or, sum_until, try_option, try_result, use_bindings, use_cond, use_picked }
 }
 "#;
 
@@ -565,8 +577,10 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
         &dir,
         "baseb.lt",
         r#"baseb :: package {
-  export LIMIT: I64 :: 7
+  LIMIT: I64 :: 7
   SECRET: I64 :: 9
+
+  expose { LIMIT }
 }
 "#,
     );
@@ -574,12 +588,14 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
         &dir,
         "appq.lt",
         r#"appq :: package {
-  baseb as b :: import
+  baseb as b :: use
 
-  export use_imported :: () -> I64
+  use_imported :: () -> I64
     requires true
     ensures out == 7
   { b.LIMIT }
+
+  expose { use_imported }
 }
 "#,
     );
@@ -587,12 +603,14 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
         &dir,
         "appd.lt",
         r#"appd :: package {
-  baseb { LIMIT } :: import
+  baseb { LIMIT } :: use
 
-  export use_imported :: () -> I64
+  use_imported :: () -> I64
     requires true
     ensures out == 7
   { LIMIT }
+
+  expose { use_imported }
 }
 "#,
     );
@@ -610,7 +628,7 @@ fn imported_package_bindings_resolve_qualified_and_destructured() {
 }
 
 const GHOST_HASH_SRC: &str = r#"ghost_hash_demo :: package {
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
     decreases x
@@ -647,12 +665,12 @@ const GHOST_HASH_SRC: &str = r#"ghost_hash_demo :: package {
     Ok(n)
   }
 
-  export api Range :: struct {
+  Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
 
-  export api Role :: enum {
+  Role :: api enum {
     Admin
     Guest
   } invariant true
@@ -681,6 +699,8 @@ const GHOST_HASH_SRC: &str = r#"ghost_hash_demo :: package {
     check: (s: AirlockState) => true
     limits: Limits(max_states: 50)
   }
+
+  expose { Range, Role, clamp }
 }
 "#;
 

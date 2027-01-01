@@ -18,10 +18,12 @@ export const FLOW_TARGETS: FlowTarget[] = [
 ];
 
 const SOURCE_SAMPLE = `money :: package {
-  export Price :: struct {
-    amount: Int
-    currency: Str
+  Price :: struct {
+    amount: Decimal<2, I64>
+    currency: Utf8
   }
+
+  expose { Price }
 }`;
 
 export function SourceCard(props: { class?: string }) {

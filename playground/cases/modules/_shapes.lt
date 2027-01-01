@@ -1,10 +1,12 @@
 shapes :: package {
-  export api Priority :: enum {
+  Priority :: api enum {
     Low
     High(I64)
   }
 
-  export api Badge :: struct {
+  Badge :: api struct {
     label: Utf8
   }
+
+  expose { Badge, Priority }
 }

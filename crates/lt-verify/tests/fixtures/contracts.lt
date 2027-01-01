@@ -1,28 +1,34 @@
 contracts :: package {
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
     ensures out <= hi
     ensures out == x || out == lo || out == hi
   {
-    if x < lo { lo } else if x > hi { hi } else { x }
+    if x < lo {
+      lo
+    } else if x > hi {
+      hi
+    } else {
+      x
+    }
   }
 
-  export api broken_clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  broken_clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
   {
     x
   }
 
-  export api bad_requires :: (x: I64) -> I64
+  bad_requires :: api (x: I64) -> I64
     requires x > 5 && x < 3
     ensures out == x
   {
     x
   }
 
-  export api count_down :: (n: I64) -> I64
+  count_down :: api (n: I64) -> I64
     requires n >= 0
     ensures out == 0
   {
@@ -32,4 +38,6 @@ contracts :: package {
     }
     0
   }
+
+  expose { bad_requires, broken_clamp, clamp, count_down }
 }

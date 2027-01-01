@@ -1,11 +1,11 @@
 collections :: package {
-  expect, list { List }, map { Map }, result, set { Set } :: import "std"
+  expect, list { List }, map { Map }, result, set { Set } :: use "std"
 
-  export numbers :: () -> List<I64> {
+  numbers :: () -> List<I64> {
     [3, 1, 2]
   }
 
-  export words :: () -> List<Utf8> {
+  words :: () -> List<Utf8> {
     ["a", "b"]
   }
 
@@ -55,4 +55,6 @@ collections :: package {
     expect.eq(left.difference(right).len(), 1)
     expect.true(left.difference(right).contains(3))
   }
+
+  expose { numbers, words }
 }

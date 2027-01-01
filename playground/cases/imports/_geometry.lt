@@ -1,5 +1,5 @@
 geometry :: package {
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
@@ -15,7 +15,7 @@ geometry :: package {
     }
   }
 
-  export api distance :: (a: Point, b: Point) -> I64 {
+  distance :: api (a: Point, b: Point) -> I64 {
     dx :: match b.x - a.x {
       Ok(value) => value
       Err(_) => 0
@@ -29,4 +29,6 @@ geometry :: package {
       Err(_) => 0
     }
   }
+
+  expose { Point, distance }
 }

@@ -44,27 +44,27 @@ fn one(name: &str, body: &str) -> Vec<(&'static str, String)> {
 }
 
 const USER: &str = r#"
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
 }
 
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Utf8 {
+greet :: (u: User) -> Utf8 {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Result<I64, NumError> {
+older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Utf8 {
+label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -72,9 +72,11 @@ export label :: (u: User) -> Utf8 {
   }
 }
 
-export anonymous :: () -> User {
+anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Guest)
 }
+
+expose { Role, User, anonymous, greet, label, older }
 "#;
 
 #[test]
@@ -85,18 +87,20 @@ fn package_with_struct_enum_and_functions() {
 #[test]
 fn receiver_sugar_calls_package_function() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export len :: (p: Point) -> Result<I64, NumError> {
+len :: (p: Point) -> Result<I64, NumError> {
   p.x + p.y
 }
 
-export use_it :: (p: Point) -> Result<I64, NumError> {
+use_it :: (p: Point) -> Result<I64, NumError> {
   p.len()
 }
+
+expose { Point, len, use_it }
 "#;
     assert_ok(&one("geo", body), "geo.lt");
 }
@@ -104,17 +108,19 @@ export use_it :: (p: Point) -> Result<I64, NumError> {
 #[test]
 fn receiver_function_must_take_its_type_first() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export len :: (n: I64) -> I64 {
+len :: (n: I64) -> I64 {
   n
 }
 
-export use_it :: (p: Point) -> I64 {
+use_it :: (p: Point) -> I64 {
   p.len()
 }
+
+expose { Point, len, use_it }
 "#;
     assert_has(&one("geo", body), "geo.lt", "has no function `len`");
 }
@@ -122,13 +128,15 @@ export use_it :: (p: Point) -> I64 {
 #[test]
 fn construction_requires_named_arguments() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export origin :: () -> Point {
+origin :: () -> Point {
   Point(0)
 }
+
+expose { Point, origin }
 "#;
     assert_has(&one("geo", body), "geo.lt", "named arguments");
 }
@@ -136,14 +144,16 @@ export origin :: () -> Point {
 #[test]
 fn construction_requires_every_field() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export origin :: () -> Point {
+origin :: () -> Point {
   Point(x: 0)
 }
+
+expose { Point, origin }
 "#;
     assert_has(&one("geo", body), "geo.lt", "missing field `y`");
 }
@@ -151,13 +161,15 @@ export origin :: () -> Point {
 #[test]
 fn construction_rejects_unknown_field() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export origin :: () -> Point {
+origin :: () -> Point {
   Point(x: 0, z: 1)
 }
+
+expose { Point, origin }
 "#;
     assert_has(&one("geo", body), "geo.lt", "has no field `z`");
 }
@@ -165,10 +177,12 @@ export origin :: () -> Point {
 #[test]
 fn duplicate_field_is_reported() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
   x: Utf8
 }
+
+expose { Point }
 "#;
     assert_has(&one("geo", body), "geo.lt", "duplicate field `x`");
 }
@@ -176,26 +190,28 @@ export Point :: struct {
 #[test]
 fn one_namespace_per_package() {
     let body = r#"
-export Data :: struct {
+Data :: struct {
   value: I64
 }
 
-export data :: (d: Data) -> I64 {
+data :: (d: Data) -> I64 {
   d.value
 }
+
+expose { Data, data }
 "#;
     assert_has(&one("shapes", body), "shapes.lt", "declared more than once");
 }
 
 #[test]
 fn type_names_are_pascal_case() {
-    let body = "export user :: struct {\n  name: Utf8\n}\n";
+    let body = "user :: struct {\n  name: Utf8\n}\n\nexpose { user }\n";
     assert_has(&one("shapes", body), "shapes.lt", "PascalCase");
 }
 
 #[test]
 fn value_names_are_snake_case() {
-    let body = "export DoThing :: () -> I64 {\n  1\n}\n";
+    let body = "DoThing :: () -> I64 {\n  1\n}\n\nexpose { DoThing }\n";
     assert_has(&one("shapes", body), "shapes.lt", "snake_case");
 }
 
@@ -204,9 +220,11 @@ fn package_binding_names_are_upper_snake_case() {
     let body = r#"
 MAX_AMOUNT: I64 :: 1_000_000
 
-export read :: () -> I64 {
+read :: () -> I64 {
   MAX_AMOUNT
 }
+
+expose { read }
 "#;
     assert_ok(&one("money", body), "money.lt");
 
@@ -226,12 +244,14 @@ export read :: () -> I64 {
 fn package_names_collide_casefolded_and_without_underscores() {
     let body = r#"
 MAX_AMOUNT :: 1
-export MaxAmount :: struct {
+MaxAmount :: struct {
   value: I64
 }
-export Max_Amount :: struct {
+Max_Amount :: struct {
   value: I64
 }
+
+expose { MaxAmount, Max_Amount }
 "#;
     let messages = run(&one("shapes", body), "shapes.lt");
     let collisions = messages
@@ -244,7 +264,7 @@ export Max_Amount :: struct {
 #[test]
 fn test_names_share_the_package_collision_namespace() {
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 helper :: test {
   expect.true(true)
@@ -261,7 +281,7 @@ helper :: () -> I64 {
     );
 
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 max_amount :: test {
   expect.true(true)
@@ -279,13 +299,15 @@ MAX_AMOUNT :: 1
 #[test]
 fn derived_enum_variant_target_collides_with_binding() {
     let body = r#"
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
 }
 
-export ROLE_ADMIN :: 1
+ROLE_ADMIN :: 1
+
+expose { ROLE_ADMIN, Role }
 "#;
     let messages = run(&one("roles", body), "roles.lt");
     assert!(
@@ -300,11 +322,13 @@ export ROLE_ADMIN :: 1
 
     // The same collision is reported when the binding comes first.
     let body = r#"
-export ROLE_ADMIN :: 1
+ROLE_ADMIN :: 1
 
-export Role :: enum {
+Role :: enum {
   Admin
 }
+
+expose { ROLE_ADMIN, Role }
 "#;
     let messages = run(&one("roles", body), "roles.lt");
     assert!(
@@ -321,7 +345,7 @@ export Role :: enum {
 #[test]
 fn test_target_name_collides_with_binding_and_function() {
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 x :: test {
   expect.true(true)
@@ -341,7 +365,7 @@ TEST_X :: 1
     );
 
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 x :: test {
   expect.true(true)
@@ -366,10 +390,12 @@ test_x :: () -> I64 {
 #[test]
 fn derived_enum_variant_targets_are_normalized() {
     let body = r#"
-export Code :: enum {
+Code :: enum {
   A_B
   AB
 }
+
+expose { Code }
 "#;
     let messages = run(&one("codes", body), "codes.lt");
     assert!(
@@ -385,13 +411,15 @@ export Code :: enum {
 #[test]
 fn exported_enum_variant_prefixed_go_target_collides_with_type() {
     let body = r#"
-export Color :: enum {
+Color :: enum {
   Red
 }
 
 Lt_MoneyColorRed :: struct {
   value: I64
 }
+
+expose { Color }
 "#;
     let messages = run(&one("money", body), "money.lt");
     assert!(
@@ -407,10 +435,12 @@ Lt_MoneyColorRed :: struct {
 #[test]
 fn local_names_are_snake_case() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   Bad_Name :: 2
   Bad_Name
 }
+
+expose { f }
 "#;
     assert_has(
         &one("locals", body),
@@ -422,11 +452,13 @@ export f :: () -> I64 {
 #[test]
 fn for_error_text_names_set() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   for x in 1 {
   }
   0
 }
+
+expose { f }
 "#;
     assert_has(
         &one("loops", body),
@@ -438,10 +470,12 @@ export f :: () -> I64 {
 #[test]
 fn an_inferred_option_cannot_hold_a_function() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   g :: Some((x: I64) => x + 1)
   1
 }
+
+expose { f }
 "#;
     assert_has(
         &one("functions", body),
@@ -453,10 +487,12 @@ export f :: () -> I64 {
 #[test]
 fn an_inferred_list_cannot_hold_a_function() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   gs :: [(x: I64) => x + 1]
   1
 }
+
+expose { f }
 "#;
     assert_has(
         &one("functions", body),
@@ -468,10 +504,12 @@ export f :: () -> I64 {
 #[test]
 fn an_annotated_function_container_reports_once() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   g: Option<(I64) -> I64> :: Some((x: I64) => x + 1)
   1
 }
+
+expose { f }
 "#;
     let messages = run(&one("functions", body), "functions.lt");
     assert_eq!(messages.len(), 1, "{messages:#?}");
@@ -485,11 +523,13 @@ export f :: () -> I64 {
 #[test]
 fn reading_a_function_container_does_not_report_again() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   gs :: [(x: I64) => x + 1]
   first :: gs[0]
   1
 }
+
+expose { f }
 "#;
     let messages = run(&one("functions", body), "functions.lt");
     assert_eq!(messages.len(), 1, "{messages:#?}");
@@ -498,10 +538,12 @@ export f :: () -> I64 {
 #[test]
 fn an_inferred_nominal_cannot_hold_a_function() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   p :: Pair(first: (x: I64) => x + 1, second: 1)
   1
 }
+
+expose { f }
 "#;
     assert_has(
         &one("functions", body),
@@ -513,10 +555,12 @@ export f :: () -> I64 {
 #[test]
 fn an_unknown_annotated_container_reports_only_the_unknown_type() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   h: Option<Missing> :: Some((x: I64) => x + 1)
   1
 }
+
+expose { f }
 "#;
     let messages = run(&one("functions", body), "functions.lt");
     assert_eq!(messages.len(), 1, "{messages:#?}");
@@ -529,11 +573,13 @@ export f :: () -> I64 {
 #[test]
 fn lambda_parameters_are_snake_case() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export f :: (xs: List<I64>) -> I64 {
+f :: (xs: List<I64>) -> I64 {
   xs.map((Bad_Name) => Bad_Name).len()
 }
+
+expose { f }
 "#;
     assert_has(
         &one("locals", body),
@@ -545,13 +591,13 @@ export f :: (xs: List<I64>) -> I64 {
 #[test]
 fn every_local_binding_route_checks_snake_case() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export f :: (xs: List<I64>, o: Option<I64>, p: Point) -> I64 {
+f :: (xs: List<I64>, o: Option<I64>, p: Point) -> I64 {
   g :: (Bad_Cb: I64) => Bad_Cb
   Point { x as Bad_Alias } :: p
   for Bad_For in xs {
@@ -562,6 +608,8 @@ export f :: (xs: List<I64>, o: Option<I64>, p: Point) -> I64 {
     None => 0
   }
 }
+
+expose { Point, f }
 "#;
     let messages = run(&one("locals", body), "locals.lt");
     for name in ["Bad_Cb", "Bad_Alias", "Bad_For", "Bad_Match"] {
@@ -583,9 +631,9 @@ fn destructured_import_requires_export() {
         (
             "app.lt",
             file(
-                "models { User } :: import",
+                "models { User } :: use",
                 "app",
-                "export f :: (u: User) -> Utf8 {\n  u.name\n}",
+                "f :: (u: User) -> Utf8 {\n  u.name\n}\n\nexpose { f }\n",
             ),
         ),
     ];
@@ -599,9 +647,9 @@ fn destructured_import_is_enough() {
         (
             "app.lt",
             file(
-                "models { User, greet } :: import",
+                "models { User, greet } :: use",
                 "app",
-                "export hello :: (u: User) -> Utf8 {\n  greet(u)\n}",
+                "hello :: (u: User) -> Utf8 {\n  greet(u)\n}\n\nexpose { hello }\n",
             ),
         ),
     ];
@@ -615,15 +663,15 @@ fn qualified_paths_reach_types_functions_and_bindings() {
             "models.lt",
             pkg(
                 "models",
-                "export ORIGIN: Utf8 :: \"local\"\n\nexport User :: struct {\n  name: Utf8\n}",
+                "ORIGIN: Utf8 :: \"local\"\n\nUser :: struct {\n  name: Utf8\n}\n\nexpose { ORIGIN, User }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "models :: import",
+                "models :: use",
                 "app",
-                "export make :: () -> models.User {\n  models.User(name: models.ORIGIN)\n}",
+                "make :: () -> models.User {\n  models.User(name: models.ORIGIN)\n}\n\nexpose { make }\n",
             ),
         ),
     ];
@@ -637,9 +685,9 @@ fn private_binding_is_not_reachable_by_qualifier() {
         (
             "app.lt",
             file(
-                "models :: import",
+                "models :: use",
                 "app",
-                "export read :: () -> Utf8 {\n  models.ORIGIN\n}",
+                "read :: () -> Utf8 {\n  models.ORIGIN\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -649,8 +697,11 @@ fn private_binding_is_not_reachable_by_qualifier() {
 #[test]
 fn import_must_name_a_package_that_exists() {
     let files = [
-        ("alpha.lt", pkg("alpha", "export f :: () -> I64 {\n  1\n}")),
-        ("beta.lt", file("missing { f } :: import", "beta", "")),
+        (
+            "alpha.lt",
+            pkg("alpha", "f :: () -> I64 {\n  1\n}\n\nexpose { f }\n"),
+        ),
+        ("beta.lt", file("missing { f } :: use", "beta", "")),
     ];
     assert_has(&files, "beta.lt", "was not found in the root project");
 }
@@ -660,18 +711,18 @@ fn package_names_are_unique_per_build() {
     let files = [
         (
             "one/shared.lt",
-            pkg("shared", "export f :: () -> I64 {\n  1\n}"),
+            pkg("shared", "f :: () -> I64 {\n  1\n}\n\nexpose { f }\n"),
         ),
         (
             "two/shared.lt",
-            pkg("shared", "export g :: () -> I64 {\n  2\n}"),
+            pkg("shared", "g :: () -> I64 {\n  2\n}\n\nexpose { g }\n"),
         ),
         (
             "app.lt",
             file(
-                "shared { f } :: import\nshared :: import",
+                "shared { f } :: use\nshared :: use",
                 "app",
-                "export h :: () -> I64 {\n  f()\n}",
+                "h :: () -> I64 {\n  f()\n}\n\nexpose { h }\n",
             ),
         ),
     ];
@@ -685,9 +736,9 @@ fn import_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "models { User } :: import",
+                "models { User } :: use",
                 "app",
-                "export User :: struct {\n  id: I64\n}\n\nexport make :: () -> User {\n  User(id: 1)\n}",
+                "User :: struct {\n  id: I64\n}\n\nmake :: () -> User {\n  User(id: 1)\n}\n\nexpose { User, make }\n",
             ),
         ),
     ];
@@ -705,9 +756,9 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "models :: import",
+                "models :: use",
                 "app",
-                "export models :: () -> I64 {\n  1\n}\n\nexport read :: () -> I64 {\n  models()\n}",
+                "models :: () -> I64 {\n  1\n}\n\nread :: () -> I64 {\n  models()\n}\n\nexpose { models, read }\n",
             ),
         ),
     ];
@@ -723,14 +774,14 @@ fn import_qualifier_and_uppercase_binding_may_differ_by_case() {
     let files = [
         (
             "models.lt",
-            pkg("models", "export current :: () -> I64 {\n  1\n}"),
+            pkg("models", "current :: () -> I64 {\n  1\n}\n\nexpose { current }\n"),
         ),
         (
             "app.lt",
             file(
-                "models :: import",
+                "models :: use",
                 "app",
-                "MODELS: I64 :: 1\n\nexport read :: () -> Result<I64, NumError> {\n  models.current() + MODELS\n}",
+                "MODELS: I64 :: 1\n\nread :: () -> Result<I64, NumError> {\n  models.current() + MODELS\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -740,17 +791,24 @@ fn import_qualifier_and_uppercase_binding_may_differ_by_case() {
 #[test]
 fn one_name_cannot_be_imported_twice() {
     let files = [
-        ("alpha.lt", pkg("alpha", "export f :: () -> I64 {\n  1\n}")),
+        (
+            "alpha.lt",
+            pkg("alpha", "f :: () -> I64 {\n  1\n}\n\nexpose { f }\n"),
+        ),
         (
             "beta.lt",
             file(
-                "alpha { f, f as f } :: import",
+                "alpha { f, f as f } :: use",
                 "beta",
-                "export g :: () -> I64 {\n  f()\n}",
+                "g :: () -> I64 {\n  f()\n}\n\nexpose { g }\n",
             ),
         ),
     ];
-    assert_has(&files, "beta.lt", "`f` is imported twice in this file");
+    assert_has(
+        &files,
+        "beta.lt",
+        "`f` is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
@@ -758,18 +816,25 @@ fn destructured_name_cannot_repeat_the_qualifier() {
     let files = [
         (
             "alpha.lt",
-            pkg("alpha", "export alpha :: () -> I64 {\n  1\n}"),
+            pkg(
+                "alpha",
+                "alpha :: () -> I64 {\n  1\n}\n\nexpose { alpha }\n",
+            ),
         ),
         (
             "beta.lt",
             file(
-                "alpha { alpha } :: import",
+                "alpha { alpha } :: use",
                 "beta",
-                "export g :: () -> I64 {\n  alpha()\n}",
+                "g :: () -> I64 {\n  alpha()\n}\n\nexpose { g }\n",
             ),
         ),
     ];
-    assert_has(&files, "beta.lt", "`alpha` is imported twice in this file");
+    assert_has(
+        &files,
+        "beta.lt",
+        "`alpha` is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
@@ -777,14 +842,14 @@ fn import_qualifier_and_imported_type_may_differ_by_case() {
     let files = [
         (
             "user.lt",
-            pkg("user", "export User :: struct { name: Utf8 }"),
+            pkg("user", "User :: struct { name: Utf8 }\n\nexpose { User }\n"),
         ),
         (
             "app.lt",
             file(
-                "user { User } :: import",
+                "user { User } :: use",
                 "app",
-                "export read :: (u: User) -> Utf8 {\n  u.name\n}",
+                "read :: (u: User) -> Utf8 {\n  u.name\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -796,14 +861,17 @@ fn import_qualifier_must_be_snake_case() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export Price :: struct { amount: I64 }"),
+            pkg(
+                "money",
+                "Price :: struct { amount: I64 }\n\nexpose { Price }\n",
+            ),
         ),
         (
             "app.lt",
             file(
-                "money as Money :: import",
+                "money as Money :: use",
                 "app",
-                "export read :: () -> I64 {\n  Money.Price(amount: 1).amount\n}",
+                "read :: () -> I64 {\n  Money.Price(amount: 1).amount\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -817,15 +885,15 @@ fn import_aliases_follow_the_bound_declaration_kind() {
             "money.lt",
             pkg(
                 "money",
-                "export Price :: struct {\n  amount: I64\n}\n\nexport format :: (p: Price) -> Utf8 {\n  \"x\"\n}\n\nexport MAX_AMOUNT: I64 :: 10",
+                "Price :: struct {\n  amount: I64\n}\n\nformat :: (p: Price) -> Utf8 {\n  \"x\"\n}\n\nMAX_AMOUNT: I64 :: 10\n\nexpose { MAX_AMOUNT, Price, format }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "money { Price as P, format as fmt, MAX_AMOUNT } :: import",
+                "money { Price as P, format as fmt, MAX_AMOUNT } :: use",
                 "app",
-                "export read :: (p: P) -> Utf8 {\n  fmt(p)\n}\n\nexport read_amount :: () -> I64 {\n  MAX_AMOUNT\n}",
+                "read :: (p: P) -> Utf8 {\n  fmt(p)\n}\n\nread_amount :: () -> I64 {\n  MAX_AMOUNT\n}\n\nexpose { read, read_amount }\n",
             ),
         ),
     ];
@@ -837,14 +905,17 @@ fn import_type_alias_must_be_pascal_case() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export Price :: struct { amount: I64 }"),
+            pkg(
+                "money",
+                "Price :: struct { amount: I64 }\n\nexpose { Price }\n",
+            ),
         ),
         (
             "app.lt",
             file(
-                "money { Price as p } :: import",
+                "money { Price as p } :: use",
                 "app",
-                "export read :: () -> I64 {\n  1\n}",
+                "read :: () -> I64 {\n  1\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -856,14 +927,17 @@ fn import_value_alias_must_be_snake_case() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export format :: () -> I64 {\n  1\n}"),
+            pkg(
+                "money",
+                "format :: () -> I64 {\n  1\n}\n\nexpose { format }\n",
+            ),
         ),
         (
             "app.lt",
             file(
-                "money { format as Format } :: import",
+                "money { format as Format } :: use",
                 "app",
-                "export read :: () -> I64 {\n  1\n}",
+                "read :: () -> I64 {\n  1\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -877,35 +951,41 @@ fn duplicate_import_items_are_checked_on_collision_key() {
             "money.lt",
             pkg(
                 "money",
-                "export Price :: struct { amount: I64 }\n\nexport Cost :: struct { amount: I64 }",
+                "Price :: struct { amount: I64 }\n\nCost :: struct { amount: I64 }\n\nexpose { Cost, Price }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "money { Price as AB, Cost as A_B } :: import",
+                "money { Price as AB, Cost as A_B } :: use",
                 "app",
-                "export read :: () -> I64 {\n  1\n}",
+                "read :: () -> I64 {\n  1\n}\n\nexpose { read }\n",
             ),
         ),
     ];
-    assert_has(&files, "app.lt", "is imported twice in this file");
+    assert_has(
+        &files,
+        "app.lt",
+        "is bound twice by use declarations in this file",
+    );
 }
 
 #[test]
 fn to_string_override_is_used_by_interpolation() {
     let body = r#"
-export Price :: struct {
+Price :: struct {
   amount: I64
 }
 
-export to_string :: (p: Price) -> Utf8 {
+to_string :: (p: Price) -> Utf8 {
   `${p.amount}`
 }
 
-export show :: (p: Price) -> Utf8 {
+show :: (p: Price) -> Utf8 {
   `price: ${p}`
 }
+
+expose { Price, show, to_string }
 "#;
     assert_ok(&one("money", body), "money.lt");
 }
@@ -913,16 +993,18 @@ export show :: (p: Price) -> Utf8 {
 #[test]
 fn non_exhaustive_match_is_reported() {
     let body = r#"
-export Role :: enum {
+Role :: enum {
   Admin
   Guest
 }
 
-export label :: (r: Role) -> Utf8 {
+label :: (r: Role) -> Utf8 {
   match r {
     Role.Admin => "admin"
   }
 }
+
+expose { Role, label }
 "#;
     assert_has(&one("models", body), "models.lt", "not exhaustive");
 }
@@ -930,13 +1012,15 @@ export label :: (r: Role) -> Utf8 {
 #[test]
 fn generic_struct_is_usable() {
     let body = r#"
-export Box<T> :: struct {
+Box<T> :: struct {
   value: T
 }
 
-export unbox :: (b: Box<I64>) -> I64 {
+unbox :: (b: Box<I64>) -> I64 {
   b.value
 }
+
+expose { Box, unbox }
 "#;
     assert_ok(&one("box", body), "box.lt");
 }
@@ -946,9 +1030,11 @@ fn package_level_bindings_are_inferred() {
     let body = r#"
 LIMIT :: 10
 
-export at_limit :: (n: I64) -> Bool {
+at_limit :: (n: I64) -> Bool {
   n >= LIMIT
 }
+
+expose { at_limit }
 "#;
     assert_ok(&one("config", body), "config.lt");
 }
@@ -956,13 +1042,16 @@ export at_limit :: (n: I64) -> Bool {
 #[test]
 fn bindings_are_immutable() {
     let files = [
-        ("config.lt", pkg("config", "export LIMIT :: 10")),
+        (
+            "config.lt",
+            pkg("config", "LIMIT :: 10\n\nexpose { LIMIT }\n"),
+        ),
         (
             "app.lt",
             file(
-                "config { LIMIT } :: import",
+                "config { LIMIT } :: use",
                 "app",
-                "export bump :: () -> I64 {\n  LIMIT = 11\n  LIMIT\n}",
+                "bump :: () -> I64 {\n  LIMIT = 11\n  LIMIT\n}\n\nexpose { bump }\n",
             ),
         ),
     ];
@@ -972,12 +1061,14 @@ fn bindings_are_immutable() {
 #[test]
 fn expect_is_only_available_in_tests() {
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
-export f :: () -> I64 {
+f :: () -> I64 {
   expect.eq(1, 1)
   0
 }
+
+expose { f }
 "#;
     assert_has(&one("app", body), "app.lt", "only available inside");
 }
@@ -985,15 +1076,17 @@ export f :: () -> I64 {
 #[test]
 fn test_declaration_uses_expect() {
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
-export double :: (n: I64) -> Result<I64, NumError> {
+double :: (n: I64) -> Result<I64, NumError> {
   n * 2
 }
 
 doubles :: test {
   expect.eq(double(2), 4)
 }
+
+expose { double }
 "#;
     assert_ok(&one("app", body), "app.lt");
 }
@@ -1001,15 +1094,17 @@ doubles :: test {
 #[test]
 fn tagged_template_tag_is_a_package_function() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export query :: (parts: List<Utf8>, values: List<I64>) -> Utf8 {
+query :: (parts: List<Utf8>, values: List<I64>) -> Utf8 {
   "q"
 }
 
-export find :: (id: I64) -> Utf8 {
+find :: (id: I64) -> Utf8 {
   query`select ${id}`
 }
+
+expose { find, query }
 "#;
     assert_ok(&one("sql", body), "sql.lt");
 }
@@ -1017,16 +1112,18 @@ export find :: (id: I64) -> Utf8 {
 #[test]
 fn jsx_tag_is_a_struct() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export Element :: struct {
+Element :: struct {
   tag: Utf8
   children: List<Utf8>
 }
 
-export render :: () -> Element {
+render :: () -> Element {
   <Element tag="div">hello</Element>
 }
+
+expose { Element, render }
 "#;
     assert_ok(&one("view", body), "view.lt");
 }
@@ -1034,10 +1131,12 @@ export render :: () -> Element {
 #[test]
 fn jsx_rejects_unknown_tag() {
     let body = r#"
-export render :: () -> I64 {
+render :: () -> I64 {
   <Missing tag="div" />
   0
 }
+
+expose { render }
 "#;
     assert_has(&one("view", body), "view.lt", "unknown struct `Missing`");
 }
@@ -1045,14 +1144,16 @@ export render :: () -> I64 {
 #[test]
 fn jsx_empty_children_must_still_be_a_list() {
     let body = r#"
-export Label :: struct {
+Label :: struct {
   text: Utf8
   children: Utf8
 }
 
-export render :: () -> Label {
+render :: () -> Label {
   <Label text="hello" />
 }
+
+expose { Label, render }
 "#;
     assert_has(
         &one("view", body),
@@ -1064,16 +1165,18 @@ export render :: () -> Label {
 #[test]
 fn jsx_empty_children_accepts_a_list() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export Label :: struct {
+Label :: struct {
   text: Utf8
   children: List<Utf8>
 }
 
-export render :: () -> Label {
+render :: () -> Label {
   <Label text="hello" />
 }
+
+expose { Label, render }
 "#;
     assert_ok(&one("view", body), "view.lt");
 }
@@ -1081,11 +1184,13 @@ export render :: () -> Label {
 #[test]
 fn assigning_to_a_non_mut_local_is_reported() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   x :: 1
   x = 2
   x
 }
+
+expose { f }
 "#;
     assert_has(&one("app", body), "app.lt", "immutable");
 }
@@ -1093,18 +1198,20 @@ export f :: () -> I64 {
 #[test]
 fn mutable_destructuring_bindings_can_be_assigned() {
     let body = r#"
-result :: import "std"
+result :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export bump :: (p: Point) -> I64 {
+bump :: (p: Point) -> I64 {
   Point { x, y } := p
   x = result.unwrap_or(y + 1, 0)
   x
 }
+
+expose { Point, bump }
 "#;
     assert_ok(&one("app", body), "app.lt");
 }
@@ -1112,16 +1219,18 @@ export bump :: (p: Point) -> I64 {
 #[test]
 fn immutable_destructuring_bindings_reject_assignment() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export bump :: (p: Point) -> I64 {
+bump :: (p: Point) -> I64 {
   Point { x, y } :: p
   x = y + 1
   x
 }
+
+expose { Point, bump }
 "#;
     assert_has(&one("app", body), "app.lt", "is immutable");
 }
@@ -1129,13 +1238,15 @@ export bump :: (p: Point) -> I64 {
 #[test]
 fn struct_field_types_are_checked() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export bad :: () -> Point {
+bad :: () -> Point {
   Point(x: "no")
 }
+
+expose { Point, bad }
 "#;
     assert_has(&one("geo", body), "geo.lt", "expected `I64`");
 }
@@ -1145,14 +1256,14 @@ fn importing_a_missing_name_is_reported() {
     let files = [
         (
             "models.lt",
-            pkg("models", "export f :: () -> I64 {\n  1\n}"),
+            pkg("models", "f :: () -> I64 {\n  1\n}\n\nexpose { f }\n"),
         ),
         (
             "app.lt",
             file(
-                "models { nowhere } :: import",
+                "models { nowhere } :: use",
                 "app",
-                "export g :: () -> I64 {\n  1\n}",
+                "g :: () -> I64 {\n  1\n}\n\nexpose { g }\n",
             ),
         ),
     ];
@@ -1166,15 +1277,15 @@ fn receiver_sugar_respects_export() {
             "geo.lt",
             pkg(
                 "geo",
-                "export Point :: struct {\n  x: I64\n}\n\nsecret :: (p: Point) -> I64 {\n  42\n}",
+                "Point :: struct {\n  x: I64\n}\n\nsecret :: (p: Point) -> I64 {\n  42\n}\n\nexpose { Point }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "geo { Point } :: import",
+                "geo { Point } :: use",
                 "app",
-                "export peek :: (p: Point) -> I64 {\n  p.secret()\n}",
+                "peek :: (p: Point) -> I64 {\n  p.secret()\n}\n\nexpose { peek }\n",
             ),
         ),
     ];
@@ -1184,7 +1295,7 @@ fn receiver_sugar_respects_export() {
 #[test]
 fn private_receiver_functions_work_inside_their_package() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
@@ -1192,42 +1303,46 @@ secret :: (p: Point) -> I64 {
   42
 }
 
-export peek :: (p: Point) -> I64 {
+peek :: (p: Point) -> I64 {
   p.secret()
 }
+
+expose { Point, peek }
 "#;
     assert_ok(&one("geo", body), "geo.lt");
 }
 
 #[test]
 fn ordering_is_a_surface_type() {
-    let body = "ord { Ordering } :: import \"std\"\n\nexport compare :: (a: I64, b: I64) -> Ordering {\n  ord.cmp(a, b)\n}\n";
+    let body = "ord { Ordering } :: use \"std\"\n\ncompare :: (a: I64, b: I64) -> Ordering {\n  ord.cmp(a, b)\n}\n\nexpose { compare }\n";
     assert_ok(&one("compare", body), "compare.lt");
 }
 
 #[test]
 fn embed_field_satisfies_the_base_parameter() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
 }
 
-export IntColumn :: struct {
+IntColumn :: struct {
   name: Utf8
 }
 
-export use_table :: (t: TableInfo) -> Utf8 {
+use_table :: (t: TableInfo) -> Utf8 {
   t.name
 }
 
-export call_it :: (u: UsersTable) -> Utf8 {
+call_it :: (u: UsersTable) -> Utf8 {
   use_table(u)
 }
+
+expose { IntColumn, TableInfo, UsersTable, call_it, use_table }
 "#;
     assert_ok(&one("tables", body), "tables.lt");
 }
@@ -1235,38 +1350,40 @@ export call_it :: (u: UsersTable) -> Utf8 {
 #[test]
 fn unrelated_struct_does_not_satisfy_the_base_parameter() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export OtherTable :: struct {
+OtherTable :: struct {
   embed table_info: String
 }
 
-export IntColumn :: struct {
+IntColumn :: struct {
   name: Utf8
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
 }
 
-export use_table :: (t: TableInfo) -> Utf8 {
+use_table :: (t: TableInfo) -> Utf8 {
   t.name
 }
 
-export call_it :: (u: UsersTable) -> Utf8 {
+call_it :: (u: UsersTable) -> Utf8 {
   use_table(u)
 }
 
-export Unrelated :: struct {
+Unrelated :: struct {
   name: Utf8
 }
 
-export bad :: (u: Unrelated) -> Utf8 {
+bad :: (u: Unrelated) -> Utf8 {
   use_table(u)
 }
+
+expose { IntColumn, OtherTable, TableInfo, Unrelated, UsersTable, bad, call_it, use_table }
 "#;
     let messages = run(&one("tables", body), "tables.lt");
     assert!(
@@ -1280,18 +1397,20 @@ export bad :: (u: Unrelated) -> Utf8 {
 #[test]
 fn embed_does_not_promote_fields() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: I64
 }
 
-export table_name :: (u: UsersTable) -> Utf8 {
+table_name :: (u: UsersTable) -> Utf8 {
   u.name
 }
+
+expose { TableInfo, UsersTable, table_name }
 "#;
     assert_has(
         &one("tables", body),
@@ -1303,14 +1422,16 @@ export table_name :: (u: UsersTable) -> Utf8 {
 #[test]
 fn embed_field_name_must_be_unique() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: TableInfo
   table_info: Utf8
 }
+
+expose { TableInfo, UsersTable }
 "#;
     assert_has(
         &one("tables", body),
@@ -1322,14 +1443,16 @@ export UsersTable :: struct {
 #[test]
 fn a_column_can_still_be_named_embed() {
     let body = r#"
-export Row :: struct {
+Row :: struct {
   embed: Utf8
   id: I64
 }
 
-export value :: (r: Row) -> Utf8 {
+value :: (r: Row) -> Utf8 {
   r.embed
 }
+
+expose { Row, value }
 "#;
     assert_ok(&one("rows", body), "rows.lt");
 }
@@ -1337,10 +1460,12 @@ export value :: (r: Row) -> Utf8 {
 #[test]
 fn embed_requires_a_struct_type() {
     let body = r#"
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: Utf8
   id: I64
 }
+
+expose { UsersTable }
 "#;
     assert_has(
         &one("tables", body),
@@ -1352,27 +1477,29 @@ export UsersTable :: struct {
 #[test]
 fn embed_is_not_transitive() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export UsersBase :: struct {
+UsersBase :: struct {
   embed table_info: TableInfo
   id: I64
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed users_base: UsersBase
   name: Utf8
 }
 
-export use_table :: (t: TableInfo) -> Utf8 {
+use_table :: (t: TableInfo) -> Utf8 {
   t.name
 }
 
-export bad :: (u: UsersTable) -> Utf8 {
+bad :: (u: UsersTable) -> Utf8 {
   use_table(u)
 }
+
+expose { TableInfo, UsersBase, UsersTable, bad, use_table }
 "#;
     let messages = run(&one("tables", body), "tables.lt");
     assert!(
@@ -1386,22 +1513,24 @@ export bad :: (u: UsersTable) -> Utf8 {
 #[test]
 fn embed_does_not_widen_into_an_inference_variable() {
     let body = r#"
-export TableInfo :: struct {
+TableInfo :: struct {
   name: Utf8
 }
 
-export UsersTable :: struct {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: I64
 }
 
-export pair<T> :: (a: T, b: T) -> T {
+pair<T> :: (a: T, b: T) -> T {
   a
 }
 
-export call_it :: (t: TableInfo, u: UsersTable) -> TableInfo {
+call_it :: (t: TableInfo, u: UsersTable) -> TableInfo {
   pair(t, u)
 }
+
+expose { TableInfo, UsersTable, call_it, pair }
 "#;
     let messages = run(&one("tables", body), "tables.lt");
     assert!(
@@ -1415,18 +1544,20 @@ export call_it :: (t: TableInfo, u: UsersTable) -> TableInfo {
 #[test]
 fn embed_does_not_widen_between_if_branches() {
     let body = r#"
-export Base :: struct {
+Base :: struct {
   label: Utf8
 }
 
-export Derived :: struct {
+Derived :: struct {
   embed base: Base
   count: I64
 }
 
-export pick :: (flag: Bool) -> Base {
+pick :: (flag: Bool) -> Base {
   if flag { Base(label: "a") } else { Derived(base: Base(label: "b"), count: 1) }
 }
+
+expose { Base, Derived, pick }
 "#;
     assert_has(&one("pick", body), "pick.lt", "in this `else` branch");
 }
@@ -1434,26 +1565,28 @@ export pick :: (flag: Bool) -> Base {
 #[test]
 fn embed_does_not_widen_between_match_arms() {
     let body = r#"
-export Base :: struct {
+Base :: struct {
   label: Utf8
 }
 
-export Derived :: struct {
+Derived :: struct {
   embed base: Base
   count: I64
 }
 
-export Flag :: enum {
+Flag :: enum {
   On
   Off
 }
 
-export pick :: (flag: Flag) -> Base {
+pick :: (flag: Flag) -> Base {
   match flag {
     Flag.On => Base(label: "a")
     Flag.Off => Derived(base: Base(label: "b"), count: 1)
   }
 }
+
+expose { Base, Derived, Flag, pick }
 "#;
     assert_has(&one("pick", body), "pick.lt", "in this match arm");
 }
@@ -1461,14 +1594,16 @@ export pick :: (flag: Flag) -> Base {
 #[test]
 fn embed_allows_at_most_one_field() {
     let body = r#"
-export Base :: struct {
+Base :: struct {
   label: Utf8
 }
 
-export Derived :: struct {
+Derived :: struct {
   embed first: Base
   embed second: Base
 }
+
+expose { Base, Derived }
 "#;
     assert_has(
         &one("tables", body),
@@ -1480,13 +1615,15 @@ export Derived :: struct {
 #[test]
 fn embed_cycles_are_an_error() {
     let body = r#"
-export A :: struct {
+A :: struct {
   embed b: B
 }
 
-export B :: struct {
+B :: struct {
   embed a: A
 }
+
+expose { A, B }
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "embed cycle");
 }
@@ -1494,22 +1631,24 @@ export B :: struct {
 #[test]
 fn embed_does_not_widen_into_the_error_type_of_try() {
     let body = r#"
-export Base :: struct {
+Base :: struct {
   label: Utf8
 }
 
-export Derived :: struct {
+Derived :: struct {
   embed base: Base
   count: I64
 }
 
-export inner :: () -> Result<I64, Derived> {
+inner :: () -> Result<I64, Derived> {
   Err(Derived(base: Base(label: "x"), count: 1))
 }
 
-export outer :: () -> Result<I64, Base> {
+outer :: () -> Result<I64, Base> {
   inner()?
 }
+
+expose { Base, Derived, inner, outer }
 "#;
     assert_has(
         &one("try_embed", body),
@@ -1521,11 +1660,13 @@ export outer :: () -> Result<I64, Base> {
 #[test]
 fn payload_wildcard_does_not_close_a_match() {
     let body = r#"
-export f :: (o: Option<I64>) -> I64 {
+f :: (o: Option<I64>) -> I64 {
   match o {
     Some(_) => 1
   }
 }
+
+expose { f }
 "#;
     assert_has(&one("opt", body), "opt.lt", "not exhaustive");
 }
@@ -1533,11 +1674,13 @@ export f :: (o: Option<I64>) -> I64 {
 #[test]
 fn nested_payload_pattern_does_not_close_a_match() {
     let body = r#"
-export f :: (o: Option<Option<I64>>) -> I64 {
+f :: (o: Option<Option<I64>>) -> I64 {
   match o {
     Some(None) => 1
   }
 }
+
+expose { f }
 "#;
     assert_has(&one("nested", body), "nested.lt", "not exhaustive");
 }
@@ -1545,12 +1688,14 @@ export f :: (o: Option<Option<I64>>) -> I64 {
 #[test]
 fn payload_wildcard_still_covers_its_variant() {
     let body = r#"
-export f :: (o: Option<I64>) -> I64 {
+f :: (o: Option<I64>) -> I64 {
   match o {
     Some(_) => 1
     None => 0
   }
 }
+
+expose { f }
 "#;
     assert_ok(&one("opt", body), "opt.lt");
 }
@@ -1558,17 +1703,19 @@ export f :: (o: Option<I64>) -> I64 {
 #[test]
 fn a_receiver_must_match_the_receiver_type() {
     let body = r#"
-export Box<T> :: struct {
+Box<T> :: struct {
   v: T
 }
 
-export show :: (b: Box<I64>) -> Utf8 {
+show :: (b: Box<I64>) -> Utf8 {
   "int"
 }
 
-export g :: (b: Box<Utf8>) -> Utf8 {
+g :: (b: Box<Utf8>) -> Utf8 {
   b.show()
 }
+
+expose { Box, g, show }
 "#;
     assert_has(&one("box", body), "box.lt", "has no function `show`");
 }
@@ -1576,18 +1723,20 @@ export g :: (b: Box<Utf8>) -> Utf8 {
 #[test]
 fn receiver_generics_follow_the_parameter_order() {
     let body = r#"
-export Couple<A, B> :: struct {
+Couple<A, B> :: struct {
   first: A
   second: B
 }
 
-export swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
+swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
   Couple(first: p.second, second: p.first)
 }
 
-export swapped :: (p: Couple<I64, Utf8>) -> Couple<Utf8, I64> {
+swapped :: (p: Couple<I64, Utf8>) -> Couple<Utf8, I64> {
   p.swap()
 }
+
+expose { Couple, swap, swapped }
 "#;
     assert_ok(&one("pair", body), "pair.lt");
 }
@@ -1595,19 +1744,21 @@ export swapped :: (p: Couple<I64, Utf8>) -> Couple<Utf8, I64> {
 #[test]
 fn a_plain_generic_function_is_not_a_receiver() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export wrap<T> :: (v: T) -> List<T> {
+wrap<T> :: (v: T) -> List<T> {
   [v]
 }
 
-export f :: (p: Point) -> List<Point> {
+f :: (p: Point) -> List<Point> {
   p.wrap()
 }
+
+expose { Point, f, wrap }
 "#;
     assert_has(&one("point", body), "point.lt", "has no function `wrap`");
 }
@@ -1615,18 +1766,20 @@ export f :: (p: Point) -> List<Point> {
 #[test]
 fn a_receiver_generic_may_be_inferred_from_a_later_argument() {
     let body = r#"
-export Duo<A, B> :: struct {
+Duo<A, B> :: struct {
   first: A
   second: B
 }
 
-export with_value<X, Y> :: (p: Duo<X, X>, other: Y) -> Y {
+with_value<X, Y> :: (p: Duo<X, X>, other: Y) -> Y {
   other
 }
 
-export f :: (p: Duo<I64, I64>) -> I64 {
+f :: (p: Duo<I64, I64>) -> I64 {
   p.with_value(5)
 }
+
+expose { Duo, f, with_value }
 "#;
     assert_ok(&one("duo", body), "duo.lt");
 }
@@ -1634,11 +1787,13 @@ export f :: (p: Duo<I64, I64>) -> I64 {
 #[test]
 fn a_builtin_lambda_has_its_own_result_type() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export g :: (xs: List<Option<I64>>) -> Option<List<I64>> {
+g :: (xs: List<Option<I64>>) -> Option<List<I64>> {
   Some(xs.map((x) => x?))
 }
+
+expose { g }
 "#;
     assert_has(&one("opt", body), "opt.lt", "as the lambda result");
 }
@@ -1646,9 +1801,9 @@ export g :: (xs: List<Option<I64>>) -> Option<List<I64>> {
 #[test]
 fn return_inside_a_builtin_lambda_binds_its_own_result() {
     let body = r#"
-option, result :: import "std"
+option, result :: use "std"
 
-export g :: (o: Option<I64>) -> Option<I64> {
+g :: (o: Option<I64>) -> Option<I64> {
   o.and_then((x) => {
     if x < 0 {
       return None
@@ -1657,9 +1812,11 @@ export g :: (o: Option<I64>) -> Option<I64> {
   })
 }
 
-export has_value :: (o: Option<I64>) -> Bool {
+has_value :: (o: Option<I64>) -> Bool {
   option.is_some(o)
 }
+
+expose { g, has_value }
 "#;
     assert_ok(&one("opt", body), "opt.lt");
 }
@@ -1667,15 +1824,17 @@ export has_value :: (o: Option<I64>) -> Bool {
 #[test]
 fn a_dict_field_is_instantiated_with_its_struct_generic() {
     let body = r#"
-dict { Dict }, option :: import "std"
+dict { Dict }, option :: use "std"
 
-export Box<T> :: struct {
+Box<T> :: struct {
   items: Dict<T>
 }
 
-export g :: (b: Box<I64>) -> I64 {
+g :: (b: Box<I64>) -> I64 {
   option.unwrap_or(b.items.get("a"), 0)
 }
+
+expose { Box, g }
 "#;
     assert_ok(&one("box", body), "box.lt");
 }
@@ -1683,27 +1842,29 @@ export g :: (b: Box<I64>) -> I64 {
 #[test]
 fn a_function_typed_parameter_is_instantiated_with_its_generic() {
     let body = r#"
-result :: import "std"
+result :: use "std"
 
-export apply<T> :: (f: (T) -> T, x: T) -> T {
+apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export inc :: (v: I64) -> I64 {
+inc :: (v: I64) -> I64 {
   result.unwrap_or(v + 1, 0)
 }
 
-export call_inc :: () -> I64 {
+call_inc :: () -> I64 {
   apply(inc, 1)
 }
 
-export call_lambda :: () -> I64 {
+call_lambda :: () -> I64 {
   apply((v: I64) => result.unwrap_or(v + 1, 0), 1)
 }
 
-export call_inferred :: () -> I64 {
+call_inferred :: () -> I64 {
   apply((v) => v, 1)
 }
+
+expose { apply, call_inc, call_inferred, call_lambda, inc }
 "#;
     assert_ok(&one("apply", body), "apply.lt");
 }
@@ -1711,13 +1872,15 @@ export call_inferred :: () -> I64 {
 #[test]
 fn two_forward_referenced_bindings_may_meet() {
     let body = r#"
-export get :: () -> Result<I64, NumError> {
+get :: () -> Result<I64, NumError> {
   TOTAL
 }
 
 TOTAL: Result<I64, NumError> :: A + B
 A: I64 :: 1
 B: I64 :: 2
+
+expose { get }
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1725,16 +1888,18 @@ B: I64 :: 2
 #[test]
 fn a_forward_referenced_binding_may_be_a_receiver() {
     let body = r#"
-export Vec2 :: struct {
+Vec2 :: struct {
   x: I64
   y: I64
 }
 
-export get_x :: () -> I64 {
+get_x :: () -> I64 {
   P.x
 }
 
 P :: Vec2(x: 1, y: 2)
+
+expose { Vec2, get_x }
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1751,14 +1916,16 @@ B: I64 :: A + 1
 #[test]
 fn a_binding_may_be_used_before_it_is_declared() {
     let body = r#"
-result :: import "std"
+result :: use "std"
 
-export read :: () -> I64 {
+read :: () -> I64 {
   TOTAL
 }
 
 TOTAL: I64 :: result.unwrap_or(BASE + 1, 0)
 BASE: I64 :: 10
+
+expose { read }
 "#;
     let files = one("order", body);
     let mut loader = MapLoader::new();
@@ -1778,9 +1945,9 @@ BASE: I64 :: 10
 #[test]
 fn a_struct_pattern_field_name_does_not_shadow_a_binding() {
     let body = r#"
-result :: import "std"
+result :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
@@ -1791,9 +1958,11 @@ TOTAL :: match P {
   Point { x: y } => result.unwrap_or(X + y, 0)
 }
 
-export get :: () -> I64 {
+get :: () -> I64 {
   TOTAL
 }
+
+expose { Point, get }
 "#;
     let files = one("pattern", body);
     let mut loader = MapLoader::new();
@@ -1813,19 +1982,21 @@ export get :: () -> I64 {
 #[test]
 fn a_struct_pattern_must_name_the_matched_struct() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export Other :: struct {
+Other :: struct {
   x: I64
 }
 
-export f :: (p: Point) -> I64 {
+f :: (p: Point) -> I64 {
   match p {
     Other { x } => x
   }
 }
+
+expose { Other, Point, f }
 "#;
     assert_has(
         &one("pattern", body),
@@ -1841,15 +2012,15 @@ fn a_qualified_struct_pattern_must_name_the_matched_struct() {
             "models.lt",
             pkg(
                 "models",
-                "export Point :: struct {\n  x: I64\n}\n\nexport Other :: struct {\n  x: I64\n}",
+                "Point :: struct {\n  x: I64\n}\n\nOther :: struct {\n  x: I64\n}\n\nexpose { Other, Point }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "models { Point } :: import",
+                "models { Point } :: use",
                 "app",
-                "export good :: (p: Point) -> I64 {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nexport bad :: (p: Point) -> I64 {\n  match p {\n    models.Other { x } => x\n  }\n}",
+                "good :: (p: Point) -> I64 {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nbad :: (p: Point) -> I64 {\n  match p {\n    models.Other { x } => x\n  }\n}\n\nexpose { bad, good }\n",
             ),
         ),
     ];
@@ -1866,9 +2037,11 @@ fn a_self_referential_binding_is_a_cycle() {
     let body = r#"
 A :: A + 1
 
-export get :: () -> I64 {
+get :: () -> I64 {
   A
 }
+
+expose { get }
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
 }
@@ -1890,9 +2063,9 @@ DEPENDENT: I64 :: A + 10
 #[test]
 fn a_shorthand_struct_pattern_field_is_a_local() {
     let body = r#"
-result :: import "std"
+result :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
@@ -1903,9 +2076,11 @@ TOTAL :: match P {
   Point { x } => result.unwrap_or(x + 1, 0)
 }
 
-export get :: () -> I64 {
+get :: () -> I64 {
   TOTAL
 }
+
+expose { Point, get }
 "#;
     assert_ok(&one("pattern", body), "pattern.lt");
 }
@@ -1913,27 +2088,29 @@ export get :: () -> I64 {
 #[test]
 fn a_local_ordering_uses_its_own_variants() {
     let body = r#"
-ord { Ordering as StdOrdering } :: import "std"
+ord { Ordering as StdOrdering } :: use "std"
 
-export Ordering :: enum {
+Ordering :: enum {
   Low
   High
 }
 
-export rank :: (o: Ordering) -> I64 {
+rank :: (o: Ordering) -> I64 {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export compare :: (a: I64, b: I64) -> I64 {
+compare :: (a: I64, b: I64) -> I64 {
   match ord.cmp(a, b) {
     StdOrdering.Less => -1
     StdOrdering.Equal => 0
     StdOrdering.Greater => 1
   }
 }
+
+expose { Ordering, compare, rank }
 "#;
     assert_ok(&one("ordering", body), "ordering.lt");
 }
@@ -1945,15 +2122,15 @@ fn a_package_binding_of_function_type_can_be_called() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "result :: import \"std\"\n\nexport inc :: (v: I64) -> I64 {\n  result.unwrap_or(v + 1, 0)\n}\n\nexport BUMP: (I64) -> I64 :: inc",
+                "result :: use \"std\"\n\ninc :: (v: I64) -> I64 {\n  result.unwrap_or(v + 1, 0)\n}\n\nBUMP: (I64) -> I64 :: inc\n\nexpose { BUMP, inc }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "s12lib :: import",
+                "s12lib :: use",
                 "app",
-                "export run :: () -> I64 {\n  s12lib.BUMP(1)\n}",
+                "run :: () -> I64 {\n  s12lib.BUMP(1)\n}\n\nexpose { run }\n",
             ),
         ),
     ];
@@ -1967,15 +2144,15 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "result :: import \"std\"\n\nexport inc :: (v: I64) -> I64 {\n  result.unwrap_or(v + 1, 0)\n}\n\nBUMP: (I64) -> I64 :: inc",
+                "result :: use \"std\"\n\ninc :: (v: I64) -> I64 {\n  result.unwrap_or(v + 1, 0)\n}\n\nBUMP: (I64) -> I64 :: inc\n\nexpose { inc }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "s12lib :: import",
+                "s12lib :: use",
                 "app",
-                "export run :: () -> I64 {\n  s12lib.BUMP(1)\n}",
+                "run :: () -> I64 {\n  s12lib.BUMP(1)\n}\n\nexpose { run }\n",
             ),
         ),
     ];
@@ -1985,21 +2162,23 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
 #[test]
 fn a_local_enum_can_use_value_name() {
     let body = r#"
-export Value :: enum {
+Value :: enum {
   Num(I64)
   Text(Utf8)
 }
 
-export make :: () -> Value {
+make :: () -> Value {
   Value.Num(1)
 }
 
-export number :: (v: Value) -> I64 {
+number :: (v: Value) -> I64 {
   match v {
     Value.Num(n) => n
     Value.Text(_) => 0
   }
 }
+
+expose { Value, make, number }
 "#;
     assert_ok(&one("local", body), "local.lt");
 }
@@ -2007,9 +2186,11 @@ export number :: (v: Value) -> I64 {
 #[test]
 fn core_pair_type_is_reserved_and_cannot_be_redeclared() {
     let body = r#"
-export Pair :: struct {
+Pair :: struct {
   first: I64
 }
+
+expose { Pair }
 "#;
     assert_has(
         &one("local", body),
@@ -2021,9 +2202,11 @@ export Pair :: struct {
 #[test]
 fn a_block_ending_in_return_has_the_function_result_type() {
     let body = r#"
-export f :: (x: I64) -> I64 {
+f :: (x: I64) -> I64 {
   return x
 }
+
+expose { f }
 "#;
     assert_ok(&one("early", body), "early.lt");
 }
@@ -2031,13 +2214,15 @@ export f :: (x: I64) -> I64 {
 #[test]
 fn both_returning_if_branches_have_the_function_result_type() {
     let body = r#"
-export sign :: (x: I64) -> I64 {
+sign :: (x: I64) -> I64 {
   if x < 0 {
     return -1
   } else {
     return 1
   }
 }
+
+expose { sign }
 "#;
     assert_ok(&one("early", body), "early.lt");
 }
@@ -2045,12 +2230,14 @@ export sign :: (x: I64) -> I64 {
 #[test]
 fn a_returning_match_arm_does_not_constrain_the_other_arm() {
     let body = r#"
-export pick :: (o: Option<I64>) -> I64 {
+pick :: (o: Option<I64>) -> I64 {
   match o {
     Some(_) => { return 99 }
     None => 0
   }
 }
+
+expose { pick }
 "#;
     assert_ok(&one("early", body), "early.lt");
 }
@@ -2058,11 +2245,13 @@ export pick :: (o: Option<I64>) -> I64 {
 #[test]
 fn an_if_without_else_still_must_produce_the_function_result() {
     let body = r#"
-export f :: (x: I64) -> I64 {
+f :: (x: I64) -> I64 {
   if x > 0 {
     return 1
   }
 }
+
+expose { f }
 "#;
     assert_has(&one("early", body), "early.lt", "as the function result");
 }
@@ -2072,22 +2261,25 @@ fn re_export_makes_a_name_part_of_the_facade_api() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export Price :: struct {\n  amount: I64\n}"),
+            pkg(
+                "money",
+                "Price :: struct {\n  amount: I64\n}\n\nexpose { Price }\n",
+            ),
         ),
         (
             "facade.lt",
             file(
-                "money { export Price as P } :: import",
+                "money { Price as P } :: use",
                 "facade",
-                "export label :: () -> Utf8 {\n  \"facade\"\n}",
+                "label :: () -> Utf8 {\n  \"facade\"\n}\n\nexpose { P, label }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "facade { P } :: import",
+                "facade { P } :: use",
                 "app",
-                "export make :: () -> P {\n  P(amount: 1)\n}",
+                "make :: () -> P {\n  P(amount: 1)\n}\n\nexpose { make }\n",
             ),
         ),
     ];
@@ -2099,22 +2291,25 @@ fn re_export_keeps_the_original_nominal_type() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export Price :: struct {\n  amount: I64\n}"),
+            pkg(
+                "money",
+                "Price :: struct {\n  amount: I64\n}\n\nexpose { Price }\n",
+            ),
         ),
         (
             "facade.lt",
             file(
-                "money { export Price as P } :: import",
+                "money { Price as P } :: use",
                 "facade",
-                "export id :: (p: P) -> P {\n  p\n}",
+                "id :: (p: P) -> P {\n  p\n}\n\nexpose { P, id }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "money { Price } :: import\nfacade { P } :: import",
+                "money { Price } :: use\nfacade { P } :: use",
                 "app",
-                "export same :: (p: Price) -> P {\n  facade.id(p)\n}",
+                "same :: (p: Price) -> P {\n  facade.id(p)\n}\n\nexpose { same }\n",
             ),
         ),
     ];
@@ -2131,9 +2326,9 @@ fn re_export_cannot_expose_a_private_name() {
         (
             "facade.lt",
             file(
-                "money { export Hidden } :: import",
+                "money { Hidden } :: use",
                 "facade",
-                "export label :: () -> Utf8 {\n  \"facade\"\n}",
+                "label :: () -> Utf8 {\n  \"facade\"\n}\n\nexpose { Hidden, label }\n",
             ),
         ),
     ];
@@ -2155,30 +2350,32 @@ fn a_file_may_declare_several_packages() {
 #[test]
 fn api_surface_accepts_scalars_records_enums_and_options() {
     let body = r#"
-api Book :: struct {
+Book :: api struct {
   title: Utf8
   pages: I64
 }
 
-api Genre :: enum {
+Genre :: api enum {
   Fiction
   Reference(I64)
 }
 
-export api parse :: (s: Utf8) -> Option<Book> {
+parse :: api (s: Utf8) -> Option<Book> {
   None
 }
 
-api label :: (b: Book) -> Genre {
+label :: api (b: Book) -> Genre {
   Genre.Fiction
 }
 
-api score :: (g: Genre) -> Result<I64, Utf8> {
+score :: api (g: Genre) -> Result<I64, Utf8> {
   match g {
     Genre.Fiction => Ok(1)
     Genre.Reference(n) => Ok(n)
   }
 }
+
+expose { parse }
 "#;
     assert_ok(&one("shop", body), "shop.lt");
 }
@@ -2186,9 +2383,9 @@ api score :: (g: Genre) -> Result<I64, Utf8> {
 #[test]
 fn api_struct_can_hold_a_collection() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-api Catalog :: struct {
+Catalog :: api struct {
   books: List<I64>
 }
 "#;
@@ -2198,13 +2395,15 @@ api Catalog :: struct {
 #[test]
 fn api_signature_cannot_name_a_non_api_type() {
     let body = r#"
-export Book :: struct {
+Book :: struct {
   title: Utf8
 }
 
-api title :: (b: Book) -> Utf8 {
+title :: api (b: Book) -> Utf8 {
   b.title
 }
+
+expose { Book }
 "#;
     assert_has(&one("shop", body), "shop.lt", "which is not an `api` type");
 }
@@ -2212,7 +2411,7 @@ api title :: (b: Book) -> Utf8 {
 #[test]
 fn api_declarations_can_be_generic() {
     let body = r#"
-api identity<T> :: (value: T) -> T {
+identity<T> :: api (value: T) -> T {
   value
 }
 "#;
@@ -2222,7 +2421,7 @@ api identity<T> :: (value: T) -> T {
 #[test]
 fn api_types_cannot_be_recursive() {
     let body = r#"
-api Node :: struct {
+Node :: api struct {
   next: Node
 }
 "#;
@@ -2232,15 +2431,15 @@ api Node :: struct {
 #[test]
 fn api_reference_to_a_recursive_type_is_not_itself_recursive() {
     let body = r#"
-api A :: struct {
+A :: api struct {
   b: B
 }
 
-api B :: struct {
+B :: api struct {
   a: Option<A>
 }
 
-api C :: struct {
+C :: api struct {
   b: B
 }
 "#;
@@ -2267,11 +2466,11 @@ api C :: struct {
 #[test]
 fn api_recursion_through_generic_argument_is_rejected() {
     let body = r#"
-api Box<T> :: struct {
+Box<T> :: api struct {
   value: T
 }
 
-api Node :: struct {
+Node :: api struct {
   box: Box<Node>
 }
 "#;
@@ -2280,14 +2479,14 @@ api Node :: struct {
 
 #[test]
 fn api_does_not_apply_to_bindings() {
-    let body = "api LIMIT :: 10\n";
+    let body = "LIMIT :: api 10\n";
     assert_has(&one("shop", body), "shop.lt", "does not apply to bindings");
 }
 
 #[test]
 fn api_without_export_is_allowed() {
     let body = r#"
-api secret :: () -> I64 {
+secret :: api () -> I64 {
   1
 }
 "#;
@@ -2297,7 +2496,7 @@ api secret :: () -> I64 {
 #[test]
 fn array_literal_must_match_the_declared_length() {
     let body = r#"
-api bad :: () -> I64[2] {
+bad :: api () -> I64[2] {
   [1, 2, 3]
 }
 "#;
@@ -2307,11 +2506,11 @@ api bad :: () -> I64[2] {
 #[test]
 fn api_records_may_hold_fixed_arrays() {
     let body = r#"
-api Grid :: struct {
+Grid :: api struct {
   cells: I64[2]
 }
 
-api cell :: (g: Grid, i: U64) -> Option<I64> {
+cell :: api (g: Grid, i: U64) -> Option<I64> {
   g.cells[i]
 }
 "#;
@@ -2320,7 +2519,7 @@ api cell :: (g: Grid, i: U64) -> Option<I64> {
 
 #[test]
 fn one_file_may_declare_several_packages() {
-    let body = "alpha :: package {\n  beta { tool } :: import\n\n  export a :: () -> I64 {\n    tool()\n  }\n}\n\nbeta :: package {\n  export tool :: () -> I64 {\n    1\n  }\n}\n";
+    let body = "alpha :: package {\n  beta { tool } :: use\n\n  a :: () -> I64 {\n    tool()\n  }\n\n  expose { a }\n}\n\nbeta :: package {\n  tool :: () -> I64 {\n    1\n  }\n\n  expose { tool }\n}\n";
     assert_ok(&[("multi.lt", body.to_string())], "multi.lt");
 }
 
@@ -2331,10 +2530,13 @@ fn a_package_in_another_file_is_addressed_by_name() {
             "alpha.lt",
             pkg(
                 "alpha",
-                "beta { tool } :: import\n\nexport a :: () -> I64 {\n  tool()\n}",
+                "beta { tool } :: use\n\na :: () -> I64 {\n  tool()\n}\n\nexpose { a }\n",
             ),
         ),
-        ("beta.lt", pkg("beta", "export tool :: () -> I64 {\n  1\n}")),
+        (
+            "beta.lt",
+            pkg("beta", "tool :: () -> I64 {\n  1\n}\n\nexpose { tool }\n"),
+        ),
     ];
     assert_ok(&files, "alpha.lt");
 }
@@ -2342,22 +2544,22 @@ fn a_package_in_another_file_is_addressed_by_name() {
 #[test]
 fn api_structs_accept_runtime_free_function_pointers() {
     let body = r#"
-api Handler :: struct {
+Handler :: api struct {
   tag: I64
   run: (I64, I64) -> I64
   maybe: Option<(I64) -> I64>
   many: (I64) -> I64[2]
 }
 
-api apply :: (h: Handler, x: I64) -> I64 {
+apply :: api (h: Handler, x: I64) -> I64 {
   h.run(h.tag, x)
 }
 
-api make :: (tag: I64, f: (I64, I64) -> I64) -> Handler {
+make :: api (tag: I64, f: (I64, I64) -> I64) -> Handler {
   Handler(tag: tag, run: f, maybe: None, many: zero)
 }
 
-api zero :: (x: I64) -> I64[2] {
+zero :: api (x: I64) -> I64[2] {
   [x, x]
 }
 "#;
@@ -2367,7 +2569,7 @@ api zero :: (x: I64) -> I64[2] {
 #[test]
 fn api_function_pointers_allow_option_result_and_fixed_arrays() {
     let body = r#"
-api Callbacks :: struct {
+Callbacks :: api struct {
   maybe: Option<(I64) -> I64>
   outcome: Result<(I64) -> I64, Utf8>
   many: (I64) -> I64[2]
@@ -2379,9 +2581,9 @@ api Callbacks :: struct {
 #[test]
 fn api_function_pointers_allow_collection_parameters() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-api Callbacks :: struct {
+Callbacks :: api struct {
   run: (List<I64>) -> I64
 }
 "#;
@@ -2395,7 +2597,7 @@ Private :: struct {
   value: I64
 }
 
-api Bad :: struct {
+Bad :: api struct {
   run: (Private) -> I64
 }
 "#;
@@ -2411,7 +2613,7 @@ fn ordinary_structs_still_reject_function_fields() {
 #[test]
 fn contract_function_pointers_need_an_api_function() {
     let body = r#"
-api Handler :: struct {
+Handler :: api struct {
   run: (I64) -> I64
 }
 
@@ -2419,7 +2621,7 @@ helper :: (x: I64) -> I64 {
   x
 }
 
-api make :: () -> Handler {
+make :: api () -> Handler {
   Handler(run: helper)
 }
 "#;
@@ -2433,15 +2635,15 @@ api make :: () -> Handler {
 #[test]
 fn contract_function_pointers_cannot_be_compared_or_displayed() {
     let body = r#"
-api Handler :: struct {
+Handler :: api struct {
   run: (I64) -> I64
 }
 
-api same :: (a: Handler, b: Handler) -> Bool {
+same :: api (a: Handler, b: Handler) -> Bool {
   a == b
 }
 
-api show :: (h: Handler) -> Utf8 {
+show :: api (h: Handler) -> Utf8 {
   h.to_string()
 }
 "#;
@@ -2463,12 +2665,12 @@ api show :: (h: Handler) -> Utf8 {
 #[test]
 fn api_function_pointers_can_be_enum_payloads_and_called_after_matching() {
     let body = r#"
-api Action :: enum {
+Action :: api enum {
   Skip
   Call((I64) -> I64)
 }
 
-api run :: (a: Action, x: I64) -> Option<I64> {
+run :: api (a: Action, x: I64) -> Option<I64> {
   match a {
     Action.Skip => None
     Action.Call(f) => Some(f(x))
@@ -2481,7 +2683,7 @@ api run :: (a: Action, x: I64) -> Option<I64> {
 #[test]
 fn api_recursion_through_a_function_pointer_is_finite() {
     let body = r#"
-api Node :: struct {
+Node :: api struct {
   next: () -> Node
 }
 "#;
@@ -2491,16 +2693,16 @@ api Node :: struct {
 #[test]
 fn api_function_pointers_can_be_wrapped_in_some_and_ok() {
     let body = r#"
-api Holder :: struct {
+Holder :: api struct {
   maybe: Option<(I64) -> I64>
   result: Result<(I64) -> I64, Utf8>
 }
 
-api one :: (x: I64) -> I64 {
+one :: api (x: I64) -> I64 {
   x
 }
 
-api make :: () -> Holder {
+make :: api () -> Holder {
   Holder(maybe: Some(one), result: Ok(one))
 }
 "#;
@@ -2511,7 +2713,7 @@ api make :: () -> Holder {
 fn handle_cannot_be_constructed() {
     let source = pkg(
         "h",
-        "api Catalog :: handle\n\napi make :: () -> Catalog { Catalog() }",
+        "Catalog :: api handle\n\nmake :: api () -> Catalog { Catalog() }",
     );
     assert_has(&[("h.lt", source)], "h.lt", "opaque handle");
 }
@@ -2520,14 +2722,17 @@ fn handle_cannot_be_constructed() {
 fn handle_cannot_be_compared() {
     let source = pkg(
         "h",
-        "api Catalog :: handle\n\napi same :: (a: Catalog, b: Catalog) -> Bool { a == b }",
+        "Catalog :: api handle\n\nsame :: api (a: Catalog, b: Catalog) -> Bool { a == b }",
     );
     assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
 }
 
 #[test]
 fn handle_declarations_are_separate_from_structs_and_keep_names() {
-    let source = pkg("h", "export api Store :: handle\napi Internal :: handle");
+    let source = pkg(
+        "h",
+        "Store :: api handle\nInternal :: api handle\n\nexpose { Store }\n",
+    );
     let mut loader = MapLoader::new();
     loader.add("h.lt", &source);
     let out = check_entries(&[PathBuf::from("h.lt")], &mut loader);
@@ -2560,9 +2765,11 @@ fn handle_identifier_stays_usable_in_bindings_fields_and_procedures() {
             r#"
 HANDLE :: 1
 
-export read_handle :: () -> I64 {
+read_handle :: () -> I64 {
   HANDLE
 }
+
+expose { read_handle }
 "#,
         ),
         "h.lt",
@@ -2571,17 +2778,19 @@ export read_handle :: () -> I64 {
         &one(
             "h",
             r#"
-export handle :: () -> I64 {
+handle :: () -> I64 {
   1
 }
 
-export Box :: struct {
+Box :: struct {
   handle: I64
 }
 
-export make :: () -> Box {
+make :: () -> Box {
   Box(handle: handle())
 }
+
+expose { Box, handle, make }
 "#,
         ),
         "h.lt",
@@ -2591,11 +2800,11 @@ export make :: () -> Box {
 #[test]
 fn handle_is_allowed_in_fields_payloads_arrays_options_and_results() {
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export api Store :: handle
+Store :: api handle
 
-export api Holder :: struct {
+Holder :: api struct {
   store: Store
   maybe: Option<Store>
   result: Result<Store, Utf8>
@@ -2603,19 +2812,21 @@ export api Holder :: struct {
   list: List<Store>
 }
 
-export api Kind :: enum {
+Kind :: api enum {
   One(Store)
   Two(Option<Store>, Result<Store, Utf8>)
 }
 
-export api echo :: (s: Store) -> Store { s }
+echo :: api (s: Store) -> Store { s }
 
-export api pick :: (o: Option<Store>) -> Option<Store> {
+pick :: api (o: Option<Store>) -> Option<Store> {
   match o {
     Some(s) => Some(s)
     None => None
   }
 }
+
+expose { Holder, Kind, Store, echo, pick }
 "#;
     assert_ok(&one("h", body), "h.lt");
 }
@@ -2624,7 +2835,7 @@ export api pick :: (o: Option<Store>) -> Option<Store> {
 fn handle_type_arguments_are_rejected() {
     let source = pkg(
         "h",
-        "api Store :: handle\n\napi bad :: (s: Store<I64>) -> I64 { 1 }",
+        "Store :: api handle\n\nbad :: api (s: Store<I64>) -> I64 { 1 }",
     );
     assert_has(
         &[("h.lt", source)],
@@ -2637,33 +2848,33 @@ fn handle_type_arguments_are_rejected() {
 fn handle_containing_types_reject_equality_ordering_and_display() {
     let eq = pkg(
         "h",
-        "api Store :: handle\napi Holder :: struct { s: Store }\napi same :: (a: Holder, b: Holder) -> Bool { a == b }",
+        "Store :: api handle\nHolder :: api struct { s: Store }\nsame :: api (a: Holder, b: Holder) -> Bool { a == b }",
     );
     assert_has(&[("h.lt", eq)], "h.lt", "cannot be compared");
 
     let ord = pkg(
         "h",
-        "api Store :: handle\napi Holder :: struct { s: Store }\napi less :: (a: Holder, b: Holder) -> Bool { a < b }",
+        "Store :: api handle\nHolder :: api struct { s: Store }\nless :: api (a: Holder, b: Holder) -> Bool { a < b }",
     );
     assert_has(&[("h.lt", ord)], "h.lt", "cannot be ordered");
 
     let disp = pkg(
         "h",
-        "display :: import \"std\"\n\napi Store :: handle\napi Holder :: struct { s: Store }\napi show :: (a: Holder) -> Utf8 { display.to_string(a) }",
+        "display :: use \"std\"\n\nStore :: api handle\nHolder :: api struct { s: Store }\nshow :: api (a: Holder) -> Utf8 { display.to_string(a) }",
     );
     assert_has(&[("h.lt", disp)], "h.lt", "cannot be converted to `Utf8`");
 
     for ty in ["Option<Store>", "Store[2]"] {
         let source = pkg(
             "h",
-            &format!("api Store :: handle\napi same :: (a: {ty}, b: {ty}) -> Bool {{ a == b }}"),
+            &format!("Store :: api handle\nsame :: api (a: {ty}, b: {ty}) -> Bool {{ a == b }}"),
         );
         assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
     }
 
     let result = pkg(
         "h",
-        "api Store :: handle\napi same :: (a: Result<Store, Utf8>, b: Result<Store, Utf8>) -> Bool { a == b }",
+        "Store :: api handle\nsame :: api (a: Result<Store, Utf8>, b: Result<Store, Utf8>) -> Bool { a == b }",
     );
     assert_has(
         &[("h.lt", result)],
@@ -2671,7 +2882,7 @@ fn handle_containing_types_reject_equality_ordering_and_display() {
         "Result operand must be handled",
     );
 
-    let messages = run(&one("h", "api read :: () -> I64 { handle }"), "h.lt");
+    let messages = run(&one("h", "read :: api () -> I64 { handle }"), "h.lt");
     assert!(
         messages
             .iter()
@@ -2688,7 +2899,7 @@ fn handle_containing_types_reject_equality_ordering_and_display() {
 
 #[test]
 fn handle_cannot_use_reserved_builtin_type_names() {
-    let source = pkg("h", "export api Utf8 :: handle");
+    let source = pkg("h", "Utf8 :: api handle\n\nexpose { Utf8 }\n");
     assert_has(
         &[("h.lt", source)],
         "h.lt",
@@ -2700,25 +2911,25 @@ fn handle_cannot_use_reserved_builtin_type_names() {
 fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
     let sort = pkg(
         "h",
-        "list { List } :: import \"std\"\n\napi Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort() }",
+        "list { List } :: use \"std\"\n\nStore :: api handle\nf :: api (xs: List<Store>) -> List<Store> { xs.sort() }",
     );
     assert_has(&[("h.lt", sort)], "h.lt", "cannot be ordered");
 
     let contains = pkg(
         "h",
-        "list { List } :: import \"std\"\n\napi Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Bool { xs.contains(s) }",
+        "list { List } :: use \"std\"\n\nStore :: api handle\nf :: api (xs: List<Store>, s: Store) -> Bool { xs.contains(s) }",
     );
     assert_has(&[("h.lt", contains)], "h.lt", "cannot be compared");
 
     let index_of = pkg(
         "h",
-        "list { List } :: import \"std\"\n\napi Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Option<U64> { xs.index_of(s) }",
+        "list { List } :: use \"std\"\n\nStore :: api handle\nf :: api (xs: List<Store>, s: Store) -> Option<U64> { xs.index_of(s) }",
     );
     assert_has(&[("h.lt", index_of)], "h.lt", "cannot be compared");
 
     let sort_by = pkg(
         "h",
-        "list { List } :: import \"std\"\n\napi Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort_by((s) => s) }",
+        "list { List } :: use \"std\"\n\nStore :: api handle\nf :: api (xs: List<Store>) -> List<Store> { xs.sort_by((s) => s) }",
     );
     assert_has(
         &[("h.lt", sort_by)],
@@ -2728,37 +2939,37 @@ fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
 
     let set = pkg(
         "h",
-        "set { Set } :: import \"std\"\n\napi Store :: handle\napi f :: (s: Store) -> Set<Store> { set.empty() }",
+        "set { Set } :: use \"std\"\n\nStore :: api handle\nf :: api (s: Store) -> Set<Store> { set.empty() }",
     );
     assert_has(&[("h.lt", set)], "h.lt", "`Set` elements must support");
 
     let map = pkg(
         "h",
-        "map { Map } :: import \"std\"\n\napi Store :: handle\napi f :: (s: Store) -> Map<Store, I64> { map.empty() }",
+        "map { Map } :: use \"std\"\n\nStore :: api handle\nf :: api (s: Store) -> Map<Store, I64> { map.empty() }",
     );
     assert_has(&[("h.lt", map)], "h.lt", "`Map` keys must support");
 
     let interpolation = pkg(
         "h",
-        "api Store :: handle\napi f :: (s: Store) -> Utf8 { `${s}` }",
+        "Store :: api handle\nf :: api (s: Store) -> Utf8 { `${s}` }",
     );
     assert_has(&[("h.lt", interpolation)], "h.lt", "cannot be interpolated");
 
     let expect = pkg(
         "h",
-        "expect :: import \"std\"\n\napi Store :: handle\napi none :: () -> Option<Store> { None }\nshow :: test { expect.eq(none(), None) }",
+        "expect :: use \"std\"\n\nStore :: api handle\nnone :: api () -> Option<Store> { None }\nshow :: test { expect.eq(none(), None) }",
     );
     assert_has(&[("h.lt", expect)], "h.lt", "cannot be compared");
 
     let inferred_map = pkg(
         "h",
-        "map :: import \"std\"\n\napi Store :: handle\napi f :: (s: Store) -> U64 {\n  m := map.empty()\n  x := m.insert(s, 1)\n  x.len()\n}",
+        "map :: use \"std\"\n\nStore :: api handle\nf :: api (s: Store) -> U64 {\n  m := map.empty()\n  x := m.insert(s, 1)\n  x.len()\n}",
     );
     assert_has(&[("h.lt", inferred_map)], "h.lt", "`Map` keys must support");
 
     let inferred_set = pkg(
         "h",
-        "set :: import \"std\"\n\napi Store :: handle\napi f :: (s: Store) -> U64 {\n  m := set.empty()\n  x := m.insert(s)\n  x.len()\n}",
+        "set :: use \"std\"\n\nStore :: api handle\nf :: api (s: Store) -> U64 {\n  m := set.empty()\n  x := m.insert(s)\n  x.len()\n}",
     );
     assert_has(
         &[("h.lt", inferred_set)],
@@ -2770,12 +2981,14 @@ fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
 #[test]
 fn handle_containing_values_still_work_without_traits() {
     let body = r#"
-list { List }, map { Map } :: import "std"
+list { List }, map { Map } :: use "std"
 
-export api Store :: handle
+Store :: api handle
 
-export api xs :: (s: Store) -> List<Store> { [s] }
-export api m :: () -> Map<Utf8, Store> { map.empty() }
+xs :: api (s: Store) -> List<Store> { [s] }
+m :: api () -> Map<Utf8, Store> { map.empty() }
+
+expose { Store, m, xs }
 "#;
     assert_ok(&one("h", body), "h.lt");
 }
@@ -2784,7 +2997,7 @@ export api m :: () -> Map<Utf8, Store> { map.empty() }
 fn receiver_method_on_handle_is_rejected() {
     let source = pkg(
         "h",
-        "api Catalog :: handle\n\napi use_it :: (c: Catalog) -> I64 { c.len() }",
+        "Catalog :: api handle\n\nuse_it :: api (c: Catalog) -> I64 { c.len() }",
     );
     assert_has(&[("h.lt", source)], "h.lt", "has no methods");
 }
@@ -2801,14 +3014,14 @@ fn unresolved_handle_binding_gets_an_opaque_handle_hint() {
 
 #[test]
 fn unused_imports_are_checked_per_package() {
-    let source = "a :: package {\n  b { helper } :: import\n\n  export one :: () -> I64 { 1 }\n}\n\nb :: package {\n  export helper :: () -> I64 { 2 }\n}\n";
+    let source = "a :: package {\n  b { helper } :: use\n\n  one :: () -> I64 { 1 }\n\n  expose { one }\n}\n\nb :: package {\n  helper :: () -> I64 { 2 }\n\n  expose { helper }\n}\n";
     assert_has(&[("two.lt", source.to_string())], "two.lt", "is never used");
 }
 
 #[test]
 fn duplicate_test_titles_are_rejected() {
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 duplicate_test :: test {
   expect.true(true)
@@ -2828,10 +3041,10 @@ duplicate_test :: test {
 #[test]
 fn stdlib_namespace_calls_typecheck() {
     let body = r#"
-array, dict { Dict }, display, list { List }, map { Map }, option, ord, result, set { Set }, utf8 :: import "std"
+array, dict { Dict }, display, list { List }, map { Map }, option, ord, result, set { Set }, utf8 :: use "std"
 
-export Point :: struct { x: I64 }
-export run :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8, p: Point) -> Utf8 {
+Point :: struct { x: I64 }
+run :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8, p: Point) -> Utf8 {
   a: I64[2] :: [1, 2]
   ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
   zero: I64 :: 0
@@ -2848,15 +3061,17 @@ export run :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8, p: Point
   v8 :: ord.cmp(1, 2)
   display.to_string(z)
 }
+
+expose { Point, run }
 "#;
     assert_ok(&one("canon", body), "canon.lt");
 }
 
 #[test]
 fn canonical_namespace_rejects_wrong_receiver() {
-    let body = "utf8 :: import \"std\"\n\nexport run :: (x: I64) -> I64 { utf8.len(x) }";
+    let body = "utf8 :: use \"std\"\n\nrun :: (x: I64) -> I64 { utf8.len(x) }\n\nexpose { run }\n";
     assert_has(&one("canon", body), "canon.lt", "needs `Utf8`");
-    let body = "list { List }, utf8 :: import \"std\"\n\nexport run :: (xs: List<I64>) -> Bool { utf8.contains(xs, \"a\") }";
+    let body = "list { List }, utf8 :: use \"std\"\n\nrun :: (xs: List<I64>) -> Bool { utf8.contains(xs, \"a\") }\n\nexpose { run }\n";
     assert_has(&one("canon", body), "canon.lt", "needs `Utf8`");
 }
 
@@ -2866,7 +3081,7 @@ fn user_package_names_can_use_stdlib_names() {
         "list", "array", "display", "bytes", "utf8", "int", "decimal", "map", "dict", "set",
         "json", "value", "std",
     ] {
-        let source = pkg(name, "export one :: () -> I64 { 1 }");
+        let source = pkg(name, "one :: () -> I64 { 1 }\n\nexpose { one }\n");
         let path: &'static str = Box::leak(format!("{name}.lt").into_boxed_str());
         assert_ok(&[(path, source)], path);
     }
@@ -2874,16 +3089,16 @@ fn user_package_names_can_use_stdlib_names() {
 
 #[test]
 fn utf8_literals_preserve_nul() {
-    let source = one("canon", "export f :: () -> Utf8 { \"\\u{0}\" }");
+    let source = one("canon", "f :: () -> Utf8 { \"\\u{0}\" }\n\nexpose { f }\n");
     assert_ok(&source, "canon.lt");
 }
 
 #[test]
 fn bytes_stdlib_and_api_typecheck() {
     let body = r#"
-bytes, display, option, result :: import "std"
+bytes, display, option, result :: use "std"
 
-export run :: (b: Bytes, s: Utf8) -> Utf8 {
+run :: (b: Bytes, s: Utf8) -> Utf8 {
   empty :: bytes.empty()
   encoded :: bytes.from_utf8(s)
   n :: result.unwrap_or(bytes.len(encoded) + b.len(), 0)
@@ -2900,40 +3115,42 @@ export run :: (b: Bytes, s: Utf8) -> Utf8 {
   }
 }
 
-api Payload :: struct {
+Payload :: api struct {
   data: Bytes
 }
 
-api Chunk :: enum {
+Chunk :: api enum {
   Raw(Bytes)
 }
 
-api echo_bytes :: (b: Bytes) -> Bytes {
+echo_bytes :: api (b: Bytes) -> Bytes {
   bytes.concat(b, bytes.empty())
 }
 
-api maybe_bytes :: (b: Bytes) -> Option<Bytes> {
+maybe_bytes :: api (b: Bytes) -> Option<Bytes> {
   Some(b)
 }
+
+expose { run }
 "#;
     assert_ok(&one("bytes_ok", body), "bytes_ok.lt");
 }
 
 #[test]
 fn bytes_reserved_type_name_and_generic_are_rejected() {
-    let body = "export Bytes :: struct {\n  x: I64\n}\n";
+    let body = "Bytes :: struct {\n  x: I64\n}\n\nexpose { Bytes }\n";
     assert_has(
         &one("reserved_type", body),
         "reserved_type.lt",
         "reserved built-in type name",
     );
-    let body = "export Bytes :: enum {\n  A\n}\n";
+    let body = "Bytes :: enum {\n  A\n}\n\nexpose { Bytes }\n";
     assert_has(
         &one("reserved_enum", body),
         "reserved_enum.lt",
         "reserved built-in type name",
     );
-    let body = "export Box<Bytes> :: struct {\n  value: Bytes\n}\n";
+    let body = "Box<Bytes> :: struct {\n  value: Bytes\n}\n\nexpose { Box }\n";
     assert_has(
         &one("reserved_generic", body),
         "reserved_generic.lt",
@@ -2944,9 +3161,9 @@ fn bytes_reserved_type_name_and_generic_are_rejected() {
 #[test]
 fn type_parameters_must_be_pascal_case() {
     for body in [
-        "export Box<t> :: struct {\n  value: I64\n}\n",
-        "export Maybe<t> :: enum {\n  Empty\n  Full(t)\n}\n",
-        "export id<t> :: (value: t) -> t {\n  value\n}\n",
+        "Box<t> :: struct {\n  value: I64\n}\n\nexpose { Box }\n",
+        "Maybe<t> :: enum {\n  Empty\n  Full(t)\n}\n\nexpose { Maybe }\n",
+        "id<t> :: (value: t) -> t {\n  value\n}\n\nexpose { id }\n",
     ] {
         assert_has(
             &one("generics", body),
@@ -2956,38 +3173,41 @@ fn type_parameters_must_be_pascal_case() {
     }
 
     let body = r#"
-export Box<T> :: struct {
+Box<T> :: struct {
   value: T
 }
 
-export identity<T> :: (value: T) -> T {
+identity<T> :: (value: T) -> T {
   value
 }
+
+expose { Box, identity }
 "#;
     assert_ok(&one("generics", body), "generics.lt");
 }
 
 #[test]
 fn bytes_misuse_and_json_are_rejected() {
-    let body = "bytes, json :: import \"std\"\n\nexport f :: () -> Utf8 { json.stringify(bytes.empty()) }\n";
+    let body = "bytes, json :: use \"std\"\n\nf :: () -> Utf8 { json.stringify(bytes.empty()) }\n\nexpose { f }\n";
     assert_has(
         &one("bytes_json", body),
         "bytes_json.lt",
         "in `json.stringify`",
     );
-    let body = "bytes :: import \"std\"\n\nexport f :: () -> Bytes { bytes.from_utf8(1) }\n";
+    let body = "bytes :: use \"std\"\n\nf :: () -> Bytes { bytes.from_utf8(1) }\n\nexpose { f }\n";
     assert_has(
         &one("bytes_arg", body),
         "bytes_arg.lt",
         "in `bytes.from_utf8`",
     );
-    let body = "bytes :: import \"std\"\n\nexport f :: () -> Bytes { bytes.empty().bogus() }\n";
+    let body =
+        "bytes :: use \"std\"\n\nf :: () -> Bytes { bytes.empty().bogus() }\n\nexpose { f }\n";
     assert_has(
         &one("bytes_method", body),
         "bytes_method.lt",
         "`Bytes` has no method `bogus`",
     );
-    let body = "bytes :: import \"std\"\n\nexport f :: () -> Bool { bytes.empty() < 1 }\n";
+    let body = "bytes :: use \"std\"\n\nf :: () -> Bool { bytes.empty() < 1 }\n\nexpose { f }\n";
     assert_has(
         &one("bytes_ord", body),
         "bytes_ord.lt",
@@ -3000,25 +3220,27 @@ fn decimal_literals_and_primitive_type() {
     let files = one(
         "dec",
         r#"
-export rate :: () -> Decimal<2> {
+rate :: () -> Decimal<2> {
   1_000.50
 }
 
-export total :: () -> Decimal<3> {
+total :: () -> Decimal<3> {
   d: Decimal<3> :: 0.000
   d
 }
+
+expose { rate, total }
 "#,
     );
     assert_ok(&files, "dec.lt");
 
     let bad = one(
         "bad_dec_scale",
-        "export f :: () -> Decimal<28> { 1.00000000000000000000000000001 }",
+        "f :: () -> Decimal<28> { 1.00000000000000000000000000001 }\n\nexpose { f }\n",
     );
     assert_has(&bad, "bad_dec_scale.lt", "non-zero digit beyond scale 28");
 
-    let bare = one("bare_dec", "export f :: () -> Decimal { 1.0 }");
+    let bare = one("bare_dec", "f :: () -> Decimal { 1.0 }\n\nexpose { f }\n");
     assert_has(&bare, "bare_dec.lt", "unknown type `Decimal`");
 }
 
@@ -3027,31 +3249,33 @@ fn decimal_namespace_and_operators_typecheck() {
     let files = one(
         "decops",
         r#"
-decimal { Rounding }, utf8 :: import "std"
+decimal { Rounding }, utf8 :: use "std"
 
-export add :: (a: Decimal<2>, b: Decimal<2>) -> Result<Decimal<2>, NumError> {
+add :: (a: Decimal<2>, b: Decimal<2>) -> Result<Decimal<2>, NumError> {
   decimal.add(a, b)
 }
 
-export nested :: (a: Decimal<2>, b: Decimal<2>, c: Decimal<2>) -> Result<Decimal<2>, NumError> {
+nested :: (a: Decimal<2>, b: Decimal<2>, c: Decimal<2>) -> Result<Decimal<2>, NumError> {
   a / (b / c)
 }
 
-export compare :: (a: Decimal<2>, b: Decimal<2>) -> Bool {
+compare :: (a: Decimal<2>, b: Decimal<2>) -> Bool {
   a < b
 }
 
-export rounded :: (a: Decimal<2>) -> Result<Decimal<1>, NumError> {
+rounded :: (a: Decimal<2>) -> Result<Decimal<1>, NumError> {
   decimal.round(a, Rounding.HalfEven)
 }
 
-export parse :: (s: Utf8) -> Option<Decimal<2>> {
+parse :: (s: Utf8) -> Option<Decimal<2>> {
   utf8.parse_decimal(s)
 }
 
-export widen :: (n: I64) -> Result<Decimal<2>, NumError> {
+widen :: (n: I64) -> Result<Decimal<2>, NumError> {
   decimal.from_I64(n)
 }
+
+expose { add, compare, nested, parse, rounded, widen }
 "#,
     );
     assert_ok(&files, "decops.lt");
@@ -3059,11 +3283,13 @@ export widen :: (n: I64) -> Result<Decimal<2>, NumError> {
     let wrong_error = one(
         "dec_bad_result",
         r#"
-decimal :: import "std"
+decimal :: use "std"
 
-export f :: (a: Decimal<2>, b: Decimal<2>) -> Bool {
+f :: (a: Decimal<2>, b: Decimal<2>) -> Bool {
   (decimal.add(a, b)) == b
 }
+
+expose { f }
 "#,
     );
     assert_has(
@@ -3074,7 +3300,7 @@ export f :: (a: Decimal<2>, b: Decimal<2>) -> Bool {
 
     let wrong_round = one(
         "dec_bad_round",
-        "decimal :: import \"std\"\n\nexport f :: (a: Decimal<2>) -> Result<Decimal<2>, NumError> { decimal.round(a, 2, 3) }",
+        "decimal :: use \"std\"\n\nf :: (a: Decimal<2>) -> Result<Decimal<2>, NumError> { decimal.round(a, 2, 3) }\n\nexpose { f }\n",
     );
     assert_has(&wrong_round, "dec_bad_round.lt", "expects 2 argument");
 }
@@ -3084,40 +3310,42 @@ fn int_eq_ord_namespaces_typecheck() {
     let files = one(
         "numops",
         r#"
-eq, int, ord :: import "std"
+eq, int, ord :: use "std"
 
-export add :: (a: I64, b: I64) -> Result<I64, NumError> {
+add :: (a: I64, b: I64) -> Result<I64, NumError> {
   int.add(a, b)
 }
 
-export negate :: (a: I64) -> Result<I64, NumError> {
+negate :: (a: I64) -> Result<I64, NumError> {
   int.neg(a)
 }
 
-export same :: (a: I64, b: I64) -> Bool {
+same :: (a: I64, b: I64) -> Bool {
   eq.eq(a, b)
 }
 
-export ordered :: (a: I64, b: I64) -> Bool {
+ordered :: (a: I64, b: I64) -> Bool {
   ord.lt(a, b) && ord.ge(a, b)
 }
 
-export differ :: (a: I64, b: I64) -> Bool {
+differ :: (a: I64, b: I64) -> Bool {
   eq.ne(a, b)
 }
+
+expose { add, differ, negate, ordered, same }
 "#,
     );
     assert_ok(&files, "numops.lt");
 
     let bad_int = one(
         "bad_int_arg",
-        "int :: import \"std\"\n\nexport f :: () -> Result<I64, NumError> { int.add(1.5, 2) }",
+        "int :: use \"std\"\n\nf :: () -> Result<I64, NumError> { int.add(1.5, 2) }\n\nexpose { f }\n",
     );
     assert_has(&bad_int, "bad_int_arg.lt", "needs a fixed-width integer");
 
     let bad_ord = one(
         "bad_ord_arg",
-        "ord :: import \"std\"\n\nexport f :: () -> Bool { ord.lt(true, false) }",
+        "ord :: use \"std\"\n\nf :: () -> Bool { ord.lt(true, false) }\n\nexpose { f }\n",
     );
     assert_has(&bad_ord, "bad_ord_arg.lt", "ord.lt");
 }
@@ -3127,37 +3355,39 @@ fn mixed_int_decimal_collection_literals_typecheck() {
     let files = one(
         "mixed_collections",
         r#"
-dict { Dict }, list { List } :: import "std"
+dict { Dict }, list { List } :: use "std"
 
-export decimal_list :: () -> List<Decimal<1>> {
+decimal_list :: () -> List<Decimal<1>> {
   xs :: [1.0, 2.5]
   xs
 }
 
-export decimal_list_reversed :: () -> List<Decimal<1>> {
+decimal_list_reversed :: () -> List<Decimal<1>> {
   xs :: [2.5, 1.0]
   xs
 }
 
-export decimal_dict :: () -> Dict<Decimal<1>> {
+decimal_dict :: () -> Dict<Decimal<1>> {
   d :: ["a": 1.0, "b": 2.5]
   d
 }
 
-export decimal_dict_reversed :: () -> Dict<Decimal<1>> {
+decimal_dict_reversed :: () -> Dict<Decimal<1>> {
   d :: ["a": 2.5, "b": 1.0]
   d
 }
 
-export typed_list :: () -> List<Decimal<1>> {
+typed_list :: () -> List<Decimal<1>> {
   xs: List<Decimal<1>> :: [1.0, 2.5]
   xs
 }
 
-export typed_dict :: () -> Dict<Decimal<1>> {
+typed_dict :: () -> Dict<Decimal<1>> {
   d: Dict<Decimal<1>> :: ["a": 1.0, "b": 2.5]
   d
 }
+
+expose { decimal_dict, decimal_dict_reversed, decimal_list, decimal_list_reversed, typed_dict, typed_list }
 "#,
     );
     assert_ok(&files, "mixed_collections.lt");
@@ -3168,10 +3398,12 @@ fn incompatible_collection_literals_are_rejected() {
     let bad_list = one(
         "bad_mixed_list",
         r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   xs :: [1, "a"]
   0
 }
+
+expose { f }
 "#,
     );
     assert_has(&bad_list, "bad_mixed_list.lt", "in this list element");
@@ -3179,10 +3411,12 @@ export f :: () -> I64 {
     let bad_dict = one(
         "bad_mixed_dict",
         r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   d :: ["a": 1, "b": "x"]
   0
 }
+
+expose { f }
 "#,
     );
     assert_has(&bad_dict, "bad_mixed_dict.lt", "in this dict value");
@@ -3191,45 +3425,45 @@ export f :: () -> I64 {
 #[test]
 fn result_operands_are_rejected_in_comparisons() {
     let cases = [
-        ("cmp_eq", "export f :: () -> Bool { (1 + 2) == (2 + 1) }"),
+        ("cmp_eq", "f :: () -> Bool { (1 + 2) == (2 + 1) }\n\nexpose { f }\n"),
         (
             "cmp_ne",
-            "export f :: (a: I64, b: I64) -> Bool { (a + b) != 0 }",
+            "f :: (a: I64, b: I64) -> Bool { (a + b) != 0 }\n\nexpose { f }\n",
         ),
         (
             "cmp_lt",
-            "export f :: (a: I64, b: I64) -> Bool { (a + b) < b }",
+            "f :: (a: I64, b: I64) -> Bool { (a + b) < b }\n\nexpose { f }\n",
         ),
         (
             "eq_eq",
-            "export f :: (r: Result<I64, NumError>, p: I64) -> Bool { eq.eq(r, p) }",
+            "f :: (r: Result<I64, NumError>, p: I64) -> Bool { eq.eq(r, p) }\n\nexpose { f }\n",
         ),
         (
             "eq_ne",
-            "export f :: (r: Result<I64, NumError>, s: Result<I64, NumError>) -> Bool { eq.ne(r, s) }",
+            "f :: (r: Result<I64, NumError>, s: Result<I64, NumError>) -> Bool { eq.ne(r, s) }\n\nexpose { f }\n",
         ),
         (
             "ord_cmp",
-            "export f :: (r: Result<I64, NumError>) -> Ordering { ord.cmp(r, 1) }",
+            "f :: (r: Result<I64, NumError>) -> Ordering { ord.cmp(r, 1) }\n\nexpose { f }\n",
         ),
         (
             "ord_cmp_mix",
-            "export f :: (r: Result<I64, NumError>) -> Ordering { ord.cmp(1.5, r) }",
+            "f :: (r: Result<I64, NumError>) -> Ordering { ord.cmp(1.5, r) }\n\nexpose { f }\n",
         ),
         (
             "ord_lt",
-            "export f :: (r: Result<I64, NumError>, s: Result<I64, NumError>) -> Bool { ord.lt(r, s) }",
+            "f :: (r: Result<I64, NumError>, s: Result<I64, NumError>) -> Bool { ord.lt(r, s) }\n\nexpose { f }\n",
         ),
         (
             "ord_ge_mix",
-            "export f :: (r: Result<I64, NumError>) -> Bool { ord.ge(r, 1.5) }",
+            "f :: (r: Result<I64, NumError>) -> Bool { ord.ge(r, 1.5) }\n\nexpose { f }\n",
         ),
     ];
     for (name, body) in cases {
         let prefix = if body.contains("ord.") {
-            "ord { Ordering } :: import \"std\"\n\n"
+            "ord { Ordering } :: use \"std\"\n\n"
         } else if body.contains("eq.") {
-            "eq :: import \"std\"\n\n"
+            "eq :: use \"std\"\n\n"
         } else {
             ""
         };
@@ -3247,9 +3481,9 @@ fn expect_eq_and_not_equal_still_unwrap_numeric_results() {
     let files = one(
         "expect_results",
         r#"
-expect :: import "std"
+expect :: use "std"
 
-export double :: (n: I64) -> Result<I64, NumError> {
+double :: (n: I64) -> Result<I64, NumError> {
   n * 2
 }
 
@@ -3257,6 +3491,8 @@ numeric_results :: test {
   expect.eq(double(2), 4)
   expect.not_equal(double(2), 5)
 }
+
+expose { double }
 "#,
     );
     assert_ok(&files, "expect_results.lt");
@@ -3267,12 +3503,14 @@ fn nested_match_exhaustiveness_is_required() {
     let missing_none = one(
         "nested_missing_none",
         r#"
-export f :: (o: Option<Option<I64>>) -> I64 {
+f :: (o: Option<Option<I64>>) -> I64 {
   match o {
     Some(Some(n)) => n
     None => 0
   }
 }
+
+expose { f }
 "#,
     );
     assert_has(&missing_none, "nested_missing_none.lt", "not exhaustive");
@@ -3280,12 +3518,14 @@ export f :: (o: Option<Option<I64>>) -> I64 {
     let missing_some = one(
         "nested_missing_some",
         r#"
-export f :: (o: Option<Option<I64>>) -> I64 {
+f :: (o: Option<Option<I64>>) -> I64 {
   match o {
     Some(None) => 0
     None => -1
   }
 }
+
+expose { f }
 "#,
     );
     assert_has(&missing_some, "nested_missing_some.lt", "not exhaustive");
@@ -3293,13 +3533,15 @@ export f :: (o: Option<Option<I64>>) -> I64 {
     let complete = one(
         "nested_complete",
         r#"
-export f :: (o: Option<Option<I64>>) -> I64 {
+f :: (o: Option<Option<I64>>) -> I64 {
   match o {
     Some(Some(n)) => n
     Some(None) => 0
     None => -1
   }
 }
+
+expose { f }
 "#,
     );
     assert_ok(&complete, "nested_complete.lt");
@@ -3307,12 +3549,14 @@ export f :: (o: Option<Option<I64>>) -> I64 {
     let wildcard = one(
         "nested_wild",
         r#"
-export f :: (o: Option<Option<I64>>) -> I64 {
+f :: (o: Option<Option<I64>>) -> I64 {
   match o {
     Some(_) => 1
     None => 0
   }
 }
+
+expose { f }
 "#,
     );
     assert_ok(&wildcard, "nested_wild.lt");
@@ -3321,11 +3565,13 @@ export f :: (o: Option<Option<I64>>) -> I64 {
         "nested_struct",
         r#"
 Box :: struct { inner: Option<I64> }
-export f :: (b: Box) -> I64 {
+f :: (b: Box) -> I64 {
   match b {
     Box { inner: Some(n) } => n
   }
 }
+
+expose { f }
 "#,
     );
     assert_has(&struct_partial, "nested_struct.lt", "not exhaustive");
@@ -3336,28 +3582,30 @@ fn decimal_if_branch_and_min_literal() {
     let files = one(
         "dec_if_widen",
         r#"
-export choose_a :: (c: Bool) -> Decimal<1> {
+choose_a :: (c: Bool) -> Decimal<1> {
   if c { 1.0 } else { 2.5 }
 }
 
-export choose_b :: (c: Bool) -> Decimal<1> {
+choose_b :: (c: Bool) -> Decimal<1> {
   if c { 2.5 } else { 1.0 }
 }
 
-export min_dec :: () -> Decimal<1> {
+min_dec :: () -> Decimal<1> {
   -17014118346046923173168730371588410572.8
 }
 
-export nested :: (c: Bool, d: Bool) -> Decimal<1> {
+nested :: (c: Bool, d: Bool) -> Decimal<1> {
   if c { 1.0 } else if d { 2.5 } else { 3.0 }
 }
+
+expose { choose_a, choose_b, min_dec, nested }
 "#,
     );
     assert_ok(&files, "dec_if_widen.lt");
 
     let bad_positive = one(
         "dec_pos_min",
-        "export f :: () -> Decimal<1> { 17014118346046923173168730371588410572.8 }",
+        "f :: () -> Decimal<1> { 17014118346046923173168730371588410572.8 }\n\nexpose { f }\n",
     );
     assert_has(
         &bad_positive,
@@ -3369,14 +3617,16 @@ export nested :: (c: Bool, d: Bool) -> Decimal<1> {
 #[test]
 fn fixed_integer_literals_default_to_i64_and_contextually_type() {
     let body = r#"
-export defaulted :: () -> I64 {
+defaulted :: () -> I64 {
   x :: 42
   x
 }
 
-export narrow :: () -> U8 { 255 }
-export signed_min :: () -> I8 { -128 }
-export wide :: () -> U128 { 340282366920938463463374607431768211455 }
+narrow :: () -> U8 { 255 }
+signed_min :: () -> I8 { -128 }
+wide :: () -> U128 { 340282366920938463463374607431768211455 }
+
+expose { defaulted, narrow, signed_min, wide }
 "#;
     assert_ok(&one("fixed_literals", body), "fixed_literals.lt");
 }
@@ -3385,12 +3635,12 @@ export wide :: () -> U128 { 340282366920938463463374607431768211455 }
 fn fixed_integer_literals_outside_the_target_range_are_rejected() {
     let too_big = one(
         "fixed_range",
-        "export f :: () -> U8 { 256 }\nexport g :: () -> I8 { 128 }",
+        "f :: () -> U8 { 256 }\ng :: () -> I8 { 128 }\n\nexpose { f, g }\n",
     );
     assert_has(&too_big, "fixed_range.lt", "does not fit in `U8`");
     assert_has(&too_big, "fixed_range.lt", "does not fit in `I8`");
 
-    let negative_unsigned = one("fixed_neg", "export f :: () -> U8 { -1 }");
+    let negative_unsigned = one("fixed_neg", "f :: () -> U8 { -1 }\n\nexpose { f }\n");
     assert_has(
         &negative_unsigned,
         "fixed_neg.lt",
@@ -3402,13 +3652,13 @@ fn fixed_integer_literals_outside_the_target_range_are_rejected() {
 fn fixed_integer_operations_require_matching_widths_and_u64_shifts() {
     let mixed = one(
         "fixed_mixed",
-        "export f :: (a: U8, b: U16) -> Result<U8, NumError> { a + b }",
+        "f :: (a: U8, b: U16) -> Result<U8, NumError> { a + b }\n\nexpose { f }\n",
     );
     assert_has(&mixed, "fixed_mixed.lt", "same fixed-width type");
 
     let bad_shift = one(
         "fixed_shift",
-        "export f :: (a: U8, s: U32) -> U8 { a << s }",
+        "f :: (a: U8, s: U32) -> U8 { a << s }\n\nexpose { f }\n",
     );
     assert_has(&bad_shift, "fixed_shift.lt", "expected `U64`");
 }
@@ -3416,12 +3666,14 @@ fn fixed_integer_operations_require_matching_widths_and_u64_shifts() {
 #[test]
 fn fixed_integer_receiver_conversions_typecheck() {
     let body = r#"
-bytes :: import "std"
+bytes :: use "std"
 
-export wrap :: (x: I8) -> U16 { x.to_U16() }
-export checked :: (x: I8) -> Option<U16> { x.try_to_U16() }
-export endian :: (b: Bytes) -> Option<I64> { bytes.get_i64_be(b, 0) }
-export put :: (b: Bytes, v: U32) -> Option<Bytes> { bytes.put_u32_le(b, 0, v) }
+wrap :: (x: I8) -> U16 { x.to_U16() }
+checked :: (x: I8) -> Option<U16> { x.try_to_U16() }
+endian :: (b: Bytes) -> Option<I64> { bytes.get_i64_be(b, 0) }
+put :: (b: Bytes, v: U32) -> Option<Bytes> { bytes.put_u32_le(b, 0, v) }
+
+expose { checked, endian, put, wrap }
 "#;
     assert_ok(&one("fixed_conv", body), "fixed_conv.lt");
 }
@@ -3429,11 +3681,13 @@ export put :: (b: Bytes, v: U32) -> Option<Bytes> { bytes.put_u32_le(b, 0, v) }
 #[test]
 fn local_binding_shadows_package_function_in_call_position() {
     let body = r#"
-export double :: (x: I64) -> I64 { x }
-export use_it :: () -> Utf8 {
+double :: (x: I64) -> I64 { x }
+use_it :: () -> Utf8 {
   double: (I64) -> Utf8 :: (x) => `v${x}`
   double(2)
 }
+
+expose { double, use_it }
 "#;
     assert_ok(&one("shadow_call", body), "shadow_call.lt");
 }
@@ -3441,8 +3695,10 @@ export use_it :: () -> Utf8 {
 #[test]
 fn decimal_multiplication_keeps_literal_scale() {
     let body = r#"
-export mul_a :: (a: Decimal<2>) -> Result<Decimal<3>, NumError> { a * 1.5 }
-export mul_b :: (rate: Decimal<1>) -> Result<Decimal<3>, NumError> { rate * 0.25 }
+mul_a :: (a: Decimal<2>) -> Result<Decimal<3>, NumError> { a * 1.5 }
+mul_b :: (rate: Decimal<1>) -> Result<Decimal<3>, NumError> { rate * 0.25 }
+
+expose { mul_a, mul_b }
 "#;
     assert_ok(
         &one("decimal_literal_scale", body),
@@ -3454,13 +3710,13 @@ export mul_b :: (rate: Decimal<1>) -> Result<Decimal<3>, NumError> { rate * 0.25
 fn decimal_rounding_operands_share_width_and_contextualize_literals() {
     let ok = one(
         "decimal_round_ok",
-        "decimal { Rounding } :: import \"std\"\n\nexport f :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> {\n  decimal.add_round(a, 0.01, Rounding.HalfUp)\n}",
+        "decimal { Rounding } :: use \"std\"\n\nf :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> {\n  decimal.add_round(a, 0.01, Rounding.HalfUp)\n}\n\nexpose { f }\n",
     );
     assert_ok(&ok, "decimal_round_ok.lt");
 
     let bad = one(
         "decimal_round_width",
-        "decimal { Rounding } :: import \"std\"\n\nexport f :: (a: Decimal<2, I64>, b: Decimal<2, I128>) -> Result<Decimal<2, I128>, NumError> {\n  decimal.add_round(a, b, Rounding.HalfUp)\n}",
+        "decimal { Rounding } :: use \"std\"\n\nf :: (a: Decimal<2, I64>, b: Decimal<2, I128>) -> Result<Decimal<2, I128>, NumError> {\n  decimal.add_round(a, b, Rounding.HalfUp)\n}\n\nexpose { f }\n",
     );
     assert_has(&bad, "decimal_round_width.lt", "same Decimal width");
 }
@@ -3468,16 +3724,18 @@ fn decimal_rounding_operands_share_width_and_contextualize_literals() {
 #[test]
 fn local_values_can_use_stdlib_namespace_names() {
     let body = r#"
-list, result :: import "std"
+list, result :: use "std"
 
-export list_local :: () -> U64 {
+list_local :: () -> U64 {
   list :: [1, 2]
   list.len()
 }
-export result_local :: () -> Bool {
+result_local :: () -> Bool {
   result: Result<I64, NumError> :: Ok(1)
   result.is_ok()
 }
+
+expose { list_local, result_local }
 "#;
     assert_ok(&one("stdlib_local_names", body), "stdlib_local_names.lt");
 }
@@ -3485,11 +3743,13 @@ export result_local :: () -> Bool {
 #[test]
 fn collection_keys_are_checked_after_declarations_resolve() {
     let body = r#"
-map { Map } :: import "std"
+map { Map } :: use "std"
 
-api Store :: handle
-export Holder :: struct { store: Store }
-export keys :: (m: Map<Holder, I64>) -> U64 { m.len() }
+Store :: api handle
+Holder :: struct { store: Store }
+keys :: (m: Map<Holder, I64>) -> U64 { m.len() }
+
+expose { Holder, keys }
 "#;
     assert_has(
         &one("late_map_key", body),
@@ -3500,31 +3760,39 @@ export keys :: (m: Map<Holder, I64>) -> U64 { m.len() }
 
 #[test]
 fn qualified_primitive_type_requires_a_known_package() {
-    let body = "export f :: (x: nowhere.U8) -> U8 { x }";
+    let body = "f :: (x: nowhere.U8) -> U8 { x }\n\nexpose { f }\n";
     assert_has(&one("qual_prim", body), "qual_prim.lt", "unknown");
 }
 
 #[test]
 fn text_namespaces_accept_ascii_utf16_utf32_receivers() {
     let body = r#"
-ascii, utf16, utf32 :: import "std"
+ascii, utf16, utf32 :: use "std"
 
-export a :: (s: Ascii) -> U64 { ascii.len(s) }
-export b :: (s: Utf16) -> U64 { utf16.len(s) }
-export c :: (s: Utf32) -> U64 { utf32.len(s) }
+a :: (s: Ascii) -> U64 { ascii.len(s) }
+b :: (s: Utf16) -> U64 { utf16.len(s) }
+c :: (s: Utf32) -> U64 { utf32.len(s) }
+
+expose { a, b, c }
 "#;
     assert_ok(&one("text_namespaces", body), "text_namespaces.lt");
 }
 
 #[test]
 fn builtin_type_names_and_generics_are_reserved() {
-    let struct_name = one("reserved_builtin", "export I64 :: struct { x: U8 }");
+    let struct_name = one(
+        "reserved_builtin",
+        "I64 :: struct { x: U8 }\n\nexpose { I64 }\n",
+    );
     assert_has(
         &struct_name,
         "reserved_builtin.lt",
         "reserved built-in type name",
     );
-    let generic_name = one("reserved_generic", "export Box<Bool> :: struct { x: Bool }");
+    let generic_name = one(
+        "reserved_generic",
+        "Box<Bool> :: struct { x: Bool }\n\nexpose { Box }\n",
+    );
     assert_has(
         &generic_name,
         "reserved_generic.lt",
@@ -3534,7 +3802,7 @@ fn builtin_type_names_and_generics_are_reserved() {
 
 #[test]
 fn return_only_generic_is_reported_without_partial_use_guard() {
-    let body = "export make<A, B> :: (a: A) -> B { a }";
+    let body = "make<A, B> :: (a: A) -> B { a }\n\nexpose { make }";
     assert_has(
         &one("generic_ret", body),
         "generic_ret.lt",
@@ -3545,11 +3813,13 @@ fn return_only_generic_is_reported_without_partial_use_guard() {
 #[test]
 fn generic_struct_key_instantiation_is_checked() {
     let body = r#"
-map { Map } :: import "std"
+map { Map } :: use "std"
 
-api Store :: handle
-export Box<T> :: struct { m: Map<T, I64> }
-export keys :: (b: Box<Store>) -> U64 { b.m.len() }
+Store :: api handle
+Box<T> :: struct { m: Map<T, I64> }
+keys :: (b: Box<Store>) -> U64 { b.m.len() }
+
+expose { Box, keys }
 "#;
     assert_has(
         &one("generic_key", body),
@@ -3565,13 +3835,15 @@ fn :: struct {
   x: I64
 }
 
-export id_fn :: (v: fn) -> fn {
+id_fn :: (v: fn) -> fn {
   v
 }
 
-export make :: () -> fn {
+make :: () -> fn {
   fn(x: 1)
 }
+
+expose { id_fn, make }
 "#;
     let messages = run(&one("fntype", body), "fntype.lt");
     // `fn` is a freed keyword, so the name-case rule is the only diagnostic;
@@ -3583,27 +3855,31 @@ export make :: () -> fn {
 #[test]
 fn native_packages_check_interface_without_bodies() {
     let native = r#"fs :: native {
-  export IoError :: enum {
+  IoError :: enum {
     NotFound
     Denied
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-  export open :: () -> I64
+  read :: (path: Utf8) -> Result<Utf8, IoError>
+  open :: () -> I64
+
+  expose { IoError, MAX_PATH, open, read }
 }
 "#;
     let app = r#"app :: package {
-  fs :: import
+  fs :: use
 
-  export main :: () -> Result<Utf8, fs.IoError> {
+  main :: () -> Result<Utf8, fs.IoError> {
     fs.read("x")
   }
 
-  export limit :: () -> I64 {
+  limit :: () -> I64 {
     fs.MAX_PATH
   }
+
+  expose { limit, main }
 }
 "#;
     let messages = run(
@@ -3616,19 +3892,21 @@ fn native_packages_check_interface_without_bodies() {
 #[test]
 fn native_package_records_typed_signatures_and_impl_inventory() {
     let source = r#"fs :: native {
-  export IoError :: enum {
+  IoError :: enum {
     NotFound
   }
 
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-  export close :: (file: File)
-  export size :: (file: File) -> I64
+  read :: (path: Utf8) -> Result<Utf8, IoError>
+  close :: (file: File)
+  size :: (file: File) -> I64
+
+  expose { File, IoError, MAX_PATH, close, read, size }
 }
 "#;
     let mut loader = MapLoader::new();
@@ -3675,16 +3953,18 @@ fn native_package_records_typed_signatures_and_impl_inventory() {
 #[test]
 fn type_only_and_empty_native_packages_need_no_provider() {
     let source = r#"types :: native {
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
-  export Mode :: enum {
+  Mode :: enum {
     A
     B
   }
 
-  api Handle :: handle
+  Handle :: api handle
+
+  expose { Box, Mode }
 }
 "#;
     let mut loader = MapLoader::new();
@@ -3702,7 +3982,7 @@ fn type_only_and_empty_native_packages_need_no_provider() {
     assert!(module.impl_functions().is_empty());
     assert!(module.impl_bindings().is_empty());
 
-    let normal = "plain :: package {\n  export Id :: struct { value: I64 }\n  export f :: () -> I64 { 1 }\n  export N: I64 :: 2\n}\n";
+    let normal = "plain :: package {\n  Id :: struct { value: I64 }\n  f :: () -> I64 { 1 }\n  N: I64 :: 2\n\n  expose { Id, N, f }\n}\n";
     let mut loader = MapLoader::new();
     loader.add("plain.lt", normal);
     let out = lt_hir::check_entries(&[PathBuf::from("plain.lt")], &mut loader);
@@ -3723,20 +4003,23 @@ fn type_only_and_empty_native_packages_need_no_provider() {
 fn native_package_rejects_interface_violations() {
     let cases = [
         (
-            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "a :: native {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
             "cannot have a body",
         ),
-        ("a :: native {\n  export X: I64 :: 1\n}\n", "initializer"),
         (
-            "a :: native {\n  export X :: 1\n}\n",
+            "a :: native {\n  X: I64 :: 1\n\n  expose { X }\n}\n",
+            "initializer",
+        ),
+        (
+            "a :: native {\n  X :: 1\n\n  expose { X }\n}\n",
             "must have an explicit type",
         ),
         (
-            "a :: native {\n  export t :: test {}\n}\n",
+            "a :: native {\n  t :: test {}\n\n  expose { t }\n}\n",
             "`test` declarations are not allowed in a native package",
         ),
         (
-            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "a :: native {\n  f<T> :: (x: T) -> T\n\n  expose { f }\n}\n",
             "generic parameters are not allowed",
         ),
     ];
@@ -3752,19 +4035,19 @@ fn native_package_rejects_interface_violations() {
     // directly, independent of parser diagnostics.
     for (source, needle) in [
         (
-            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "a :: native {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
             "cannot have a body",
         ),
         (
-            "a :: native {\n  export X: I64 :: 1\n}\n",
+            "a :: native {\n  X: I64 :: 1\n\n  expose { X }\n}\n",
             "cannot have an initializer",
         ),
         (
-            "a :: native {\n  export t :: test {}\n}\n",
+            "a :: native {\n  t :: test {}\n\n  expose { t }\n}\n",
             "`test` declarations are not allowed",
         ),
         (
-            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "a :: native {\n  f<T> :: (x: T) -> T\n\n  expose { f }\n}\n",
             "generic parameters are not allowed",
         ),
     ] {
@@ -3786,13 +4069,15 @@ fn native_package_rejects_interface_violations() {
 #[test]
 fn import_v5_multi_spec_aliases_items_and_receiver_sugar() {
     let body = r#"
-list as arr { List as Items }, map as obj { Map as Lookup } :: import "std"
+list as arr { List as Items }, map as obj { Map as Lookup } :: use "std"
 
-export roundtrip :: (xs: Items<I64>, m: Lookup<Utf8, I64>) -> Items<I64> {
+roundtrip :: (xs: Items<I64>, m: Lookup<Utf8, I64>) -> Items<I64> {
   ys :: xs.map((x) => x)
   obj.len(m)
   ys
 }
+
+expose { roundtrip }
 "#;
     assert_ok(&one("import_v5", body), "import_v5.lt");
 }
@@ -3800,11 +4085,13 @@ export roundtrip :: (xs: Items<I64>, m: Lookup<Utf8, I64>) -> Items<I64> {
 #[test]
 fn import_alias_enables_receiver_sugar() {
     let body = r#"
-list as arr :: import "std"
+list as arr :: use "std"
 
-export same :: (xs: arr.List<I64>) -> arr.List<I64> {
+same :: (xs: arr.List<I64>) -> arr.List<I64> {
   xs.map((x) => x)
 }
+
+expose { same }
 "#;
     assert_ok(&one("alias_receiver", body), "alias_receiver.lt");
 }
@@ -3812,30 +4099,32 @@ export same :: (xs: arr.List<I64>) -> arr.List<I64> {
 #[test]
 fn old_import_and_destructuring_forms_are_rejected() {
     let cases = [
-        ("arr :: import list", "source must come before `:: import`"),
+        ("arr :: import list", "use source must come before `:: use`"),
         (
             "models { User } :: import from \"dep\"",
-            "`from` was removed from imports",
+            "`from` was removed from use declarations",
         ),
-        ("* :: import \"std\"", "wildcard imports are not supported"),
-        ("money { P :: Price } :: import", "old import item alias"),
         (
-            "export money { P } :: import",
-            "no longer prefixes an import declaration",
+            "* :: import \"std\"",
+            "wildcard use declarations are not supported",
         ),
+        ("money { P :: Price } :: import", "old use item alias"),
+        ("export money { P } :: import", "`export` was removed"),
     ];
     for (import, needle) in cases {
-        let body = format!("{import}\n\nexport f :: () -> I64 {{ 1 }}");
+        let body = format!("{import}\n\nf :: () -> I64 {{ 1 }}\n\nexpose {{ f }}\n");
         assert_has(&one("old_import", &body), "old_import.lt", needle);
     }
 
     let body = r#"
-export Point :: struct { x: I64 }
+Point :: struct { x: I64 }
 
-export f :: (p: Point) -> I64 {
+f :: (p: Point) -> I64 {
   Point { horizontal :: x } :: p
   0
 }
+
+expose { Point, f }
 "#;
     assert_has(
         &one("old_destructure", body),
@@ -3847,27 +4136,29 @@ export f :: (p: Point) -> I64 {
 #[test]
 fn destructuring_alias_uses_as_and_match_patterns_keep_colons() {
     let body = r#"
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export sum_alias :: (p: Point) -> Result<I64, NumError> {
+sum_alias :: (p: Point) -> Result<I64, NumError> {
   Point { x as horizontal, y } :: p
   horizontal + y
 }
 
-export bump_alias :: (p: Point) -> Point {
+bump_alias :: (p: Point) -> Point {
   Point { x as horizontal, y } := p
   horizontal = y
   Point(x: horizontal, y: y)
 }
 
-export same_coords :: (p: Point) -> Bool {
+same_coords :: (p: Point) -> Bool {
   match p {
     Point { x: px, y } => px == y
   }
 }
+
+expose { Point, bump_alias, same_coords, sum_alias }
 "#;
     assert_ok(&one("destructure_v5", body), "destructure_v5.lt");
 }
@@ -3875,12 +4166,14 @@ export same_coords :: (p: Point) -> Bool {
 #[test]
 fn from_and_as_are_ordinary_identifiers() {
     let body = r#"
-export from :: () -> I64 { 1 }
-export as :: () -> I64 { 2 }
+from :: () -> I64 { 1 }
+as :: () -> I64 { 2 }
 
-export same :: () -> Bool {
+same :: () -> Bool {
   from() == as()
 }
+
+expose { as, from, same }
 "#;
     assert_ok(&one("identifiers", body), "identifiers.lt");
 }
@@ -3900,7 +4193,7 @@ fn library_types_require_std_imports() {
         ("JsonNumber", ""),
     ];
     for (name, args) in cases {
-        let body = format!("export f :: (v: {name}{args}) -> I64 {{ 0 }}");
+        let body = format!("f :: (v: {name}{args}) -> I64 {{ 0 }}\n\nexpose {{ f }}\n");
         assert_has(
             &one("missing_type", &body),
             "missing_type.lt",
@@ -3931,7 +4224,7 @@ fn std_functions_require_std_imports() {
         ("expect", "expect.true(true)\n  0"),
     ];
     for (package, expr) in cases {
-        let body = format!("export f :: () -> I64 {{\n  {expr}\n}}");
+        let body = format!("f :: () -> I64 {{\n  {expr}\n}}\n\nexpose {{ f }}\n");
         assert_has(
             &one("missing_std", &body),
             "missing_std.lt",
@@ -3943,80 +4236,94 @@ fn std_functions_require_std_imports() {
 #[test]
 fn receiver_sugar_requires_home_package_import() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   xs :: [1, 2]
   ys :: xs.map((x) => x)
   0
 }
+
+expose { f }
 "#;
     assert_has(
         &one("recv_list", body),
         "recv_list.lt",
-        "add `list :: import \"std\"` to this package",
+        "add `list :: use \"std\"` to this package",
     );
 
     let body = r#"
-export f :: (o: Option<I64>) -> Option<I64> {
+f :: (o: Option<I64>) -> Option<I64> {
   o.map((x) => x)
 }
+
+expose { f }
 "#;
     assert_has(
         &one("recv_option", body),
         "recv_option.lt",
-        "add `option :: import \"std\"` to this package",
+        "add `option :: use \"std\"` to this package",
     );
 
     let body = r#"
-export f :: (s: Utf8) -> U64 {
+f :: (s: Utf8) -> U64 {
   s.len()
 }
+
+expose { f }
 "#;
     assert_has(
         &one("recv_utf8", body),
         "recv_utf8.lt",
-        "add `utf8 :: import \"std\"` to this package",
+        "add `utf8 :: use \"std\"` to this package",
     );
 
     let body = r#"
-export f :: (b: Bytes) -> U64 {
+f :: (b: Bytes) -> U64 {
   b.len()
 }
+
+expose { f }
 "#;
     assert_has(
         &one("recv_bytes", body),
         "recv_bytes.lt",
-        "add `bytes :: import \"std\"` to this package",
+        "add `bytes :: use \"std\"` to this package",
     );
 
     let body = r#"
-list { List } :: import "std"
+list { List } :: use "std"
 
-export f :: () -> List<I64> {
+f :: () -> List<I64> {
   xs :: [1, 2]
   xs.map((x) => x)
 }
+
+expose { f }
 "#;
     assert_ok(&one("recv_enabled", body), "recv_enabled.lt");
 
     let body = r#"
-option :: import "std"
+option :: use "std"
 
-export f :: (o: Option<I64>) -> Option<I64> {
+f :: (o: Option<I64>) -> Option<I64> {
   if option.is_none(o) {
     None
   } else {
     o.map((x) => x)
   }
 }
+
+expose { f }
 "#;
     assert_ok(&one("recv_option_enabled", body), "recv_option_enabled.lt");
 
     let body = r#"
-export a :: (x: I8) -> U16 { x.to_U16() }
-export b :: (x: I8) -> Option<U16> { x.try_to_U16() }
-export c :: (s: Utf8) -> Option<Bytes> { s.to_bytes() }
-export d :: (s: Utf8) -> Option<Ascii> { s.to_ascii() }
-export e :: (b: Bytes) -> Option<Utf8> { b.to_utf8() }
+a :: (x: I8) -> U16 { x.to_U16() }
+b :: (x: I8) -> Option<U16> { x.try_to_U16() }
+c :: (s: Utf8) -> Option<Bytes> { s.to_bytes() }
+d :: (s: Utf8) -> Option<Ascii> { s.to_ascii() }
+e :: (b: Bytes) -> Option<Utf8> { b.to_utf8() }
+
+expose { a, b, c, d, e }
 "#;
     assert_ok(&one("core_conversions", body), "core_conversions.lt");
 }
@@ -4024,16 +4331,20 @@ export e :: (b: Bytes) -> Option<Utf8> { b.to_utf8() }
 #[test]
 fn display_and_interpolation_follow_core_boundary() {
     let body = r#"
-export interpolate :: (n: I64) -> Utf8 {
+interpolate :: (n: I64) -> Utf8 {
   `n=${n}`
 }
+
+expose { interpolate }
 "#;
     assert_ok(&one("interpolate", body), "interpolate.lt");
 
     let body = r#"
-export show :: (n: I64) -> Utf8 {
+show :: (n: I64) -> Utf8 {
   display.to_string(n)
 }
+
+expose { show }
 "#;
     assert_has(
         &one("display_missing", body),
@@ -4042,50 +4353,58 @@ export show :: (n: I64) -> Utf8 {
     );
 
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export show :: (n: I64) -> Utf8 {
+show :: (n: I64) -> Utf8 {
   display.to_string(n)
 }
+
+expose { show }
 "#;
     assert_ok(&one("display_ok", body), "display_ok.lt");
 
     let body = r#"
-export show :: (n: I64) -> Utf8 {
+show :: (n: I64) -> Utf8 {
   n.to_string()
 }
+
+expose { show }
 "#;
     assert_has(
         &one("to_string_missing", body),
         "to_string_missing.lt",
-        "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package",
+        "`to_string` comes from std package `display`; add `display :: use \"std\"` to this package",
     );
 
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export show_direct :: (n: I64) -> Utf8 {
+show_direct :: (n: I64) -> Utf8 {
   display.to_string(n)
 }
 
-export show_receiver :: (n: I64) -> Utf8 {
+show_receiver :: (n: I64) -> Utf8 {
   n.to_string()
 }
+
+expose { show_direct, show_receiver }
 "#;
     assert_ok(&one("display_both", body), "display_both.lt");
 
     let body = r#"
-export Price :: struct {
+Price :: struct {
   amount: I64
 }
 
-export to_string :: (p: Price) -> Utf8 {
+to_string :: (p: Price) -> Utf8 {
   `price=${p.amount}`
 }
 
-export show :: (p: Price) -> Utf8 {
+show :: (p: Price) -> Utf8 {
   p.to_string()
 }
+
+expose { Price, show, to_string }
 "#;
     assert_ok(&one("to_string_override", body), "to_string_override.lt");
 }
@@ -4093,10 +4412,12 @@ export show :: (p: Price) -> Utf8 {
 #[test]
 fn expect_requires_import_and_test_context() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   expect.true(true)
   0
 }
+
+expose { f }
 "#;
     assert_has(
         &one("expect_no_import", body),
@@ -4105,12 +4426,14 @@ export f :: () -> I64 {
     );
 
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
-export f :: () -> I64 {
+f :: () -> I64 {
   expect.true(true)
   0
 }
+
+expose { f }
 "#;
     assert_has(
         &one("expect_outside_test", body),
@@ -4119,7 +4442,7 @@ export f :: () -> I64 {
     );
 
     let body = r#"
-expect :: import "std"
+expect :: use "std"
 
 ok :: test {
   expect.true(true)
@@ -4131,28 +4454,33 @@ ok :: test {
 #[test]
 fn operators_work_without_packages_but_explicit_helpers_require_import() {
     let body = r#"
-export add :: (a: I64, b: I64) -> Result<I64, NumError> {
+add :: (a: I64, b: I64) -> Result<I64, NumError> {
   a + b
 }
 
-export same :: (a: I64, b: I64) -> Bool {
+same :: (a: I64, b: I64) -> Bool {
   a == b
 }
 
-export less :: (a: I64, b: I64) -> Bool {
+less :: (a: I64, b: I64) -> Bool {
   a < b
 }
+
+expose { add, less, same }
 "#;
     assert_ok(&one("operators_core", body), "operators_core.lt");
 
     let cases = [
         (
-            "export f :: (a: I64, b: I64) -> Result<I64, NumError> { int.add(a, b) }",
+            "f :: (a: I64, b: I64) -> Result<I64, NumError> { int.add(a, b) }\n\nexpose { f }\n",
             "int",
         ),
-        ("export f :: (a: I64, b: I64) -> Bool { eq.eq(a, b) }", "eq"),
         (
-            "export f :: (a: I64, b: I64) -> Bool { ord.lt(a, b) }",
+            "f :: (a: I64, b: I64) -> Bool { eq.eq(a, b) }\n\nexpose { f }\n",
+            "eq",
+        ),
+        (
+            "f :: (a: I64, b: I64) -> Bool { ord.lt(a, b) }\n\nexpose { f }\n",
             "ord",
         ),
     ];
@@ -4169,27 +4497,31 @@ export less :: (a: I64, b: I64) -> Bool {
 fn std_items_can_be_re_exported_per_item() {
     let facade = r#"
 facade :: package {
-  json { export Value as JSONValue, parse as parse_json }, utf8 { export len as text_len } :: import "std"
+  json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use "std"
 
-  export parse_len :: (s: Utf8) -> U64 {
+  parse_len :: (s: Utf8) -> U64 {
     match parse_json(s) {
       Ok(_) => text_len(s)
       Err(_) => 0
     }
   }
+
+  expose { JSONValue, parse_len, text_len }
 }
 "#;
     let app = r#"
 app :: package {
-  facade { JSONValue, text_len } :: import
+  facade { JSONValue, text_len } :: use
 
-  export id :: (v: JSONValue) -> JSONValue {
+  id :: (v: JSONValue) -> JSONValue {
     v
   }
 
-  export len_of :: (s: Utf8) -> U64 {
+  len_of :: (s: Utf8) -> U64 {
     text_len(s)
   }
+
+  expose { id, len_of }
 }
 "#;
     let out = run(
@@ -4203,11 +4535,13 @@ app :: package {
 
     let not_exported = r#"
 app :: package {
-  facade { parse_json } :: import
+  facade { parse_json } :: use
 
-  export f :: (s: Utf8) -> Utf8 {
+  f :: (s: Utf8) -> Utf8 {
     s
   }
+
+  expose { f }
 }
 "#;
     let out = run(
@@ -4228,26 +4562,32 @@ app :: package {
 fn non_exported_item_in_a_mixed_export_import_stays_local() {
     let money = r#"
 money :: package {
-  export Price :: struct { amount: I64 }
-  export format :: (p: Price) -> Utf8 { "x" }
+  Price :: struct { amount: I64 }
+  format :: (p: Price) -> Utf8 { "x" }
+
+  expose { Price, format }
 }
 "#;
     let facade = r#"
 facade :: package {
-  money { export Price as P, format } :: import
+  money { Price as P, format } :: use
 
-  export label :: (p: P) -> Utf8 {
+  label :: (p: P) -> Utf8 {
     format(p)
   }
+
+  expose { P, label }
 }
 "#;
     let app = r#"
 app :: package {
-  facade { P } :: import
+  facade { P } :: use
 
-  export make :: () -> P {
+  make :: () -> P {
     P(amount: 1)
   }
+
+  expose { make }
 }
 "#;
     let out = run(
@@ -4262,9 +4602,11 @@ app :: package {
 
     let bad_app = r#"
 bad :: package {
-  facade { format } :: import
+  facade { format } :: use
 
-  export f :: () -> I64 { 1 }
+  f :: () -> I64 { 1 }
+
+  expose { f }
 }
 "#;
     let out = run(
@@ -4285,12 +4627,14 @@ bad :: package {
 #[test]
 fn unused_imports_are_checked_per_package_spec() {
     let body = r#"
-list as arr, map as obj :: import "std"
+list as arr, map as obj :: use "std"
 
-export f :: () -> U64 {
+f :: () -> U64 {
   xs :: [1, 2]
   arr.len(xs)
 }
+
+expose { f }
 "#;
     let messages = run(&one("unused_spec", body), "unused_spec.lt");
     assert_eq!(
@@ -4309,20 +4653,24 @@ export f :: () -> U64 {
     );
 
     let body = r#"
-json { export Value as JSONValue } :: import "std"
+json { Value as JSONValue } :: use "std"
 
-export label :: () -> Utf8 {
+label :: () -> Utf8 {
   "x"
 }
+
+expose { JSONValue, label }
 "#;
     assert_ok(&one("export_used", body), "export_used.lt");
 
     let body = r#"
-json { Value, parse } :: import "std"
+json { Value, parse } :: use "std"
 
-export f :: (v: Value) -> Value {
+f :: (v: Value) -> Value {
   v
 }
+
+expose { f }
 "#;
     assert_ok(&one("item_list_used", body), "item_list_used.lt");
 }
@@ -4330,9 +4678,9 @@ export f :: (v: Value) -> Value {
 #[test]
 fn std_types_resolve_only_through_imports_and_qualifiers() {
     let body = r#"
-decimal, json, list, map, ord :: import "std"
+decimal, json, list, map, ord :: use "std"
 
-export typed :: (
+typed :: (
   xs: list.List<I64>,
   m: map.Map<Utf8, I64>,
   e: map.Entry<Utf8, I64>,
@@ -4341,13 +4689,15 @@ export typed :: (
   v: json.Value,
   n: json.JsonNumber,
 ) -> I64 { 0 }
+
+expose { typed }
 "#;
     assert_ok(&one("std_qualified_types", body), "std_qualified_types.lt");
 
     let body = r#"
-decimal { Rounding }, json { Value, JsonNumber }, list { List }, map { Entry, Map }, ord { Ordering } :: import "std"
+decimal { Rounding }, json { Value, JsonNumber }, list { List }, map { Entry, Map }, ord { Ordering } :: use "std"
 
-export typed :: (
+typed :: (
   xs: List<I64>,
   m: Map<Utf8, I64>,
   e: Entry<Utf8, I64>,
@@ -4357,9 +4707,11 @@ export typed :: (
   n: JsonNumber,
 ) -> I64 { 0 }
 
-export make_entry :: () -> Entry<Utf8, I64> {
+make_entry :: () -> Entry<Utf8, I64> {
   Entry(key: "a", value: 1)
 }
+
+expose { make_entry, typed }
 "#;
     assert_ok(
         &one("std_destructured_types", body),
@@ -4370,31 +4722,33 @@ export make_entry :: () -> Entry<Utf8, I64> {
 #[test]
 fn aliased_std_type_imports_work_in_annotations_and_patterns() {
     let body = r#"
-json { Value as JSONValue }, list { List as Items }, map { Entry as PairEntry }, ord { Ordering as Cmp } :: import "std"
+json { Value as JSONValue }, list { List as Items }, map { Entry as PairEntry }, ord { Ordering as Cmp } :: use "std"
 
-export size :: (xs: Items<I64>) -> U64 {
+size :: (xs: Items<I64>) -> U64 {
   xs.len()
 }
 
-export key :: (e: PairEntry<Utf8, I64>) -> Utf8 {
+key :: (e: PairEntry<Utf8, I64>) -> Utf8 {
   e.key
 }
 
-export make_entry :: () -> PairEntry<Utf8, I64> {
+make_entry :: () -> PairEntry<Utf8, I64> {
   PairEntry(key: "a", value: 1)
 }
 
-export id_json :: (v: JSONValue) -> JSONValue {
+id_json :: (v: JSONValue) -> JSONValue {
   v
 }
 
-export is_less :: (o: Cmp) -> Bool {
+is_less :: (o: Cmp) -> Bool {
   match o {
     Cmp.Less => true
     Cmp.Equal => false
     Cmp.Greater => false
   }
 }
+
+expose { id_json, is_less, key, make_entry, size }
 "#;
     assert_ok(&one("std_aliases", body), "std_aliases.lt");
 }
@@ -4402,7 +4756,7 @@ export is_less :: (o: Cmp) -> Bool {
 #[test]
 fn core_types_and_variants_need_no_import() {
     let body = r#"
-export typed :: (
+typed :: (
   b: Bool,
   u8: U8,
   u16: U16,
@@ -4427,17 +4781,19 @@ export typed :: (
   Some(0)
 }
 
-export ok :: (n: I64) -> Result<I64, NumError> {
+ok :: (n: I64) -> Result<I64, NumError> {
   Ok(n)
 }
 
-export none :: () -> Option<I64> {
+none :: () -> Option<I64> {
   None
 }
 
-export err :: () -> Result<I64, NumError> {
+err :: () -> Result<I64, NumError> {
   Err(NumError.Overflow)
 }
+
+expose { err, none, ok, typed }
 "#;
     assert_ok(&one("core_types", body), "core_types.lt");
 }
@@ -4445,11 +4801,13 @@ export err :: () -> Result<I64, NumError> {
 #[test]
 fn collection_literals_work_without_type_imports() {
     let body = r#"
-export f :: () -> I64 {
+f :: () -> I64 {
   xs :: [1, 2]
   d :: ["a": 1, "b": 2]
   0
 }
+
+expose { f }
 "#;
     assert_ok(&one("literals", body), "literals.lt");
 }
@@ -4461,15 +4819,15 @@ fn user_package_named_list_is_distinct_from_std_list() {
             "list.lt",
             pkg(
                 "list",
-                "export List :: struct { raw: I64 }\n\nexport len :: (l: List) -> I64 { l.raw }",
+                "List :: struct { raw: I64 }\n\nlen :: (l: List) -> I64 { l.raw }\n\nexpose { List, len }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "list as user_list :: import\nlist as std_list :: import \"std\"",
+                "list as user_list :: use\nlist as std_list :: use \"std\"",
                 "app",
-                "export from_user :: (l: user_list.List) -> I64 {\n  user_list.len(l)\n}\n\nexport from_std :: (xs: std_list.List<I64>) -> U64 {\n  std_list.len(xs)\n}",
+                "from_user :: (l: user_list.List) -> I64 {\n  user_list.len(l)\n}\n\nfrom_std :: (xs: std_list.List<I64>) -> U64 {\n  std_list.len(xs)\n}\n\nexpose { from_std, from_user }\n",
             ),
         ),
     ];
@@ -4483,15 +4841,15 @@ fn user_package_named_value_is_allowed_and_separate_from_hidden_prelude() {
             "value.lt",
             pkg(
                 "value",
-                "export Value :: enum { Mine }\n\nexport tag :: (v: Value) -> I64 {\n  match v {\n    Value.Mine => 1\n  }\n}",
+                "Value :: enum { Mine }\n\ntag :: (v: Value) -> I64 {\n  match v {\n    Value.Mine => 1\n  }\n}\n\nexpose { Value, tag }\n",
             ),
         ),
         (
             "app.lt",
             file(
-                "value :: import",
+                "value :: use",
                 "app",
-                "export run :: () -> I64 {\n  value.tag(value.Value.Mine)\n}",
+                "run :: () -> I64 {\n  value.tag(value.Value.Mine)\n}\n\nexpose { run }\n",
             ),
         ),
     ];
@@ -4512,12 +4870,12 @@ fn stdlib_type_names_are_not_reserved_for_user_declarations() {
         "JsonNumber",
         "Array",
     ] {
-        let struct_body = format!("export {name} :: struct {{ value: I64 }}");
+        let struct_body = format!("{name} :: struct {{ value: I64 }}\n\nexpose {{ {name} }}");
         assert_ok(
             &one("user_struct_type", &struct_body),
             "user_struct_type.lt",
         );
-        let enum_body = format!("export {name} :: enum {{ A }}");
+        let enum_body = format!("{name} :: enum {{ A }}\n\nexpose {{ {name} }}");
         assert_ok(&one("user_enum_type", &enum_body), "user_enum_type.lt");
     }
 }
@@ -4528,7 +4886,7 @@ fn core_type_names_are_reserved_builtins() {
         "Bool", "U8", "U16", "U32", "U64", "U128", "I8", "I16", "I32", "I64", "I128", "Decimal",
         "Ascii", "Utf8", "Utf16", "Utf32", "Bytes", "Option", "Result", "NumError", "Pair",
     ] {
-        let body = format!("export {name} :: struct {{ value: I64 }}");
+        let body = format!("{name} :: struct {{ value: I64 }}\n\nexpose {{ {name} }}");
         assert_has(
             &one("reserved_core", &body),
             "reserved_core.lt",
@@ -4541,17 +4899,21 @@ fn core_type_names_are_reserved_builtins() {
 fn re_exported_std_type_keeps_its_nominal_type() {
     let facade = r#"
 facade :: package {
-  json { export Value as JSONValue } :: import "std"
+  json { Value as JSONValue } :: use "std"
+
+  expose { JSONValue }
 }
 "#;
     let app = r#"
 app :: package {
-  json { Value } :: import "std"
-  facade { JSONValue } :: import
+  json { Value } :: use "std"
+  facade { JSONValue } :: use
 
-  export same :: (v: Value) -> JSONValue {
+  same :: (v: Value) -> JSONValue {
     v
   }
+
+  expose { same }
 }
 "#;
     let out = run(
@@ -4569,14 +4931,14 @@ fn aliased_imported_struct_pattern_matches_its_type() {
     let files = [
         (
             "models.lt",
-            pkg("models", "export Point :: struct { x: I64 }"),
+            pkg("models", "Point :: struct { x: I64 }\n\nexpose { Point }\n"),
         ),
         (
             "app.lt",
             file(
-                "models { Point as P } :: import",
+                "models { Point as P } :: use",
                 "app",
-                "export read :: (p: P) -> I64 {\n  match p {\n    P { x } => x\n  }\n}",
+                "read :: (p: P) -> I64 {\n  match p {\n    P { x } => x\n  }\n}\n\nexpose { read }\n",
             ),
         ),
     ];
@@ -4586,8 +4948,10 @@ fn aliased_imported_struct_pattern_matches_its_type() {
 #[test]
 fn array_has_no_imported_type_spelling() {
     let body = r#"
-array :: import "std"
-export f :: (xs: array.Array<I64>) -> U64 { 0 }
+array :: use "std"
+f :: (xs: array.Array<I64>) -> U64 { 0 }
+
+expose { f }
 "#;
     assert_has(
         &one("array_type", body),
@@ -4596,7 +4960,7 @@ export f :: (xs: array.Array<I64>) -> U64 { 0 }
     );
 
     let body = r#"
-array { Array } :: import "std"
+array { Array } :: use "std"
 "#;
     assert_has(
         &one("array_item", body),
@@ -4608,55 +4972,63 @@ array { Array } :: import "std"
 #[test]
 fn to_string_gate_prefers_display_for_collections() {
     let body = r#"
-display :: import "std"
-export show :: () -> Utf8 { [1, 2].to_string() }
+display :: use "std"
+show :: () -> Utf8 { [1, 2].to_string() }
+
+expose { show }
 "#;
     assert_ok(&one("list_to_string", body), "list_to_string.lt");
 
     let body = r#"
-export show :: () -> Utf8 { [1, 2].to_string() }
+show :: () -> Utf8 { [1, 2].to_string() }
+
+expose { show }
 "#;
     assert_has(
         &one("list_to_string_missing", body),
         "list_to_string_missing.lt",
-        "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package",
+        "`to_string` comes from std package `display`; add `display :: use \"std\"` to this package",
     );
 }
 
 #[test]
 fn display_is_unused_when_user_to_string_override_handles_call() {
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export to_string :: (p: Point) -> Utf8 {
+to_string :: (p: Point) -> Utf8 {
   `Point(${p.x})`
 }
 
-export show :: (p: Point) -> Utf8 {
+show :: (p: Point) -> Utf8 {
   p.to_string()
 }
+
+expose { Point, show, to_string }
 "#;
     assert_has(
         &one("display_unused_override", body),
         "display_unused_override.lt",
-        "import `display` is never used",
+        "use `display` is never used",
     );
 }
 
 #[test]
 fn qualified_std_struct_patterns_work() {
     let body = r#"
-map { Entry } :: import "std"
+map { Entry } :: use "std"
 
-export get_value :: (e: Entry<Utf8, I64>) -> I64 {
+get_value :: (e: Entry<Utf8, I64>) -> I64 {
   match e {
     map.Entry { key, value } => value
   }
 }
+
+expose { get_value }
 "#;
     assert_ok(&one("std_struct_pattern", body), "std_struct_pattern.lt");
 }
@@ -4664,8 +5036,10 @@ export get_value :: (e: Entry<Utf8, I64>) -> I64 {
 #[test]
 fn non_type_std_export_in_type_position_is_reported() {
     let body = r#"
-json :: import "std"
-export f :: (v: json.parse) -> I64 { 0 }
+json :: use "std"
+f :: (v: json.parse) -> I64 { 0 }
+
+expose { f }
 "#;
     assert_has(
         &one("std_non_type", body),
@@ -4677,13 +5051,15 @@ export f :: (v: json.parse) -> I64 { 0 }
 #[test]
 fn std_catalog_accepts_real_bytes_and_decimal_exports() {
     let body = r#"
-bytes { get_u8_be, put_u8_be }, decimal { from_json_number }, json { JsonNumber } :: import "std"
+bytes { get_u8_be, put_u8_be }, decimal { from_json_number }, json { JsonNumber } :: use "std"
 
-export read_be :: (b: Bytes) -> Option<U8> { get_u8_be(b, 0) }
-export write_be :: (b: Bytes) -> Option<Bytes> { put_u8_be(b, 0, 1) }
-export parse_num :: (n: JsonNumber) -> Option<Decimal<2>> {
+read_be :: (b: Bytes) -> Option<U8> { get_u8_be(b, 0) }
+write_be :: (b: Bytes) -> Option<Bytes> { put_u8_be(b, 0, 1) }
+parse_num :: (n: JsonNumber) -> Option<Decimal<2>> {
   from_json_number(n)
 }
+
+expose { parse_num, read_be, write_be }
 "#;
     assert_ok(&one("std_bytes_decimal", body), "std_bytes_decimal.lt");
 }
@@ -4691,7 +5067,7 @@ export parse_num :: (n: JsonNumber) -> Option<Decimal<2>> {
 #[test]
 fn destructuring_keyword_named_std_exports_works() {
     let body = r#"
-expect { true as check_true } :: import "std"
+expect { true as check_true } :: use "std"
 
 passes :: test {
   check_true(true)
@@ -4703,23 +5079,25 @@ passes :: test {
 #[test]
 fn mismatched_to_string_override_still_credits_display_import() {
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export Line :: struct {
+Line :: struct {
   y: I64
 }
 
-export to_string :: (p: Point) -> Utf8 {
+to_string :: (p: Point) -> Utf8 {
   `Point(${p.x})`
 }
 
-export show :: (l: Line) -> Utf8 {
+show :: (l: Line) -> Utf8 {
   l.to_string()
 }
+
+expose { Line, Point, show, to_string }
 "#;
     assert_ok(
         &one("display_used_for_other_type", body),
@@ -4730,19 +5108,21 @@ export show :: (l: Line) -> Utf8 {
 #[test]
 fn specialized_generic_to_string_override_still_credits_display_for_other_instantiation() {
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export Box<T> :: struct {
+Box<T> :: struct {
   value: T
 }
 
-export to_string :: (b: Box<I64>) -> Utf8 {
+to_string :: (b: Box<I64>) -> Utf8 {
   "i64"
 }
 
-export show :: (b: Box<Utf8>) -> Utf8 {
+show :: (b: Box<Utf8>) -> Utf8 {
   b.to_string()
 }
+
+expose { Box, show, to_string }
 "#;
     assert_ok(
         &one("generic_override_instantiation", body),
@@ -4753,19 +5133,21 @@ export show :: (b: Box<Utf8>) -> Utf8 {
 #[test]
 fn specialized_generic_to_string_override_falls_back_to_display_for_non_nominal_receiver() {
     let body = r#"
-display :: import "std"
+display :: use "std"
 
-export Box<T> :: struct {
+Box<T> :: struct {
   value: T
 }
 
-export to_string :: (b: Box<I64>) -> Utf8 {
+to_string :: (b: Box<I64>) -> Utf8 {
   "i64"
 }
 
-export show :: (n: I64) -> Utf8 {
+show :: (n: I64) -> Utf8 {
   n.to_string()
 }
+
+expose { Box, show, to_string }
 "#;
     assert_ok(
         &one("generic_override_non_generic_fallback", body),
@@ -4776,22 +5158,22 @@ export show :: (n: I64) -> Utf8 {
 #[test]
 fn abi_surface_accepts_abi_safe_types() {
     let body = r#"
-json { JsonNumber } :: import "std"
+json { JsonNumber } :: use "std"
 
-api abi Store :: handle
+Store :: api abi handle
 
-api abi Label :: enum {
+Label :: api abi enum {
   Empty
   Text(Utf8)
   Raw(Bytes)
 }
 
-api abi Detail :: struct {
+Detail :: api abi struct {
   count: U32
   label: Label
 }
 
-api abi Book :: struct {
+Book :: api abi struct {
   title: Ascii
   title16: Utf16
   title32: Utf32
@@ -4811,20 +5193,22 @@ api abi Book :: struct {
   store: Store
 }
 
-api abi apply :: (f: (I64) -> I64, x: I64) -> I64 {
+apply :: api abi (f: (I64) -> I64, x: I64) -> I64 {
   f(x)
 }
 
-export api abi lookup :: (id: I64, book: Option<Book>) -> Result<I64, NumError> {
+lookup :: api abi (id: I64, book: Option<Book>) -> Result<I64, NumError> {
   Ok(id)
 }
 
-api abi pass_store :: (s: Store) -> Store {
+pass_store :: api abi (s: Store) -> Store {
   s
 }
 
-api abi ping :: () {
+ping :: api abi () {
 }
+
+expose { lookup }
 "#;
     assert_ok(&one("ffi", body), "ffi.lt");
 }
@@ -4833,13 +5217,13 @@ api abi ping :: () {
 fn abi_surface_rejects_collections_and_native_scalars() {
     for ty in ["List<I64>", "Map<Utf8, I64>", "Dict<I64>", "Set<I64>"] {
         let imports = match &ty[..ty.find('<').unwrap()] {
-            "List" => "list { List } :: import \"std\"\n\n",
-            "Map" => "map { Map } :: import \"std\"\n\n",
-            "Dict" => "dict { Dict } :: import \"std\"\n\n",
-            "Set" => "set { Set } :: import \"std\"\n\n",
+            "List" => "list { List } :: use \"std\"\n\n",
+            "Map" => "map { Map } :: use \"std\"\n\n",
+            "Dict" => "dict { Dict } :: use \"std\"\n\n",
+            "Set" => "set { Set } :: use \"std\"\n\n",
             _ => "",
         };
-        let body = format!("{imports}api abi Bad :: struct {{\n  value: {ty}\n}}\n");
+        let body = format!("{imports}Bad :: api abi struct {{\n  value: {ty}\n}}\n");
         let messages = run(&one("ffi", &body), "ffi.lt");
         assert_eq!(messages.len(), 1, "{ty}: {messages:#?}");
         assert!(
@@ -4863,11 +5247,11 @@ fn abi_surface_rejects_unsafe_types_nested_in_composites() {
         "(I64) -> List<I64>",
     ] {
         let imports = if ty.contains("Map") {
-            "map { Map } :: import \"std\"\n\n"
+            "map { Map } :: use \"std\"\n\n"
         } else {
-            "list { List } :: import \"std\"\n\n"
+            "list { List } :: use \"std\"\n\n"
         };
-        let body = format!("{imports}api abi Bad :: struct {{\n  value: {ty}\n}}\n");
+        let body = format!("{imports}Bad :: api abi struct {{\n  value: {ty}\n}}\n");
         let messages = run(&one("ffi", &body), "ffi.lt");
         assert_eq!(messages.len(), 1, "{ty}: {messages:#?}");
         assert!(
@@ -4880,9 +5264,9 @@ fn abi_surface_rejects_unsafe_types_nested_in_composites() {
 #[test]
 fn abi_surface_rejects_generic_declarations() {
     for body in [
-        "api abi Box<T> :: struct {\n  value: T\n}\n",
-        "api abi Either<T> :: enum {\n  Empty\n  Just(T)\n}\n",
-        "api abi identity<T> :: (value: T) -> T {\n  value\n}\n",
+        "Box<T> :: api abi struct {\n  value: T\n}\n",
+        "Either<T> :: api abi enum {\n  Empty\n  Just(T)\n}\n",
+        "identity<T> :: api abi (value: T) -> T {\n  value\n}\n",
     ] {
         let messages = run(&one("ffi", body), "ffi.lt");
         assert_eq!(messages.len(), 1, "{body}: {messages:#?}");
@@ -4899,7 +5283,7 @@ fn abi_surface_rejects_generic_declarations() {
 
 #[test]
 fn abi_recursive_by_value_types_are_rejected_once() {
-    let body = "api abi Node :: enum {\n  Leaf\n  Next(Node)\n}\n";
+    let body = "Node :: api abi enum {\n  Leaf\n  Next(Node)\n}\n";
     let messages = run(&one("ffi", body), "ffi.lt");
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(messages[0].contains("is recursive"), "{messages:#?}");
@@ -4908,11 +5292,11 @@ fn abi_recursive_by_value_types_are_rejected_once() {
 #[test]
 fn abi_surface_rejects_api_types_not_marked_abi() {
     let body = r#"
-api Book :: struct {
+Book :: api struct {
   title: Utf8
 }
 
-api abi label :: (b: Book) -> Utf8 {
+label :: api abi (b: Book) -> Utf8 {
   b.title
 }
 "#;
@@ -4935,7 +5319,7 @@ Native :: struct {
   value: I64
 }
 
-api abi read :: (n: Native) -> I64 {
+read :: api abi (n: Native) -> I64 {
   n.value
 }
 "#;
@@ -4954,9 +5338,9 @@ api abi read :: (n: Native) -> I64 {
 #[test]
 fn abi_surface_rejects_non_abi_handles() {
     let body = r#"
-api Store :: handle
+Store :: api handle
 
-api abi read :: (s: Store) -> I64 {
+read :: api abi (s: Store) -> I64 {
   1
 }
 "#;
@@ -4975,7 +5359,7 @@ api abi read :: (s: Store) -> I64 {
 #[test]
 fn abi_procedures_reject_boundary_modes_and_native_packages() {
     let messages = run(
-        &one("ffi", "api(convert) abi f :: () -> I64 { 1 }\n"),
+        &one("ffi", "f :: api(convert) abi () -> I64 { 1 }\n"),
         "ffi.lt",
     );
     assert!(
@@ -4988,7 +5372,7 @@ fn abi_procedures_reject_boundary_modes_and_native_packages() {
     let messages = run(
         &[(
             "nat.lt",
-            "nat :: native {\n  api abi f :: () -> I64\n}\n".to_string(),
+            "nat :: native {\n  f :: api abi () -> I64\n}\n".to_string(),
         )],
         "nat.lt",
     );

@@ -36,11 +36,13 @@ fn local_lambda_shadows_package_function_in_lowering() {
     let ir = lower(
         r#"
 p :: package {
-  export double :: (x: I64) -> I64 { x }
-  export use_it :: () -> Utf8 {
+  double :: (x: I64) -> I64 { x }
+  use_it :: () -> Utf8 {
     double: (I64) -> Utf8 :: (x) => `v${x}`
     double(2)
   }
+
+  expose { double, use_it }
 }
 "#,
     );
@@ -58,17 +60,19 @@ fn local_stdlib_names_lower_as_receiver_calls() {
     let ir = lower(
         r#"
 p :: package {
-  list :: import "std"
-  result :: import "std"
+  list :: use "std"
+  result :: use "std"
 
-  export list_local :: () -> U64 {
+  list_local :: () -> U64 {
     list :: [1, 2]
     list.len()
   }
-  export result_local :: () -> Bool {
+  result_local :: () -> Bool {
     result: Result<I64, NumError> :: Ok(1)
     result.is_ok()
   }
+
+  expose { list_local, result_local }
 }
 "#,
     );

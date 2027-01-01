@@ -6,17 +6,19 @@ Lingua Tungga has no exceptions. Expected failure is a value: `Option<T>` for ab
 
 ```lt
 catalog :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export find :: (c: Catalog, title: Utf8) -> Option<Book> {
+  find :: (c: Catalog, title: Utf8) -> Option<Book> {
     c.books.filter((b) => b.title == title).get(0)
   }
+
+  expose { find }
 }
 ```
 
 `Option` and its constructors are core. The helper functions `option.is_some`, `option.is_none`,
 `option.unwrap_or`, `option.map`, and `option.and_then` (and their receiver sugar
-`o.is_some()` etc.) require `option :: import "std"`.
+`o.is_some()` etc.) require `option :: use "std"`.
 
 There is no `option.unwrap`; handle `None` with `match`, `?`, or `unwrap_or`.
 
@@ -24,20 +26,22 @@ There is no `option.unwrap`; handle `None` with `match`, `?`, or `unwrap_or`.
 
 ```lt
 numbers :: package {
-  utf8 :: import "std"
+  utf8 :: use "std"
 
-  export parse :: (text: Utf8) -> Result<I64, Utf8> {
+  parse :: (text: Utf8) -> Result<I64, Utf8> {
     match utf8.parse_int(text) {
       Some(value) => Ok(value)
       None => Err("not a number")
     }
   }
+
+  expose { parse }
 }
 ```
 
 `Result` and its constructors are core. The helper functions `result.is_ok`, `result.is_err`,
 `result.unwrap_or`, `result.map`, `result.map_err`, and `result.and_then` (and their
-receiver sugar) require `result :: import "std"`.
+receiver sugar) require `result :: use "std"`.
 
 There is no `result.unwrap`; handle `Err` with `match`, `?`, or `unwrap_or`.
 
@@ -64,7 +68,7 @@ Numeric operators accept `T` or `Result<T, NumError>` operands. Operands evaluat
 right; the first `Err` operand is returned directly, otherwise operands are unwrapped and
 the operation is computed. This expression-level auto-propagation does not extend to user
 functions or other error types. Explicit rounding functions (`decimal.round`,
-`decimal.add_round`, `sub_round`, `mul_round`, `div_round`, after importing `decimal`
+`decimal.add_round`, `sub_round`, `mul_round`, `div_round`, after using `decimal`
 from `std`) also auto-propagate numeric `Result` arguments.
 
 Comparisons `== != < <= > >=` always return `Bool` and accept plain values only; handle a
@@ -76,13 +80,15 @@ Comparisons `== != < <= > >=` always return `Bool` and accept plain values only;
 
 ```lt
 numbers :: package {
-  export double :: (text: Utf8) -> Result<I64, Utf8> {
+  double :: (text: Utf8) -> Result<I64, Utf8> {
     value :: parse(text)?
     match value * 2 {
       Ok(doubled) => Ok(doubled)
       Err(_) => Err("overflow")
     }
   }
+
+  expose { double }
 }
 ```
 

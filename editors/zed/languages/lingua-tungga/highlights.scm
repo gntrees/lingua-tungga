@@ -24,10 +24,13 @@
 (call_expression (identifier) @function)
 (call_expression (field_expression field: (identifier) @function))
 (field_expression field: (identifier) @property)
-(import_spec package: (identifier) @variable.import)
-(import_spec binding: (identifier) @variable.import)
-(import_item name: (identifier) @variable.import)
-(import_item alias: (identifier) @variable.import)
+(use_spec package: (identifier) @variable.import)
+(use_spec binding: (identifier) @variable.import)
+(use_item name: (identifier) @variable.import)
+(use_item alias: (identifier) @variable.import)
+(exposure_item name: (identifier) @variable.import)
+(audience_ref dependency: (identifier) @variable.import)
+(audience_ref package: (identifier) @variable.import)
 
 (struct_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)
@@ -52,9 +55,8 @@
 
 [
   "package"
-  "import"
-  "as"
-  "export"
+  "expose"
+  "use"
   "api"
   "abi"
   "struct"
@@ -70,9 +72,17 @@
 
 (test_declaration "test" @keyword)
 (handle_declaration "handle" @keyword)
+(exposure_declaration "to" @keyword)
+(use_spec "as" @keyword)
+(use_item "as" @keyword)
+(destructure_item "as" @keyword)
 (api_modifier "convert" @constant.builtin)
 (api_modifier "trap" @constant.builtin)
 (embed) @keyword
+(use_item name: "in" @variable.import)
+(exposure_item name: "in" @variable.import)
+(audience_ref dependency: "in" @variable.import)
+(audience_ref package: "in" @variable.import)
 
 (break_statement) @keyword
 (continue_statement) @keyword

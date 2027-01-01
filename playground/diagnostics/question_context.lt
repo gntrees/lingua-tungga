@@ -1,5 +1,7 @@
 question_context :: package {
-  export f :: (value: Option<I64>) -> Result<I64, Utf8> {
+  f :: (value: Option<I64>) -> Result<I64, Utf8> {
     value?
   }
+
+  expose { f }
 }

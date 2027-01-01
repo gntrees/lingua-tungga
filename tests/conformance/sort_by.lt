@@ -1,16 +1,16 @@
 sort_by :: package {
-  expect, list { List }, ord { Ordering } :: import "std"
+  expect, list { List }, ord { Ordering } :: use "std"
 
-  export Person :: struct {
+  Person :: struct {
     name: Utf8
     age: I64
   }
 
-  export by_age :: (people: List<Person>) -> List<Person> {
+  by_age :: (people: List<Person>) -> List<Person> {
     people.sort_by((person: Person) => person.age)
   }
 
-  export order_of :: (a: I64, b: I64) -> Ordering {
+  order_of :: (a: I64, b: I64) -> Ordering {
     ord.cmp(a, b)
   }
 
@@ -33,4 +33,6 @@ sort_by :: package {
       Ordering.Greater => expect.true(false)
     }
   }
+
+  expose { Person, by_age, order_of }
 }

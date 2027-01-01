@@ -6,11 +6,12 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
 
 ## Snapshot (2026-12-31, after 0.19.0 and #251)
 
-- `0.19.0` is the release baseline: import v5 with explicit stdlib packages,
-  native packages/plugins, v5 low-level types, and the opt-in `api abi` C ABI v1
-  refinement. On `main` after `0.19.0`, `lt run` project scripts and `lt call`
-  (interpreter plus `--target ts|py|go|c|rs` host runners via the shared
-  `lt-interp` crate) landed in #251 under `CHANGELOG.md` `## Unreleased`.
+- `0.19.0` is the release baseline: explicit stdlib packages, native
+  packages/plugins, v5 low-level types, and the opt-in `api abi` C ABI v1
+  refinement. On `main` after `0.19.0`, the breaking v6 Exposure/Use/RHS
+  contract-modifier cut, `lt run` project scripts, and `lt call` (interpreter
+  plus `--target ts|py|go|c|rs` host runners via the shared `lt-interp` crate)
+  are under `CHANGELOG.md` `## Unreleased`.
 - All five targets pass conformance, and the D12 verification pilot gate is
   complete (`2b0092d`; `gntrees-sql-builder` PR #60).
 - The feature freeze / pilot-driven policy was **lifted on 2026-12-31**; the
@@ -39,7 +40,7 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
 | `lt-pkg` — manifest, resolution, lock v2, registry/trust, workspace, vendor, scripts | done |
 | `lt-playground` / `lt-wasm` — gallery, browser compiler | done |
 | `lt-verify` — Tier 1–4, native five-target harnesses | done; pilot-validated |
-| Corpus — conformance, examples, playground, golden | migrated to v5 |
+| Corpus — conformance, examples, playground, golden | migrated to v6 |
 | Local gate (`scripts/check.sh --full`) | green: fmt, clippy, workspace tests, five-target conformance, C/Rust consumers, playground + diagnostics |
 
 ## Remaining work order

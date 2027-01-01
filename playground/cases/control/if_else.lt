@@ -1,7 +1,7 @@
 if_else :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api label :: (count: I64) -> Utf8 {
+  label :: api (count: I64) -> Utf8 {
     if count == 0 {
       "none"
     } else if count == 1 {
@@ -16,4 +16,6 @@ if_else :: package {
     expect.eq(label(1), "one")
     expect.eq(label(5), "many")
   }
+
+  expose { label }
 }

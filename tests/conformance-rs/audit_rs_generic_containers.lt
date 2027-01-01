@@ -1,7 +1,7 @@
 generic_container_impl_bounds_rs :: package {
-  expect, list { List }, map { Map, Entry }, ord { Ordering }, set { Set } :: import "std"
+  expect, list { List }, map { Map, Entry }, ord { Ordering }, set { Set } :: use "std"
 
-  export show_map<T> :: (m: Map<T, I64>) -> Utf8 {
+  show_map<T> :: (m: Map<T, I64>) -> Utf8 {
     `${m}`
   }
 
@@ -9,23 +9,23 @@ generic_container_impl_bounds_rs :: package {
     show_map(m)
   }
 
-  export show_set<T> :: (s: Set<T>) -> Utf8 {
+  show_set<T> :: (s: Set<T>) -> Utf8 {
     `${s}`
   }
 
-  export map_from_entries<T> :: (entries: List<Entry<T, I64>>) -> Map<T, I64> {
+  map_from_entries<T> :: (entries: List<Entry<T, I64>>) -> Map<T, I64> {
     map.from(entries)
   }
 
-  export map_compare<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Ordering {
+  map_compare<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Ordering {
     ord.cmp(a, b)
   }
 
-  export set_compare<T> :: (a: Set<T>, b: Set<T>) -> Ordering {
+  set_compare<T> :: (a: Set<T>, b: Set<T>) -> Ordering {
     ord.cmp(a, b)
   }
 
-  export map_equals<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Bool {
+  map_equals<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Bool {
     a == b
   }
 
@@ -33,15 +33,15 @@ generic_container_impl_bounds_rs :: package {
     m: Map<T, I64>
   }
 
-  export show_holder<T> :: (h: Holder<T>) -> Utf8 {
+  show_holder<T> :: (h: Holder<T>) -> Utf8 {
     `${h}`
   }
 
-  export compare_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Ordering {
+  compare_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Ordering {
     ord.cmp(a, b)
   }
 
-  export equal_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Bool {
+  equal_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Bool {
     a == b
   }
 
@@ -65,5 +65,17 @@ generic_container_impl_bounds_rs :: package {
     expect.eq(show_holder(h), "Holder(m: Map(k: 1))")
     expect.eq(compare_holder(h, h2), Ordering.Less)
     expect.eq(equal_holder(h, h), true)
+  }
+
+  expose {
+    compare_holder,
+    equal_holder,
+    map_compare,
+    map_equals,
+    map_from_entries,
+    set_compare,
+    show_holder,
+    show_map,
+    show_set,
   }
 }

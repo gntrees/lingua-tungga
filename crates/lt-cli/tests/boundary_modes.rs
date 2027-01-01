@@ -23,8 +23,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"bd :: package {
-  list { List } :: import "std"
-  export api Holder :: struct {
+  list { List } :: use "std"
+  Holder :: api struct {
     a: Ascii
     u: Utf8
     t: Utf32
@@ -32,21 +32,23 @@ const SOURCE: &str = r#"bd :: package {
     o: Option<Ascii>
   }
 
-  export api default_ascii :: (a: Ascii) -> Ascii { a }
-  export api(convert) convert_ascii :: (a: Ascii) -> Ascii { a }
-  export api(trap) trap_ascii :: (a: Ascii) -> Ascii { a }
-  export api default_utf8 :: (u: Utf8) -> Utf8 { u }
-  export api(trap) trap_utf8 :: (u: Utf8) -> Utf8 { u }
-  export api default_utf32 :: (p: Utf32) -> Utf32 { p }
-  export api(trap) trap_utf32 :: (p: Utf32) -> Utf32 { p }
-  export api echo_i8 :: (n: I8) -> I8 { n }
-  export api(trap) trap_i8 :: (n: I8) -> I8 { n }
-  export api echo_u8 :: (n: U8) -> U8 { n }
-  export api echo_dec :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
-  export api(trap) trap_dec :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
-  export api echo_holder :: (h: Holder) -> Holder { h }
-  export api(trap) trap_holder :: (h: Holder) -> Holder { h }
-  export api(convert) force_convert :: (a: Ascii) -> Ascii { a }
+  default_ascii :: api (a: Ascii) -> Ascii { a }
+  convert_ascii :: api(convert) (a: Ascii) -> Ascii { a }
+  trap_ascii :: api(trap) (a: Ascii) -> Ascii { a }
+  default_utf8 :: api (u: Utf8) -> Utf8 { u }
+  trap_utf8 :: api(trap) (u: Utf8) -> Utf8 { u }
+  default_utf32 :: api (p: Utf32) -> Utf32 { p }
+  trap_utf32 :: api(trap) (p: Utf32) -> Utf32 { p }
+  echo_i8 :: api (n: I8) -> I8 { n }
+  trap_i8 :: api(trap) (n: I8) -> I8 { n }
+  echo_u8 :: api (n: U8) -> U8 { n }
+  echo_dec :: api (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
+  trap_dec :: api(trap) (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
+  echo_holder :: api (h: Holder) -> Holder { h }
+  trap_holder :: api(trap) (h: Holder) -> Holder { h }
+  force_convert :: api(convert) (a: Ascii) -> Ascii { a }
+
+  expose { Holder, convert_ascii, default_ascii, default_utf32, default_utf8, echo_dec, echo_holder, echo_i8, echo_u8, force_convert, trap_ascii, trap_dec, trap_holder, trap_i8, trap_utf32, trap_utf8 }
 }
 "#;
 
@@ -95,7 +97,7 @@ fn boundary_config_and_modifiers_validate_and_format() {
     let bad = dir.join("bad.lt");
     std::fs::write(
         &bad,
-        "p :: package { export api(lossy) f :: (a: Ascii) -> Ascii { a } }\n",
+        "p :: package { f :: api(lossy) (a: Ascii) -> Ascii { a } \n\n  expose { f }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin()).arg("check").arg(&bad).output().unwrap();
@@ -106,14 +108,14 @@ fn boundary_config_and_modifiers_validate_and_format() {
     // The formatter preserves both valid modifiers.
     std::fs::write(
         &bad,
-        "p :: package {\n  export api(convert) to_ascii :: (a: Ascii) -> Ascii { a }\n  export api(trap) strict :: (a: Ascii) -> Ascii { a }\n}\n",
+        "p :: package {\n  to_ascii :: api(convert) (a: Ascii) -> Ascii { a }\n  strict :: api(trap) (a: Ascii) -> Ascii { a }\n\n  expose { strict, to_ascii }\n}\n",
     )
     .unwrap();
     let status = Command::new(bin()).arg("fmt").arg(&bad).status().unwrap();
     assert!(status.success());
     let text = std::fs::read_to_string(&bad).unwrap();
-    assert!(text.contains("api(convert) to_ascii"), "{text}");
-    assert!(text.contains("api(trap) strict"), "{text}");
+    assert!(text.contains("to_ascii :: api(convert)"), "{text}");
+    assert!(text.contains("strict :: api(trap)"), "{text}");
 }
 
 #[test]
@@ -393,39 +395,41 @@ fn main() {
 }
 
 const IMMUTABLE_SOURCE: &str = r#"immutable :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
-  export api Simple :: struct {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
+  Simple :: api struct {
     a: Ascii
   }
 
-  export api Box :: struct {
+  Box :: api struct {
     a: Ascii
     b: Utf8
   }
 
-  export api Labeled :: enum {
+  Labeled :: api enum {
     Label(Ascii)
   }
 
-  export api Opaque :: handle
+  Opaque :: api handle
 
-  export api Session :: struct {
+  Session :: api struct {
     conn: Opaque
     label: Utf8
   }
 
-  export api simple_echo :: (s: Simple) -> Simple { s }
-  export api box_echo :: (b: Box) -> Box { b }
-  export api labeled_echo :: (e: Labeled) -> Labeled { e }
-  export api opt_echo :: (o: Option<Ascii>) -> Option<Ascii> { o }
-  export api res_echo :: (r: Result<Ascii, Ascii>) -> Result<Ascii, Ascii> { r }
-  export api list_simple_echo :: (xs: List<Simple>) -> List<Simple> { xs }
-  export api map_simple_echo :: (m: Map<Utf8, Simple>) -> Map<Utf8, Simple> { m }
-  export api session_echo :: (s: Session) -> Session { s }
-  export api(trap) trap_map :: (m: Map<Utf8, Ascii>) -> Map<Utf8, Ascii> { m }
-  export api(trap) trap_set :: (s: Set<Ascii>) -> Set<Ascii> { s }
-  export api(trap) trap_dict :: (d: Dict<Ascii>) -> Dict<Ascii> { d }
-  export api id<T> :: (value: T) -> T { value }
+  simple_echo :: api (s: Simple) -> Simple { s }
+  box_echo :: api (b: Box) -> Box { b }
+  labeled_echo :: api (e: Labeled) -> Labeled { e }
+  opt_echo :: api (o: Option<Ascii>) -> Option<Ascii> { o }
+  res_echo :: api (r: Result<Ascii, Ascii>) -> Result<Ascii, Ascii> { r }
+  list_simple_echo :: api (xs: List<Simple>) -> List<Simple> { xs }
+  map_simple_echo :: api (m: Map<Utf8, Simple>) -> Map<Utf8, Simple> { m }
+  session_echo :: api (s: Session) -> Session { s }
+  trap_map :: api(trap) (m: Map<Utf8, Ascii>) -> Map<Utf8, Ascii> { m }
+  trap_set :: api(trap) (s: Set<Ascii>) -> Set<Ascii> { s }
+  trap_dict :: api(trap) (d: Dict<Ascii>) -> Dict<Ascii> { d }
+  id<T> :: api (value: T) -> T { value }
+
+  expose { Box, Labeled, Opaque, Session, Simple, box_echo, id, labeled_echo, list_simple_echo, map_simple_echo, opt_echo, res_echo, session_echo, simple_echo, trap_dict, trap_map, trap_set }
 }
 "#;
 
@@ -634,16 +638,18 @@ raises(lambda: api.id("\ud800"))
 }
 
 const HANDLE_ENUM_SOURCE: &str = r#"handle_enum :: package {
-  export api Opaque :: handle
+  Opaque :: api handle
 
-  export api HandleEnum :: enum {
+  HandleEnum :: api enum {
     Wrap(Opaque, Utf8)
     Empty
   }
 
-  export api wrap_echo :: (e: HandleEnum) -> HandleEnum { e }
-  export api(convert) convert_enum :: (e: HandleEnum) -> HandleEnum { e }
-  export api(trap) trap_enum :: (e: HandleEnum) -> HandleEnum { e }
+  wrap_echo :: api (e: HandleEnum) -> HandleEnum { e }
+  convert_enum :: api(convert) (e: HandleEnum) -> HandleEnum { e }
+  trap_enum :: api(trap) (e: HandleEnum) -> HandleEnum { e }
+
+  expose { HandleEnum, Opaque, convert_enum, trap_enum, wrap_echo }
 }
 "#;
 

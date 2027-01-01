@@ -26,6 +26,23 @@ fn pad(level: usize) -> String {
     INDENT.repeat(level)
 }
 
+fn exposure_sort_key(exposure: &ExposureDecl) -> (u8, String) {
+    if exposure.audiences.is_empty() {
+        (0, String::new())
+    } else {
+        let mut key: Vec<String> = exposure
+            .audiences
+            .iter()
+            .map(|audience| match &audience.dependency {
+                Some(dependency) => format!("{dependency}/{}", audience.package),
+                None => audience.package.clone(),
+            })
+            .collect();
+        key.sort();
+        (1, key.join(","))
+    }
+}
+
 fn fits_at(indent: usize, text: &str) -> bool {
     !text.contains('\n') && indent * INDENT.len() + text.chars().count() <= WIDTH
 }
@@ -258,6 +275,7 @@ impl<'a> Collector<'a> {
                 .map(|import| import.span.start)
                 .collect();
             children.extend(package.items.iter().map(|item| item.span().start));
+            children.extend(package.exposures.iter().map(|exposure| exposure.span.start));
             children.sort_unstable();
             self.containers.push(Container {
                 start: package.span.start,
@@ -782,13 +800,6 @@ impl Formatter<'_> {
     fn file(&self, file: &File) -> String {
         let mut out = String::new();
 
-        if !file.imports.is_empty() {
-            let imports: Vec<&ImportDecl> = file.imports.iter().collect();
-            self.import_block(&mut out, &imports, 0);
-        }
-        if !file.imports.is_empty() && !file.packages.is_empty() {
-            out.push('\n');
-        }
         for (index, package) in file.packages.iter().enumerate() {
             if index > 0 {
                 let already_blank = out.ends_with("\n\n");
@@ -839,7 +850,7 @@ impl Formatter<'_> {
             .map(|spec| self.import_spec_text(spec))
             .collect::<Vec<_>>()
             .join(", ");
-        out.push_str(" :: import");
+        out.push_str(" :: use");
         if let Some(from) = declaration.first().and_then(|decl| decl.from.as_ref()) {
             out.push_str(" \"");
             out.push_str(&escape_string(from));
@@ -863,9 +874,6 @@ impl Formatter<'_> {
                 .iter()
                 .map(|item| {
                     let mut rendered = String::new();
-                    if item.is_export {
-                        rendered.push_str("export ");
-                    }
                     rendered.push_str(&item.name);
                     if let Some(alias) = &item.alias {
                         if alias != &item.name {
@@ -903,6 +911,22 @@ impl Formatter<'_> {
             body.push_str(&self.package_item_text(item, 1));
             body.push('\n');
         }
+        if !package.exposures.is_empty() {
+            if !package.imports.is_empty() || !package.items.is_empty() {
+                body.push('\n');
+            }
+            let mut exposures: Vec<&ExposureDecl> = package.exposures.iter().collect();
+            exposures.sort_by_key(|exposure| exposure_sort_key(exposure));
+            for (index, exposure) in exposures.into_iter().enumerate() {
+                if index > 0 {
+                    body.push('\n');
+                }
+                self.comments(&mut body, exposure.span.start, 1);
+                body.push_str(&pad(1));
+                body.push_str(&self.exposure_text(exposure, 1));
+                body.push('\n');
+            }
+        }
         self.trailing(&mut body, package.span.end, 1);
 
         if body.is_empty() {
@@ -924,20 +948,73 @@ impl Formatter<'_> {
         }
     }
 
+    fn exposure_text(&self, exposure: &ExposureDecl, indent: usize) -> String {
+        let mut names: Vec<&str> = exposure
+            .items
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        names.sort_unstable();
+        let mut audiences: Vec<&AudienceRef> = exposure.audiences.iter().collect();
+        audiences.sort_by_key(|audience| {
+            (
+                audience.dependency.as_deref().unwrap_or(""),
+                audience.package.as_str(),
+            )
+        });
+        let rendered_audiences: Vec<String> = audiences
+            .iter()
+            .map(|audience| match &audience.dependency {
+                Some(dependency) => format!("{dependency}/{}", audience.package),
+                None => audience.package.clone(),
+            })
+            .collect();
+        let suffix = if rendered_audiences.is_empty() {
+            String::new()
+        } else {
+            format!(" to {}", rendered_audiences.join(", "))
+        };
+        let single = format!("expose {{ {} }}{suffix}", names.join(", "));
+        if fits_at(indent, &single) {
+            return single;
+        }
+        let mut out = String::from("expose {\n");
+        for name in names {
+            out.push_str(&pad(indent + 1));
+            out.push_str(name);
+            out.push_str(",\n");
+        }
+        out.push_str(&pad(indent));
+        out.push('}');
+        if !suffix.is_empty() {
+            if fits_at(indent, &format!("}}{suffix}")) {
+                out.push_str(&suffix);
+            } else {
+                out.push_str(" to\n");
+                for (index, audience) in rendered_audiences.iter().enumerate() {
+                    out.push_str(&pad(indent + 1));
+                    out.push_str(audience);
+                    if index + 1 < rendered_audiences.len() {
+                        out.push_str(",\n");
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn struct_text(&self, decl: &StructDecl, indent: usize) -> String {
         let mut head = String::new();
-        if decl.is_export {
-            head.push_str("export ");
-        }
+        head.push_str(&decl.name);
+        head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             head.push_str("api ");
         }
         if decl.is_abi {
             head.push_str("abi ");
         }
-        head.push_str(&decl.name);
-        head.push_str(&generics_text(&decl.generics));
-        head.push_str(" :: struct");
+        head.push_str("struct");
 
         let inner = indent + 1;
         let mut body = String::new();
@@ -966,31 +1043,26 @@ impl Formatter<'_> {
 
     fn handle_text(&self, decl: &HandleDecl, indent: usize) -> String {
         let mut head = String::new();
-        if decl.is_export {
-            head.push_str("export ");
-        }
-        head.push_str("api ");
-        if decl.is_abi {
-            head.push_str("abi ");
-        }
         head.push_str(&decl.name);
         head.push_str(" ::");
+        let contract = if decl.is_abi { "api abi " } else { "api " };
         if self.has_trailing(decl.span.end) {
             let mut out = format!("{head}\n");
             self.trailing(&mut out, decl.span.end, indent + 1);
             out.push_str(&pad(indent + 1));
+            out.push_str(contract);
             out.push_str("handle");
             out
         } else {
-            format!("{head} handle")
+            format!("{head} {contract}handle")
         }
     }
 
     fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
         let mut out = String::new();
-        if decl.is_export {
-            out.push_str("export ");
-        }
+        out.push_str(&decl.name);
+        out.push_str(&generics_text(&decl.generics));
+        out.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             out.push_str("api");
             if decl.is_abi {
@@ -1002,9 +1074,6 @@ impl Formatter<'_> {
             }
             out.push(' ');
         }
-        out.push_str(&decl.name);
-        out.push_str(&generics_text(&decl.generics));
-        out.push_str(" :: ");
         if decl.ghost {
             out.push_str("spec ");
         }
@@ -1088,9 +1157,6 @@ impl Formatter<'_> {
 
     fn binding_text(&self, decl: &BindingDecl, indent: usize) -> String {
         let mut out = String::new();
-        if decl.is_export {
-            out.push_str("export ");
-        }
         out.push_str(&decl.name);
         if let Some(ty) = &decl.ty {
             out.push_str(": ");
@@ -1109,15 +1175,13 @@ impl Formatter<'_> {
 
     fn refine_text(&self, decl: &RefineDecl, indent: usize) -> String {
         let mut out = String::new();
-        if decl.is_export {
-            out.push_str("export ");
-        }
+        out.push_str(&decl.name);
+        out.push_str(&generics_text(&decl.generics));
+        out.push_str(" :: ");
         if decl.is_api {
             out.push_str("api ");
         }
-        out.push_str(&decl.name);
-        out.push_str(&generics_text(&decl.generics));
-        out.push_str(" :: refine ");
+        out.push_str("refine ");
         out.push_str(&type_text(&decl.base));
         out.push_str(" where ");
         out.push_str(&self.expr(&decl.predicate, indent));
@@ -1126,14 +1190,12 @@ impl Formatter<'_> {
 
     fn model_text(&self, decl: &ModelDecl, indent: usize) -> String {
         let mut out = String::new();
-        if decl.is_export {
-            out.push_str("export ");
-        }
+        out.push_str(&decl.name);
+        out.push_str(" :: ");
         if decl.is_api {
             out.push_str("api ");
         }
-        out.push_str(&decl.name);
-        out.push_str(" :: verify.model {\n");
+        out.push_str("verify.model {\n");
         let inner = indent + 1;
         let field = |out: &mut String, name: &str, value: String| {
             out.push_str(&pad(inner));
@@ -1158,18 +1220,16 @@ impl Formatter<'_> {
 
     fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
         let mut head = String::new();
-        if decl.is_export {
-            head.push_str("export ");
-        }
+        head.push_str(&decl.name);
+        head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: ");
         if decl.is_api || decl.is_abi {
             head.push_str("api ");
         }
         if decl.is_abi {
             head.push_str("abi ");
         }
-        head.push_str(&decl.name);
-        head.push_str(&generics_text(&decl.generics));
-        head.push_str(" :: enum");
+        head.push_str("enum");
 
         let inner = indent + 1;
         let mut body = String::new();

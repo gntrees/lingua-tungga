@@ -1,12 +1,12 @@
 tree :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export Label :: struct {
+  Label :: struct {
     value: Utf8
     children: List<Utf8>
   }
 
-  export api greeting_text :: (suffix: Utf8) -> Utf8 {
+  greeting_text :: api (suffix: Utf8) -> Utf8 {
     node :: <Label value="greeting">{"hi"}</Label>
     `${node.value}:${node.children.join(",")}${suffix}`
   }
@@ -14,4 +14,6 @@ tree :: package {
   builds_tree :: test {
     expect.eq(greeting_text("!"), "greeting:hi!")
   }
+
+  expose { Label, greeting_text }
 }

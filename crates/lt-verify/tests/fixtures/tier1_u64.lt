@@ -1,5 +1,9 @@
 u64_golden :: package {
-  export api sample :: (x: U64) -> U64
+  sample :: api (x: U64) -> U64
     ensures out == x
-  { x }
+  {
+    x
+  }
+
+  expose { sample }
 }

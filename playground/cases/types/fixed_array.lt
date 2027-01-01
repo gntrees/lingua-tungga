@@ -1,36 +1,36 @@
 fixed_array :: package {
-  array, expect, option :: import "std"
+  array, expect, option :: use "std"
 
-  export api Point :: struct {
+  Point :: api struct {
     coords: I64[2]
   }
 
-  export api total :: (p: Point) -> Result<I64, NumError> {
+  total :: api (p: Point) -> Result<I64, NumError> {
     first :: option.unwrap_or(p.coords[0], 0)
     second :: option.unwrap_or(p.coords[1], 0)
     first + second
   }
 
-  export api coord_count :: (p: Point) -> U64 {
+  coord_count :: api (p: Point) -> U64 {
     p.coords.len()
   }
 
-  export api point_text :: (p: Point) -> Utf8 {
+  point_text :: api (p: Point) -> Utf8 {
     `${p}`
   }
 
-  export api get :: (xs: I64[3], i: U64) -> Option<I64> {
+  get :: api (xs: I64[3], i: U64) -> Option<I64> {
     xs[i]
   }
 
-  export api corner :: (values: I64[2][2]) -> Option<I64> {
+  corner :: api (values: I64[2][2]) -> Option<I64> {
     match values[1] {
       Some(row) => row[0]
       None => None
     }
   }
 
-  export api grid_text :: () -> Utf8 {
+  grid_text :: api () -> Utf8 {
     grid: I64[2][2] :: [[1, 2], [3, 4]]
     `${grid}`
   }
@@ -48,4 +48,6 @@ fixed_array :: package {
     expect.eq(corner([[1, 2], [3, 4]]), Some(3))
     expect.eq(grid_text(), "Array(Array(1, 2), Array(3, 4))")
   }
+
+  expose { Point, coord_count, corner, get, grid_text, point_text, total }
 }

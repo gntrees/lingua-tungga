@@ -42,7 +42,7 @@ fn normalize_preserves_leading_parent_components() {
 fn duplicate_generic_parameters_are_rejected() {
     let source = pkg(
         "dup",
-        "export Box<T, T> :: struct { v: T }\nexport f<T, T> :: (x: T) -> T { x }",
+        "Box<T, T> :: struct { v: T }\nf<T, T> :: (x: T) -> T { x }\n\nexpose { Box, f }",
     );
     assert_has(
         &[("dup.lt", source.as_str())],
@@ -53,9 +53,9 @@ fn duplicate_generic_parameters_are_rejected() {
 
 #[test]
 fn aliased_import_reference_points_at_source_name() {
-    let dep = pkg("dep", "export value :: () -> I64 { 1 }");
+    let dep = pkg("dep", "value :: () -> I64 { 1 }\n\nexpose { value }\n");
     let main =
-        "main :: package {\n  dep { value as v } :: import\n  export f :: () -> I64 { v() }\n}\n";
+        "main :: package {\n  dep { value as v } :: use\n  f :: () -> I64 { v() }\n\n  expose { f }\n}\n";
     let mut loader = MapLoader::new();
     loader.add("dep.lt", dep.as_str());
     loader.add("main.lt", main);
@@ -79,12 +79,15 @@ fn aliased_import_reference_points_at_source_name() {
 fn destructuring_rejects_a_mismatched_written_struct_path() {
     let source = pkg(
         "destr",
-        r#"export Point :: struct { x: I64 }
-export Other :: struct { y: I64 }
-export f :: (p: Point) -> I64 {
+        r#"Point :: struct { x: I64 }
+Other :: struct { y: I64 }
+f :: (p: Point) -> I64 {
   Other { x } :: p
   x
-}"#,
+}
+
+expose { Other, Point, f }
+"#,
     );
     assert_has(
         &[("destr.lt", source.as_str())],
@@ -97,19 +100,22 @@ export f :: (p: Point) -> I64 {
 fn loop_control_inside_lambdas_is_rejected() {
     let source = pkg(
         "lambda_loop",
-        r#"list { List } :: import "std"
-export f :: (xs: List<I64>) -> I64 {
+        r#"list { List } :: use "std"
+f :: (xs: List<I64>) -> I64 {
   for x in xs {
     (() => { break })()
   }
   0
 }
-export g :: (xs: List<I64>) -> I64 {
+g :: (xs: List<I64>) -> I64 {
   for x in xs {
     ys :: xs.map((y) => { continue })
   }
   0
-}"#,
+}
+
+expose { f, g }
+"#,
     );
     let messages = check(&[("lambda_loop.lt", source.as_str())], "lambda_loop.lt");
     assert!(
@@ -130,10 +136,13 @@ export g :: (xs: List<I64>) -> I64 {
 fn builtin_lambda_block_return_uses_the_lambda_result() {
     let source = pkg(
         "lambda_return",
-        r#"list { List } :: import "std"
-export f :: (xs: List<I64>) -> List<Result<I64, NumError>> {
+        r#"list { List } :: use "std"
+f :: (xs: List<I64>) -> List<Result<I64, NumError>> {
   xs.map((x) => { return x + 1 })
-}"#,
+}
+
+expose { f }
+"#,
     );
     assert_ok(&[("lambda_return.lt", source.as_str())], "lambda_return.lt");
 }
@@ -142,14 +151,17 @@ export f :: (xs: List<I64>) -> List<Result<I64, NumError>> {
 fn package_binding_fields_and_methods_are_resolved() {
     let models = pkg(
         "models",
-        "export Base :: struct { x: I64 }\nexport ORIGIN :: Base(x: 1)",
+        "Base :: struct { x: I64 }\nORIGIN :: Base(x: 1)\n\nexpose { Base, ORIGIN }\n",
     );
     let app = pkg(
         "app",
-        r#"models :: import
-display :: import "std"
-export f :: () -> I64 { models.ORIGIN.x }
-export h :: () -> Utf8 { models.ORIGIN.to_string() }"#,
+        r#"models :: use
+display :: use "std"
+f :: () -> I64 { models.ORIGIN.x }
+h :: () -> Utf8 { models.ORIGIN.to_string() }
+
+expose { f, h }
+"#,
     );
     assert_ok(
         &[("models.lt", models.as_str()), ("app.lt", app.as_str())],
@@ -161,17 +173,20 @@ export h :: () -> Utf8 { models.ORIGIN.to_string() }"#,
 fn spec_context_accepts_checked_arithmetic_operands() {
     let source = pkg(
         "specarith",
-        r#"export Small :: refine U8 where self + 1 > 0
-export api Range :: struct { lo: I64 } invariant lo + 1 > 0
-export f :: (x: I64) -> I64
+        r#"Small :: refine U8 where self + 1 > 0
+Range :: api struct { lo: I64 } invariant lo + 1 > 0
+f :: (x: I64) -> I64
   requires x + 1 > 0
   decreases x + 1
 { x }
-export g :: () -> I64 {
+g :: () -> I64 {
   x := 0
   while x < 10 invariant x + 1 > 0 decreases x + 1 { break }
   x
-}"#,
+}
+
+expose { Range, Small, f, g }
+"#,
     );
     assert_ok(&[("specarith.lt", source.as_str())], "specarith.lt");
 }
@@ -180,9 +195,12 @@ export g :: () -> I64 {
 fn decimal_multiplication_inherits_expected_width() {
     let source = pkg(
         "decmul",
-        r#"export f :: () -> Result<Decimal<2, I64>, NumError> {
+        r#"f :: () -> Result<Decimal<2, I64>, NumError> {
   1.0 * 1.0
-}"#,
+}
+
+expose { f }
+"#,
     );
     assert_ok(&[("decmul.lt", source.as_str())], "decmul.lt");
 }
@@ -191,13 +209,16 @@ fn decimal_multiplication_inherits_expected_width() {
 fn namespace_fold_uses_the_expected_result_type() {
     let source = pkg(
         "foldctx",
-        r#"list { List } :: import "std"
-export f :: (xs: List<I64>) -> U64 {
+        r#"list { List } :: use "std"
+f :: (xs: List<I64>) -> U64 {
   list.fold(xs, 0, (acc, x) => acc)
 }
-export g :: (xs: List<I64>) -> U64 {
+g :: (xs: List<I64>) -> U64 {
   xs.fold(0, (acc, x) => acc)
-}"#,
+}
+
+expose { f, g }
+"#,
     );
     assert_ok(&[("foldctx.lt", source.as_str())], "foldctx.lt");
 }
@@ -206,11 +227,11 @@ export g :: (xs: List<I64>) -> U64 {
 fn collection_and_nominal_arguments_reject_bare_fn_ptrs() {
     let source = pkg(
         "fnptr_collection",
-        r#"list { List } :: import "std"
-api Callbacks :: struct {
+        r#"list { List } :: use "std"
+Callbacks :: api struct {
   runs: List<(I64) -> I64>
 }
-api one :: (x: I64) -> I64 { x }"#,
+one :: api (x: I64) -> I64 { x }"#,
     );
     assert_has(
         &[("fnptr_collection.lt", source.as_str())],
@@ -223,15 +244,21 @@ api one :: (x: I64) -> I64 { x }"#,
 fn predicate_resolves_aliased_and_qualified_std_enums() {
     let alias = pkg(
         "predalias",
-        r#"ord { Ordering as Cmp } :: import "std"
-export api Box :: struct { o: Cmp } invariant self.o == Cmp.Less"#,
+        r#"ord { Ordering as Cmp } :: use "std"
+Box :: api struct { o: Cmp } invariant self.o == Cmp.Less
+
+expose { Box }
+"#,
     );
     assert_ok(&[("predalias.lt", alias.as_str())], "predalias.lt");
 
     let qualified = pkg(
         "predqual",
-        r#"ord :: import "std"
-export api Box :: struct { o: ord.Ordering } invariant self.o == ord.Ordering.Less"#,
+        r#"ord :: use "std"
+Box :: api struct { o: ord.Ordering } invariant self.o == ord.Ordering.Less
+
+expose { Box }
+"#,
     );
     assert_ok(&[("predqual.lt", qualified.as_str())], "predqual.lt");
 }
@@ -240,18 +267,24 @@ export api Box :: struct { o: ord.Ordering } invariant self.o == ord.Ordering.Le
 fn namespace_int_and_decimal_calls_contextualize_literal_operands() {
     let int_ctx = pkg(
         "intctx",
-        r#"int :: import "std"
-export f :: (a: U8) -> Result<U8, NumError> { int.add(1, a) }
-export g :: () -> Result<U8, NumError> { int.add(1, 2) }"#,
+        r#"int :: use "std"
+f :: (a: U8) -> Result<U8, NumError> { int.add(1, a) }
+g :: () -> Result<U8, NumError> { int.add(1, 2) }
+
+expose { f, g }
+"#,
     );
     assert_ok(&[("intctx.lt", int_ctx.as_str())], "intctx.lt");
 
     let dec_ctx = pkg(
         "decctx",
-        r#"decimal :: import "std"
-export f :: (a: Decimal<2>) -> Result<Decimal<2>, NumError> { decimal.add(1.0, a) }
-export g :: (a: Decimal<2, I64>) -> Result<Decimal<3, I64>, NumError> { decimal.mul(1.5, a) }
-export h :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> { decimal.div(1.0, a) }"#,
+        r#"decimal :: use "std"
+f :: (a: Decimal<2>) -> Result<Decimal<2>, NumError> { decimal.add(1.0, a) }
+g :: (a: Decimal<2, I64>) -> Result<Decimal<3, I64>, NumError> { decimal.mul(1.5, a) }
+h :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> { decimal.div(1.0, a) }
+
+expose { f, g, h }
+"#,
     );
     assert_ok(&[("decctx.lt", dec_ctx.as_str())], "decctx.lt");
 }
@@ -260,8 +293,11 @@ export h :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> { decimal.
 fn binding_cycle_through_same_module_function_is_rejected() {
     let cyclic = pkg(
         "cyclic_binding",
-        r#"export A :: helper()
-helper :: () -> I64 { A }"#,
+        r#"A :: helper()
+helper :: () -> I64 { A }
+
+expose { A }
+"#,
     );
     assert_has(
         &[("cyclic.lt", cyclic.as_str())],
@@ -271,10 +307,13 @@ helper :: () -> I64 { A }"#,
 
     let indirect = pkg(
         "indirect_binding",
-        r#"export read :: () -> I64 { A }
-export A :: helper()
+        r#"read :: () -> I64 { A }
+A :: helper()
 B :: 2
-helper :: () -> I64 { B }"#,
+helper :: () -> I64 { B }
+
+expose { A, read }
+"#,
     );
     assert_ok(&[("indirect.lt", indirect.as_str())], "indirect.lt");
 }
@@ -283,9 +322,12 @@ helper :: () -> I64 { B }"#,
 fn lambda_method_call_receiver_is_not_unified_with_lambda_result() {
     let source = pkg(
         "lambda_method",
-        r#"list { List } :: import "std"
-utf8 :: import "std"
-export sorted :: (xs: List<Utf8>) -> List<Utf8> { xs.sort_by((s) => s.len()) }"#,
+        r#"list { List } :: use "std"
+utf8 :: use "std"
+sorted :: (xs: List<Utf8>) -> List<Utf8> { xs.sort_by((s) => s.len()) }
+
+expose { sorted }
+"#,
     );
     assert_ok(&[("lambda_method.lt", source.as_str())], "lambda_method.lt");
 }

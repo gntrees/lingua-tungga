@@ -7,7 +7,7 @@
 [[chapter]]
 id = "hello"
 title = "Hello, Lingua Tungga"
-intro = "A package, an exported function, and the first test. Start here."
+intro = "A package, an exposed function, and the first test. Start here."
 cases = [
   "basics/hello",
   "functions/export_fn",
@@ -132,7 +132,7 @@ cases = [
 [[chapter]]
 id = "modules"
 title = "Generics and modules"
-intro = "Type parameters and the import forms that connect packages."
+intro = "Type parameters and the use declarations that connect packages."
 cases = [
   "functions/generic",
   "generics/inference",

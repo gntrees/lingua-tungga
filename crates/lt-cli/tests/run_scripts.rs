@@ -64,7 +64,7 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap()
 }
 
-const BASIC_APP: &str = "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n";
+const BASIC_APP: &str = "app :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n";
 
 #[test]
 fn run_and_list_print_scripts_without_banner() {
@@ -421,7 +421,7 @@ depscript = ["sh", "-c", "touch dep-script-ran"]
     write(
         &dir,
         "dep/src/dep.lt",
-        "dep :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        "dep :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
     );
 
     let list = run_in(&dir, &["run"]);
@@ -467,7 +467,7 @@ publish = ["sh", "-c", "touch ran-publish"]
     write(
         &dir,
         "dep/src/dep.lt",
-        "dep :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        "dep :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
     );
 
     let check = run_in(&dir, &["check", "src/app.lt"]);
@@ -533,7 +533,7 @@ hello = ["sh", "-c", "printf hi"]
     write(
         &dir,
         "src/broken.lt",
-        "broken :: package {\n  export x :: (\n}\n",
+        "broken :: package {\n  x :: (\n\n  expose { x }\n}\n",
     );
 
     let output = run_in(&dir, &["run", "hello"]);

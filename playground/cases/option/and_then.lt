@@ -1,7 +1,7 @@
 and_then :: package {
-  expect, option :: import "std"
+  expect, option :: use "std"
 
-  export api positive :: (x: I64) -> Option<I64> {
+  positive :: api (x: I64) -> Option<I64> {
     if x > 0 {
       Some(x)
     } else {
@@ -9,12 +9,12 @@ and_then :: package {
     }
   }
 
-  export api chain :: (x: I64) -> Option<I64> {
-    positive(x).and_then((n) =>
-      match n + 1 {
+  chain :: api (x: I64) -> Option<I64> {
+    positive(x).and_then(
+      (n) => (match n + 1 {
         Ok(next) => positive(next)
         Err(_) => None
-      }
+      }),
     )
   }
 
@@ -29,4 +29,6 @@ and_then :: package {
   short_circuits :: test {
     expect.eq(chain(0), None)
   }
+
+  expose { chain, positive }
 }

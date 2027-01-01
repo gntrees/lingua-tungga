@@ -1,26 +1,26 @@
 unwrap :: package {
-  expect, option, result :: import "std"
+  expect, option, result :: use "std"
 
-  export api sure :: (value: Option<I64>) -> I64 {
+  sure :: api (value: Option<I64>) -> I64 {
     match value {
       Some(found) => found
       None => 0
     }
   }
 
-  export api fallback :: (value: Option<I64>) -> I64 {
+  fallback :: api (value: Option<I64>) -> I64 {
     option.unwrap_or(value, 9)
   }
 
-  export api present :: (value: Option<I64>) -> Bool {
+  present :: api (value: Option<I64>) -> Bool {
     value.is_some()
   }
 
-  export api absent :: (value: Option<I64>) -> Bool {
+  absent :: api (value: Option<I64>) -> Bool {
     value.is_none()
   }
 
-  export api result_fallback :: (value: Result<I64, Utf8>) -> I64 {
+  result_fallback :: api (value: Result<I64, Utf8>) -> I64 {
     result.unwrap_or(value, 0)
   }
 
@@ -43,4 +43,6 @@ unwrap :: package {
     expect.eq(result_fallback(Ok(7)), 7)
     expect.eq(result_fallback(Err("bad")), 0)
   }
+
+  expose { absent, fallback, present, result_fallback, sure }
 }

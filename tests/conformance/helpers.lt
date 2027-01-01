@@ -1,7 +1,7 @@
 helpers :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export double :: (x: I64) -> Result<I64, NumError> {
+  double :: (x: I64) -> Result<I64, NumError> {
     x * 2
   }
 
@@ -20,4 +20,6 @@ helpers :: package {
   helper_calls_helper :: test {
     expect.eq(quadruple(2), 8)
   }
+
+  expose { double }
 }

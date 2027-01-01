@@ -832,10 +832,10 @@ fn qualifier_name_start(text: &str) -> usize {
 }
 
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
-    let module = module_at(&output.program, path, offset)?;
+    let module_id = module_at(&output.program, path, offset)?;
     let mut best: Option<(usize, String)> = None;
     for (owner, span, ty) in output.types.iter() {
-        if owner != module || span.start > offset || offset > span.end {
+        if owner != module_id || span.start > offset || offset > span.end {
             continue;
         }
         let length = span.end - span.start;
@@ -846,7 +846,7 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
     if let Some((_, ty)) = best {
         return Some(ty);
     }
-    let module = &output.program.modules[module];
+    let module = &output.program.modules[module_id];
     let (word, span) = word_span_at(&module.source, offset)?;
     if module.handles.iter().any(|handle| handle.name == word) {
         return Some(format!("handle({word})"));
@@ -862,6 +862,7 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
             .and_then(|import| {
                 visible_handle_name(
                     &output.program,
+                    module_id,
                     import.module,
                     &word,
                     &mut std::collections::HashSet::new(),
@@ -875,6 +876,7 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
                 }
                 visible_handle_name(
                     &output.program,
+                    module_id,
                     import.module,
                     &item.name,
                     &mut std::collections::HashSet::new(),
@@ -887,6 +889,7 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
 
 fn visible_handle_name(
     program: &lt_hir::Program,
+    viewer: usize,
     module: usize,
     name: &str,
     seen: &mut std::collections::HashSet<usize>,
@@ -895,13 +898,22 @@ fn visible_handle_name(
         return None;
     }
     let module_info = &program.modules[module];
-    if module_info.handles.iter().any(|handle| handle.name == name) {
+    if module_info
+        .handles
+        .iter()
+        .any(|handle| handle.name == name && lt_hir::visible_to(program, module, name, viewer))
+    {
         return Some(name.to_string());
     }
     for import in &module_info.imports {
         for item in &import.items {
-            if item.is_export && item.binding == name {
-                if let Some(found) = visible_handle_name(program, import.module, &item.name, seen) {
+            if item.is_export
+                && item.binding == name
+                && lt_hir::visible_to(program, module, name, viewer)
+            {
+                if let Some(found) =
+                    visible_handle_name(program, viewer, import.module, &item.name, seen)
+                {
                     return Some(found);
                 }
             }
@@ -1110,6 +1122,7 @@ fn local_declaration(module: &lt_hir::Module, word: &str) -> Option<Span> {
 /// An exported declaration reachable from `module_id`, following re-exports.
 fn public_declaration(
     program: &lt_hir::Program,
+    viewer: usize,
     module_id: usize,
     word: &str,
     seen: &mut HashSet<usize>,
@@ -1118,37 +1131,38 @@ fn public_declaration(
         return None;
     }
     let module = &program.modules[module_id];
+    let visible = |name: &str| lt_hir::visible_to(program, module_id, name, viewer);
     let found = module
         .structs
         .iter()
-        .filter(|d| d.is_export)
+        .filter(|d| d.is_export && visible(&d.name))
         .map(|d| (&d.name, d.span))
         .chain(
             module
                 .enums
                 .iter()
-                .filter(|d| d.is_export)
+                .filter(|d| d.is_export && visible(&d.name))
                 .map(|d| (&d.name, d.span)),
         )
         .chain(
             module
                 .handles
                 .iter()
-                .filter(|d| d.is_export)
+                .filter(|d| d.is_export && visible(&d.name))
                 .map(|d| (&d.name, d.span)),
         )
         .chain(
             module
                 .functions
                 .iter()
-                .filter(|d| d.is_export)
+                .filter(|d| d.is_export && visible(&d.name))
                 .map(|d| (&d.name, d.span)),
         )
         .chain(
             module
                 .bindings
                 .iter()
-                .filter(|d| d.is_export)
+                .filter(|d| d.is_export && visible(&d.name))
                 .map(|d| (&d.name, d.span)),
         )
         .find(|(name, _)| *name == word)
@@ -1158,8 +1172,10 @@ fn public_declaration(
     }
     for import in &module.imports {
         for item in &import.items {
-            if item.is_export && item.binding == word {
-                if let Some(found) = public_declaration(program, import.module, &item.name, seen) {
+            if item.is_export && item.binding == word && visible(word) {
+                if let Some(found) =
+                    public_declaration(program, viewer, import.module, &item.name, seen)
+                {
                     return Some(found);
                 }
             }
@@ -1195,7 +1211,7 @@ fn fallback_declaration(
             .find(|import| import.binding == qualifier)
         {
             if let Some(found) =
-                public_declaration(program, import.module, word, &mut HashSet::new())
+                public_declaration(program, module_id, import.module, word, &mut HashSet::new())
             {
                 return Some(found);
             }
@@ -1204,16 +1220,22 @@ fn fallback_declaration(
     for import in &module.imports {
         for item in &import.items {
             if item.binding == word {
-                if let Some(found) =
-                    public_declaration(program, import.module, &item.name, &mut HashSet::new())
-                {
+                if let Some(found) = public_declaration(
+                    program,
+                    module_id,
+                    import.module,
+                    &item.name,
+                    &mut HashSet::new(),
+                ) {
                     return Some(found);
                 }
             }
         }
     }
     if let Some(prelude) = program.prelude() {
-        if let Some(found) = public_declaration(program, prelude, word, &mut HashSet::new()) {
+        if let Some(found) =
+            public_declaration(program, module_id, prelude, word, &mut HashSet::new())
+        {
             return Some(found);
         }
     }
@@ -1304,7 +1326,7 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
 
     for keyword in [
-        "package", "import", "as", "export", "api", "abi", "struct", "enum", "test", "if", "else",
+        "package", "expose", "use", "as", "api", "abi", "struct", "enum", "test", "if", "else",
         "for", "in", "while", "match", "return", "break", "continue", "true", "false", "None",
         "Some", "Ok", "Err",
     ] {
@@ -1573,17 +1595,17 @@ fn is_identifier(text: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-/// `from` is an ordinary identifier and `in` is a soft keyword: the compiler
-/// accepts them as names, so rename must too. `as` is contextual in alias
-/// positions only. `test` and `handle` are contextual after `::`; the freed
-/// keywords (`let`, `fn`, `mut`, `class`, `pub`, `static`, `self`) are ordinary
-/// identifiers.
+/// `from`, `import`, and `export` are ordinary identifiers and `in`/`as` are
+/// soft/contextual: the compiler accepts them as names in the right positions,
+/// so rename must not reject them as hard keywords. `test` and `handle` are
+/// contextual after `::`; the freed keywords (`let`, `fn`, `mut`, `class`,
+/// `pub`, `static`, `self`) are ordinary identifiers.
 fn is_hard_keyword(name: &str) -> bool {
     matches!(
         name,
         "package"
-            | "import"
-            | "export"
+            | "expose"
+            | "use"
             | "api"
             | "abi"
             | "struct"
@@ -1765,6 +1787,7 @@ fn rename_target(
                 }
                 if let Some((decl_module, decl)) = public_declaration(
                     &output.program,
+                    module_id,
                     import.module,
                     &item.name,
                     &mut HashSet::new(),
@@ -2131,12 +2154,12 @@ fn rename_edits(
 
 // -------------------------------------------------------------- quick fixes
 
-/// Extract the import label from
-/// `import \`label\` is never used; remove it or reference one of its names`.
+/// Extract the use binding label from
+/// `use \`label\` is never used; remove it or reference one of its names`.
 fn unused_import_name(message: &str) -> Option<String> {
     let rest = message
-        .strip_prefix("import `")
-        .or_else(|| message.strip_prefix("unused import `"))?;
+        .strip_prefix("use `")
+        .or_else(|| message.strip_prefix("unused use `"))?;
     let end = rest.find('`')?;
     if !rest[end + 1..].contains("never used") {
         return None;
@@ -2295,18 +2318,19 @@ fn find_export(
         if index == current || program.prelude() == Some(index) {
             continue;
         }
+        let visible = |name: &str| lt_hir::visible_to(program, index, name, current);
         if module
             .structs
             .iter()
-            .any(|item| item.is_export && item.name == name)
+            .any(|item| item.is_export && item.name == name && visible(&item.name))
             || module
                 .enums
                 .iter()
-                .any(|item| item.is_export && item.name == name)
+                .any(|item| item.is_export && item.name == name && visible(&item.name))
             || module
                 .handles
                 .iter()
-                .any(|item| item.is_export && item.name == name)
+                .any(|item| item.is_export && item.name == name && visible(&item.name))
         {
             return Some((index, true));
         }
@@ -2314,11 +2338,11 @@ fn find_export(
             && (module
                 .functions
                 .iter()
-                .any(|item| item.is_export && item.name == name)
+                .any(|item| item.is_export && item.name == name && visible(&item.name))
                 || module
                     .bindings
                     .iter()
-                    .any(|item| item.is_export && item.name == name))
+                    .any(|item| item.is_export && item.name == name && visible(&item.name)))
         {
             return Some((index, false));
         }
@@ -2388,7 +2412,7 @@ fn import_edit(
         }
         format!(" \"{}\"", dependency.key)
     };
-    let line = format!("{} {{ {name} }} :: import{dependency}", target.name);
+    let line = format!("{} {{ {name} }} :: use{dependency}", target.name);
     let block = module
         .source
         .get(module.ast.span.start..module.ast.span.end)?;
@@ -2447,7 +2471,7 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
         if let Some(name) = unused_import_name(message) {
             if let Some(edit) = remove_import_edit(module, &name) {
                 actions.push(json!({
-                    "title": format!("Remove unused import `{name}`"),
+                    "title": format!("Remove unused use `{name}`"),
                     "kind": "quickfix",
                     "diagnostics": [diagnostic],
                     "edit": {"changes": { uri(&module.path.display().to_string()): [edit] }}

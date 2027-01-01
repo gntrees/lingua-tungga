@@ -1,7 +1,7 @@
 multiline :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api leading_newline :: () -> Utf8 {
+  leading_newline :: api () -> Utf8 {
     `
 line`
   }
@@ -9,4 +9,6 @@ line`
   keeps_newlines :: test {
     expect.eq(leading_newline(), "\nline")
   }
+
+  expose { leading_newline }
 }

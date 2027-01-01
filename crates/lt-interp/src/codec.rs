@@ -2176,26 +2176,29 @@ mod tests {
     use std::path::PathBuf;
 
     const SOURCE: &str = r#"app :: package {
-  list { List } :: import "std"
-  export Box<T> :: struct {
+  list { List } :: use "std"
+
+  Box<T> :: struct {
     value: T
   }
-  export Pairish<A, B> :: struct {
+  Pairish<A, B> :: struct {
     left: A
     right: B
   }
-  export Choice :: enum {
+  Choice :: enum {
     Empty
     One(I64)
     Two(I64, Bool)
   }
-  export GenericChoice<T> :: enum {
+  GenericChoice<T> :: enum {
     SomeV(T)
     NoneV
   }
-  export Holder :: struct {
+  Holder :: struct {
     xs: List<Option<Option<I64>>>
   }
+
+  expose { Box, Choice, GenericChoice, Holder, Pairish }
 }
 "#;
 

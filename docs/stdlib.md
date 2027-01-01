@@ -1,16 +1,18 @@
 # Standard library
 
 The standard library ships with the compiler as the built-in dependency key `std`.
-It is **not** ambient: every stdlib package must be imported explicitly from `std`:
+It is **not** ambient: every stdlib package must be used explicitly from `std`:
 
 ```lt
-list, map, utf8 :: import "std"
+list, map, utf8 :: use "std"
 ```
 
-Item lists and per-item re-exports use source-first specs too:
+Item lists and re-exposure use source-first **Use declarations** too; re-exposure is
+listed in the trailing `expose` block:
 
 ```lt
-json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import "std"
+json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use "std"
+expose { JSONValue }
 ```
 
 `std` needs no `lt.toml` entry, no lock entry, no network access, and no vendoring;
@@ -18,9 +20,9 @@ it is the only reserved dependency key. A user package may still be named `list`
 `map`, `json`, `std`, or `value` — `(root, list)` and `(std, list)` are distinct
 packages. There are no ambient pseudo-packages and no hidden `value` prelude.
 
-## Core vs imported types
+## Core vs library types
 
-Core types and protocols are always available and are never imported:
+Core types and protocols are always available and never need a use declaration:
 
 - Types: `Bool`, `U8`, `U16`, `U32`, `U64`, `U128`, `I8`, `I16`, `I32`, `I64`,
   `I128`, `Decimal<S, W>`, `Ascii`, `Utf8`, `Utf16`, `Utf32`, `Bytes`,
@@ -34,8 +36,8 @@ Core types and protocols are always available and are never imported:
   `x.to_utf32[_le|_be]()`, `x.to_bytes[_le|_be]()`), and template interpolation
   `${...}` using the core `Display` protocol.
 
-Library types are owned by `std` packages and must be imported (or qualified)
-when named in a type annotation:
+Library types are owned by `std` packages and must be brought in with a use
+declaration (or qualified) when named in a type annotation:
 
 | Type | `std` package |
 |---|---|
@@ -47,10 +49,10 @@ when named in a type annotation:
 | `Rounding` | `decimal` |
 | `Value`, `JsonNumber` | `json` |
 
-For example, an annotation `List<Utf8>` needs `list { List } :: import "std"`
-(or `list.List<Utf8>`), and `Map<K, V>` needs `map { Map } :: import "std"`
+For example, an annotation `List<Utf8>` needs `list { List } :: use "std"`
+(or `list.List<Utf8>`), and `Map<K, V>` needs `map { Map } :: use "std"`
 (or `map.Map<K, V>`). Literals `[...]` and `[:]` still produce the library
-`List`/`Dict` types even before their type names are imported.
+`List`/`Dict` types even before their type names are in scope.
 
 ## Package map
 
@@ -83,14 +85,16 @@ receiver functions it enables.
 ## Receiver sugar
 
 A receiver call `xs.map(f)` is sugar for the canonical `list.map(xs, f)` call,
-but only when the receiver type's home package is imported in the current
+but only when the receiver type's home package is used in the current
 package:
 
 ```lt
 report :: package {
-  list, utf8 :: import "std"
+  list, utf8 :: use "std"
 
-  export lengths :: (rows: list.List<Utf8>) -> list.List<U64> { rows.map((r) => utf8.len(r)) }
+  lengths :: (rows: list.List<Utf8>) -> list.List<U64> { rows.map((r) => utf8.len(r)) }
+
+  expose { lengths }
 }
 ```
 
@@ -98,44 +102,45 @@ report :: package {
   `utf8`; `b.get(i)` requires `bytes`; `o.is_some()` requires `option`;
   `x.to_string()` requires `display` unless the receiver's own package declares
   a user `to_string`.
-- Importing with an alias still enables receiver sugar:
-  `list as rows :: import "std"` enables `xs.map(f)`. Destructuring does not
-  restrict which receiver functions are enabled once the package is imported.
+- Using an alias still enables receiver sugar:
+  `list as rows :: use "std"` enables `xs.map(f)`. Destructuring does not
+  restrict which receiver functions are enabled once the package is used.
 - Missing the home package is a compile error with a suggested fix, e.g.
-  `add list :: import "std" to this package`.
+  `add list :: use "std" to this package`.
 - User receiver procedures on user types keep the same-package rule.
 - Core conversion receivers (`x.to_U8()`, `x.to_utf8()`, `x.to_bytes_le()`)
-  stay available without imports.
+  stay available without use declarations.
 
 ## Display, interpolation, and `expect`
 
 - `${expr}` template interpolation uses the core `Display` protocol and needs
-  no import. A user-defined receiver `to_string` in the receiver type's package
+  no use declaration. A user-defined receiver `to_string` in the receiver type's package
   overrides the derived `Display`, including inside interpolation.
-- `display.to_string(v)` requires importing `display` from `std`.
+- `display.to_string(v)` requires using `display` from `std`.
 - `x.to_string()` requires `display`, unless the receiver's own package declares
   a user `to_string` override.
 - `expect.*` assertions are valid only inside a `test` block and require
-  importing `expect` from `std`.
+  using `expect` from `std`.
 
-## Imports, unused checks, and formatting
+## Use declarations, unused checks, and formatting
 
-- There is no wildcard import: `*` is not a valid source package and
-  `* :: import ...` is a compile error.
+- There is no wildcard use declaration: `*` is not a valid source package and
+  `* :: use ...` is a compile error. `import` and `export` are ordinary identifiers;
+  old syntax is rejected with migration diagnostics.
 - Unused checking is strict and **per package spec**: in
-  `list as arr, map as obj :: import "std"`, using only `arr` reports
+  `list as arr, map as obj :: use "std"`, using only `arr` reports
   `map as obj` as unused. A spec is used when its qualifier binding is
-  referenced, any destructured item binding is referenced, or any item marked
-  `export` is present.
-- The item list is checked at declaration level: `json { Value, parse } :: import "std"`
+  referenced, any destructured item binding is referenced, or any listed item is
+  re-exposed through the package's `expose` block.
+- The item list is checked at declaration level: `json { Value, parse } :: use "std"`
   is considered used when at least one of its bindings is referenced; there is
-  no per-item unused error for non-exported items. Items marked `export` are
+  no per-item unused error for non-re-exposed items. Re-exposed items are
   always considered used.
-- Canonical formatter: one import declaration per line (comma multi-import
+- Canonical formatter: one use declaration per line (comma multi-import
   stays on one line), specs separated by `, ` and sorted alphabetically by
   source package name, item order preserved, and items rendered
-  `export name as alias` with `export` first and alias only when different.
-  Import declarations remain sorted by dependency/source package, preserving
+  `name as alias` with alias only when different.
+  Use declarations remain sorted by dependency/source package, preserving
   blank-line subgroups. Comments attach at the start of a declaration line
   only; comments between comma specs or between items are rejected by the
   parser/formatter. Formatting twice is byte-identical.
@@ -156,8 +161,8 @@ compile error. There is no implicit conversion between fixed-width types.
 Canonical stdlib sizes are `U64` for lengths and indices, `U8` for byte values,
 and `U32` for code points.
 
-Arithmetic operators and conversions are core and need no import. The explicit
-function forms below require `int :: import "std"`:
+Arithmetic operators and conversions are core and need no use declaration. The explicit
+function forms below require `int :: use "std"`:
 
 | Call (`int.*`) | Result |
 |---|---|
@@ -192,7 +197,7 @@ Decimal literals are contextually typed; unconstrained, the scale is the written
 fractional digit count and `W = I128`. Non-zero digits beyond `S` are a compile
 error; excess trailing zeros may be trimmed. Fixed-width integers do not
 implicitly convert to Decimal. The `Rounding` type and all explicit decimal
-functions require `decimal :: import "std"` (or destructuring/qualification).
+functions require `decimal :: use "std"` (or destructuring/qualification).
 
 | Call (`decimal.*`) | Result |
 |---|---|
@@ -215,7 +220,7 @@ rounding call needs a contextual target `(S, W)`; without context it is a
 compile error.
 
 Explicit rounding functions return a value exactly at the contextual target
-scale and auto-propagate numeric `Result` arguments. `Rounding` is exported by
+scale and auto-propagate numeric `Result` arguments. `Rounding` is exposed by
 `decimal`: `HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward zero),
 `Floor` (`-infinity`), and `Ceil` (`+infinity`).
 
@@ -235,7 +240,7 @@ Comparisons `== != < <= > >=` always return `Bool` and are core sugar for
 They accept plain values only; handle a `Result` operand first with `?` or
 `match`. Ordering accepts fixed-width integers of the same type, `Decimal` of the
 same `(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile
-error. The explicit `eq`/`ord` functions require importing those packages.
+error. The explicit `eq`/`ord` functions require using those packages.
 
 ## Text types and `utf8`, `ascii`, `utf16`, `utf32`
 
@@ -250,7 +255,7 @@ produce `Utf8`, and `Dict` keys are `Utf8`. Conversions between text types and
 `Bytes` are explicit core conversion receivers; `bytes` package functions
 `bytes.to_utf8` and `bytes.from_utf8` replace the old string byte conversions.
 
-The table below requires importing `utf8` from `std` (as a qualifier, `utf8 :: import "std"`, or with an item list):
+The table below requires using `utf8` from `std` (as a qualifier, `utf8 :: use "std"`, or with an item list):
 
 | Method (`utf8.*`) | Result |
 |---|---|
@@ -266,7 +271,7 @@ The table below requires importing `utf8` from `std` (as a qualifier, `utf8 :: i
 | `parse_int(s)` | `Option<I64>` |
 | `parse_decimal(s)` | `Option<Decimal<S, W>>`: optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above; target `S/W` from context |
 
-The other text packages expose unit-level operations after importing them from
+The other text packages expose unit-level operations after using them from
 `std`:
 
 | Package | Functions |
@@ -280,8 +285,8 @@ The other text packages expose unit-level operations after importing them from
 `Bytes` is a core immutable byte sequence with no encoding or NUL invariant and
 no literal syntax. Equality and ordering compare unsigned bytes
 lexicographically; `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is
-not JSON data. The functions below require `bytes :: import "std"` (or a
-qualifier/item import).
+not JSON data. The functions below require `bytes :: use "std"` (or a
+qualifier/item use declaration).
 
 | Method (`bytes.*`) | Result |
 |---|---|
@@ -303,9 +308,9 @@ package) are valid under the same rules. `Bytes` is comparable and works as a
 
 ## `List<T>` (`list`)
 
-`List<T>` is exported by `list`; annotations naming `List` need the `list`
-package import (or `list.List`). All functions below require
-`list :: import "std"`.
+`List<T>` is exposed by `list`; annotations naming `List` need the `list`
+use declaration (or `list.List`). All functions below require
+`list :: use "std"`.
 
 | Method (`list.*`) | Result |
 |---|---|
@@ -329,7 +334,7 @@ package import (or `list.List`). All functions below require
 ## Fixed-size arrays (`array`)
 
 `T[N]` is core array syntax; its receiver functions belong to the `array`
-package (`array :: import "std"`). Indexing `xs[i]` is core.
+package (`array :: use "std"`). Indexing `xs[i]` is core.
 
 | Method (`array.*`) | Result |
 |---|---|
@@ -353,7 +358,7 @@ See [native-types.md](design/native-types.md).
 
 `Map` is ordered by key and `Set` by element. Build one from `map.empty()` /
 `set.empty()`; there is no literal. `Map`, `Entry`, and their functions require
-`map :: import "std"`; `Set` and its functions require `set :: import "std"`.
+`map :: use "std"`; `Set` and its functions require `set :: use "std"`.
 
 | `Map<K, V>` (`map.*`) | Result |
 |---|---|
@@ -368,8 +373,8 @@ See [native-types.md](design/native-types.md).
 | `entries(m)` | `List<Pair<K, V>>` |
 | `contains_key(m, key)` | `Bool` |
 
-`Entry<K, V> { key: K, value: V }` is exported by `map` (import `map { Entry }`
-or qualify `map.Entry` after importing `map`). It is not a prelude type.
+`Entry<K, V> { key: K, value: V }` is exposed by `map` (use `map { Entry }`
+or qualify `map.Entry` after using `map`). It is not a prelude type.
 
 | `Set<T>` (`set.*`) | Result |
 |---|---|
@@ -381,7 +386,7 @@ or qualify `map.Entry` after importing `map`). It is not a prelude type.
 
 ## `Dict<V>` (`dict`)
 
-`Dict` is exported by `dict` and requires `dict :: import "std"` for the type
+`Dict` is exposed by `dict` and requires `dict :: use "std"` for the type
 name and operations. It has `Utf8` keys and preserves insertion order. It is
 built from a core literal: `["a": 1, "b": 2]`, or `[:]` for empty.
 
@@ -402,8 +407,8 @@ existing key keeps its position and replaces the value.
 ## `Option<T>` (`option`) and `Result<T, E>` (`result`)
 
 `Option`/`Result` types, `T?`, `Some`, `None`, `Ok`, and `Err` are core. The
-helper functions below require `option :: import "std"` or
-`result :: import "std"` (receiver sugar is gated the same way).
+helper functions below require `option :: use "std"` or
+`result :: use "std"` (receiver sugar is gated the same way).
 
 | `Option<T>` (`option.*`) | Result |
 |---|---|
@@ -426,9 +431,9 @@ There is no `result.unwrap`; use `match`, `?`, or `unwrap_or`.
 
 ## `json`
 
-All JSON types and functions require importing `json` from `std` (either as a
-qualifier, `json :: import "std"`, or with an item list such as
-`json { Value, JsonNumber } :: import "std"`).
+All JSON types and functions require using `json` from `std` (either as a
+qualifier, `json :: use "std"`, or with an item list such as
+`json { Value, JsonNumber } :: use "std"`).
 
 | Call (`json.*`) | Result |
 |---|---|
@@ -437,7 +442,7 @@ qualifier, `json :: import "std"`, or with an item list such as
 | `pretty(value, indent)` | `Utf8` (`indent: U64`) |
 | `number(text)` | `Option<JsonNumber>`; validates a JSON number lexeme |
 
-`JsonNumber` is exported by `json` and stores the exact JSON number lexeme
+`JsonNumber` is exposed by `json` and stores the exact JSON number lexeme
 (including `1.50`, `-0`, and `1e2`) and accepts the full JSON number grammar
 including exponents. `json.parse` classifies number tokens by lexeme: an integer
 token fitting `I64` becomes `Value.Int(I64)`; every other valid number token
@@ -451,10 +456,10 @@ strings, trailing garbage, and nesting deeper than 128 fail.
 `json.stringify` accepts only `Value`; `json.parse` never returns `Bytes`;
 `Bytes` is not JSON data.
 
-`Value` is the enum exported by the `json` package:
+`Value` is the enum exposed by the `json` package:
 
 ```lt
-export Value :: enum {
+Value :: enum {
   Null
   Bool(Bool)
   Int(I64)
@@ -474,8 +479,8 @@ be represented at the contextual `(S, W)`.
 
 `eq.eq(a, b)` and `eq.ne(a, b)` are the generic equality operations and always
 return `Bool`; the operators `==` and `!=` are core sugar and work without an
-import. Explicit calls require `eq :: import "std"`. `ord.cmp(a, b)` requires
-`ord :: import "std"` and returns `Ordering`, an enum exported by `ord`;
+use declaration. Explicit calls require `eq :: use "std"`. `ord.cmp(a, b)` requires
+`ord :: use "std"` and returns `Ordering`, an enum exported by `ord`;
 `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values.
 `ord.lt`/`le`/`gt`/`ge(a, b)` return `Bool` and back the comparison operators;
 explicit calls require `ord`. These operations accept plain values only, require
@@ -499,7 +504,7 @@ structural data. There is no hidden `value` prelude.
 
 ## `expect`
 
-Only valid inside a `test` block, and the package must import `expect` from `std`:
+Only valid inside a `test` block, and the package must use `expect :: use "std"`:
 
 | Call | Meaning |
 |---|---|
@@ -520,23 +525,26 @@ Only valid inside a `test` block, and the package must import `expect` from `std
 - Imported stdlib type names (`List`, `Map`, `Dict`, `Set`, `Entry`,
   `Ordering`, `Rounding`, `Value`, `JsonNumber`) are **not** reserved; they are
   ordinary exported names of their packages.
-- Active syntax keywords are `package`, `import`, `export`, `api`, `struct`,
+- Active syntax keywords are `package`, `expose`, `use`, `api`, `abi`, `struct`,
   `enum`, `test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`,
-  `while`, `match`, plus `true`, `false`, `None`, `_`. `as` is contextual only in
-  alias positions; `from` is freed and is an ordinary identifier.
+  `while`, `match`, plus `true`, `false`, `None`, `_`. `to` is contextual only in
+  exposure clauses; `as` is contextual only in alias positions; `from`, `import`, and
+  `export` are ordinary identifiers.
 
 ## Complete example
 
 ```lt
 ledger :: package {
-  list { List }, utf8 :: import "std"
+  list { List }, utf8 :: use "std"
 
-  export api total :: (amounts: List<Decimal<2, I64>>) -> Result<Decimal<2, I64>, NumError> {
+  total :: api (amounts: List<Decimal<2, I64>>) -> Result<Decimal<2, I64>, NumError> {
     list.fold(amounts, 0.00, (sum, amount) => sum + amount)
   }
 
-  export api parse_total :: (text: Utf8) -> Option<Decimal<2, I64>> {
+  parse_total :: api (text: Utf8) -> Option<Decimal<2, I64>> {
     utf8.parse_decimal(text)
   }
+
+  expose { parse_total, total }
 }
 ```

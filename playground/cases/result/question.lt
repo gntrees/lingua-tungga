@@ -1,14 +1,14 @@
 question :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
-  export api number :: (text: Utf8) -> Result<I64, Utf8> {
+  number :: api (text: Utf8) -> Result<I64, Utf8> {
     match text.parse_int() {
       Some(value) => Ok(value)
       None => Err("not a number")
     }
   }
 
-  export api double :: (text: Utf8) -> Result<I64, Utf8> {
+  double :: api (text: Utf8) -> Result<I64, Utf8> {
     value :: number(text)?
     match value * 2 {
       Ok(doubled) => Ok(doubled)
@@ -27,4 +27,6 @@ question :: package {
   propagates_error :: test {
     expect.eq(double("x"), Err("not a number"))
   }
+
+  expose { double, number }
 }

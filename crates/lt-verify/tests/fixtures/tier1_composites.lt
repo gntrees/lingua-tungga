@@ -1,24 +1,29 @@
 composites :: package {
-  list { List } :: import "std"
-  export api CompositePair :: struct {
+  list { List } :: use "std"
+
+  CompositePair :: api struct {
     a: I64
     b: Bool
   }
 
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Rgb(U8, U8)
   }
 
-  export api combo :: (o: Option<I64>, r: Result<I64, U8>, xs: List<U8>, p: CompositePair, c: Color, x: I128, y: U128) -> I64
+  combo :: api (o: Option<I64>, r: Result<I64, U8>, xs: List<U8>, p: CompositePair, c: Color, x: I128, y: U128) -> I64
     ensures true
-  { 0 }
+  {
+    0
+  }
 
-  export api option_echo :: (o: Option<I64>) -> Option<I64>
+  option_echo :: api (o: Option<I64>) -> Option<I64>
     ensures out == o
-  { o }
+  {
+    o
+  }
 
-  export api result_ok :: (r: Result<I64, U8>) -> Bool
+  result_ok :: api (r: Result<I64, U8>) -> Bool
     ensures out == true || out == false
   {
     match r {
@@ -27,46 +32,83 @@ composites :: package {
     }
   }
 
-  export api list_echo :: (xs: List<I64>) -> List<I64>
+  list_echo :: api (xs: List<I64>) -> List<I64>
     ensures out == xs
-  { xs }
+  {
+    xs
+  }
 
-  export api pair_echo :: (p: CompositePair) -> CompositePair
+  pair_echo :: api (p: CompositePair) -> CompositePair
     requires p.a >= -1000000
     ensures out == p
-  { p }
+  {
+    p
+  }
 
-  export api color_echo :: (c: Color) -> Color
+  color_echo :: api (c: Color) -> Color
     ensures out == c
-  { c }
+  {
+    c
+  }
 
-  export api wide_echo :: (x: I128, y: U128) -> I128
+  wide_echo :: api (x: I128, y: U128) -> I128
     ensures out == x
-  { x }
+  {
+    x
+  }
 
-  export api u128_max :: () -> U128
+  u128_max :: api () -> U128
     ensures out == 340282366920938463463374607431768211455
-  { 340282366920938463463374607431768211455 }
+  {
+    340282366920938463463374607431768211455
+  }
 
-  export api numerr_echo :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  numerr_echo :: api (r: Result<I64, NumError>) -> Result<I64, NumError>
     ensures true
-  { r }
+  {
+    r
+  }
 
   hidden :: (p: CompositePair, o: Option<I64>) -> I64
     requires p.a >= 0
     assume p.a >= 0
     ensures out == 0
-  { 0 }
+  {
+    0
+  }
 
-  export api option_ctor :: (x: I64) -> Option<I64>
+  option_ctor :: api (x: I64) -> Option<I64>
     ensures out == Some(x)
-  { Some(x) }
+  {
+    Some(x)
+  }
 
-  export api color_ctor :: (x: U8) -> Color
+  color_ctor :: api (x: U8) -> Color
     ensures out == Color.Rgb(x, x) || out == Color.Red
-  { Color.Rgb(x, x) }
+  {
+    Color.Rgb(x, x)
+  }
 
-  export api empty_list :: () -> List<I64>
+  empty_list :: api () -> List<I64>
     ensures out == []
-  { [] }
+  {
+    []
+  }
+
+  expose {
+    Color,
+    CompositePair,
+    color_ctor,
+    color_echo,
+    combo,
+    empty_list,
+    list_echo,
+    numerr_echo,
+    option_ctor,
+    option_echo,
+    pair_echo,
+    result_ok,
+    u128_max,
+    wide_echo,
+  }
 }

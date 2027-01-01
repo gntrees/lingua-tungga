@@ -1,23 +1,23 @@
 struct_patterns :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
-  export Tagged :: struct {
+  Tagged :: struct {
     label: Utf8
     point: Point
   }
 
-  export quadrant :: (p: Point) -> Utf8 {
+  quadrant :: (p: Point) -> Utf8 {
     match p {
       Point { x, y } => `mixed ${x} ${y}`
     }
   }
 
-  export label :: (t: Tagged) -> Utf8 {
+  label :: (t: Tagged) -> Utf8 {
     match t {
       Tagged { label, point: Point { x, y } } => `${label}:${x},${y}`
     }
@@ -27,4 +27,6 @@ struct_patterns :: package {
     expect.eq(quadrant(Point(x: 1, y: 2)), "mixed 1 2")
     expect.eq(label(Tagged(label: "a", point: Point(x: 1, y: 2))), "a:1,2")
   }
+
+  expose { Point, Tagged, label, quadrant }
 }

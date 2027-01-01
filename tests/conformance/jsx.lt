@@ -1,16 +1,16 @@
 jsx :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export Label :: struct {
+  Label :: struct {
     value: Utf8
     children: List<Utf8>
   }
 
-  export make_label :: (prefix: Utf8, text: Utf8) -> Label {
+  make_label :: (prefix: Utf8, text: Utf8) -> Label {
     <Label value="prefix">{prefix}</Label>
   }
 
-  export plain :: () -> Label {
+  plain :: () -> Label {
     <Label value="plain"></Label>
   }
 
@@ -23,4 +23,6 @@ jsx :: package {
   empty_children :: test {
     expect.eq(plain().children.len(), 0)
   }
+
+  expose { Label, make_label, plain }
 }

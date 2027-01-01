@@ -1,7 +1,7 @@
 c_edges :: package {
-  dict { Dict }, expect, option, result :: import "std"
+  dict { Dict }, expect, option, result :: use "std"
 
-  export make_adder :: (n: I64) -> (I64) -> I64 {
+  make_adder :: (n: I64) -> (I64) -> I64 {
     (x) => result.unwrap_or(x + n, 0)
   }
 
@@ -9,7 +9,7 @@ c_edges :: package {
     done :: x > 0
   }
 
-  export finish :: (x: I64) {
+  finish :: (x: I64) {
     log(x)
   }
 
@@ -64,4 +64,6 @@ c_edges :: package {
     }
     expect.true(true)
   }
+
+  expose { finish, make_adder }
 }

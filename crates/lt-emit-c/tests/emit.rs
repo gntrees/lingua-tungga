@@ -35,12 +35,14 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 fn upper_snake_bindings_keep_uppercase_and_prefixes() {
     let src = r#"
 money :: package {
-  export MAX_AMOUNT: I64 :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
   LIMIT: I64 :: 42
 
-  export read :: () -> I64 {
+  read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
+
+  expose { MAX_AMOUNT, read }
 }
 "#;
     let files = emit(&[("money.lt", src)], "money.lt");
@@ -62,11 +64,13 @@ money :: package {
 
     let qualified = r#"
 app :: package {
-  money :: import
+  money :: use
 
-  export total :: () -> I64 {
+  total :: () -> I64 {
     money.MAX_AMOUNT
   }
+
+  expose { total }
 }
 "#;
     let files = emit(&[("money.lt", src), ("app.lt", qualified)], "app.lt");
@@ -88,7 +92,7 @@ keywords :: package {
 
   static :: (x: I64) -> I64 { x }
 
-  export run :: (static: I64, self: I64) -> I64 {
+  run :: (static: I64, self: I64) -> I64 {
     local_static :: if static == self { static } else { self }
     if S(static: local_static, self: self).static == local_static {
       S(static: local_static, self: self).static
@@ -96,6 +100,8 @@ keywords :: package {
       local_static
     }
   }
+
+  expose { run }
 }
 "#;
     let files = emit(&[("keywords.lt", src)], "keywords.lt");
@@ -114,12 +120,14 @@ keywords :: package {
 fn unguarded_simple_option_match_uses_compact_branch_chain() {
     let src = r#"
 compact_option :: package {
-  export unwrap_or_zero :: (v: Option<I64>) -> I64 {
+  unwrap_or_zero :: (v: Option<I64>) -> I64 {
     match v {
       Some(n) => n
       None => 0
     }
   }
+
+  expose { unwrap_or_zero }
 }
 "#;
     let files = emit(&[("compact_option.lt", src)], "compact_option.lt");
@@ -142,12 +150,14 @@ compact_option :: package {
 fn unguarded_simple_result_match_uses_compact_branch_chain() {
     let src = r#"
 compact_result :: package {
-  export ok_or_zero :: (v: Result<I64, Utf8>) -> I64 {
+  ok_or_zero :: (v: Result<I64, Utf8>) -> I64 {
     match v {
       Ok(n) => n
       Err(_) => 0
     }
   }
+
+  expose { ok_or_zero }
 }
 "#;
     let files = emit(&[("compact_result.lt", src)], "compact_result.lt");
@@ -170,13 +180,15 @@ compact_result :: package {
 fn guarded_match_keeps_matched_flag_path() {
     let src = r#"
 guarded_match :: package {
-  export positive_or_zero :: (v: Option<I64>) -> I64 {
+  positive_or_zero :: (v: Option<I64>) -> I64 {
     match v {
       Some(n) if n > 0 => n
       Some(_) => 0
       None => 0
     }
   }
+
+  expose { positive_or_zero }
 }
 "#;
     let files = emit(&[("guarded_match.lt", src)], "guarded_match.lt");
@@ -193,12 +205,14 @@ guarded_match :: package {
 fn a_direct_match_arm_is_block_scoped_for_shadowing() {
     let src = r#"
 shadow_match :: package {
-  export shadow :: (c: Option<I64>) -> Option<I64> {
+  shadow :: (c: Option<I64>) -> Option<I64> {
     other: Option<I64> := Some(1)
     match c {
       other => other
     }
   }
+
+  expose { shadow }
 }
 "#;
     let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt");
@@ -218,13 +232,15 @@ shadow_match :: package {
 fn nested_patterns_keep_the_matched_flag() {
     let src = r#"
 nested :: package {
-  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+  unwrap :: (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 1
       None => -1
     }
   }
+
+  expose { unwrap }
 }
 "#;
     let files = emit(&[("nested.lt", src)], "nested.lt");
@@ -237,19 +253,21 @@ nested :: package {
 fn an_irrefutable_arm_drops_later_arms() {
     let src = r#"
 catch_all :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
     Blue
   }
 
-  export pick :: (c: Color) -> I64 {
+  pick :: (c: Color) -> I64 {
     match c {
       Color.Red => 1
       other => 2
       Color.Blue => 3
     }
   }
+
+  expose { Color, pick }
 }
 "#;
     let files = emit(&[("catch_all.lt", src)], "catch_all.lt");
@@ -264,14 +282,16 @@ catch_all :: package {
 
 const NATIVE_FS: &str = r#"
 fs :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (file: File, path: Utf8) -> Utf8
-  export close :: (file: File)
+  read :: (file: File, path: Utf8) -> Utf8
+  close :: (file: File)
+
+  expose { File, MAX_PATH, close, read }
 }
 "#;
 
@@ -341,27 +361,29 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
 const RUNTIME_CHECKS: &str = r#"
 check_demo :: package {
 
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export api Small :: struct {
+Small :: api struct {
   n: U8
 } invariant self.n > 0 && n < 10
 
-export api Signed :: struct {
+Signed :: api struct {
   n: I64
 } invariant n >= 0
 
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
 
 Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+expose { Color, Month, Range, Signed, Small }
 
 }
 "#;

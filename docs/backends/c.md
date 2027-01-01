@@ -90,7 +90,7 @@ helpers (`utf8_to_cstr`, `utf8_from_cstr`) that do not carry NUL.
 ## Contract names and ownership
 
 In the native target, `api` declarations keep their stable names (`shop_Book`,
-`shop_parse`). Everything else, including an `export` without `api`, is prefixed
+`shop_parse`). Everything else, including an exposed declaration without `api`, is prefixed
 `Lt_<package>_<name>` so it is not mistaken for the contract. In the `api abi`
 surface, ABI-generated public C names are namespaced with `lt_abi_` to coexist
 with native `lt_api.h` output: procedures use `lt_abi_<package>_<name>` (for
@@ -149,14 +149,15 @@ bash scripts/example-c.sh
 ## Self-contained C ABI (`api abi`)
 
 `api abi` is the opt-in refinement of `api` for C consumers; syntax is
-`[export] api abi Name :: ...` only (`abi` is an active keyword and requires bare
-`api`). It marks `struct`, `enum`, `handle`, and procedures. Bare `export abi`,
-`export api ffi_safe`, `api(convert) abi`, `api(trap) abi`, `api abi(convert)`, and
-`abi` on bindings, tests, imports, or `native { ... }` packages are rejected. `export`
-remains LT import visibility; `api abi` is contract membership plus ABI export. There
-is no convert/trap mode. C ABI v1 is export-only: importing C foreign functions into
-LT, collections across the ABI, and per-symbol symbol versioning are deferred beyond
-v1.
+`Name [<Generics>] :: api abi ...` only (Name first, `api abi` after `::`; `abi` is an
+active keyword and requires bare `api`). It marks `struct`, `enum`, `handle`, and
+procedures. Old prefix forms (`export api abi Name :: ...`, `api abi Name :: ...`),
+bare `abi`/`export abi`, `api ffi_safe`, `api(convert) abi`, `api(trap) abi`,
+`api abi(convert)`, and `abi` on bindings, tests, use declarations, or `native { ... }`
+packages are rejected. Listing a declaration in `expose` remains LT import visibility;
+`api abi` is contract membership plus ABI export. There is no convert/trap mode. C ABI
+v1 is export-only: importing C foreign functions into LT, collections across the ABI,
+and per-symbol symbol versioning are deferred beyond v1.
 
 ### Types and layout v1
 

@@ -1,7 +1,7 @@
 equality :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
@@ -10,4 +10,6 @@ equality :: package {
     expect.eq(Point(x: 1, y: 2), Point(x: 1, y: 2))
     expect.not_equal(Point(x: 1, y: 2), Point(x: 1, y: 3))
   }
+
+  expose { Point }
 }

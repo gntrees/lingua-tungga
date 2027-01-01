@@ -40,13 +40,17 @@ function PlaygroundPreview(props: { embedded?: boolean }) {
             </div>
             <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-foreground/90">
               <code>{`playground :: package {
-  export answer :: () -> Int {
+  expect :: use "std"
+
+  answer :: () -> I64 {
     42
   }
 
   answers :: test {
     expect.eq(answer(), 42)
   }
+
+  expose { answer }
 }`}</code>
             </pre>
           </div>

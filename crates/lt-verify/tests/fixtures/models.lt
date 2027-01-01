@@ -3,6 +3,7 @@ models :: package {
     Shut
     Open
   }
+
   Action :: enum {
     Inner
     Outer
@@ -13,7 +14,7 @@ models :: package {
     outer: Door
   }
 
-  export step_inner :: (s: AirlockState) -> AirlockState {
+  step_inner :: (s: AirlockState) -> AirlockState {
     if s.inner == Door.Shut {
       AirlockState(inner: Door.Open, outer: s.outer)
     } else {
@@ -21,7 +22,7 @@ models :: package {
     }
   }
 
-  export step_outer :: (s: AirlockState) -> AirlockState {
+  step_outer :: (s: AirlockState) -> AirlockState {
     if s.outer == Door.Shut {
       AirlockState(inner: s.inner, outer: Door.Open)
     } else {
@@ -34,7 +35,11 @@ models :: package {
     action: Action
     init: [AirlockState(inner: Door.Shut, outer: Door.Shut)]
     actions: (s) => [Action.Inner, Action.Outer]
-    step: (s, a) => if a == Action.Inner { Some(step_inner(s)) } else { Some(step_outer(s)) }
+    step: (s, a) => (if a == Action.Inner {
+      Some(step_inner(s))
+    } else {
+      Some(step_outer(s))
+    })
     check: (s) => !(s.inner == Door.Open && s.outer == Door.Open)
     limits: Limits(max_states: 100)
   }
@@ -54,8 +59,14 @@ models :: package {
     action: Action
     init: [Door.Shut]
     actions: (s) => [Action.Inner]
-    step: (s, a) => if s == Door.Shut { Some(Door.Open) } else { None }
+    step: (s, a) => (if s == Door.Shut {
+      Some(Door.Open)
+    } else {
+      None
+    })
     check: (s) => s == Door.Open || s == Door.Shut
     limits: Limits(max_states: 100)
   }
+
+  expose { step_inner, step_outer }
 }

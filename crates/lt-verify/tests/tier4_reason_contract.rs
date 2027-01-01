@@ -52,9 +52,9 @@ fn constructs_for<'a>(obs: &'a [Obligation], proc: &str) -> Vec<&'a Obligation> 
 #[test]
 fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
     let src = r#"narrow_demo :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: refine U8 where self >= 1 && self <= 12
 
-  export api use_match :: (n: U8) -> U8
+  use_match :: api (n: U8) -> U8
     ensures out >= 1
   {
     match check_month(n) {
@@ -63,7 +63,7 @@ fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
     }
   }
 
-  export api use_is_some :: (n: U8) -> Month
+  use_is_some :: api (n: U8) -> Month
   {
     if check_month(n).is_some() {
       n
@@ -72,7 +72,7 @@ fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
     }
   }
 
-  export api use_ne_none :: (n: U8) -> Month
+  use_ne_none :: api (n: U8) -> Month
   {
     if check_month(n) != None {
       n
@@ -81,7 +81,7 @@ fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
     }
   }
 
-  export api narrowed_value_fails_when_unproven :: (n: U8) -> U8
+  narrowed_value_fails_when_unproven :: api (n: U8) -> U8
     ensures out >= 2
   {
     match check_month(n) {
@@ -89,6 +89,8 @@ fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
       None => 2
     }
   }
+
+  expose { Month, narrowed_value_fails_when_unproven, use_is_some, use_match, use_ne_none }
 }"#;
     let by = smt_obs(src);
     for id in [
@@ -122,8 +124,8 @@ fn tier4_symbolic_check_narrowing_match_and_condition_patterns() {
 #[test]
 fn tier4_construction_obligations_cover_let_assign_call_field_enum_and_return() {
     let src = r#"construct_demo :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
-  export api Range :: struct {
+  Month :: refine U8 where self >= 1 && self <= 12
+  Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
@@ -133,7 +135,7 @@ fn tier4_construction_obligations_cover_let_assign_call_field_enum_and_return() 
   Wrap :: enum {
     Box(Month)
   }
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Blue
   } invariant self == Color.Red
@@ -144,54 +146,54 @@ fn tier4_construction_obligations_cover_let_assign_call_field_enum_and_return() 
     ensures true
   { n }
 
-  export api let_ok :: (n: U8) -> U8
+  let_ok :: api (n: U8) -> U8
     requires n >= 1 && n <= 12
     ensures out == n
   {
     m: Month := n
     m
   }
-  export api let_bad :: (n: U8) -> U8
+  let_bad :: api (n: U8) -> U8
     ensures true
   {
     m: Month := n
     m
   }
-  export api assign_bad :: (n: U8) -> U8
+  assign_bad :: api (n: U8) -> U8
     ensures true
   {
     m: Month := 1
     m = n
     m
   }
-  export api call_arg_bad :: (n: U8) -> U8
+  call_arg_bad :: api (n: U8) -> U8
     ensures true
   { consume_month(n) }
-  export api call_return_bad :: (n: U8) -> Month
+  call_return_bad :: api (n: U8) -> Month
     ensures true
   { mk_bad(n) }
-  export api range_ctor_bad :: (lo: I64, hi: I64) -> Range
+  range_ctor_bad :: api (lo: I64, hi: I64) -> Range
     ensures true
   { Range(lo: lo, hi: hi) }
-  export api field_ctor_bad :: (n: U8) -> Holder
+  field_ctor_bad :: api (n: U8) -> Holder
     ensures true
   { Holder(m: n) }
-  export api field_ctor_ok :: (n: U8) -> Holder
+  field_ctor_ok :: api (n: U8) -> Holder
     requires n >= 1 && n <= 12
     ensures true
   { Holder(m: n) }
-  export api enum_payload_bad :: (n: U8) -> Wrap
+  enum_payload_bad :: api (n: U8) -> Wrap
     ensures true
   { Wrap.Box(n) }
-  export api return_range_bad :: (lo: I64, hi: I64) -> Range
+  return_range_bad :: api (lo: I64, hi: I64) -> Range
     ensures true
   {
     return Range(lo: lo, hi: hi)
   }
-  export api enum_ctor_bad :: () -> Color
+  enum_ctor_bad :: api () -> Color
     ensures true
   { Color.Blue }
-  export api range_from_check :: (lo: I64, hi: I64) -> Range
+  range_from_check :: api (lo: I64, hi: I64) -> Range
     requires lo <= hi
   {
     match check_range(lo, hi) {
@@ -199,6 +201,8 @@ fn tier4_construction_obligations_cover_let_assign_call_field_enum_and_return() 
       None => Range(lo: 0, hi: 0)
     }
   }
+
+  expose { Color, Month, Range, assign_bad, call_arg_bad, call_return_bad, enum_ctor_bad, enum_payload_bad, field_ctor_bad, field_ctor_ok, let_bad, let_ok, range_ctor_bad, range_from_check, return_range_bad }
 }"#;
     let pkg = parse_program_lenient(src).expect("lenient parse");
     let verifier = Verifier::new(&pkg, "inline.lt");
@@ -348,14 +352,16 @@ fn a9_reason_contract_scoping_and_rendering() {
 #[test]
 fn a9_public_predicate_and_generic_reasons_are_failed_error_level() {
     let src = r#"reason_demo :: package {
-  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
-  export api Gen<T> :: refine U8 where self >= 1 && self <= 12
-  export api Box<T> :: struct {
+  Bad :: api refine U8 where if self > 0 { self <= 12 } else { false }
+  Gen<T> :: api refine U8 where self >= 1 && self <= 12
+  Box<T> :: api struct {
     value: T
   } invariant true
-  export api Color :: enum {
+  Color :: api enum {
     Red
   } invariant if self == Color.Red { true } else { false }
+
+  expose { Bad, Box, Color, Gen }
 }"#;
     let by = smt_obs(src);
     for (id, code) in [
@@ -397,9 +403,11 @@ fn a9_public_predicate_and_generic_reasons_are_failed_error_level() {
 #[test]
 fn a9_unknown_reason_strict_and_allow_exit_codes_and_human_output() {
     let src = r#"unknown_reason_cli :: package {
-  export api bits :: (x: I64) -> I64
+  bits :: api (x: I64) -> I64
     ensures out == (x << 1)
   { x }
+
+  expose { bits }
 }"#;
     let path = temp_file("unknown-reason", "unknown.lt", src);
     let path_s = path.to_string_lossy().to_string();
@@ -429,12 +437,14 @@ fn a9_unknown_reason_strict_and_allow_exit_codes_and_human_output() {
 #[test]
 fn run_verify_receipt_keeps_old_valid_contracts_green() {
     let src = r#"ok_demo :: package {
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo && out <= hi
   {
     if x < lo { lo } else if x > hi { hi } else { x }
   }
+
+  expose { clamp }
 }"#;
     let path = temp_file("ok", "ok.lt", src);
     let opts = CliOptions {
@@ -458,14 +468,16 @@ fn run_verify_receipt_keeps_old_valid_contracts_green() {
 #[test]
 fn a9_public_predicate_failures_emit_on_all_levels_and_strict_parse_rejects() {
     let src = r#"reason_all :: package {
-  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
-  export api Gen<T> :: refine U8 where self >= 1 && self <= 12
-  export api Box<T> :: struct {
+  Bad :: api refine U8 where if self > 0 { self <= 12 } else { false }
+  Gen<T> :: api refine U8 where self >= 1 && self <= 12
+  Box<T> :: api struct {
     value: T
   } invariant true
-  export api Color :: enum {
+  Color :: api enum {
     Red
   } invariant if self == Color.Red { true } else { false }
+
+  expose { Bad, Box, Color, Gen }
 }"#;
     let err = parse_program(src).expect_err("strict parse must reject public bad predicates");
     assert!(err.contains("unsupported-predicate"), "{err}");
@@ -566,23 +578,27 @@ fn a9_public_predicate_failures_emit_on_all_levels_and_strict_parse_rejects() {
 #[test]
 fn a9_imported_public_bad_predicate_obligation_and_function_reason_mapping() {
     let base_src = r#"base :: package {
-  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
-  export api Gen<T> :: refine U8 where self >= 1 && self <= 12
+  Bad :: api refine U8 where if self > 0 { self <= 12 } else { false }
+  Gen<T> :: api refine U8 where self >= 1 && self <= 12
+
+  expose { Bad, Gen }
 }"#;
     let base_path = temp_file("imported-bad", "base.lt", base_src);
     let app_path = base_path.parent().unwrap().join("app.lt");
     fs::write(
         &app_path,
         r#"app :: package {
-  base as b :: import
+  base as b :: use
 
   take :: (m: b.Bad) -> U8
     ensures true
   { 1 }
 
-  export api mk :: (n: U8) -> b.Bad
+  mk :: api (n: U8) -> b.Bad
     ensures true
   { n }
+
+  expose { mk }
 }
 "#,
     )
@@ -676,12 +692,14 @@ fn a9_imported_public_bad_predicate_obligation_and_function_reason_mapping() {
 #[test]
 fn a9_generic_unsupported_spec_expr_normalizes_to_unsupported_construct() {
     let src = r#"s2_demo :: package {
-  export api pick :: (x: I64) -> I64
+  pick :: api (x: I64) -> I64
     ensures true
   {
     y := if x > 0 { 1 } else { 0 }
     y
   }
+
+  expose { pick }
 }"#;
     let pkg = parse_program(src).expect("strict s2 package");
     let obs: BTreeMap<String, Obligation> = Verifier::new(&pkg, "inline.lt")

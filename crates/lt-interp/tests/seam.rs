@@ -8,9 +8,11 @@ use lt_interp::{
 use lt_ir::{lower_program, IrProgram};
 
 const SOURCE: &str = r#"seam_math :: package {
-  export add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
-  export divide :: (a: I64, b: I64) -> Result<I64, NumError> { a / b }
-  export answer :: () -> I64 { 42 }
+  add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
+  divide :: (a: I64, b: I64) -> Result<I64, NumError> { a / b }
+  answer :: () -> I64 { 42 }
+
+  expose { add8, answer, divide }
 }
 "#;
 

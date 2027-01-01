@@ -1,8 +1,8 @@
 qualified :: package {
-  enums :: import
-  expect :: import "std"
+  enums :: use
+  expect :: use "std"
 
-  export bump :: (shape: enums.Shape) -> Result<enums.Shape, NumError> {
+  bump :: (shape: enums.Shape) -> Result<enums.Shape, NumError> {
     match shape {
       enums.Shape.Point => Ok(enums.Shape.Circle(1))
       enums.Shape.Circle(radius) => Ok(enums.Shape.Circle((radius + 1)?))
@@ -10,7 +10,7 @@ qualified :: package {
     }
   }
 
-  export describe :: (shape: enums.Shape) -> Utf8 {
+  describe :: (shape: enums.Shape) -> Utf8 {
     match shape {
       enums.Shape.Point => "point"
       enums.Shape.Circle(radius) => `circle ${radius}`
@@ -27,4 +27,6 @@ qualified :: package {
     expect.eq(describe(enums.Shape.Point), "point")
     expect.eq(describe(enums.Shape.Circle(2)), "circle 2")
   }
+
+  expose { bump, describe }
 }

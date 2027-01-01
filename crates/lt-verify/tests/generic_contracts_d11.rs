@@ -34,7 +34,7 @@ fn cli(args: &[&str]) -> std::process::Output {
 }
 
 const GENERIC_SRC: &str = r#"gen_contract :: package {
-  export api identity<T> :: (x: T) -> T
+  identity<T> :: api (x: T) -> T
     requires true
     ensures out == x
   { x }
@@ -44,15 +44,17 @@ const GENERIC_SRC: &str = r#"gen_contract :: package {
     ensures out == x
   { x }
 
-  export api generic_call :: (x: I64) -> I64
+  generic_call :: api (x: I64) -> I64
     requires helper(x) == x
     ensures out == x
   { x }
 
-  export api ok_free :: (x: I64) -> I64
+  ok_free :: api (x: I64) -> I64
     requires x >= -100
     ensures out == x
   { x }
+
+  expose { generic_call, identity, ok_free }
 }
 "#;
 
@@ -254,10 +256,12 @@ fn helper_decreases_calling_generic_procedure_is_conservatively_generic() {
   helper :: (x: I64) -> I64
     decreases gen(x)
   { x }
-  export api f :: (x: I64) -> I64
+  f :: api (x: I64) -> I64
     requires helper(x) == x
     ensures out == x
   { x }
+
+  expose { f }
 }
 "#;
     let p = parse_program(src).expect("parse decr fixture");
@@ -279,11 +283,13 @@ fn imported_helper_owner_context_detects_generic_with_shadowing_package() {
     fs::write(
         &apkg,
         r#"apkg :: package {
-  export gen<T> :: (x: T) -> I64 { 0 }
-  export wrap :: (x: I64) -> I64
+  gen<T> :: (x: T) -> I64 { 0 }
+  wrap :: (x: I64) -> I64
     requires gen(x) == 0
     ensures out == x
   { x }
+
+  expose { gen, wrap }
 }
 "#,
     )
@@ -291,13 +297,15 @@ fn imported_helper_owner_context_detects_generic_with_shadowing_package() {
     fs::write(
         &app,
         r#"app :: package {
-  apkg as a :: import
+  apkg as a :: use
 
-  export gen :: (x: I64) -> I64 { 0 }
-  export api f :: (x: I64) -> I64
+  gen :: (x: I64) -> I64 { 0 }
+  f :: api (x: I64) -> I64
     requires a.wrap(x) == x
     ensures out == x
   { x }
+
+  expose { f, gen }
 }
 "#,
     )

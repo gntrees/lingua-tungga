@@ -55,27 +55,27 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 const USER: &str = r#"
 user :: package {
 
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
 }
 
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Utf8 {
+greet :: (u: User) -> Utf8 {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Result<I64, NumError> {
+older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Utf8 {
+label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -83,10 +83,11 @@ export label :: (u: User) -> Utf8 {
   }
 }
 
-export anonymous :: () -> User {
+anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Admin)
 }
 
+  expose { Role, User, anonymous, greet, label, older }
 }
 "#;
 
@@ -156,27 +157,28 @@ fn imports_between_modules_use_go_import_paths() {
 
 const VALIDATOR: &str = r#"
 validator :: package {
-  user { User } :: import
-  list { List } :: import "std"
+  user { User } :: use
+  list { List } :: use "std"
 
-export check :: (u: User) -> Result<User, Utf8> {
+check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export describe :: (u: User) -> Utf8 {
+describe :: (u: User) -> Utf8 {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export all :: (users: List<User>) -> List<Result<User, Utf8>> {
+all :: (users: List<User>) -> List<Result<User, Utf8>> {
   users.map((u) => check(u))
 }
 
+  expose { all, check, describe }
 }
 "#;
 
@@ -184,7 +186,7 @@ export all :: (users: List<User>) -> List<Result<User, Utf8>> {
 fn option_and_result_use_variants() {
     let src = r#"
 main :: package {
-  utf8 { parse_int } :: import "std"
+  utf8 { parse_int } :: use "std"
 
 go :: (value: Option<I64>) -> Option<I64> {
   inner :: value?
@@ -260,7 +262,7 @@ clamp :: (value: Option<I64>) -> I64 {
 fn lambdas_carry_parameter_and_result_types() {
     let src = r#"
 main :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
 total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
@@ -284,14 +286,15 @@ doubled :: (xs: List<I64>) -> List<I64> {
 fn tests_become_go_test_functions() {
     let src = r#"
 suite :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
+add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
 }
 
+  expose { add }
 }
 "#;
     let files = emit(&[("suite.lt", src)], "suite.lt", true);
@@ -331,7 +334,7 @@ fn emission_is_deterministic() {
 fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
-  display { to_string } :: import "std"
+  display { to_string } :: use "std"
 
 f :: (x: I64) -> Utf8 {
   x.to_string()
@@ -349,7 +352,7 @@ f :: (x: I64) -> Utf8 {
 const GENERIC_ENUM: &str = r#"
 a :: package {
 
-export MaybeBox<T> :: enum {
+MaybeBox<T> :: enum {
   Empty
   Value(T)
 }
@@ -365,6 +368,7 @@ unwrap :: (value: MaybeBox<I64>) -> I64 {
   }
 }
 
+  expose { MaybeBox }
 }
 "#;
 
@@ -393,18 +397,19 @@ fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
     let body = r#"
 a :: package {
 
-export Color :: enum {
+Color :: enum {
   Red
   Green
 }
 
-export pick :: (c: Color) -> Color {
+pick :: (c: Color) -> Color {
   match c {
     Red => c
     other => other
   }
 }
 
+  expose { Color, pick }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -421,17 +426,18 @@ fn a_named_catch_all_arm_over_a_struct_binds_the_value_directly() {
     let body = r#"
 a :: package {
 
-export Point :: struct {
+Point :: struct {
   x: I64
 }
 
-export pick :: (p: Point) -> I64 {
+pick :: (p: Point) -> I64 {
   match p {
     Point { x } => x
     other => 0
   }
 }
 
+  expose { Point, pick }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -448,14 +454,15 @@ fn an_inferred_lambda_takes_the_concrete_parameter_type() {
     let body = r#"
 a :: package {
 
-export apply<T> :: (f: (T) -> T, x: T) -> T {
+apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export main :: () -> I64 {
+main :: () -> I64 {
   apply((v) => v, 1)
 }
 
+  expose { apply, main }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -471,23 +478,24 @@ fn a_struct_payload_is_cast_before_its_fields_are_read() {
     let body = r#"
 a :: package {
 
-export Point :: struct {
+Point :: struct {
   x: I64
   y: I64
 }
 
-export Maybe :: enum {
+Maybe :: enum {
   At(Point)
   Nowhere
 }
 
-export f :: (m: Maybe) -> I64 {
+f :: (m: Maybe) -> I64 {
   match m {
     At(Point { x }) => x
     Nowhere => 0
   }
 }
 
+  expose { Maybe, Point, f }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -503,18 +511,19 @@ fn a_named_function_used_as_a_value_keeps_its_exported_name() {
     let body = r#"
 a :: package {
 
-export apply<T> :: (f: (T) -> T, x: T) -> T {
+apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export inc :: (v: I64) -> I64 {
+inc :: (v: I64) -> I64 {
   v
 }
 
-export main :: () -> I64 {
+main :: () -> I64 {
   apply(inc, 1)
 }
 
+  expose { apply, inc, main }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -529,21 +538,21 @@ export main :: () -> I64 {
 fn a_local_ordering_is_not_the_prelude_ordering() {
     let body = r#"
 a :: package {
-  ord :: import "std"
+  ord :: use "std"
 
-export Ordering :: enum {
+Ordering :: enum {
   Low
   High
 }
 
-export rank :: (o: Ordering) -> I64 {
+rank :: (o: Ordering) -> I64 {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export compare :: (a: I64, b: I64) -> I64 {
+compare :: (a: I64, b: I64) -> I64 {
   match ord.cmp(a, b) {
     ord.Ordering.Less => -1
     ord.Ordering.Equal => 0
@@ -551,6 +560,7 @@ export compare :: (a: I64, b: I64) -> I64 {
   }
 }
 
+  expose { Ordering, compare, rank }
 }
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
@@ -572,22 +582,24 @@ fn a_package_binding_of_function_type_is_called_through_its_module() {
     let lib = r#"
 s12lib :: package {
 
-export inc :: (v: I64) -> I64 {
+inc :: (v: I64) -> I64 {
   v
 }
 
-export BUMP: (I64) -> I64 :: inc
+BUMP: (I64) -> I64 :: inc
 
+  expose { BUMP, inc }
 }
 "#;
     let app = r#"
 app :: package {
-  s12lib :: import
+  s12lib :: use
 
-export run :: () -> I64 {
+run :: () -> I64 {
   s12lib.BUMP(1)
 }
 
+  expose { run }
 }
 "#;
     let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
@@ -627,7 +639,7 @@ fn a_shadowed_binding_is_tracked_per_scope() {
     let outer_unused = r#"
 a :: package {
 
-export f :: (c: Bool) -> I64 {
+f :: (c: Bool) -> I64 {
   x: I64 :: 1
   if c {
     x: I64 :: 2
@@ -639,6 +651,7 @@ export f :: (c: Bool) -> I64 {
   0
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", outer_unused)], "a.lt", false);
@@ -655,7 +668,7 @@ export f :: (c: Bool) -> I64 {
     let inner_unused = r#"
 a :: package {
 
-export f :: (c: Bool) -> I64 {
+f :: (c: Bool) -> I64 {
   x: I64 :: 1
   if c {
     x: I64 :: 2
@@ -667,6 +680,7 @@ export f :: (c: Bool) -> I64 {
   x
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", inner_unused)], "a.lt", false);
@@ -683,11 +697,12 @@ fn locals_do_not_shadow_the_runtime_or_a_type() {
     let runtime = r#"
 a :: package {
 
-export f :: () -> Option<I64> {
+f :: () -> Option<I64> {
   lt :: 3
   Some(1)
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", runtime)], "a.lt", false);
@@ -697,18 +712,19 @@ export f :: () -> Option<I64> {
 
     let type_name = r#"
 a :: package {
-  array { len } :: import "std"
+  array { len } :: use "std"
 
 Price :: struct {
   value: I64
 }
 
-export f :: () -> U64 {
+f :: () -> U64 {
   _price :: Price(value: 1)
   xs: Price[1] :: [_price]
   xs.len()
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", type_name)], "a.lt", false);
@@ -726,10 +742,11 @@ init :: (x: I64) -> I64 {
   x
 }
 
-export run :: () -> I64 {
+run :: () -> I64 {
   init(1)
 }
 
+  expose { run }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -747,10 +764,11 @@ S :: struct {
   lt_eq: I64
 }
 
-export f :: () -> I64 {
+f :: () -> I64 {
   1
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -767,11 +785,11 @@ fn public_struct_names_use_the_exported_spelling() {
     let src = r#"
 a :: package {
 
-api Foo_Bar :: struct {
+Foo_Bar :: api struct {
   x: I64
 }
 
-api make :: () -> Foo_Bar {
+make :: api () -> Foo_Bar {
   Foo_Bar(x: 1)
 }
 
@@ -795,10 +813,11 @@ fn a_package_named_main_is_a_library() {
     let src = r#"
 main :: package {
 
-export f :: () -> I64 {
+f :: () -> I64 {
   1
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -810,13 +829,13 @@ export f :: () -> I64 {
 fn usage_names_private_helpers_through_a_bridge() {
     let src = r#"
 a :: package {
-  expect :: import "std"
+  expect :: use "std"
 
 helper :: (x: I64) -> I64 {
   x
 }
 
-export run :: () -> I64 {
+run :: () -> I64 {
   1
 }
 
@@ -824,6 +843,7 @@ call_helper :: test {
   expect.eq(helper(1), 1)
 }
 
+  expose { run }
 }
 "#;
     let ir = lower(&[("a.lt", src)], "a.lt");
@@ -852,7 +872,7 @@ call_helper :: test {
 fn usage_does_not_import_a_module_it_never_mentions() {
     let src = r#"
 a :: package {
-  expect :: import "std"
+  expect :: use "std"
 
 constant :: test {
   expect.eq(1, 1)
@@ -876,23 +896,23 @@ constant :: test {
 fn usage_calls_api_declarations_by_their_public_name() {
     let src = r#"
 a :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-api Price :: struct {
+Price :: api struct {
   amount: I64
   currency: Utf8
 }
 
-api Mode :: enum {
+Mode :: api enum {
   Exact
   Up(I64)
 }
 
-export api bump :: (p: Price, step: I64) -> Price {
+bump :: api (p: Price, step: I64) -> Price {
   Price(amount: p.amount, currency: p.currency)
 }
 
-export api rank :: (r: Mode) -> I64 {
+rank :: api (r: Mode) -> I64 {
   match r {
     Mode.Exact => 0
     Mode.Up(n) => n
@@ -906,6 +926,7 @@ bumps_and_ranks :: test {
   expect.eq(rank(Mode.Exact), 0)
 }
 
+  expose { bump, rank }
 }
 "#;
     let ir = lower(&[("a.lt", src)], "a.lt");
@@ -933,9 +954,9 @@ bumps_and_ranks :: test {
 fn usage_writes_api_option_values_in_the_plain_shape() {
     let src = r#"
 a :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-export api present :: (value: Option<I64>) -> Bool {
+present :: api (value: Option<I64>) -> Bool {
   match value {
     None => false
     Some(_) => true
@@ -950,7 +971,7 @@ keeps_some :: test {
   expect.eq(present(Some(1)), true)
 }
 
-export api some :: () -> Option<I64> {
+some :: api () -> Option<I64> {
   Some(1)
 }
 
@@ -961,6 +982,7 @@ matches_a_returned_option :: test {
   }
 }
 
+  expose { present, some }
 }
 "#;
     let ir = lower(&[("a.lt", src)], "a.lt");
@@ -991,21 +1013,25 @@ matches_a_returned_option :: test {
 fn upper_snake_bindings_map_to_pascal_and_camel_case() {
     let lib = r#"
 money :: package {
-  export MAX_AMOUNT: I64 :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
   LIMIT: I64 :: 42
 
-  export read :: () -> I64 {
+  read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
+
+  expose { MAX_AMOUNT, read }
 }
 "#;
     let app = r#"
 app :: package {
-  money :: import
+  money :: use
 
-  export total :: () -> I64 {
+  total :: () -> I64 {
     money.MAX_AMOUNT
   }
+
+  expose { total }
 }
 "#;
     let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt", false);
@@ -1034,7 +1060,7 @@ keywords :: package {
 
   fn :: (mut: I64) -> I64 { mut }
 
-  export run :: (class: I64, self: I64) -> I64 {
+  run :: (class: I64, self: I64) -> I64 {
     let :: if class == self { class } else { self }
     if S(let: let, class: class, static: let, self: self).let == fn(1) {
       S(let: let, class: class, static: let, self: self).let
@@ -1042,6 +1068,8 @@ keywords :: package {
       fn(1)
     }
   }
+
+  expose { run }
 }
 "#;
     let files = emit(&[("keywords.lt", src)], "keywords.lt", false);
@@ -1061,21 +1089,21 @@ keywords :: package {
 fn locals_and_parameters_escape_package_binding_targets() {
     let src = r#"
 money :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   MAX_AMOUNT: I64 :: 1_000_000
 
-  export compute :: (max_amount: I64) -> I64 {
+  compute :: (max_amount: I64) -> I64 {
     before :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
     max_amount: I64 :: 42
     after :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
     if before == after { before } else { after }
   }
 
-  export lambdas :: (xs: List<I64>) -> I64 {
+  lambdas :: (xs: List<I64>) -> I64 {
     xs.fold(0, (acc, max_amount) => if acc == max_amount { acc } else { max_amount })
   }
 
-  export loops :: (xs: List<I64>) -> I64 {
+  loops :: (xs: List<I64>) -> I64 {
     total: I64 := 0
     for max_amount in xs {
       total = if max_amount == MAX_AMOUNT { max_amount } else { total }
@@ -1083,12 +1111,14 @@ money :: package {
     total
   }
 
-  export matches :: (value: Option<I64>) -> I64 {
+  matches :: (value: Option<I64>) -> I64 {
     match value {
       Some(max_amount) => if max_amount == MAX_AMOUNT { max_amount } else { 0 }
       None => 0
     }
   }
+
+  expose { compute, lambdas, loops, matches }
 }
 "#;
     let files = emit(&[("money.lt", src)], "money.lt", false);
@@ -1121,11 +1151,11 @@ money :: package {
 fn self_and_reserved_word_binding_targets_are_escaped() {
     let src = r#"
 self_pkg :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   SELF: I64 :: 5
   TYPE: I64 :: 6
 
-  export from_param :: (self: I64, type: I64) -> I64 {
+  from_param :: (self: I64, type: I64) -> I64 {
     if SELF == TYPE {
       if self == type { self } else { type }
     } else {
@@ -1133,7 +1163,7 @@ self_pkg :: package {
     }
   }
 
-  export from_local :: () -> I64 {
+  from_local :: () -> I64 {
     self: I64 :: 7
     type: I64 :: 8
     if SELF == TYPE {
@@ -1143,16 +1173,18 @@ self_pkg :: package {
     }
   }
 
-  export lambdas :: (xs: List<I64>) -> I64 {
+  lambdas :: (xs: List<I64>) -> I64 {
     xs.fold(0, (acc, self) => if acc == SELF { self } else { SELF })
   }
 
-  export matches :: (value: Option<I64>) -> I64 {
+  matches :: (value: Option<I64>) -> I64 {
     match value {
       Some(self) => if self == SELF { self } else { SELF }
       None => 0
     }
   }
+
+  expose { from_local, from_param, lambdas, matches }
 }
 "#;
     let files = emit(&[("self_pkg.lt", src)], "self_pkg.lt", false);
@@ -1186,11 +1218,11 @@ self_pkg :: package {
 fn package_binding_targets_are_reserved_in_emitted_tests() {
     let src = r#"
 suite :: package {
-  expect :: import "std"
+  expect :: use "std"
   MAX_AMOUNT: I64 :: 1_000_000
   SELF: I64 :: 1
 
-  export combine :: (max_amount: I64, self: I64) -> I64 {
+  combine :: (max_amount: I64, self: I64) -> I64 {
     if MAX_AMOUNT == SELF {
       if max_amount == self { max_amount } else { self }
     } else {
@@ -1210,6 +1242,8 @@ suite :: package {
       },
     )
   }
+
+  expose { combine }
 }
 "#;
     let files = emit(&[("suite.lt", src)], "suite.lt", true);
@@ -1239,11 +1273,11 @@ suite :: package {
 fn emitted_binding_collision_package_compiles_and_tests_with_go() {
     let src = r#"
 suite :: package {
-  expect :: import "std"
+  expect :: use "std"
   MAX_AMOUNT: I64 :: 1_000_000
   SELF: I64 :: 1
 
-  export combine :: (max_amount: I64, self: I64) -> I64 {
+  combine :: (max_amount: I64, self: I64) -> I64 {
     before :: if MAX_AMOUNT == self { MAX_AMOUNT } else { self }
     max_amount: I64 :: 42
     self: I64 :: 7
@@ -1255,6 +1289,8 @@ suite :: package {
     self: I64 :: 8
     expect.eq(combine(max_amount, self), 42)
   }
+
+  expose { combine }
 }
 "#;
     let files = emit(&[("suite.lt", src)], "suite.lt", true);
@@ -1302,14 +1338,15 @@ fn utf16_and_utf32_comparisons_use_the_runtime_helpers() {
     let src = r#"
 a :: package {
 
-export same16 :: (a: Utf16, b: Utf16) -> Bool {
+same16 :: (a: Utf16, b: Utf16) -> Bool {
   a == b
 }
 
-export less32 :: (a: Utf32, b: Utf32) -> Bool {
+less32 :: (a: Utf32, b: Utf32) -> Bool {
   a < b
 }
 
+  expose { less32, same16 }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1329,10 +1366,11 @@ S :: struct {
   string: Utf8
 }
 
-export f :: (s: S) -> Utf8 {
+f :: (s: S) -> Utf8 {
   s.string
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1349,10 +1387,11 @@ a :: package {
   FMT: I64 :: 1
   M1: I64 :: 2
 
-export f :: (fmt: I64, m1: I64) -> Utf8 {
+f :: (fmt: I64, m1: I64) -> Utf8 {
   `x${fmt}${m1}`
 }
 
+  expose { f }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1369,10 +1408,11 @@ export f :: (fmt: I64, m1: I64) -> Utf8 {
 fn json_number_only_programs_select_the_option_runtime() {
     let src = r#"
 a :: package {
-  json { JsonNumber } :: import "std"
+  json { JsonNumber } :: use "std"
 
-export api echo_num :: (n: JsonNumber) -> JsonNumber { n }
+echo_num :: api (n: JsonNumber) -> JsonNumber { n }
 
+  expose { echo_num }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1388,12 +1428,13 @@ export api echo_num :: (n: JsonNumber) -> JsonNumber { n }
 fn callback_signatures_contribute_runtime_domains() {
     let src = r#"
 a :: package {
-  dict { Dict } :: import "std"
+  dict { Dict } :: use "std"
 
-export api apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
+apply :: api (f: (Decimal<2>) -> Dict<I128>) -> I64 {
   1
 }
 
+  expose { apply }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1416,38 +1457,39 @@ export api apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
 fn list_u8_display_is_distinct_from_bytes() {
     let src = r#"
 a :: package {
-  list { List }, display :: import "std"
+  list { List }, display :: use "std"
 
-export S :: struct {
+S :: struct {
   raw: Bytes
   items: List<U8>
 }
 
-export show :: (xs: List<U8>) -> Utf8 {
+show :: (xs: List<U8>) -> Utf8 {
   display.to_string(xs)
 }
 
-export show_nested :: (xs: List<List<U8>>) -> Utf8 {
+show_nested :: (xs: List<List<U8>>) -> Utf8 {
   display.to_string(xs)
 }
 
-export show_option :: (xs: Option<List<U8>>) -> Utf8 {
+show_option :: (xs: Option<List<U8>>) -> Utf8 {
   display.to_string(xs)
 }
 
-export show_struct :: (s: S) -> Utf8 {
+show_struct :: (s: S) -> Utf8 {
   display.to_string(s)
 }
 
-export E :: enum {
+E :: enum {
   Has(List<U8>)
   Empty
 }
 
-export show_enum :: (e: E) -> Utf8 {
+show_enum :: (e: E) -> Utf8 {
   display.to_string(e)
 }
 
+  expose { E, S, show, show_enum, show_nested, show_option, show_struct }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1470,17 +1512,18 @@ export show_enum :: (e: E) -> Utf8 {
 fn recursive_enum_display_descriptor_uses_backreference() {
     let src = r#"
 a :: package {
-  list { List }, display :: import "std"
+  list { List }, display :: use "std"
 
-export E :: enum {
+E :: enum {
   Raw(List<U8>)
   Next(E)
 }
 
-export show :: (e: E) -> Utf8 {
+show :: (e: E) -> Utf8 {
   display.to_string(e)
 }
 
+  expose { E, show }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1495,18 +1538,19 @@ export show :: (e: E) -> Utf8 {
 fn recursive_generic_enum_display_descriptor_tracks_args() {
     let src = r#"
 a :: package {
-  list { List }, display :: import "std"
+  list { List }, display :: use "std"
 
-export K<T> :: enum {
+K<T> :: enum {
   Marker(List<U8>)
   Raw(T)
   Next(K<List<T>>)
 }
 
-export show :: (k: K<U8>) -> Utf8 {
+show :: (k: K<U8>) -> Utf8 {
   display.to_string(k)
 }
 
+  expose { K, show }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1524,10 +1568,11 @@ fn utf16_and_utf32_boundary_parameters_are_copied() {
     let src = r#"
 a :: package {
 
-export api consume :: (u: Utf16, p: Utf32) -> I64 {
+consume :: api (u: Utf16, p: Utf32) -> I64 {
   1
 }
 
+  expose { consume }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1540,14 +1585,15 @@ export api consume :: (u: Utf16, p: Utf32) -> I64 {
 fn generic_struct_display_descriptor_preserves_instantiated_fields() {
     let src = r#"
 a :: package {
-  list { List }, display :: import "std"
+  list { List }, display :: use "std"
 
-export Box<T> :: struct { value: T }
+Box<T> :: struct { value: T }
 
-export show_box :: (b: Box<List<U8>>) -> Utf8 {
+show_box :: (b: Box<List<U8>>) -> Utf8 {
   display.to_string(b)
 }
 
+  expose { Box, show_box }
 }
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
@@ -1566,12 +1612,13 @@ fn cross_package_struct_display_override_uses_the_declaring_module() {
                 "lib.lt",
                 r#"
 lib :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-export Price :: struct { items: List<U8> }
+Price :: struct { items: List<U8> }
 
 to_string :: (p: Price) -> Utf8 { "price" }
 
+  expose { Price }
 }
 "#,
             ),
@@ -1579,10 +1626,12 @@ to_string :: (p: Price) -> Utf8 { "price" }
                 "main.lt",
                 r#"
 main :: package {
-  lib { Price } :: import
-  display :: import "std"
+  lib { Price } :: use
+  display :: use "std"
 
-  export show :: (p: Price) -> Utf8 { display.to_string(p) }
+  show :: (p: Price) -> Utf8 { display.to_string(p) }
+
+  expose { show }
 }
 "#,
             ),
@@ -1599,7 +1648,7 @@ main :: package {
 fn generated_temps_avoid_source_names() {
     let src = r#"
 temps :: package {
-  export f :: (o: Option<I64>) -> I64 {
+  f :: (o: Option<I64>) -> I64 {
     match_value: I64 :: 9
     y :: match o {
       Some(n) => n
@@ -1607,6 +1656,8 @@ temps :: package {
     }
     if y == 0 { match_value } else { match_value }
   }
+
+  expose { f }
 }
 "#;
     let files = emit(&[("temps.lt", src)], "temps.lt", false);
@@ -1621,12 +1672,14 @@ fn generated_temps_do_not_shadow_module_functions() {
 api_names :: package {
   match_value :: (v: I64) -> I64 { v }
 
-  export pick :: (o: Option<I64>) -> I64 {
+  pick :: (o: Option<I64>) -> I64 {
     match o {
       Some(n) => match_value(n)
       None => 0
     }
   }
+
+  expose { pick }
 }
 "#;
     let files = emit(&[("api_names.lt", source)], "api_names.lt", false);
@@ -1643,12 +1696,14 @@ api_names :: package {
 fn a_direct_match_arm_is_block_scoped_for_shadowing() {
     let src = r#"
 shadow_match :: package {
-  export shadow :: (c: Option<I64>) -> Option<I64> {
+  shadow :: (c: Option<I64>) -> Option<I64> {
     other: Option<I64> := Some(1)
     match c {
       other => other
     }
   }
+
+  expose { shadow }
 }
 "#;
     let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt", false);
@@ -1665,13 +1720,15 @@ shadow_match :: package {
 fn nested_patterns_keep_the_matched_flag() {
     let src = r#"
 nested :: package {
-  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+  unwrap :: (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 1
       None => -1
     }
   }
+
+  expose { unwrap }
 }
 "#;
     let files = emit(&[("nested.lt", src)], "nested.lt", false);
@@ -1684,19 +1741,21 @@ nested :: package {
 fn an_irrefutable_arm_drops_later_arms() {
     let src = r#"
 catch_all :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
     Blue
   }
 
-  export pick :: (c: Color) -> I64 {
+  pick :: (c: Color) -> I64 {
     match c {
       Color.Red => 1
       other => 2
       Color.Blue => 3
     }
   }
+
+  expose { Color, pick }
 }
 "#;
     let files = emit(&[("catch_all.lt", src)], "catch_all.lt", false);
@@ -1712,17 +1771,19 @@ fn an_unused_match_binding_is_not_declared() {
     // catch-all arm that ignores the value emits no dead local.
     let src = r#"
 unused_binding :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
   }
 
-  export pick :: (c: Color) -> I64 {
+  pick :: (c: Color) -> I64 {
     match c {
       Color.Red => 1
       other => 2
     }
   }
+
+  expose { Color, pick }
 }
 "#;
     let files = emit(&[("unused_binding.lt", src)], "unused_binding.lt", false);
@@ -1742,21 +1803,21 @@ fn a_compact_arm_renders_payloads_like_the_fallback_path() {
     // into `List(...)` for a `List<U8>` payload.
     let src = r#"
 payload_display :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export Data :: enum {
+  Data :: enum {
     Raw(List<U8>)
     Empty
   }
 
-  export compact_text :: (d: Data) -> Utf8 {
+  compact_text :: (d: Data) -> Utf8 {
     match d {
       Data.Raw(bytes) => `raw ${bytes}`
       Data.Empty => "empty"
     }
   }
 
-  export fallback_text :: (d: Data) -> Utf8 {
+  fallback_text :: (d: Data) -> Utf8 {
     match d {
       Data.Raw(bytes) if true => `raw ${bytes}`
       Data.Raw(_) => "other"
@@ -1764,19 +1825,21 @@ payload_display :: package {
     }
   }
 
-  export compact_catch_all :: (d: Data) -> Utf8 {
+  compact_catch_all :: (d: Data) -> Utf8 {
     match d {
       Data.Raw(_) => "raw"
       other => `other ${other}`
     }
   }
 
-  export fallback_catch_all :: (d: Data) -> Utf8 {
+  fallback_catch_all :: (d: Data) -> Utf8 {
     match d {
       Data.Raw(_) if true => "raw"
       other => `other ${other}`
     }
   }
+
+  expose { Data, compact_catch_all, compact_text, fallback_catch_all, fallback_text }
 }
 "#;
     let files = emit(&[("payload_display.lt", src)], "payload_display.lt", false);
@@ -1809,19 +1872,21 @@ payload_display :: package {
 fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
     let src = r#"
 main :: package {
-  list { List }, map { Map } :: import "std"
+  list { List }, map { Map } :: use "std"
 
   SEED: List<I64> :: [1, 2]
 
-  export push_one :: (xs: List<I64>, value: I64) -> List<I64> {
+  push_one :: (xs: List<I64>, value: I64) -> List<I64> {
     xs.push(value)
   }
 
-  export insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
+  insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
     m.insert(key, value)
   }
 
-  export api api_seed :: () -> List<I64> { SEED }
+  api_seed :: api () -> List<I64> { SEED }
+
+  expose { api_seed, insert_one, push_one }
 }
 "#;
     let files = emit(&[("main.lt", src)], "main.lt", false);
@@ -1839,14 +1904,16 @@ main :: package {
 
 const NATIVE_FS: &str = r#"
 fs :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
 
-  export MAX_PATH: I64
+  MAX_PATH: I64
 
-  export read :: (file: File, path: Utf8) -> Utf8
-  export close :: (file: File)
+  read :: (file: File, path: Utf8) -> Utf8
+  close :: (file: File)
+
+  expose { File, MAX_PATH, close, read }
 }
 "#;
 
@@ -1887,28 +1954,29 @@ fn native_contract_type_uses_the_wrapper_type_mapping() {
 const RUNTIME_CHECKS: &str = r#"
 check_demo :: package {
 
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export api Small :: struct {
+Small :: api struct {
   n: U8
 } invariant self.n > 0 && n < 10
 
-export api Signed :: struct {
+Signed :: api struct {
   n: I64
 } invariant n >= 0
 
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
 
 Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
 
+  expose { Color, Month, Range, Signed, Small }
 }
 "#;
 

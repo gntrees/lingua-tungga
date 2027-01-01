@@ -3,7 +3,7 @@
 # `group` places the feature's cases in the playground tree:
 #   basic      — core language: values, operators, bindings, functions, classes,
 #                enums, control flow, basic strings/templates, Option/Result basics
-#   advanced   — collections, generics, closures, imports/modules, json/jsx,
+#   advanced   — collections, generics, closures, use declarations/modules, json/jsx,
 #                api contracts, ordering
 #   debugging  — diagnostics and test assertions
 
@@ -70,7 +70,7 @@ spec = "#8"
 [[feature]]
 id = "functions/export-fn"
 group = "basic"
-title = "Exported functions are the module API"
+title = "Exposed functions are the package API"
 spec = "#6.3"
 
 [[feature]]
@@ -100,7 +100,7 @@ spec = "#5.5"
 [[feature]]
 id = "bindings/export-let"
 group = "basic"
-title = "Exported package bindings"
+title = "Exposed package bindings"
 spec = "#6.5"
 
 [[feature]]
@@ -166,7 +166,7 @@ spec = "#6.2"
 [[feature]]
 id = "api/struct"
 group = "advanced"
-title = "api structs are the contract shape"
+title = "`api` structs are the contract shape"
 spec = "#6.7"
 
 [[feature]]
@@ -298,7 +298,7 @@ spec = "#5.2"
 [[feature]]
 id = "types/json"
 group = "advanced"
-title = "JSON parses into Int and exact JsonNumber lexemes"
+title = "JSON parses into I64 and exact JsonNumber lexemes"
 spec = "#5.2"
 
 [[feature]]
@@ -394,19 +394,19 @@ spec = "#15"
 [[feature]]
 id = "imports/qualified"
 group = "advanced"
-title = "A qualifier reaches every export"
+title = "A qualifier reaches every exposed item"
 spec = "#13"
 
 [[feature]]
 id = "imports/destructuring"
 group = "advanced"
-title = "Destructuring imports names directly"
+title = "Use item lists bind names directly"
 spec = "#13"
 
 [[feature]]
 id = "imports/grouped"
 group = "advanced"
-title = "Several imports as one formatted block"
+title = "Several use declarations as one formatted block"
 spec = "#13"
 
 [[feature]]
@@ -418,7 +418,7 @@ spec = "#13"
 [[feature]]
 id = "imports/reexport"
 group = "advanced"
-title = "A facade re-exports another package"
+title = "A facade re-exposes another package"
 spec = "#13"
 
 [[feature]]
@@ -532,7 +532,7 @@ spec = "#17"
 [[feature]]
 id = "api/collections"
 group = "advanced"
-title = "Collections cross the native api boundary"
+title = "Collections cross the native `api` boundary"
 spec = "#6.7"
 
 [[feature]]

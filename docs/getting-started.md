@@ -21,21 +21,23 @@ The generated `src/money.lt` is a starting package. Replace it with:
 
 ```lt
 money :: package {
-  export Price :: struct {
+  Price :: struct {
     amount: Decimal<2, I64>
     currency: Utf8
   }
 
-  export format_price :: (p: Price) -> Utf8 {
+  format_price :: (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
 
-  export add :: (a: Price, b: Price) -> Result<Price, NumError> {
+  add :: (a: Price, b: Price) -> Result<Price, NumError> {
     match a.amount + b.amount {
       Ok(amount) => Ok(Price(amount: amount, currency: a.currency))
       Err(err) => Err(err)
     }
   }
+
+  expose { Price, add, format_price }
 }
 ```
 
@@ -44,8 +46,9 @@ Rules that matter here:
 - A file may declare one or more `name :: package { ... }` blocks. A file without one is a compile error; each block is an independent module.
 - Fields are named at construction: `Price(amount: 12.50, currency: "IDR")` (`12.50` is `Decimal<2, I64>`, coefficient `1250`).
 - `format_price` is a receiver procedure because its first parameter is a struct. `p.format_price()` is the same call.
-- `export` makes a declaration visible to other LT packages; `export api` also makes it part of the host-facing contract. A declaration without `export` stays private.
-- Imports live inside the package block, before the first non-import item, and are source-first: `book { Book } :: import` (same dependency), `book as b { Book } :: import` (alias), or `post { Post } :: import "blog"` (trailing dependency key). Standard-library packages are explicit too: `list, map, utf8 :: import "std"`, with no `lt.toml` entry or lock entry. Package-level bindings use `UPPER_SNAKE_CASE`; procedures, fields, parameters, and locals use `snake_case`.
+- The trailing `expose { ... }` block is the single source of LT visibility: listed items are public, and unlisted declarations stay private. A qualified exposure restricts visibility to listed audience packages: `expose { Price } to billing, wallet/audit`. **Re-exposure** of imported bindings uses the same block and preserves the originating package and nominal identity.
+- Contract modifiers follow `::`: `Name :: api ...` marks the host-facing contract (`api abi` is the opt-in C ABI v1 refinement; `api(convert)`/`api(trap)` override a procedure boundary mode). An exposed declaration without `api` stays LT-visible but is not the stable host contract.
+- Use declarations live inside the package block, before the first non-use item, and are source-first: `book { Book } :: use` (same dependency), `book as b { Book } :: use` (alias), or `post { Post } :: use "blog"` (trailing dependency key). Standard-library packages are explicit too: `list, map, utf8 :: use "std"`, with no `lt.toml` entry or lock entry. Package-level bindings use `UPPER_SNAKE_CASE`; procedures, fields, parameters, and locals use `snake_case`.
 
 `lt.toml` starts empty and holds external dependencies. It can also set the default
 output root used by `lt build` and `lt test`:
@@ -136,13 +139,13 @@ foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 ```
 
 ```lt
-user { User } :: import "foo"
+user { User } :: use "foo"
 ```
 
 See [Packages and dependencies](package-manager.md).
 
 ## 5. Next
 
-- Add tests with `name :: test { … }` (snake_case identifier, no string title), import `expect` from `std`, and run them with `lt test -t <target> … --run`.
-- Read the [language guide](guide/README.md) for types, `match`, `Option`, `Result`, and imports, and the [standard library](stdlib.md) for explicit `std` packages.
+- Add tests with `name :: test { … }` (snake_case identifier, no string title), use `expect` from `std`, and run them with `lt test -t <target> … --run`.
+- Read the [language guide](guide/README.md) for types, `match`, `Option`, `Result`, **Exposure**, and **Use declarations**, and the [standard library](stdlib.md) for explicit `std` packages.
 - Use the [playground](/playground) to try a snippet without a local toolchain.

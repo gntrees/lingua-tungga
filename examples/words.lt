@@ -1,9 +1,9 @@
 // Word frequency report: a small, end-to-end program that exercises Dict,
 // first-class functions, sort_by, Value and json.
 words :: package {
-  dict { Dict }, expect, json { Value }, list { List }, utf8 :: import "std"
+  dict { Dict }, expect, json { Value }, list { List }, utf8 :: use "std"
 
-  export count :: (text: Utf8) -> Dict<I64> {
+  count :: (text: Utf8) -> Dict<I64> {
     counts: Dict<I64> := [:]
     for word in words_of(text) {
       current :: counts.get(word)
@@ -20,21 +20,20 @@ words :: package {
   }
 
   words_of :: (text: Utf8) -> List<Utf8> {
-    text
-      .lower()
-      .split(" ")
-      .filter((word) => word.len() > 0)
+    text.lower().split(" ").filter((word) => word.len() > 0)
   }
 
-  export ranked :: (text: Utf8) -> List<Pair<Utf8, I64>> {
+  ranked :: (text: Utf8) -> List<Pair<Utf8, I64>> {
     // Ties keep the dict's order; `sort_by` is stable.
-    count(text).entries().sort_by((entry) => match 0 - entry.second {
-      Ok(value) => value
-      Err(_) => 0
-    })
+    count(text).entries().sort_by(
+      (entry) => (match 0 - entry.second {
+        Ok(value) => value
+        Err(_) => 0
+      }),
+    )
   }
 
-  export report :: (text: Utf8, limit: I64) -> Utf8 {
+  report :: (text: Utf8, limit: I64) -> Utf8 {
     fields: Dict<Value> := [:]
     taken: I64 := 0
     for entry in ranked(text) {
@@ -66,4 +65,6 @@ words :: package {
     expect.eq(report("a b a", 2), `{"a":2,"b":1}`)
     expect.eq(report("a b a", 1), `{"a":2}`)
   }
+
+  expose { count, ranked, report }
 }

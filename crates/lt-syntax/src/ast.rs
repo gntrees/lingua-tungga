@@ -20,7 +20,7 @@ pub struct ImportDecl {
     pub alias: Option<String>,
     /// `{ Price, format as fmt }`; empty means the package is bound as a qualifier.
     pub items: Vec<ImportItem>,
-    /// Dependency key after `:: import "key"`; `None` for a package in the same
+    /// Dependency key after `:: use "key"`; `None` for a package in the same
     /// dependency.
     pub from: Option<String>,
     /// Legacy v3 path specifier (`./wallet/money`), kept only so `lt migrate`
@@ -90,6 +90,32 @@ pub struct PackageDecl {
     /// v4: imports scoped to this package.
     pub imports: Vec<ImportDecl>,
     pub items: Vec<PackageItem>,
+    /// Trailing `expose { ... }` clauses in source order.
+    pub exposures: Vec<ExposureDecl>,
+    pub span: Span,
+}
+
+/// `expose { Name, ... } [to Audience, ...]` at the end of a **Package**.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExposureDecl {
+    pub items: Vec<ExposureItem>,
+    /// Empty for public exposure; non-empty for qualified exposure.
+    pub audiences: Vec<AudienceRef>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExposureItem {
+    pub name: String,
+    pub span: Span,
+}
+
+/// An audience **Package** in a qualified exposure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudienceRef {
+    /// `None` for a package in the same dependency; `Some(key)` for `key/pkg`.
+    pub dependency: Option<String>,
+    pub package: String,
     pub span: Span,
 }
 

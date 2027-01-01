@@ -22,15 +22,17 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"boundary :: package {
-  json { JsonNumber } :: import "std"
-  export api Quote :: struct {
+  json { JsonNumber } :: use "std"
+  Quote :: api struct {
     amount: Decimal<2>
     cents: Decimal<2, I64>
     raw: JsonNumber
   }
-  export api parse_num :: (text: Utf8) -> Option<JsonNumber> { json.number(text) }
-  export api add :: (q: Quote) -> Result<Decimal<2>, NumError> { q.amount + 0.01 }
-  export api cents :: (q: Quote) -> Result<Decimal<2, I64>, NumError> { q.cents + 0.01 }
+  parse_num :: api (text: Utf8) -> Option<JsonNumber> { json.number(text) }
+  add :: api (q: Quote) -> Result<Decimal<2>, NumError> { q.amount + 0.01 }
+  cents :: api (q: Quote) -> Result<Decimal<2, I64>, NumError> { q.cents + 0.01 }
+
+  expose { Quote, add, cents, parse_num }
 }
 "#;
 

@@ -1,20 +1,20 @@
 closures :: package {
-  expect, list { List }, result :: import "std"
+  expect, list { List }, result :: use "std"
 
-  export snapshot :: () -> List<I64> {
+  snapshot :: () -> List<I64> {
     total: I64 := 1
     add :: (x: I64) => result.unwrap_or(x + total, 0)
     total = 100
     [add(1), add(2)]
   }
 
-  export capture_immutable :: () -> Result<I64, NumError> {
+  capture_immutable :: () -> Result<I64, NumError> {
     base: I64 :: 10
     add :: (x: I64) => x + base
     add(5)
   }
 
-  export nested :: () -> Result<I64, NumError> {
+  nested :: () -> Result<I64, NumError> {
     outer: I64 :: 2
     make :: (x: I64) => {
       inner :: (y: I64) => x + y + outer
@@ -31,4 +31,6 @@ closures :: package {
     expect.eq(capture_immutable(), 15)
     expect.eq(nested(), 6)
   }
+
+  expose { capture_immutable, nested, snapshot }
 }

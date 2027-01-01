@@ -1,7 +1,7 @@
 stdlib_canonical_case :: package {
-  array, dict { Dict }, display, expect, list { List }, map { Map }, option, ord, result, set, utf8 :: import "std"
+  array, dict { Dict }, display, expect, list { List }, map { Map }, option, ord, result, set, utf8 :: use "std"
 
-  export api summarize :: (xs: List<I64>, label: Utf8) -> Utf8 {
+  summarize :: api (xs: List<I64>, label: Utf8) -> Utf8 {
     mapped :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
     text_len :: utf8.len(label).to_I64()
     empty_map: Map<Utf8, I64> :: map.empty()
@@ -30,4 +30,6 @@ stdlib_canonical_case :: package {
     expect.eq(option.is_some(Some(1)), true)
     expect.eq(display.to_string(7), "7")
   }
+
+  expose { summarize }
 }

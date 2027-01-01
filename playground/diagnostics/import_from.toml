@@ -1,4 +1,4 @@
-title = "`from` names a dependency key"
+title = "`use` dependency keys must be declared"
 feature = "diagnostics/strict"
-why = "`from` names a dependency key; the key must be declared in lt.toml."
+why = "A trailing string on `use` names a dependency key; the key must be declared in lt.toml."
 expect = "external imports need an `lt.toml`"

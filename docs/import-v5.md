@@ -1,9 +1,14 @@
 # LT import v5 — Decision Ledger
 
-> **Status: in effect (v5.0).** This document supersedes only the import *syntax*
-> and explicit stdlib packaging of [`import-v4.md`](./import-v4.md). Package
-> identity, dependency loading, manifest/lock semantics, and addressing remain the
-> v4 model. The accepted design rationale is in
+> **Status: historical syntax; semantics retained under v6.** This ledger records
+> the v5 import *syntax* (superseded in v6 by `spec [as local] { items } :: use ["key"]`
+> and trailing `expose { ... }` blocks for re-exposure; see [`spec.md`](./spec.md)
+> §6.8/§13 and [`adr/0009-exposure-use-syntax-v6.md`](./adr/0009-exposure-use-syntax-v6.md)).
+> The explicit `std` packaging, `as` aliases, comma multi-import, item lists,
+> trailing dependency key, and unused-check semantics below remain current. Old v5
+> spellings in this document are rejected by the v6 compiler with migration diagnostics.
+> Package identity, dependency loading, manifest/lock semantics, and addressing
+> remain the v4 model ([`import-v4.md`](./import-v4.md)). The design rationale is in
 > [`design/stdlib-packages.md`](./design/stdlib-packages.md).
 
 The change in one sentence: **imports are source-first with comma-separated specs,

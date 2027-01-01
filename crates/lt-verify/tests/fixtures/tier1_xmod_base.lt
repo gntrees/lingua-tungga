@@ -1,16 +1,20 @@
 xmod_base :: package {
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
 
-  export api Tag :: enum {
+  Tag :: api enum {
     A
     B(I64)
   }
 
-  export api id_point :: (p: Point) -> Point
+  id_point :: api (p: Point) -> Point
     requires p.x >= -100
     ensures out == p
-  { p }
+  {
+    p
+  }
+
+  expose { Point, Tag, id_point }
 }

@@ -54,14 +54,16 @@ fn shadowed_local_restores_static_type_for_later_equality() {
     let module = find(
         &emit(
             r#"scope_ts :: package {
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
-  export f :: (flag: Bool, p: Point, q: Point) -> Bool {
+  f :: (flag: Bool, p: Point, q: Point) -> Bool {
     if flag { p: Utf8 :: "text" }
     p == q
   }
+
+  expose { Point, f }
 }"#,
         ),
         "src/scope_ts.ts",
@@ -74,7 +76,9 @@ fn nested_decimal_description_uses_runtime_descriptor() {
     let module = find(
         &emit(
             r#"desc_ts :: package {
-  export show :: (x: Option<Decimal<2, I64>>) -> Utf8 { `${x}` }
+  show :: (x: Option<Decimal<2, I64>>) -> Utf8 { `${x}` }
+
+  expose { show }
 }"#,
         ),
         "src/desc_ts.ts",
@@ -89,7 +93,9 @@ fn nested_decimal_description_uses_runtime_descriptor() {
 fn array_only_program_selects_list_runtime_module() {
     let files = emit(
         r#"array_ts :: package {
-  export api keep :: (xs: U8[2]) -> U8[2] { xs }
+  keep :: api (xs: U8[2]) -> U8[2] { xs }
+
+  expose { keep }
 }"#,
     );
     assert!(
@@ -105,15 +111,17 @@ fn host_globals_are_routed_through_runtime_helpers() {
     let module = find(
         &emit(
             r#"globals_ts :: package {
-  map { Map as StdMap } :: import "std"
-  set { Set as StdSet } :: import "std"
-  export api String :: struct { value: I64 }
-  export api Uint8Array :: struct { value: I64 }
-  export Map :: struct { value: I64 }
-  export Set :: struct { value: I64 }
-  export api show :: (s: String, xs: U8[2], b: Bytes, m: StdMap<Utf8, I64>, st: StdSet<I64>) -> Utf8 {
+  map { Map as StdMap } :: use "std"
+  set { Set as StdSet } :: use "std"
+  String :: api struct { value: I64 }
+  Uint8Array :: api struct { value: I64 }
+  Map :: struct { value: I64 }
+  Set :: struct { value: I64 }
+  show :: api (s: String, xs: U8[2], b: Bytes, m: StdMap<Utf8, I64>, st: StdSet<I64>) -> Utf8 {
     `${s.value}`
   }
+
+  expose { Map, Set, String, Uint8Array, show }
 }"#,
         ),
         "src/globals_ts.ts",
@@ -131,7 +139,7 @@ fn usage_builtins_use_usage_module_aliases() {
         &[(
             "p.lt",
             r#"usage_ts :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
   t :: test {
     xs: List<I64> :: [1, 2]
     expect.eq(xs.enumerate().len(), 2)
@@ -155,16 +163,18 @@ fn local_module_aliases_are_reserved() {
         &[
             (
                 "dep.lt",
-                "dep :: package {\n  export answer :: () -> I64 { 7 }\n}\n",
+                "dep :: package {\n  answer :: () -> I64 { 7 }\n\n  expose { answer }\n}\n",
             ),
             (
                 "main.lt",
                 r#"main_ts :: package {
-  dep :: import
-  export f :: () -> I64 {
+  dep :: use
+  f :: () -> I64 {
     m1: I64 :: dep.answer()
     m1
   }
+
+  expose { f }
 }"#,
             ),
         ],
@@ -180,7 +190,9 @@ fn strict_mode_restricted_names_are_escaped() {
     let module = find(
         &emit(
             r#"strict_ts :: package {
-  export f :: (eval: I64, arguments: I64) -> I64 { eval }
+  f :: (eval: I64, arguments: I64) -> I64 { eval }
+
+  expose { f }
 }"#,
         ),
         "src/strict_ts.ts",
@@ -194,9 +206,11 @@ fn struct_field_named_to_string_does_not_collide_with_method() {
     let module = find(
         &emit(
             r#"field_ts :: package {
-  export S :: struct { to_string: I64 }
-  export make :: () -> S { S(to_string: 1) }
-  export show :: (s: S) -> Utf8 { `${s.to_string}` }
+  S :: struct { to_string: I64 }
+  make :: () -> S { S(to_string: 1) }
+  show :: (s: S) -> Utf8 { `${s.to_string}` }
+
+  expose { S, make, show }
 }"#,
         ),
         "src/field_ts.ts",
@@ -210,12 +224,14 @@ fn struct_field_named_to_string_does_not_collide_with_method() {
 fn recursive_generic_enum_runner_returns_unsupported_error() {
     let ir = lower(
         r#"rec_ts :: package {
-  list { List } :: import "std"
-  export K<T> :: enum {
+  list { List } :: use "std"
+  K<T> :: enum {
     Raw(T)
     Next(K<List<T>>)
   }
-  export show :: (k: K<U8>) -> Utf8 { `${k}` }
+  show :: (k: K<U8>) -> Utf8 { `${k}` }
+
+  expose { K, show }
 }"#,
     );
     let module = ir

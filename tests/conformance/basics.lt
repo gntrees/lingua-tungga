@@ -1,11 +1,11 @@
 basics :: package {
-  expect, result, utf8 :: import "std"
+  expect, result, utf8 :: use "std"
 
-  export max_int :: () -> I64 {
+  max_int :: () -> I64 {
     9223372036854775807
   }
 
-  export min_int :: () -> I64 {
+  min_int :: () -> I64 {
     -9223372036854775808
   }
 
@@ -37,4 +37,6 @@ basics :: package {
     expect.eq(max_int(), 9223372036854775807)
     expect.not_equal(1, 2)
   }
+
+  expose { max_int, min_int }
 }

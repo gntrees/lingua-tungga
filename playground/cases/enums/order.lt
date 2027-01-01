@@ -1,7 +1,7 @@
 order :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export api Grade :: enum {
+  Grade :: api enum {
     Low
     Mid
     High
@@ -11,11 +11,13 @@ order :: package {
     [Grade.High, Grade.Low, Grade.Mid].sort()
   }
 
-  export api sorted_text :: () -> Utf8 {
+  sorted_text :: api () -> Utf8 {
     sorted().map((grade) => `${grade}`).join(",")
   }
 
   sorts_by_declaration :: test {
     expect.eq(sorted_text(), "Grade.Low,Grade.Mid,Grade.High")
   }
+
+  expose { Grade, sorted_text }
 }

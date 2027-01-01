@@ -1,14 +1,13 @@
 refine_demo :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: refine U8 where self >= 1 && self <= 12
 
-  export api mk_month :: (n: U8) -> Month
+  mk_month :: api (n: U8) -> Month
     requires n >= 1 && n <= 12
   {
     n
   }
 
-  export api bad_month :: (n: U8) -> Month
-  {
+  bad_month :: api (n: U8) -> Month {
     n
   }
 
@@ -24,7 +23,9 @@ refine_demo :: package {
     m
   }
 
-  export check_ok :: (n: U8) -> Option<Month> {
+  check_ok :: (n: U8) -> Option<Month> {
     check_month(n)
   }
+
+  expose { Month, bad_month, check_ok, mk_month }
 }

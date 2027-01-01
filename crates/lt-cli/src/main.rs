@@ -1656,7 +1656,7 @@ fn cmd_init(args: &[String]) -> i32 {
 
 fn init_source(package: &str) -> String {
     format!(
-        "{package} :: package {{\n  export greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+        "{package} :: package {{\n  greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n\n  expose {{ greet }}\n}}\n"
     )
 }
 
@@ -4320,6 +4320,7 @@ fn migrate_to_v5(
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
         let mut lines = Vec::new();
+        let mut reexports: Vec<String> = Vec::new();
         for import in &file.imports {
             // Resolve/validate every legacy import first: a URL import also
             // records its dependency in the manifest.
@@ -4331,6 +4332,14 @@ fn migrate_to_v5(
                     .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
+            }
+            for item in &import.items {
+                if item.is_export {
+                    let binding = item.binding().to_string();
+                    if !reexports.contains(&binding) {
+                        reexports.push(binding);
+                    }
+                }
             }
             lines.push(render_import_decl(import, from.as_deref()));
         }
@@ -4353,6 +4362,25 @@ fn migrate_to_v5(
         }
         text.push('\n');
         edits.push((at, at, text));
+        if !reexports.is_empty() {
+            let end = package.span.end.min(source.len());
+            let close_index = source[..end].rfind('}').unwrap_or(end);
+            let close_line_start = source[..close_index]
+                .rfind('\n')
+                .map(|index| index + 1)
+                .unwrap_or(close_index);
+            let prefix = &source[close_line_start..close_index];
+            let expose = format!("  expose {{ {} }}", reexports.join(", "));
+            if prefix.trim().is_empty() {
+                edits.push((
+                    close_line_start,
+                    close_line_start,
+                    format!("{prefix}{expose}\n"),
+                ));
+            } else {
+                edits.push((close_index, close_index, format!(" {expose} ")));
+            }
+        }
     }
 
     if edits.is_empty() {
@@ -4449,6 +4477,7 @@ fn migrate_multi_package(
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
         let mut lines = Vec::new();
+        let mut reexports: Vec<String> = Vec::new();
         for import in &file.imports {
             let keep = used.contains(import.binding())
                 || import
@@ -4457,6 +4486,14 @@ fn migrate_multi_package(
                     .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
+            }
+            for item in &import.items {
+                if item.is_export {
+                    let binding = item.binding().to_string();
+                    if !reexports.contains(&binding) {
+                        reexports.push(binding);
+                    }
+                }
             }
             let (from, _) = legacy_target(import, manifest)?;
             lines.push(render_import_decl(import, from.as_deref()));
@@ -4490,7 +4527,23 @@ fn migrate_multi_package(
         if !lines.is_empty() {
             out.push('\n');
         }
-        out.push_str(tail);
+        let mut tail = tail.to_string();
+        if !reexports.is_empty() {
+            if let Some(close) = tail.rfind('}') {
+                let line_start = tail[..close]
+                    .rfind('\n')
+                    .map(|index| index + 1)
+                    .unwrap_or(close);
+                let prefix = &tail[line_start..close];
+                if prefix.trim().is_empty() {
+                    let insert = format!("{prefix}  expose {{ {} }}\n", reexports.join(", "));
+                    tail.insert_str(line_start, &insert);
+                } else {
+                    tail.insert_str(close, &format!(" expose {{ {} }} ", reexports.join(", ")));
+                }
+            }
+        }
+        out.push_str(&tail);
         out.push('\n');
         if index + 1 == file.packages.len() {
             let tail = trivia(package.span.end, source.len());
@@ -4647,8 +4700,8 @@ fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     out
 }
 
-/// Render a migrated import in v5 source-first syntax:
-/// `package [as binding] [{ export item [as alias], ... }] :: import ["key"]`.
+/// Render a migrated import in v6 source-first syntax:
+/// `package [as binding] [{ item [as alias], ... }] :: use ["key"]`.
 fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) -> String {
     let mut out = String::new();
     out.push_str(&import.package);
@@ -4662,9 +4715,6 @@ fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) 
             .iter()
             .map(|item| {
                 let mut text = String::new();
-                if item.is_export {
-                    text.push_str("export ");
-                }
                 text.push_str(&item.name);
                 if let Some(alias) = &item.alias {
                     text.push_str(" as ");
@@ -4677,7 +4727,7 @@ fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) 
         out.push_str(&items.join(", "));
         out.push_str(" }");
     }
-    out.push_str(" :: import");
+    out.push_str(" :: use");
     if let Some(dependency) = dependency {
         out.push_str(" \"");
         out.push_str(dependency);
@@ -4851,6 +4901,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                     kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
+                    exposures: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
                 });
                 index = close + 1;
@@ -4870,6 +4921,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                     kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
+                    exposures: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
                 });
                 index = close + 1;
@@ -4877,9 +4929,11 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
             }
         }
         // Top-level legacy import: `[export] import …`.
-        let is_export = matches!(tokens[index].kind, TokenKind::Export);
+        let is_export = matches!(&tokens[index].kind, TokenKind::Ident(name) if name == "export");
         let import_index = if is_export { index + 1 } else { index };
-        if import_index < tokens.len() && matches!(tokens[import_index].kind, TokenKind::Import) {
+        if import_index < tokens.len()
+            && matches!(&tokens[import_index].kind, TokenKind::Ident(name) if name == "import")
+        {
             saw_legacy = true;
             let prefix_start = tokens[index].span.start;
             let mut pos = import_index + 1;

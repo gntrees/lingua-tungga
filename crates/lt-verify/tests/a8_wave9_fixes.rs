@@ -27,66 +27,68 @@ fn pair(first: Val, second: Val) -> Val {
 }
 
 const CONV_SRC: &str = r#"wave9_conv :: package {
-  export i8_to_u16 :: () -> U16 {
+  i8_to_u16 :: () -> U16 {
     i: I8 := -6
     i.to_U16()
   }
-  export i8_neg1_to_i16 :: () -> I16 {
+  i8_neg1_to_i16 :: () -> I16 {
     i: I8 := -1
     i.to_I16()
   }
-  export u8_to_i8 :: () -> I8 {
+  u8_to_i8 :: () -> I8 {
     a: U8 := 250
     a.to_I8()
   }
-  export i128_neg1_to_u128 :: () -> U128 {
+  i128_neg1_to_u128 :: () -> U128 {
     b: I128 := -1
     b.to_U128()
   }
-  export u128_max_to_i8 :: () -> I8 {
+  u128_max_to_i8 :: () -> I8 {
     u: U128 := 340282366920938463463374607431768211455
     u.to_I8()
   }
-  export u8_try_to_i8 :: () -> Option<I8> {
+  u8_try_to_i8 :: () -> Option<I8> {
     a: U8 := 250
     a.try_to_I8()
   }
-  export u8_try_to_u16 :: () -> Option<U16> {
+  u8_try_to_u16 :: () -> Option<U16> {
     a: U8 := 250
     a.try_to_U16()
   }
-  export i8_try_to_u8 :: () -> Option<U8> {
+  i8_try_to_u8 :: () -> Option<U8> {
     i: I8 := -6
     i.try_to_U8()
   }
-  export i8_try_to_i16 :: () -> Option<I16> {
+  i8_try_to_i16 :: () -> Option<I16> {
     i: I8 := -6
     i.try_to_I16()
   }
-  export i128_neg1_try_to_i16 :: () -> Option<I16> {
+  i128_neg1_try_to_i16 :: () -> Option<I16> {
     b: I128 := -1
     b.try_to_I16()
   }
-  export i128_neg1_try_to_u16 :: () -> Option<U16> {
+  i128_neg1_try_to_u16 :: () -> Option<U16> {
     b: I128 := -1
     b.try_to_U16()
   }
-  export u128_max_try_to_i128 :: () -> Option<I128> {
+  u128_max_try_to_i128 :: () -> Option<I128> {
     u: U128 := 340282366920938463463374607431768211455
     u.try_to_I128()
   }
-  export u128_max_try_to_u128 :: () -> Option<U128> {
+  u128_max_try_to_u128 :: () -> Option<U128> {
     u: U128 := 340282366920938463463374607431768211455
     u.try_to_U128()
   }
-  export max_i64_try_to_i32 :: () -> Option<I32> {
+  max_i64_try_to_i32 :: () -> Option<I32> {
     x: I64 := 9223372036854775807
     x.try_to_I32()
   }
-  export max_i64_try_to_i64 :: () -> Option<I64> {
+  max_i64_try_to_i64 :: () -> Option<I64> {
     x: I64 := 9223372036854775807
     x.try_to_I64()
   }
+
+  expose { i128_neg1_to_u128, i128_neg1_try_to_i16, i128_neg1_try_to_u16, i8_neg1_to_i16, i8_to_u16, i8_try_to_i16, i8_try_to_u8, max_i64_try_to_i32, max_i64_try_to_i64, u128_max_to_i8, u128_max_try_to_i128, u128_max_try_to_u128, u8_to_i8, u8_try_to_i8, u8_try_to_u16 }
 }"#;
 
 #[test]
@@ -161,21 +163,23 @@ fn fixed_wrap_conversions_mask_and_sign_extend_to_target() {
 }
 
 const CMP_SRC: &str = r#"wave9_cmp :: package {
-  export gt_max_u128 :: () -> Bool {
+  gt_max_u128 :: () -> Bool {
     x: U128 := 340282366920938463463374607431768211455
     x > 170141183460469231731687303715884105727
   }
-  export le_boundary :: () -> Bool {
+  le_boundary :: () -> Bool {
     x: U128 := 170141183460469231731687303715884105727
     x <= 170141183460469231731687303715884105727
   }
-  export ordering_u128 :: () -> Bool {
+  ordering_u128 :: () -> Bool {
     big: U128 := 340282366920938463463374607431768211455
     mid: U128 := 170141183460469231731687303715884105728
     big >= mid && mid < big
   }
-  export Big :: refine U128 where self > 170141183460469231731687303715884105727
-  export check_big_ok :: (n: U128) -> Option<Big> { check_big(n) }
+  Big :: refine U128 where self > 170141183460469231731687303715884105727
+  check_big_ok :: (n: U128) -> Option<Big> { check_big(n) }
+
+  expose { Big, check_big_ok, gt_max_u128, le_boundary, ordering_u128 }
 }"#;
 
 #[test]
@@ -211,17 +215,21 @@ fn comparisons_and_refinements_handle_large_u128_values() {
 }
 
 const MIN_SRC: &str = r#"wave9_min :: package {
-  export I8Min :: refine I8 where self >= -128
-  export I8EqMin :: refine I8 where self == -128
-  export I64Min :: refine I64 where self >= -9223372036854775808
-  export check_i8_min_ok :: (n: I8) -> Option<I8Min> { check_i8_min(n) }
-  export check_i8_eq_ok :: (n: I8) -> Option<I8EqMin> { check_i8_eq_min(n) }
-  export check_i64_min_ok :: (n: I64) -> Option<I64Min> { check_i64_min(n) }
+  I8Min :: refine I8 where self >= -128
+  I8EqMin :: refine I8 where self == -128
+  I64Min :: refine I64 where self >= -9223372036854775808
+  check_i8_min_ok :: (n: I8) -> Option<I8Min> { check_i8_min(n) }
+  check_i8_eq_ok :: (n: I8) -> Option<I8EqMin> { check_i8_eq_min(n) }
+  check_i64_min_ok :: (n: I64) -> Option<I64Min> { check_i64_min(n) }
+
+  expose { I64Min, I8EqMin, I8Min, check_i64_min_ok, check_i8_eq_ok, check_i8_min_ok }
 }"#;
 
 const MIN_I128_SRC: &str = r#"wave9_min128 :: package {
-  export I128Min :: refine I128 where self >= -170141183460469231731687303715884105728
-  export check_i128_min_ok :: (n: I128) -> Option<I128Min> { check_i128_min(n) }
+  I128Min :: refine I128 where self >= -170141183460469231731687303715884105728
+  check_i128_min_ok :: (n: I128) -> Option<I128Min> { check_i128_min(n) }
+
+  expose { I128Min, check_i128_min_ok }
 }"#;
 
 #[test]
@@ -270,30 +278,32 @@ fn negated_minimum_signed_literals_in_predicates() {
 }
 
 const ORDER_SRC: &str = r#"wave9_order :: package {
-  list { List }, ord { Ordering } :: import "std"
-  export Grade :: enum {
+  list { List }, ord { Ordering } :: use "std"
+  Grade :: enum {
     Low
     Mid
     High
   }
-  export PairOrder :: struct {
+  PairOrder :: struct {
     z: I64
     a: I64
   }
-  export grade_high_low :: () -> Ordering { ord.cmp(Grade.High, Grade.Low) }
-  export grade_low_mid :: () -> Ordering { ord.cmp(Grade.Low, Grade.Mid) }
-  export grade_equal :: () -> Ordering { ord.cmp(Grade.Mid, Grade.Mid) }
-  export sorted_grades :: () -> List<Grade> { [Grade.High, Grade.Low, Grade.Mid].sort() }
-  export list_cmp :: () -> Ordering { ord.cmp([Grade.High], [Grade.Low]) }
-  export field_cmp :: () -> Ordering {
+  grade_high_low :: () -> Ordering { ord.cmp(Grade.High, Grade.Low) }
+  grade_low_mid :: () -> Ordering { ord.cmp(Grade.Low, Grade.Mid) }
+  grade_equal :: () -> Ordering { ord.cmp(Grade.Mid, Grade.Mid) }
+  sorted_grades :: () -> List<Grade> { [Grade.High, Grade.Low, Grade.Mid].sort() }
+  list_cmp :: () -> Ordering { ord.cmp([Grade.High], [Grade.Low]) }
+  field_cmp :: () -> Ordering {
     ord.cmp(PairOrder(z: 1, a: 9), PairOrder(z: 2, a: 0))
   }
-  export field_cmp_second :: () -> Ordering {
+  field_cmp_second :: () -> Ordering {
     ord.cmp(PairOrder(z: 1, a: 9), PairOrder(z: 1, a: 10))
   }
-  export nested_field_cmp :: () -> Ordering {
+  nested_field_cmp :: () -> Ordering {
     ord.cmp([PairOrder(z: 1, a: 9)], [PairOrder(z: 2, a: 0)])
   }
+
+  expose { Grade, PairOrder, field_cmp, field_cmp_second, grade_equal, grade_high_low, grade_low_mid, list_cmp, nested_field_cmp, sorted_grades }
 }"#;
 
 #[test]
@@ -346,34 +356,36 @@ fn ord_cmp_uses_declaration_order_for_enums_structs_and_containers() {
 }
 
 const STDLIB_SRC: &str = r#"wave9_stdlib :: package {
-  list { List }, utf8 :: import "std"
-  export trims :: () -> Utf8 { "  hi \n".trim() }
-  export trim_indented :: () -> Utf8 {
+  list { List }, utf8 :: use "std"
+  trims :: () -> Utf8 { "  hi \n".trim() }
+  trim_indented :: () -> Utf8 {
     s: Utf8 := "\n    a\n      b\n"
     s.trim_indent()
   }
-  export lowers :: () -> Utf8 { "AbC".lower() }
-  export uppers :: () -> Utf8 { "AbC".upper() }
-  export chars :: () -> List<Utf8> { "aé".chars() }
-  export sliced :: () -> Utf8 { "abcdef".slice(1, 4) }
-  export splits :: () -> List<Utf8> { "a,b,c".split(",") }
-  export split_empty :: () -> List<Utf8> { "ab".split("") }
-  export starts_ends :: () -> Bool { "hello".starts_with("he") && "hello".ends_with("lo") }
-  export contains_ok :: () -> Bool { "hello".contains("ell") }
-  export replaced :: () -> Utf8 { "a-b-a".replace("a", "x") }
-  export replaced_empty :: () -> Utf8 { "abc".replace("", "x") }
-  export parse_ok :: () -> Option<I64> { " -42 ".parse_int() }
-  export parse_plus :: () -> Option<I64> { "+17".parse_int() }
-  export parse_bad :: () -> Option<I64> { "12x".parse_int() }
-  export parse_over :: () -> Option<I64> { "9223372036854775808".parse_int() }
-  export convert_utf8 :: () -> Option<Utf8> { "abc".to_utf8() }
-  export convert_ascii_ok :: () -> Option<Ascii> { "abc".to_ascii() }
-  export convert_ascii_fail :: () -> Option<Ascii> { "é".to_ascii() }
-  export list_sort_by :: () -> List<Utf8> {
+  lowers :: () -> Utf8 { "AbC".lower() }
+  uppers :: () -> Utf8 { "AbC".upper() }
+  chars :: () -> List<Utf8> { "aé".chars() }
+  sliced :: () -> Utf8 { "abcdef".slice(1, 4) }
+  splits :: () -> List<Utf8> { "a,b,c".split(",") }
+  split_empty :: () -> List<Utf8> { "ab".split("") }
+  starts_ends :: () -> Bool { "hello".starts_with("he") && "hello".ends_with("lo") }
+  contains_ok :: () -> Bool { "hello".contains("ell") }
+  replaced :: () -> Utf8 { "a-b-a".replace("a", "x") }
+  replaced_empty :: () -> Utf8 { "abc".replace("", "x") }
+  parse_ok :: () -> Option<I64> { " -42 ".parse_int() }
+  parse_plus :: () -> Option<I64> { "+17".parse_int() }
+  parse_bad :: () -> Option<I64> { "12x".parse_int() }
+  parse_over :: () -> Option<I64> { "9223372036854775808".parse_int() }
+  convert_utf8 :: () -> Option<Utf8> { "abc".to_utf8() }
+  convert_ascii_ok :: () -> Option<Ascii> { "abc".to_ascii() }
+  convert_ascii_fail :: () -> Option<Ascii> { "é".to_ascii() }
+  list_sort_by :: () -> List<Utf8> {
     ["bbb", "a", "cc"].sort_by((s) => s.len())
   }
-  export list_enumerate :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> { xs.enumerate() }
-  export list_zip :: (a: List<I64>, b: List<Utf8>) -> List<Pair<I64, Utf8>> { a.zip(b) }
+  list_enumerate :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> { xs.enumerate() }
+  list_zip :: (a: List<I64>, b: List<Utf8>) -> List<Pair<I64, Utf8>> { a.zip(b) }
+
+  expose { chars, contains_ok, convert_ascii_fail, convert_ascii_ok, convert_utf8, list_enumerate, list_sort_by, list_zip, lowers, parse_bad, parse_ok, parse_over, parse_plus, replaced, replaced_empty, sliced, split_empty, splits, starts_ends, trim_indented, trims, uppers }
 }"#;
 
 #[test]
@@ -503,25 +515,25 @@ fn string_and_list_stdlib_methods_execute_in_ir_interpreter() {
 }
 
 const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
-  list { List }, map { Map, Entry }, set { Set } :: import "std"
-  export Grade :: enum {
+  list { List }, map { Map, Entry }, set { Set } :: use "std"
+  Grade :: enum {
     Low
     Mid
     High
   }
-  export PairOrder :: struct {
+  PairOrder :: struct {
     z: I64
     a: I64
   }
 
-  export enum_map_keys :: () -> List<Grade> {
+  enum_map_keys :: () -> List<Grade> {
     m: Map<Grade, Utf8> := map.empty()
     m = m.insert(Grade.High, "high")
     m = m.insert(Grade.Low, "low")
     m = m.insert(Grade.Mid, "mid")
     m.keys()
   }
-  export enum_map_get_remove :: () -> Option<Utf8> {
+  enum_map_get_remove :: () -> Option<Utf8> {
     m: Map<Grade, Utf8> := map.empty()
     m = m.insert(Grade.High, "high")
     m = m.insert(Grade.Low, "low")
@@ -529,7 +541,7 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     m = m.remove(Grade.Low)
     m.get(Grade.High)
   }
-  export enum_map_remove_keys :: () -> List<Grade> {
+  enum_map_remove_keys :: () -> List<Grade> {
     m: Map<Grade, Utf8> := map.empty()
     m = m.insert(Grade.High, "high")
     m = m.insert(Grade.Low, "low")
@@ -537,7 +549,7 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     m = m.remove(Grade.Low)
     m.keys()
   }
-  export enum_map_from_keys :: () -> List<Grade> {
+  enum_map_from_keys :: () -> List<Grade> {
     m: Map<Grade, Utf8> := map.from([
       Entry(key: Grade.High, value: "high"),
       Entry(key: Grade.Low, value: "low"),
@@ -545,7 +557,7 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     ])
     m.keys()
   }
-  export enum_set_items :: () -> List<Grade> {
+  enum_set_items :: () -> List<Grade> {
     s: Set<Grade> := set.empty()
     s = s.insert(Grade.High)
     s = s.insert(Grade.Low)
@@ -556,7 +568,7 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     }
     out
   }
-  export enum_set_union_items :: () -> List<Grade> {
+  enum_set_union_items :: () -> List<Grade> {
     left: Set<Grade> := set.empty().insert(Grade.High)
     right: Set<Grade> := set.empty().insert(Grade.Low)
     joined := left.union(right)
@@ -566,7 +578,7 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     }
     out
   }
-  export enum_set_remove_items :: () -> List<Grade> {
+  enum_set_remove_items :: () -> List<Grade> {
     s: Set<Grade> := set.empty().insert(Grade.High).insert(Grade.Low).insert(Grade.Mid)
     removed := s.remove(Grade.Low)
     out: List<Grade> := []
@@ -575,37 +587,37 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     }
     out
   }
-  export enum_sort :: () -> List<Grade> {
+  enum_sort :: () -> List<Grade> {
     [Grade.High, Grade.Low, Grade.Mid].sort()
   }
 
-  export struct_map_keys :: () -> List<PairOrder> {
+  struct_map_keys :: () -> List<PairOrder> {
     m: Map<PairOrder, Utf8> := map.empty()
     m = m.insert(PairOrder(z: 2, a: 0), "two")
     m = m.insert(PairOrder(z: 1, a: 9), "one")
     m.keys()
   }
-  export struct_map_get :: () -> Option<Utf8> {
+  struct_map_get :: () -> Option<Utf8> {
     m: Map<PairOrder, Utf8> := map.empty()
     m = m.insert(PairOrder(z: 2, a: 0), "two")
     m = m.insert(PairOrder(z: 1, a: 9), "one")
     m.get(PairOrder(z: 1, a: 9))
   }
-  export struct_map_remove_keys :: () -> List<PairOrder> {
+  struct_map_remove_keys :: () -> List<PairOrder> {
     m: Map<PairOrder, Utf8> := map.empty()
     m = m.insert(PairOrder(z: 2, a: 0), "two")
     m = m.insert(PairOrder(z: 1, a: 9), "one")
     m = m.remove(PairOrder(z: 1, a: 9))
     m.keys()
   }
-  export struct_map_from_keys :: () -> List<PairOrder> {
+  struct_map_from_keys :: () -> List<PairOrder> {
     m: Map<PairOrder, Utf8> := map.from([
       Entry(key: PairOrder(z: 2, a: 0), value: "two"),
       Entry(key: PairOrder(z: 1, a: 9), value: "one")
     ])
     m.keys()
   }
-  export struct_set_items :: () -> List<PairOrder> {
+  struct_set_items :: () -> List<PairOrder> {
     s: Set<PairOrder> := set.empty()
     s = s.insert(PairOrder(z: 2, a: 0))
     s = s.insert(PairOrder(z: 1, a: 9))
@@ -615,9 +627,11 @@ const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
     }
     out
   }
-  export struct_sort :: () -> List<PairOrder> {
+  struct_sort :: () -> List<PairOrder> {
     [PairOrder(z: 2, a: 0), PairOrder(z: 1, a: 9)].sort()
   }
+
+  expose { Grade, PairOrder, enum_map_from_keys, enum_map_get_remove, enum_map_keys, enum_map_remove_keys, enum_set_items, enum_set_remove_items, enum_set_union_items, enum_sort, struct_map_from_keys, struct_map_get, struct_map_keys, struct_map_remove_keys, struct_set_items, struct_sort }
 }"#;
 
 fn pair_order(pkg: &lt_verify::ast::Package, z: i64, a: i64) -> Val {

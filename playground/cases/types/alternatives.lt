@@ -1,13 +1,13 @@
 alternatives_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api E :: enum {
+  E :: api enum {
     A(I64)
     B(I64)
     C
   }
 
-  export api pick :: (e: E) -> I64 {
+  pick :: api (e: E) -> I64 {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0
@@ -22,4 +22,6 @@ alternatives_case :: package {
   the_nullary_fallback_stays_separate :: test {
     expect.eq(pick(E.C), 0)
   }
+
+  expose { E, pick }
 }

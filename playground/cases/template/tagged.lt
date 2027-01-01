@@ -1,12 +1,12 @@
 tagged :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export SqlArg :: enum {
+  SqlArg :: enum {
     I(I64)
     S(Utf8)
   }
 
-  export Query :: struct {
+  Query :: struct {
     text: Utf8
   }
 
@@ -20,7 +20,7 @@ tagged :: package {
     Query(text: `${parts.join("|")}::${rendered.join("|")}`)
   }
 
-  export api compose_named :: (id: I64, name: Utf8) -> Utf8 {
+  compose_named :: api (id: I64, name: Utf8) -> Utf8 {
     query :: compose`id = ${SqlArg.I(id)} and name = ${SqlArg.S(name)}`
     query.text
   }
@@ -28,4 +28,6 @@ tagged :: package {
   splits_parts_and_typed_values :: test {
     expect.eq(compose_named(7, "bo"), "id = | and name = |::i7|sbo")
   }
+
+  expose { Query, SqlArg, compose_named }
 }

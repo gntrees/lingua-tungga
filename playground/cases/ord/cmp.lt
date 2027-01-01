@@ -1,12 +1,12 @@
 ord_cmp :: package {
-  expect, ord { Ordering } :: import "std"
+  expect, ord { Ordering } :: use "std"
 
-  export api Size :: struct {
+  Size :: api struct {
     width: I64
     height: I64
   }
 
-  export api ints :: (a: I64, b: I64) -> Utf8 {
+  ints :: api (a: I64, b: I64) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -14,7 +14,7 @@ ord_cmp :: package {
     }
   }
 
-  export api texts :: (a: Utf8, b: Utf8) -> Utf8 {
+  texts :: api (a: Utf8, b: Utf8) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -22,7 +22,7 @@ ord_cmp :: package {
     }
   }
 
-  export api sizes :: (a: Size, b: Size) -> Utf8 {
+  sizes :: api (a: Size, b: Size) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -50,4 +50,6 @@ ord_cmp :: package {
     expect.eq(sizes(small, same), "equal")
     expect.eq(sizes(large, small), "greater")
   }
+
+  expose { Size, ints, sizes, texts }
 }

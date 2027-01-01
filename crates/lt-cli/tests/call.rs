@@ -61,106 +61,108 @@ fn stderr(output: &Output) -> String {
 }
 
 const TYPES_SOURCE: &str = r#"app :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
+  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
 
-  export Record :: struct {
+  Record :: struct {
     name: Utf8
     age: I64
   }
 
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
-  export Choice :: enum {
+  Choice :: enum {
     Empty
     One(I64)
     Two(I64, Bool)
   }
 
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
     Blue
   }
 
-  export unit_fn :: () {
+  unit_fn :: () {
   }
 
-  export bool_echo :: (b: Bool) -> Bool { b }
+  bool_echo :: (b: Bool) -> Bool { b }
 
-  export i64_echo :: (x: I64) -> I64 { x }
+  i64_echo :: (x: I64) -> I64 { x }
 
-  export u8_echo :: (x: U8) -> U8 { x }
+  u8_echo :: (x: U8) -> U8 { x }
 
-  export i8_echo :: (x: I8) -> I8 { x }
+  i8_echo :: (x: I8) -> I8 { x }
 
-  export u128_echo :: (x: U128) -> U128 { x }
+  u128_echo :: (x: U128) -> U128 { x }
 
-  export i128_echo :: (x: I128) -> I128 { x }
+  i128_echo :: (x: I128) -> I128 { x }
 
-  export utf8_echo :: (s: Utf8) -> Utf8 { s }
+  utf8_echo :: (s: Utf8) -> Utf8 { s }
 
-  export ascii_echo :: (s: Ascii) -> Ascii { s }
+  ascii_echo :: (s: Ascii) -> Ascii { s }
 
-  export utf16_echo :: (s: Utf16) -> Utf16 { s }
+  utf16_echo :: (s: Utf16) -> Utf16 { s }
 
-  export utf32_echo :: (s: Utf32) -> Utf32 { s }
+  utf32_echo :: (s: Utf32) -> Utf32 { s }
 
-  export list_echo :: (xs: List<I64>) -> List<I64> { xs }
+  list_echo :: (xs: List<I64>) -> List<I64> { xs }
 
-  export array_echo :: (xs: U8[3]) -> U8[3] { xs }
+  array_echo :: (xs: U8[3]) -> U8[3] { xs }
 
-  export set_echo :: (xs: Set<I64>) -> Set<I64> { xs }
+  set_echo :: (xs: Set<I64>) -> Set<I64> { xs }
 
-  export map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
 
-  export dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
+  dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
 
-  export pair_echo :: (p: Pair<I64, Utf8>) -> Pair<I64, Utf8> { p }
+  pair_echo :: (p: Pair<I64, Utf8>) -> Pair<I64, Utf8> { p }
 
-  export record_echo :: (r: Record) -> Record { r }
+  record_echo :: (r: Record) -> Record { r }
 
-  export box_echo :: (b: Box<I64>) -> Box<I64> { b }
+  box_echo :: (b: Box<I64>) -> Box<I64> { b }
 
-  export choice_echo :: (c: Choice) -> Choice { c }
+  choice_echo :: (c: Choice) -> Choice { c }
 
-  export color_echo :: (c: Color) -> Color { c }
+  color_echo :: (c: Color) -> Color { c }
 
-  export opt_echo :: (o: Option<I64>) -> Option<I64> { o }
+  opt_echo :: (o: Option<I64>) -> Option<I64> { o }
 
-  export opt_nested :: (o: Option<Option<I64>>) -> Option<Option<I64>> { o }
+  opt_nested :: (o: Option<Option<I64>>) -> Option<Option<I64>> { o }
 
-  export res_echo :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> { r }
+  res_echo :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> { r }
 
-  export res_err :: () -> Result<I64, Utf8> { Err("nope") }
+  res_err :: () -> Result<I64, Utf8> { Err("nope") }
 
-  export none_fn :: () -> Option<I64> { None }
+  none_fn :: () -> Option<I64> { None }
 
-  export hidden :: (x: I64) -> I64 { x }
+  hidden :: (x: I64) -> I64 { x }
 
-  export ANSWER :: 42
+  ANSWER :: 42
 
   PRIVATE_BINDING :: 7
 
-  export dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
+  dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
 
-  export bytes_echo :: (b: Bytes) -> Bytes { b }
+  bytes_echo :: (b: Bytes) -> Bytes { b }
 
-  export fn_param :: (f: (I64) -> I64) -> I64 { f(1) }
+  fn_param :: (f: (I64) -> I64) -> I64 { f(1) }
 
-  export id_generic<T> :: (x: T) -> T { x }
+  id_generic<T> :: (x: T) -> T { x }
 
-  export api Session :: handle
+  Session :: api handle
 
-  export take_session :: (s: Session) -> Session { s }
+  take_session :: (s: Session) -> Session { s }
 
   bad :: () -> I64 {
     d: Decimal<2, I64> := 1.50
     1
   }
 
-  export call_bad :: () -> I64 { bad() }
+  call_bad :: () -> I64 { bad() }
+
+  expose { ANSWER, Box, Choice, Color, Record, Session, array_echo, ascii_echo, bool_echo, box_echo, bytes_echo, call_bad, choice_echo, color_echo, dec_echo, dict_echo, fn_param, hidden, i128_echo, i64_echo, i8_echo, id_generic, list_echo, map_echo, none_fn, opt_echo, opt_nested, pair_echo, record_echo, res_echo, res_err, set_echo, take_session, u128_echo, u8_echo, unit_fn, utf16_echo, utf32_echo, utf8_echo }
 }
 "#;
 
@@ -251,8 +253,10 @@ fn receiver_selector_resolves_and_unknown_selectors_exit_2() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  export Point :: struct { x: I64 }
-  export len :: (p: Point) -> I64 { p.x }
+  Point :: struct { x: I64 }
+  len :: (p: Point) -> I64 { p.x }
+
+  expose { Point, len }
 }
 "#,
     );
@@ -290,9 +294,11 @@ fn dependency_selectors_resolve_through_dependency_key() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  dep { id, ANS, Point } :: import "dep"
-  export call_dep :: (x: I64) -> I64 { dep.id(x) }
-  export use_type :: (p: Point) -> I64 { dep.px(p) }
+  dep { id, ANS, Point } :: use "dep"
+  call_dep :: (x: I64) -> I64 { dep.id(x) }
+  use_type :: (p: Point) -> I64 { dep.px(p) }
+
+  expose { call_dep, use_type }
 }
 "#,
     );
@@ -301,10 +307,12 @@ fn dependency_selectors_resolve_through_dependency_key() {
         &dir,
         "dep/src/dep.lt",
         r#"dep :: package {
-  export id :: (x: I64) -> I64 { x }
-  export ANS :: 11
-  export Point :: struct { x: I64 }
-  export px :: (p: Point) -> I64 { p.x }
+  id :: (x: I64) -> I64 { x }
+  ANS :: 11
+  Point :: struct { x: I64 }
+  px :: (p: Point) -> I64 { p.x }
+
+  expose { ANS, Point, id, px }
 }
 "#,
     );
@@ -836,13 +844,15 @@ fn fuel_recursion_and_unsupported_call_stack_errors() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  export id :: (x: I64) -> I64 { x }
-  export spin :: (x: I64) -> I64 { spin(x) }
+  id :: (x: I64) -> I64 { x }
+  spin :: (x: I64) -> I64 { spin(x) }
   bad :: () -> I64 {
     d: Decimal<2, I64> := 1.50
     1
   }
-  export call_bad :: () -> I64 { bad() }
+  call_bad :: () -> I64 { bad() }
+
+  expose { call_bad, id, spin }
 }
 "#,
     );
@@ -877,8 +887,10 @@ fn fuel_recursion_and_unsupported_call_stack_errors() {
 }
 
 const NATIVE_SOURCE: &str = r#"fs :: native {
-  export echo :: (text: Utf8) -> Utf8
-  export ANSWER: I64
+  echo :: (text: Utf8) -> Utf8
+  ANSWER: I64
+
+  expose { ANSWER, echo }
 }
 "#;
 
@@ -895,11 +907,13 @@ fn native_preflight_call_time_type_only_and_no_provider_execution() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  fs { echo } :: import
-  export greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
-  export safe :: (flag: Bool) -> Utf8 {
+  fs { echo } :: use
+  greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+  safe :: (flag: Bool) -> Utf8 {
     if flag { "yes" } else { "no" }
   }
+
+  expose { greet, safe }
 }
 "#,
     );
@@ -907,17 +921,19 @@ fn native_preflight_call_time_type_only_and_no_provider_execution() {
         &dir,
         "src/types.lt",
         r#"types :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
-  export Kind :: enum {
+  Kind :: enum {
     Read
     Write
   }
-  export Tag :: struct {
+  Tag :: struct {
     name: Utf8
     kind: Kind
   }
+
+  expose { File, Kind, Tag }
 }
 "#,
     );
@@ -925,10 +941,12 @@ fn native_preflight_call_time_type_only_and_no_provider_execution() {
         &dir,
         "src/app_types.lt",
         r#"app_types :: package {
-  types { File, Kind, Tag } :: import
-  export fd_of :: (file: File) -> I64 { file.fd }
-  export kind_of :: (k: Kind) -> Kind { k }
-  export tag_of :: (t: Tag) -> Tag { t }
+  types { File, Kind, Tag } :: use
+  fd_of :: (file: File) -> I64 { file.fd }
+  kind_of :: (k: Kind) -> Kind { k }
+  tag_of :: (t: Tag) -> Tag { t }
+
+  expose { fd_of, kind_of, tag_of }
 }
 "#,
     );
@@ -1036,7 +1054,9 @@ fn discovery_skips_output_and_vendor_dirs_and_entry_overrides_scan() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  export id :: (x: I64) -> I64 { x }
+  id :: (x: I64) -> I64 { x }
+
+  expose { id }
 }
 "#,
     );
@@ -1062,7 +1082,9 @@ fn discovery_skips_output_and_vendor_dirs_and_entry_overrides_scan() {
         &dir,
         "src/custom.lt",
         r#"custom :: package {
-  export twice :: (x: I64) -> I64 { x }
+  twice :: (x: I64) -> I64 { x }
+
+  expose { twice }
 }
 "#,
     );
@@ -1095,9 +1117,11 @@ fn receiver_type_selector_resolution_and_unknown_receiver_error() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  export Point :: struct { x: I64 }
-  export len :: (p: Point) -> I64 { p.x }
-  export use_p :: (p: Point) -> I64 { p.len() }
+  Point :: struct { x: I64 }
+  len :: (p: Point) -> I64 { p.x }
+  use_p :: (p: Point) -> I64 { p.len() }
+
+  expose { Point, len, use_p }
 }
 "#,
     );
@@ -1168,7 +1192,9 @@ fn workspace_root_and_member_subdirectory_discovery() {
         &dir,
         "packages/app/src/app.lt",
         r#"app :: package {
-  export id :: (x: I64) -> I64 { x }
+  id :: (x: I64) -> I64 { x }
+
+  expose { id }
 }
 "#,
     );
@@ -1190,7 +1216,7 @@ fn list_rejects_target_flag() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+        "app :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
     );
     let output = run_in(&dir, &["call", "--list", "--target", "ts"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");

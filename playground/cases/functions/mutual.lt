@@ -1,7 +1,7 @@
 mutual :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api is_even :: (n: I64) -> Bool {
+  is_even :: api (n: I64) -> Bool {
     if n == 0 {
       true
     } else {
@@ -12,7 +12,7 @@ mutual :: package {
     }
   }
 
-  export api is_odd :: (n: I64) -> Bool {
+  is_odd :: api (n: I64) -> Bool {
     if n == 0 {
       false
     } else {
@@ -30,4 +30,6 @@ mutual :: package {
   odd_calls_even :: test {
     expect.false(is_odd(4))
   }
+
+  expose { is_even, is_odd }
 }

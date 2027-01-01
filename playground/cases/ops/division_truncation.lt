@@ -1,7 +1,7 @@
 division_truncation :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api half :: (x: I64) -> Result<I64, NumError> {
+  half :: api (x: I64) -> Result<I64, NumError> {
     x / 2
   }
 
@@ -12,4 +12,6 @@ division_truncation :: package {
   negative :: test {
     expect.eq(half(-7), -3)
   }
+
+  expose { half }
 }

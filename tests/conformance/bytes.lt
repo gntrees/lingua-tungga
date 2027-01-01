@@ -1,5 +1,5 @@
 bytes_conformance :: package {
-  bytes, display, expect, map { Map } :: import "std"
+  bytes, display, expect, map { Map } :: use "std"
 
   empty_bytes :: test {
     expect.eq(bytes.empty(), bytes.empty())

@@ -1,15 +1,15 @@
 int_wrapping :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api max_int :: () -> I64 {
+  max_int :: api () -> I64 {
     9223372036854775807
   }
 
-  export api min_int :: () -> I64 {
+  min_int :: api () -> I64 {
     -9223372036854775808
   }
 
-  export api add_one :: () -> Result<I64, NumError> {
+  add_one :: api () -> Result<I64, NumError> {
     max_int() + 1
   }
 
@@ -23,4 +23,6 @@ int_wrapping :: package {
     expect.eq(min_int() - 1, Err(NumError.Overflow))
     expect.eq(-min_int(), Err(NumError.Overflow))
   }
+
+  expose { add_one, max_int, min_int }
 }

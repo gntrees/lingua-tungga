@@ -1,12 +1,14 @@
 non_exhaustive :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
   }
 
-  export label :: (c: Color) -> Utf8 {
+  label :: (c: Color) -> Utf8 {
     match c {
       Color.Red => "red"
     }
   }
+
+  expose { Color, label }
 }

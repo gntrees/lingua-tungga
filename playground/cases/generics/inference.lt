@@ -1,7 +1,7 @@
 inference :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
@@ -9,7 +9,7 @@ inference :: package {
     b.value
   }
 
-  export api boxed :: (value: I64) -> I64 {
+  boxed :: api (value: I64) -> I64 {
     // The binding's annotation is what picks the instantiation.
     out: I64 :: get(Box(value: value))
     out
@@ -18,4 +18,6 @@ inference :: package {
   infers_int :: test {
     expect.eq(boxed(7), 7)
   }
+
+  expose { Box, boxed }
 }

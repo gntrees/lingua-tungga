@@ -1,14 +1,14 @@
 json_case :: package {
-  dict, expect, json { Value }, list :: import "std"
+  dict, expect, json { Value }, list :: use "std"
 
-  export api compact :: (text: Utf8) -> Utf8 {
+  compact :: api (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Err(message) => `error: ${message}`
       Ok(value) => json.stringify(value)
     }
   }
 
-  export api kind :: (text: Utf8) -> Utf8 {
+  kind :: api (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
@@ -46,4 +46,6 @@ json_case :: package {
     expect.eq(kind("1e999999999999"), "number 1e999999999999")
     expect.eq(kind("1e"), "invalid number at offset 0")
   }
+
+  expose { compact, kind }
 }

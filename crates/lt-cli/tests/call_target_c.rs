@@ -103,118 +103,118 @@ fn entries(dir: &Path) -> Vec<String> {
 }
 
 const TYPES_SOURCE: &str = r#"app :: package {
-  dict { Dict }, json { JsonNumber, Value }, list { List }, map { Map }, set { Set } :: import "std"
+  dict { Dict }, json { JsonNumber, Value }, list { List }, map { Map }, set { Set } :: use "std"
 
-  export Record :: struct {
+  Record :: struct {
     name: Utf8
     age: I64
   }
 
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
-  export Choice :: enum {
+  Choice :: enum {
     Empty
     One(I64)
     Two(I64, Bool)
   }
 
-  export Color :: enum {
+  Color :: enum {
     Red
     Green
     Blue
   }
 
-  export MaybeBox<T> :: enum {
+  MaybeBox<T> :: enum {
     EmptyBox
     SomeBox(T)
   }
 
-  export unit_fn :: () {
+  unit_fn :: () {
   }
 
-  export bool_echo :: (b: Bool) -> Bool { b }
+  bool_echo :: (b: Bool) -> Bool { b }
 
-  export i8_echo :: (x: I8) -> I8 { x }
+  i8_echo :: (x: I8) -> I8 { x }
 
-  export u8_echo :: (x: U8) -> U8 { x }
+  u8_echo :: (x: U8) -> U8 { x }
 
-  export i16_echo :: (x: I16) -> I16 { x }
+  i16_echo :: (x: I16) -> I16 { x }
 
-  export u16_echo :: (x: U16) -> U16 { x }
+  u16_echo :: (x: U16) -> U16 { x }
 
-  export i32_echo :: (x: I32) -> I32 { x }
+  i32_echo :: (x: I32) -> I32 { x }
 
-  export u32_echo :: (x: U32) -> U32 { x }
+  u32_echo :: (x: U32) -> U32 { x }
 
-  export i64_echo :: (x: I64) -> I64 { x }
+  i64_echo :: (x: I64) -> I64 { x }
 
-  export u64_echo :: (x: U64) -> U64 { x }
+  u64_echo :: (x: U64) -> U64 { x }
 
-  export i128_echo :: (x: I128) -> I128 { x }
+  i128_echo :: (x: I128) -> I128 { x }
 
-  export u128_echo :: (x: U128) -> U128 { x }
+  u128_echo :: (x: U128) -> U128 { x }
 
-  export utf8_echo :: (s: Utf8) -> Utf8 { s }
+  utf8_echo :: (s: Utf8) -> Utf8 { s }
 
-  export ascii_echo :: (s: Ascii) -> Ascii { s }
+  ascii_echo :: (s: Ascii) -> Ascii { s }
 
-  export utf16_echo :: (s: Utf16) -> Utf16 { s }
+  utf16_echo :: (s: Utf16) -> Utf16 { s }
 
-  export utf32_echo :: (s: Utf32) -> Utf32 { s }
+  utf32_echo :: (s: Utf32) -> Utf32 { s }
 
-  export list_echo :: (xs: List<I64>) -> List<I64> { xs }
+  list_echo :: (xs: List<I64>) -> List<I64> { xs }
 
-  export array_echo :: (xs: U8[3]) -> U8[3] { xs }
+  array_echo :: (xs: U8[3]) -> U8[3] { xs }
 
-  export set_echo :: (xs: Set<I64>) -> Set<I64> { xs }
+  set_echo :: (xs: Set<I64>) -> Set<I64> { xs }
 
-  export map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
 
-  export dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
+  dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
 
-  export pair_echo :: (p: Pair<I64, Utf8>) -> Pair<I64, Utf8> { p }
+  pair_echo :: (p: Pair<I64, Utf8>) -> Pair<I64, Utf8> { p }
 
-  export record_echo :: (r: Record) -> Record { r }
+  record_echo :: (r: Record) -> Record { r }
 
-  export box_echo :: (b: Box<I64>) -> Box<I64> { b }
+  box_echo :: (b: Box<I64>) -> Box<I64> { b }
 
-  export choice_echo :: (c: Choice) -> Choice { c }
+  choice_echo :: (c: Choice) -> Choice { c }
 
-  export color_echo :: (c: Color) -> Color { c }
+  color_echo :: (c: Color) -> Color { c }
 
-  export maybe_echo :: (m: MaybeBox<I64>) -> MaybeBox<I64> { m }
+  maybe_echo :: (m: MaybeBox<I64>) -> MaybeBox<I64> { m }
 
-  export opt_echo :: (o: Option<I64>) -> Option<I64> { o }
+  opt_echo :: (o: Option<I64>) -> Option<I64> { o }
 
-  export opt_nested :: (o: Option<Option<I64>>) -> Option<Option<I64>> { o }
+  opt_nested :: (o: Option<Option<I64>>) -> Option<Option<I64>> { o }
 
-  export res_echo :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> { r }
+  res_echo :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> { r }
 
-  export res_err :: () -> Result<I64, Utf8> { Err("nope") }
+  res_err :: () -> Result<I64, Utf8> { Err("nope") }
 
-  export none_fn :: () -> Option<I64> { None }
+  none_fn :: () -> Option<I64> { None }
 
   hidden :: (x: I64) -> I64 { x }
 
-  export ANSWER :: 42
+  ANSWER :: 42
 
   PRIVATE_BINDING :: 7
 
-  export dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
+  dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
 
-  export dec_wide_echo :: (d: Decimal<3, I128>) -> Decimal<3, I128> { d }
+  dec_wide_echo :: (d: Decimal<3, I128>) -> Decimal<3, I128> { d }
 
-  export dec_scale_echo :: (d: Decimal<2>) -> Decimal<2> { d }
+  dec_scale_echo :: (d: Decimal<2>) -> Decimal<2> { d }
 
-  export bytes_echo :: (b: Bytes) -> Bytes { b }
+  bytes_echo :: (b: Bytes) -> Bytes { b }
 
-  export json_num_echo :: (n: JsonNumber) -> JsonNumber { n }
+  json_num_echo :: (n: JsonNumber) -> JsonNumber { n }
 
-  export value_echo :: (v: Value) -> Value { v }
+  value_echo :: (v: Value) -> Value { v }
 
-  export Bundle :: struct {
+  Bundle :: struct {
     b: Bool
     i8v: I8
     u8v: U8
@@ -252,9 +252,9 @@ const TYPES_SOURCE: &str = r#"app :: package {
     res_err: Result<I64, Utf8>
   }
 
-  export bundle_echo :: (bundle: Bundle) -> Bundle { bundle }
+  bundle_echo :: (bundle: Bundle) -> Bundle { bundle }
 
-  export HostOnly :: struct {
+  HostOnly :: struct {
     decv: Decimal<2, I64>
     decwide: Decimal<3, I128>
     decscale: Decimal<2>
@@ -263,7 +263,9 @@ const TYPES_SOURCE: &str = r#"app :: package {
     valuev: Value
   }
 
-  export host_echo :: (host: HostOnly) -> HostOnly { host }
+  host_echo :: (host: HostOnly) -> HostOnly { host }
+
+  expose { ANSWER, Box, Bundle, Choice, Color, HostOnly, MaybeBox, Record, array_echo, ascii_echo, bool_echo, box_echo, bundle_echo, bytes_echo, choice_echo, color_echo, dec_echo, dec_scale_echo, dec_wide_echo, dict_echo, host_echo, i128_echo, i16_echo, i32_echo, i64_echo, i8_echo, json_num_echo, list_echo, map_echo, maybe_echo, none_fn, opt_echo, opt_nested, pair_echo, record_echo, res_echo, res_err, set_echo, u128_echo, u16_echo, u32_echo, u64_echo, u8_echo, unit_fn, utf16_echo, utf32_echo, utf8_echo, value_echo }
 }
 "#;
 
@@ -573,17 +575,19 @@ fn host_runner_handles_receiver_selector_and_json_values() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  json { Value } :: import "std"
-  export Point :: struct { x: I64 }
-  export len :: (p: Point) -> I64 { p.x }
-  export use_p :: (p: Point) -> I64 { p.len() }
-  export encode :: (text: Utf8) -> Result<Utf8, Utf8> {
+  json { Value } :: use "std"
+  Point :: struct { x: I64 }
+  len :: (p: Point) -> I64 { p.x }
+  use_p :: (p: Point) -> I64 { p.len() }
+  encode :: (text: Utf8) -> Result<Utf8, Utf8> {
     match json.parse(text) {
       Ok(value) => Ok(json.stringify(value))
       Err(error) => Err(error)
     }
   }
-  export echo_value :: (value: Value) -> Value { value }
+  echo_value :: (value: Value) -> Value { value }
+
+  expose { Point, echo_value, encode, len, use_p }
 }
 "#,
     );
@@ -648,15 +652,19 @@ fn host_runner_handles_receiver_selector_and_json_values() {
 }
 
 const NATIVE_FS: &str = r#"fs :: native {
-  export echo :: (text: Utf8) -> Utf8
-  export ANSWER: I64
+  echo :: (text: Utf8) -> Utf8
+  ANSWER: I64
+
+  expose { ANSWER, echo }
 }
 "#;
 
 const NATIVE_APP: &str = r#"app :: package {
-  fs { echo } :: import
-  export greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
-  export answer :: () -> I64 { fs.ANSWER }
+  fs { echo } :: use
+  greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+  answer :: () -> I64 { fs.ANSWER }
+
+  expose { answer, greet }
 }
 "#;
 
@@ -874,8 +882,10 @@ fn missing_and_dependency_only_providers_error_naming_package_and_target() {
         &dep_dir,
         "src/app.lt",
         r#"app :: package {
-  fs :: import "dep"
-  export greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+  fs :: use "dep"
+  greet :: (name: Utf8) -> Utf8 { fs.echo(name) }
+
+  expose { greet }
 }
 "#,
     );
@@ -1020,7 +1030,7 @@ fn process_hygiene_temp_cleanup_keep_and_no_out_writes() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
     );
     write(&dir, "out/sentinel", "keep");
     write(&dir, "dist/sentinel", "keep");
@@ -1122,7 +1132,9 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  export id :: (x: I64) -> I64 { x }
+  id :: (x: I64) -> I64 { x }
+
+  expose { id }
 }
 "#,
     );

@@ -1,52 +1,67 @@
 tier1_recursive :: package {
-  list { List } :: import "std"
-  export node_echo :: (n: Node) -> Node
+  list { List } :: use "std"
+
+  node_echo :: (n: Node) -> Node
     requires n.value >= -100
     ensures out == n
-  { n }
+  {
+    n
+  }
 
-  export Node :: struct {
+  Node :: struct {
     value: I64
     children: List<Node>
   }
 
-  export Tree :: enum {
+  Tree :: enum {
     Leaf(I64)
     Branch(List<Tree>)
   }
 
-  export Holder :: struct {
+  Holder :: struct {
     root: Option<Tree>
     nodes: List<Node>
   }
 
-  export sample :: (n: Node, t: Tree, h: Holder) -> I64
+  sample :: (n: Node, t: Tree, h: Holder) -> I64
     requires n.value >= -100
-    requires (match h.root {
+    requires match h.root {
       Some(r) => true
       None => true
-    })
+    }
     ensures true
-  { 0 }
+  {
+    0
+  }
 
-  export tree_echo :: (t: Tree) -> Tree
+  tree_echo :: (t: Tree) -> Tree
     ensures out == t
-  { t }
+  {
+    t
+  }
 
-  export holder_echo :: (h: Holder) -> Holder
+  holder_echo :: (h: Holder) -> Holder
     ensures out == h
-  { h }
+  {
+    h
+  }
 
-  export bad_node :: (n: Node) -> I64
+  bad_node :: (n: Node) -> I64
     requires n.value >= 0
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
 
-  export bad_tree :: (t: Tree) -> I64
-    requires (match t {
+  bad_tree :: (t: Tree) -> I64
+    requires match t {
       Leaf(v) => v >= 0
       Branch(xs) => xs.len() <= 5
-    })
+    }
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
+
+  expose { Holder, Node, Tree, bad_node, bad_tree, holder_echo, node_echo, sample, tree_echo }
 }

@@ -45,14 +45,16 @@ fn call(pkg: &lt_verify::ast::Package, name: &str, args: Vec<Val>) -> Val {
 }
 
 const D2_SRC: &str = r#"a8_fixed :: package {
-  int :: import "std"
-  export add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
-  export bare_add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
-  export div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.div(a, b) }
-  export rem_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.rem(a, b) }
-  export bare_div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { a / b }
-  export bare_rem_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { a % b }
-  export neg_i8 :: (a: I8) -> Result<I8, NumError> { int.neg(a) }
+  int :: use "std"
+  add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
+  bare_add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
+  div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.div(a, b) }
+  rem_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.rem(a, b) }
+  bare_div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { a / b }
+  bare_rem_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { a % b }
+  neg_i8 :: (a: I8) -> Result<I8, NumError> { int.neg(a) }
+
+  expose { add8, bare_add8, bare_div_i8, bare_rem_i8, div_i8, neg_i8, rem_i8 }
 }"#;
 
 #[test]
@@ -178,27 +180,27 @@ fn compiled_calls_are_authoritative_over_the_ast_fallback() {
 }
 
 const A7_SRC: &str = r#"a8_a7 :: package {
-  dict, list { List }, map { Map } :: import "std"
-  export Shape :: enum {
+  dict, list { List }, map { Map } :: use "std"
+  Shape :: enum {
     Dot
     Box(I64)
   }
-  export describe :: (s: Shape) -> I64 {
+  describe :: (s: Shape) -> I64 {
     match s {
       Shape.Dot => 0
       Shape.Box(v) if v > 5 => v
       Shape.Box(_) => 5
     }
   }
-  export try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError> {
+  try_result :: (r: Result<I64, NumError>) -> Result<I64, NumError> {
     v := r?
     Ok((v + 1)?)
   }
-  export try_option :: (o: Option<I64>) -> Option<I64> {
+  try_option :: (o: Option<I64>) -> Option<I64> {
     v := o?
     Some(v)
   }
-  export sum_until :: (xs: List<I64>) -> Result<I64, NumError> {
+  sum_until :: (xs: List<I64>) -> Result<I64, NumError> {
     total: I64 := 0
     for x in xs {
       if x < 0 { continue }
@@ -207,15 +209,17 @@ const A7_SRC: &str = r#"a8_a7 :: package {
     }
     Ok(total)
   }
-  export first :: (xs: List<I64>) -> Option<I64> { xs[0] }
-  export list_map :: (xs: List<I64>) -> List<I64> { xs.map((v) => v) }
-  export dict_lookup :: () -> Option<I64> { ["a": 3].get("a") }
-  export map_ops :: () -> Map<I64, Utf8> {
+  first :: (xs: List<I64>) -> Option<I64> { xs[0] }
+  list_map :: (xs: List<I64>) -> List<I64> { xs.map((v) => v) }
+  dict_lookup :: () -> Option<I64> { ["a": 3].get("a") }
+  map_ops :: () -> Map<I64, Utf8> {
     m: Map<I64, Utf8> := map.empty()
     m = m.insert(2, "two")
     m = m.insert(1, "one")
     m
   }
+
+  expose { Shape, describe, dict_lookup, first, list_map, map_ops, sum_until, try_option, try_result }
 }"#;
 
 #[test]
@@ -296,18 +300,20 @@ fn ir_interpreter_runs_a7_option_result_match_try_collections_and_lambdas() {
 }
 
 const TIER1_SRC: &str = r#"a8_tier1 :: package {
-  int, result :: import "std"
-  export api clamp :: (x: I64, lo: I64, hi: I64) -> I64
+  int, result :: use "std"
+  clamp :: api (x: I64, lo: I64, hi: I64) -> I64
     requires lo <= hi
     ensures out >= lo
     ensures out <= hi
   {
     if x < lo { lo } else if x > hi { hi } else { x }
   }
-  export api checked_div :: (a: I8, b: I8) -> Result<I8, NumError>
+  checked_div :: api (a: I8, b: I8) -> Result<I8, NumError>
     requires b != 0 && !(a == -128 && b == -1)
     ensures out.is_ok()
   { int.div(a, b) }
+
+  expose { checked_div, clamp }
 }"#;
 
 #[test]
@@ -353,7 +359,7 @@ const MODEL_SRC: &str = r#"a8_model :: package {
   State :: struct {
     door: Door
   }
-  export flip :: (s: State) -> State {
+  flip :: (s: State) -> State {
     if s.door == Door.Shut {
       State(door: Door.Open)
     } else {
@@ -369,6 +375,8 @@ const MODEL_SRC: &str = r#"a8_model :: package {
     check: (s) => s.door == Door.Shut
     limits: Limits(max_states: 20)
   }
+
+  expose { flip }
 }"#;
 
 #[test]
@@ -406,18 +414,20 @@ fn ir_interpreter_runs_tier2_model_callbacks_from_compiled_ir() {
 }
 
 const REFINE_SRC: &str = r#"a8_refine :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
-  export api Range :: struct {
+  Month :: refine U8 where self >= 1 && self <= 12
+  Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Blue
   } invariant self == Color.Red
-  export check_month_ok :: (n: U8) -> Option<Month> { check_month(n) }
-  export check_range_ok :: (lo: I64, hi: I64) -> Option<Range> { check_range(lo, hi) }
-  export check_color_ok :: (c: Color) -> Option<Color> { check_color(c) }
+  check_month_ok :: (n: U8) -> Option<Month> { check_month(n) }
+  check_range_ok :: (lo: I64, hi: I64) -> Option<Range> { check_range(lo, hi) }
+  check_color_ok :: (c: Color) -> Option<Color> { check_color(c) }
+
+  expose { Color, Month, Range, check_color_ok, check_month_ok, check_range_ok }
 }"#;
 
 #[test]
@@ -475,32 +485,34 @@ fn ir_interpreter_runs_cross_package_imports_for_property_model_and_refine() {
     fs::write(
         &base,
         r#"basea8 :: package {
-  int, result :: import "std"
-  export Month :: refine U8 where self >= 1 && self <= 12
-  export inc :: (x: U8) -> Result<U8, NumError> { int.add(x, 1) }
-  export State :: struct {
+  int, result :: use "std"
+  Month :: refine U8 where self >= 1 && self <= 12
+  inc :: (x: U8) -> Result<U8, NumError> { int.add(x, 1) }
+  State :: struct {
     n: U8
   }
-  export next :: (s: State) -> State {
+  next :: (s: State) -> State {
     State(n: result.unwrap_or(int.add(s.n, 1), 0))
   }
-  export check_month_api :: (n: U8) -> Option<Month> { check_month(n) }
+  check_month_api :: (n: U8) -> Option<Month> { check_month(n) }
+
+  expose { Month, State, check_month_api, inc, next }
 }"#,
     )
     .unwrap();
     fs::write(
         &app,
         r#"appa8 :: package {
-  result :: import "std"
-  basea8 as b :: import
+  result :: use "std"
+  basea8 as b :: use
   Action :: enum {
     Step
   }
-  export checked :: (x: U8) -> Result<U8, NumError>
+  checked :: (x: U8) -> Result<U8, NumError>
     requires true
     ensures out.is_ok() || out.is_err()
   { b.inc(x) }
-  export check_imported_month :: (x: U8) -> Option<b.Month> { b.check_month_api(x) }
+  check_imported_month :: (x: U8) -> Option<b.Month> { b.check_month_api(x) }
   cross_model :: verify.model {
     state: b.State
     action: Action
@@ -510,6 +522,8 @@ fn ir_interpreter_runs_cross_package_imports_for_property_model_and_refine() {
     check: (s) => s.n >= 1 && s.n <= 3
     limits: Limits(max_states: 10)
   }
+
+  expose { check_imported_month, checked }
 }"#,
     )
     .unwrap();

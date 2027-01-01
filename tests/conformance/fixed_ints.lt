@@ -1,5 +1,5 @@
 fixed_ints :: package {
-  bytes, display, expect, option :: import "std"
+  bytes, display, expect, option :: use "std"
 
   uint_ranges_and_checked_arithmetic :: test {
     a: U8 :: 250
@@ -15,9 +15,9 @@ fixed_ints :: package {
     expect.eq(b / 0, Err(NumError.DivisionByZero))
     expect.eq(b % 2, Ok(1))
     expect.eq(b % 0, Err(NumError.DivisionByZero))
-    expect.eq((-b), Err(NumError.Overflow))
+    expect.eq(-b, Err(NumError.Overflow))
     z: U8 :: 0
-    expect.eq((-z), Ok(0))
+    expect.eq(-z, Ok(0))
 
     i: I8 :: -120
     expect.eq(i - 10, Err(NumError.Overflow))
@@ -28,7 +28,7 @@ fixed_ints :: package {
     min: I8 :: -128
     expect.eq(min / -1, Err(NumError.Overflow))
     expect.eq(min % -1, Ok(0))
-    expect.eq((-min), Err(NumError.Overflow))
+    expect.eq(-min, Err(NumError.Overflow))
     expect.eq(-7 / 2, Ok(-3))
     expect.eq(-7 % 2, Ok(-1))
     expect.eq(7 / 2, Ok(3))
@@ -42,7 +42,7 @@ fixed_ints :: package {
     i: I64 :: -9223372036854775808
     expect.eq(i / -1, Err(NumError.Overflow))
     expect.eq(i % -1, Ok(0))
-    expect.eq((-i), Err(NumError.Overflow))
+    expect.eq(-i, Err(NumError.Overflow))
     u128: U128 :: 340282366920938463463374607431768211455
     expect.eq(u128 + 1, Err(NumError.Overflow))
     expect.eq(u128 / 2, Ok(170141183460469231731687303715884105727))
@@ -50,7 +50,7 @@ fixed_ints :: package {
     i128: I128 :: -170141183460469231731687303715884105728
     expect.eq(i128 / -1, Err(NumError.Overflow))
     expect.eq(i128 % -1, Ok(0))
-    expect.eq((-i128), Err(NumError.Overflow))
+    expect.eq(-i128, Err(NumError.Overflow))
     expect.eq(i128 + 1, Ok(-170141183460469231731687303715884105727))
     max_i128: I128 :: 170141183460469231731687303715884105727
     expect.eq(max_i128 + 1, Err(NumError.Overflow))

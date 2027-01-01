@@ -66,15 +66,17 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-const APP: &str = "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n";
+const APP: &str = "app :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n";
 
 const SUITE: &str = r#"suite :: package {
-  expect :: import "std"
-  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
+  expect :: use "std"
+  add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
   adds :: test {
     expect.eq(add(1, 2), 3)
   }
+
+  expose { add }
 }
 "#;
 
@@ -495,22 +497,22 @@ fn profile_dependency_graphs_drive_build_check_test_and_lock_v3() {
     write_dependency(
         &dir,
         "dep_base",
-        "  export value :: () -> I64 { 33 }\n  export base_only :: () -> I64 { 33 }\n",
+        "  value :: () -> I64 { 33 }\n  base_only :: () -> I64 { 33 }\n\n  expose { base_only, value }\n",
     );
     write_dependency(
         &dir,
         "dep_a",
-        "  export value :: () -> I64 { 11 }\n  export a_only :: () -> I64 { 11 }\n",
+        "  value :: () -> I64 { 11 }\n  a_only :: () -> I64 { 11 }\n\n  expose { a_only, value }\n",
     );
     write_dependency(
         &dir,
         "dep_b",
-        "  export value :: () -> I64 { 22 }\n  export b_only :: () -> I64 { 22 }\n",
+        "  value :: () -> I64 { 22 }\n  b_only :: () -> I64 { 22 }\n\n  expose { b_only, value }\n",
     );
     write_dependency(
         &dir,
         "dep_extra",
-        "  export value :: () -> I64 { 44 }\n  export extra_only :: () -> I64 { 44 }\n",
+        "  value :: () -> I64 { 44 }\n  extra_only :: () -> I64 { 44 }\n\n  expose { extra_only, value }\n",
     );
     write(
         &dir,
@@ -534,32 +536,32 @@ extra = { path = "dep_extra" }
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"util\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
     write(
         &dir,
         "check_a.lt",
-        "check_a :: package {\n  util { a_only } :: import \"util\"\n  export run :: () -> I64 { a_only() }\n}\n",
+        "check_a :: package {\n  util { a_only } :: use \"util\"\n  run :: () -> I64 { a_only() }\n\n  expose { run }\n}\n",
     );
     write(
         &dir,
         "check_b.lt",
-        "check_b :: package {\n  util { b_only } :: import \"util\"\n  export run :: () -> I64 { b_only() }\n}\n",
+        "check_b :: package {\n  util { b_only } :: use \"util\"\n  run :: () -> I64 { b_only() }\n\n  expose { run }\n}\n",
     );
     write(
         &dir,
         "lite.lt",
-        "lite :: package {\n  extra { value } :: import \"extra\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "lite :: package {\n  extra { value } :: use \"extra\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
     write(
         &dir,
         "suite_a.lt",
-        "suite_a :: package {\n  expect :: import \"std\"\n  util { value, a_only } :: import \"util\"\n  sample :: test {\n    expect.eq(value(), 11)\n    expect.eq(a_only(), 11)\n  }\n}\n",
+        "suite_a :: package {\n  expect :: use \"std\"\n  util { value, a_only } :: use \"util\"\n  sample :: test {\n    expect.eq(value(), 11)\n    expect.eq(a_only(), 11)\n  }\n}\n",
     );
     write(
         &dir,
         "suite_b.lt",
-        "suite_b :: package {\n  expect :: import \"std\"\n  util { value, b_only } :: import \"util\"\n  sample :: test {\n    expect.eq(value(), 22)\n    expect.eq(b_only(), 22)\n  }\n}\n",
+        "suite_b :: package {\n  expect :: use \"std\"\n  util { value, b_only } :: use \"util\"\n  sample :: test {\n    expect.eq(value(), 22)\n    expect.eq(b_only(), 22)\n  }\n}\n",
     );
 
     let update = run_in(&dir, &["update", "--all"]);
@@ -688,9 +690,21 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
 #[test]
 fn update_key_refreshes_the_selected_profile_graph_only() {
     let dir = temp_project("update-selected");
-    write_dependency(&dir, "dep_a", "  export value :: () -> I64 { 1 }\n");
-    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 2 }\n");
-    write_dependency(&dir, "dep_b2", "  export value :: () -> I64 { 3 }\n");
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  value :: () -> I64 { 1 }\n\n  expose { value }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  value :: () -> I64 { 2 }\n\n  expose { value }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_b2",
+        "  value :: () -> I64 { 3 }\n\n  expose { value }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -758,7 +772,9 @@ fn git_dep(tag: &str, value: i64) -> PathBuf {
     write(
         &dir,
         "util.lt",
-        &format!("util :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+        &format!(
+            "util :: package {{\n  value :: () -> I64 {{ {value} }}\n\n  expose {{ value }}\n}}\n"
+        ),
     );
     git(&dir, &["init", "--quiet"]);
     git(&dir, &["add", "."]);
@@ -785,7 +801,7 @@ fn profile_git_graphs_pin_distinct_versions_and_verify_selected_graph() {
     write(
         &repo,
         "util.lt",
-        "util :: package {\n  export value :: () -> I64 { 22 }\n}\n",
+        "util :: package {\n  value :: () -> I64 { 22 }\n\n  expose { value }\n}\n",
     );
     git(&repo, &["add", "."]);
     git(
@@ -814,7 +830,7 @@ fn profile_git_graphs_pin_distinct_versions_and_verify_selected_graph() {
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"util\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
 
     let update = run_in(&dir, &["update", "--all"]);
@@ -893,18 +909,18 @@ helper = "py"
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+        "app :: package {\n  answer :: api () -> I64 { 42 }\n}\n",
     );
     write(
         &dir,
         "src/helper.lt",
-        "helper :: package {\n  api answer :: () -> I64 { 7 }\n}\n",
+        "helper :: package {\n  answer :: api () -> I64 { 7 }\n}\n",
     );
     write(&dir, "deps/util/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "deps/util/math.lt",
-        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+        "math :: package {\n  answer :: api () -> I64 { 43 }\n}\n",
     );
     write(&dir, "mixed-out/py/stale.txt", "keep");
 
@@ -1007,13 +1023,13 @@ out = "default-out"
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+        "app :: package {\n  answer :: api () -> I64 { 42 }\n}\n",
     );
     write(&dir, "deps/util/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "deps/util/math.lt",
-        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+        "math :: package {\n  answer :: api () -> I64 { 43 }\n}\n",
     );
 
     // Configured entry target beats [build] target; identity and path agree.
@@ -1092,14 +1108,14 @@ fn build_entry_errors_are_clear_for_invalid_entries_targets_and_empty_config() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  api answer :: () -> I64 { 42 }\n}\n",
+        "app :: package {\n  answer :: api () -> I64 { 42 }\n}\n",
     );
     write(&dir, "src/fs.lt", "fs :: native {\n}\n");
     write(&dir, "deps/util/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "deps/util/math.lt",
-        "math :: package {\n  api answer :: () -> I64 { 43 }\n}\n",
+        "math :: package {\n  answer :: api () -> I64 { 43 }\n}\n",
     );
 
     // No entry and no [build.packages] is a clear usage/config error.
@@ -1218,12 +1234,12 @@ z_good = "c"
     write(
         &dir,
         "src/a_bad.lt",
-        "a_bad :: package {\n  export broken :: () -> I64 { \"not an int\" }\n}\n",
+        "a_bad :: package {\n  broken :: () -> I64 { \"not an int\" }\n\n  expose { broken }\n}\n",
     );
     write(
         &dir,
         "src/z_good.lt",
-        "z_good :: package {\n  api answer :: () -> I64 { 9 }\n}\n",
+        "z_good :: package {\n  answer :: api () -> I64 { 9 }\n}\n",
     );
 
     let output = run_in(&dir, &["build"]);
@@ -1240,9 +1256,9 @@ z_good = "c"
 }
 
 const CONFIG_VALID_SKELETON: &str = r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
       "hello",
       ConfigScript(argv: ["sh", "-c", "printf lt"], cwd: None, description: None)
@@ -1251,6 +1267,8 @@ const CONFIG_VALID_SKELETON: &str = r#"lt_config :: package {
     native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
     CONFIG_BODY
   }
+
+  expose { config }
 }
 "#;
 
@@ -1319,9 +1337,9 @@ fn lt_config_context_exposes_command_profiles_root_and_config_vars() {
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  list { List }, map { Map }, utf8 :: import "std"
+  list { List }, map { Map }, utf8 :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     label: Utf8 :: match ctx.vars["label"] {
       Some(value) => value
       None => "none"
@@ -1345,6 +1363,8 @@ fn lt_config_context_exposes_command_profiles_root_and_config_vars() {
       remove: ["scripts.unused"]
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -1441,7 +1461,7 @@ fn lt_config_errors_are_reported_with_file_and_line_context() {
     write(
         &dir,
         "lt.config.lt",
-        "lt_config :: package {\n  helper :: import\n}\n",
+        "lt_config :: package {\n  helper :: use\n}\n",
     );
     let output = run_in(&dir, &["check", "app.lt"]);
     assert_eq!(output.status.code(), Some(1), "{:?}", output);
@@ -1453,7 +1473,7 @@ fn lt_config_errors_are_reported_with_file_and_line_context() {
         write(
             &dir,
             "lt.config.lt",
-            &format!("lt_config :: package {{\n  {package} :: import \"std\"\n}}\n"),
+            &format!("lt_config :: package {{\n  {package} :: use \"std\"\n}}\n"),
         );
         let output = run_in(&dir, &["build", "app.lt"]);
         assert_eq!(output.status.code(), Some(1), "{package}: {:?}", output);
@@ -1564,9 +1584,9 @@ fn lt_config_evaluation_is_deterministic_for_identical_context() {
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     target: Utf8 :: if ctx.command == "build" { "ts" } else { "py" }
     scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
       "hello",
@@ -1583,6 +1603,8 @@ fn lt_config_evaluation_is_deterministic_for_identical_context() {
       remove: ["scripts.unused"]
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -1686,13 +1708,21 @@ remove = ["scripts.missing"]
 #[test]
 fn check_all_profiles_checks_base_and_each_defined_profile() {
     let dir = temp_project("check-all-profiles-source");
-    write_dependency(&dir, "dep_base", "  export value :: () -> I64 { 1 }\n");
+    write_dependency(
+        &dir,
+        "dep_base",
+        "  value :: () -> I64 { 1 }\n\n  expose { value }\n",
+    );
     write_dependency(
         &dir,
         "dep_a",
-        "  export value :: () -> I64 { 2 }\n  export only_a :: () -> I64 { 2 }\n",
+        "  value :: () -> I64 { 2 }\n  only_a :: () -> I64 { 2 }\n\n  expose { only_a, value }\n",
     );
-    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 3 }\n");
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  value :: () -> I64 { 3 }\n\n  expose { value }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -1710,12 +1740,12 @@ util = { path = "dep_b" }
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"util\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
     write(
         &dir,
         "only_a.lt",
-        "only_a :: package {\n  util { only_a } :: import \"util\"\n  export answer :: () -> I64 { only_a() }\n}\n",
+        "only_a :: package {\n  util { only_a } :: use \"util\"\n  answer :: () -> I64 { only_a() }\n\n  expose { answer }\n}\n",
     );
     let update = run_in(&dir, &["update", "--all"]);
     assert_eq!(update.status.code(), Some(0), "{}", stderr(&update));
@@ -1735,9 +1765,10 @@ util = { path = "dep_b" }
     assert!(err.contains("only_a"), "{err}");
 }
 
-const PROFILE_NATIVE_FS: &str = "fs :: native {\n  export echo :: (text: Utf8) -> Utf8\n}\n";
-const PROFILE_NATIVE_APP: &str = "app :: package {\n  fs { echo } :: import\n  export answer :: (name: Utf8) -> Utf8 { echo(name) }\n}\n";
-const PROFILE_NATIVE_SUITE: &str = "suite :: package {\n  expect :: import \"std\"\n  fs { echo } :: import\n  sample :: test {\n    expect.eq(echo(\"hi\"), \"hi\")\n  }\n}\n";
+const PROFILE_NATIVE_FS: &str =
+    "fs :: native {\n  echo :: (text: Utf8) -> Utf8\n\n  expose { echo }\n}\n";
+const PROFILE_NATIVE_APP: &str = "app :: package {\n  fs { echo } :: use\n  answer :: (name: Utf8) -> Utf8 { echo(name) }\n\n  expose { answer }\n}\n";
+const PROFILE_NATIVE_SUITE: &str = "suite :: package {\n  expect :: use \"std\"\n  fs { echo } :: use\n  sample :: test {\n    expect.eq(echo(\"hi\"), \"hi\")\n  }\n}\n";
 
 fn profile_native_plugin() -> String {
     String::from(
@@ -1834,9 +1865,11 @@ out = "strict-out"
 "#,
     );
     let source = r#"boundary_app :: package {
-  expect :: import "std"
-  export api echo_ascii :: (a: Ascii) -> Ascii { a }
+  expect :: use "std"
+  echo_ascii :: api (a: Ascii) -> Ascii { a }
   smoke :: test { expect.eq(1, 1) }
+
+  expose { echo_ascii }
 }
 "#;
     write(&dir, "app.lt", source);
@@ -1868,9 +1901,13 @@ fn call_uses_selected_profile_dependencies_and_target() {
     write_dependency(
         &dir,
         "dep_a",
-        "  export value :: () -> I64 { 11 }\n  export only_a :: () -> I64 { 11 }\n",
+        "  value :: () -> I64 { 11 }\n  only_a :: () -> I64 { 11 }\n\n  expose { only_a, value }\n",
     );
-    write_dependency(&dir, "dep_b", "  export value :: () -> I64 { 22 }\n");
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  value :: () -> I64 { 22 }\n\n  expose { value }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -1888,7 +1925,7 @@ dep = { path = "dep_b" }
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { value } :: import \"dep\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"dep\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
 
     let a = run_in(&dir, &["call", "--profile", "a", "dep::util.value"]);
@@ -1919,8 +1956,16 @@ dep = { path = "dep_b" }
 #[test]
 fn api_uses_profile_dependencies_and_target_while_explicit_flag_wins() {
     let dir = temp_project("api-profile");
-    write_dependency(&dir, "dep_a", "  export only_a :: () -> I64 { 11 }\n");
-    write_dependency(&dir, "dep_b", "  export only_b :: () -> I64 { 22 }\n");
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  only_a :: () -> I64 { 11 }\n\n  expose { only_a }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  only_b :: () -> I64 { 22 }\n\n  expose { only_b }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -1940,7 +1985,7 @@ dep = { path = "dep_b" }
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { only_a } :: import \"dep\"\n  export api answer :: () -> I64 { only_a() }\n}\n",
+        "app :: package {\n  util { only_a } :: use \"dep\"\n  answer :: api () -> I64 { only_a() }\n\n  expose { answer }\n}\n",
     );
 
     let a = run_in(&dir, &["api", "--profile", "a", "app.lt"]);
@@ -1965,8 +2010,16 @@ dep = { path = "dep_b" }
 #[test]
 fn verify_uses_profile_dependencies_and_default_target() {
     let dir = temp_project("verify-profile");
-    write_dependency(&dir, "dep_a", "  export id :: (x: I64) -> I64 { x }\n");
-    write_dependency(&dir, "dep_b", "  export other :: (x: I64) -> I64 { x }\n");
+    write_dependency(
+        &dir,
+        "dep_a",
+        "  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n",
+    );
+    write_dependency(
+        &dir,
+        "dep_b",
+        "  other :: (x: I64) -> I64 { x }\n\n  expose { other }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -1987,12 +2040,14 @@ dep = { path = "dep_b" }
         &dir,
         "app.lt",
         r#"app :: package {
-  util { id } :: import "dep"
-  export api identity :: (x: I64) -> I64
+  util { id } :: use "dep"
+  identity :: api (x: I64) -> I64
     ensures out == x
   {
     id(x)
   }
+
+  expose { identity }
 }
 "#,
     );
@@ -2057,7 +2112,7 @@ cases = ["demo/ok", "diag/bad"]
     write(
         root,
         "cases/demo/ok.lt",
-        "ok :: package {\n  expect :: import \"std\"\n  export id :: (n: I64) -> I64 { n }\n  smoke :: test { expect.eq(id(1), 1) }\n}\n",
+        "ok :: package {\n  expect :: use \"std\"\n  id :: (n: I64) -> I64 { n }\n  smoke :: test { expect.eq(id(1), 1) }\n\n  expose { id }\n}\n",
     );
     write(
         root,
@@ -2067,7 +2122,7 @@ cases = ["demo/ok", "diag/bad"]
     write(
         root,
         "diagnostics/bad.lt",
-        "bad :: package {\n  export A :: struct { field: Missing }\n}\n",
+        "bad :: package {\n  A :: struct { field: Missing }\n\n  expose { A }\n}\n",
     );
     write(
         root,
@@ -2171,7 +2226,7 @@ blog = { git = "https://github.com/acme/blog", version = "v1.0.0" }
 blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
 "#,
     );
-    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n";
+    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n";
     write(&dir, "src/app.lt", legacy);
     let manifest_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
 
@@ -2186,7 +2241,7 @@ blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
     let with = run_in(&dir, &["migrate", "--profile", "ci", "--write", "src"]);
     assert_eq!(with.status.code(), Some(0), "{}", stderr(&with));
     let app = std::fs::read_to_string(dir.join("src/app.lt")).unwrap();
-    assert!(app.contains("post { Post } :: import \"blog\""), "{app}");
+    assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         manifest_before,
@@ -2262,9 +2317,9 @@ util = { path = "deps/root-base" }
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     dependencies: Map<Utf8, ConfigDependency> :: map.empty().insert(
       "extra",
       ConfigDependency(
@@ -2286,6 +2341,8 @@ util = { path = "deps/root-base" }
       remove: []
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -2298,24 +2355,24 @@ util = { path = "deps/root-base" }
     write(
         &dir,
         "deps/root-base/util.lt",
-        "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+        "util :: package {\n  value :: () -> I64 { 1 }\n\n  expose { value }\n}\n",
     );
     write(&dir, "deps/member-extra/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "deps/member-extra/extra.lt",
-        "extra :: package {\n  export value :: () -> I64 { 2 }\n}\n",
+        "extra :: package {\n  value :: () -> I64 { 2 }\n\n  expose { value }\n}\n",
     );
     write(&dir, "deps/overlay-extra/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "deps/overlay-extra/extra.lt",
-        "extra :: package {\n  export value :: () -> I64 { 3 }\n}\n",
+        "extra :: package {\n  value :: () -> I64 { 3 }\n\n  expose { value }\n}\n",
     );
     write(
         &dir,
         "app/app.lt",
-        "app :: package {\n  util { value as util_value } :: import \"util\"\n  extra { value as extra_value } :: import \"extra\"\n  export answer :: () -> I64 { util_value() }\n  export extra_answer :: () -> I64 { extra_value() }\n}\n",
+        "app :: package {\n  util { value as util_value } :: use \"util\"\n  extra { value as extra_value } :: use \"extra\"\n  answer :: () -> I64 { util_value() }\n  extra_answer :: () -> I64 { extra_value() }\n\n  expose { answer, extra_answer }\n}\n",
     );
 
     for (label, cwd, entry) in [
@@ -2337,7 +2394,7 @@ fn write_workspace_dependency(dir: &Path, path: &str, package: &str, value: i64)
     write(
         dir,
         &format!("{path}/{package}.lt"),
-        &format!("{package} :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+        &format!("{package} :: package {{\n  value :: () -> I64 {{ {value} }}\n\n  expose {{ value }}\n}}\n"),
     );
 }
 
@@ -2389,7 +2446,7 @@ extra = { path = "../deps/member-ci" }
     write(
         &dir,
         "app/app.lt",
-        "app :: package {\n  util { value as util_value } :: import \"util\"\n  extra { value as extra_value } :: import \"extra\"\n  export answer :: () -> I64 { util_value() }\n  export extra_answer :: () -> I64 { extra_value() }\n}\n",
+        "app :: package {\n  util { value as util_value } :: use \"util\"\n  extra { value as extra_value } :: use \"extra\"\n  answer :: () -> I64 { util_value() }\n  extra_answer :: () -> I64 { extra_value() }\n\n  expose { answer, extra_answer }\n}\n",
     );
 
     let update = run_in(&dir, &["update", "--all"]);
@@ -2505,7 +2562,7 @@ which = ["sh", "-c", "printf member-dev"]
     write(
         &dir,
         "app/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
     );
 
     let build = run_in(&dir.join("app"), &["build", "app.lt"]);
@@ -2575,7 +2632,7 @@ extra = { path = "../deps/solo" }
     write(
         &dir,
         "app/app.lt",
-        "app :: package {\n  extra { value } :: import \"extra\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  extra { value } :: use \"extra\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
 
     let update = run_in(&dir, &["update", "--all"]);
@@ -2699,7 +2756,11 @@ util = { path = "../deps/member-ci" }
 fn dependency_edits_target_base_profile_layers_and_preserve_manifest_content() {
     let dir = temp_project("dep-edit-layers");
     for name in ["dep_base", "dep_a", "dep_b", "dep_c"] {
-        write_dependency(&dir, name, "  export value :: () -> I64 { 1 }\n");
+        write_dependency(
+            &dir,
+            name,
+            "  value :: () -> I64 { 1 }\n\n  expose { value }\n",
+        );
     }
     write(
         &dir,
@@ -2965,7 +3026,11 @@ target = "py"
 fn dependency_edits_maintain_all_lock_graphs_and_prune_unreachable_packages() {
     let dir = temp_project("dep-edit-lock");
     for name in ["dep_base", "dep_a", "dep_extra", "dep_new"] {
-        write_dependency(&dir, name, "  export value :: () -> I64 { 1 }\n");
+        write_dependency(
+            &dir,
+            name,
+            "  value :: () -> I64 { 1 }\n\n  expose { value }\n",
+        );
     }
     write(
         &dir,
@@ -3083,7 +3148,7 @@ fn git_named_package(tag: &str, package: &str, value: i64) -> PathBuf {
     write(
         &dir,
         &format!("{package}.lt"),
-        &format!("{package} :: package {{\n  export value :: () -> I64 {{ {value} }}\n}}\n"),
+        &format!("{package} :: package {{\n  value :: () -> I64 {{ {value} }}\n\n  expose {{ value }}\n}}\n"),
     );
     git(&dir, &["init", "--quiet"]);
     git(&dir, &["add", "."]);
@@ -3181,7 +3246,11 @@ prof_dep = {{ git = "{profile_url}", version = "=1.0.0" }}
 #[test]
 fn dependency_removal_updates_profile_remove_paths_without_stale_errors() {
     let dir = temp_project("dep-edit-remove-paths");
-    write_dependency(&dir, "dep_base", "  export value :: () -> I64 { 1 }\n");
+    write_dependency(
+        &dir,
+        "dep_base",
+        "  value :: () -> I64 { 1 }\n\n  expose { value }\n",
+    );
     write(
         &dir,
         "lt.toml",
@@ -3268,9 +3337,9 @@ target = "py"
 fn profile_fixture(body: &str) -> String {
     format!(
         r#"lt_profile :: package {{
-  map {{ Map }} :: import "std"
+  map {{ Map }} :: use "std"
 
-  export profile :: (ctx: ConfigContext) -> ConfigOverlay {{
+  profile :: (ctx: ConfigContext) -> ConfigOverlay {{
     scripts: Map<Utf8, ConfigScript> :: map.empty().insert(
       "from_lt",
       ConfigScript(argv: ["sh", "-c", "printf lt"], cwd: None, description: None)
@@ -3279,6 +3348,8 @@ fn profile_fixture(body: &str) -> String {
     native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
     {body}
   }}
+
+  expose {{ profile }}
 }}
 "#
     )
@@ -3415,9 +3486,9 @@ target = "py"
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     dependencies: Map<Utf8, ConfigDependency> :: map.empty()
       .insert(
         "extra",
@@ -3438,6 +3509,8 @@ target = "py"
       remove: []
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -3446,9 +3519,9 @@ target = "py"
         &dir,
         "app/lt.profiles/ci.lt",
         r#"lt_profile :: package {
-  map { Map }, utf8 :: import "std"
+  map { Map }, utf8 :: use "std"
 
-  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+  profile :: (ctx: ConfigContext) -> ConfigOverlay {
     first_ok: Bool :: match ctx.profiles.get(0) {
       Some(value) => value == "ci"
       None => false
@@ -3491,6 +3564,8 @@ target = "py"
       remove: []
     )
   }
+
+  expose { profile }
 }
 "#,
     );
@@ -3498,9 +3573,9 @@ target = "py"
         &dir,
         "app/lt.config.lt",
         r#"lt_config :: package {
-  map { Map }, utf8 :: import "std"
+  map { Map }, utf8 :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     first_ok: Bool :: match ctx.profiles.get(0) {
       Some(value) => value == "ci"
       None => false
@@ -3532,6 +3607,8 @@ target = "py"
       remove: []
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -3548,17 +3625,19 @@ target = "py"
         &dir,
         "app/app.lt",
         r#"app :: package {
-  util { value as util_value } :: import "util"
-  extra { value as extra_value } :: import "extra"
-  membercfg { value as membercfg_value } :: import "membercfg"
-  memberlt { value as memberlt_value } :: import "memberlt"
-  rootcfg { value as rootcfg_value } :: import "rootcfg"
+  util { value as util_value } :: use "util"
+  extra { value as extra_value } :: use "extra"
+  membercfg { value as membercfg_value } :: use "membercfg"
+  memberlt { value as memberlt_value } :: use "memberlt"
+  rootcfg { value as rootcfg_value } :: use "rootcfg"
 
-  export util_answer :: () -> I64 { util_value() }
-  export extra_answer :: () -> I64 { extra_value() }
-  export membercfg_answer :: () -> I64 { membercfg_value() }
-  export memberlt_answer :: () -> I64 { memberlt_value() }
-  export rootcfg_answer :: () -> I64 { rootcfg_value() }
+  util_answer :: () -> I64 { util_value() }
+  extra_answer :: () -> I64 { extra_value() }
+  membercfg_answer :: () -> I64 { membercfg_value() }
+  memberlt_answer :: () -> I64 { memberlt_value() }
+  rootcfg_answer :: () -> I64 { rootcfg_value() }
+
+  expose { extra_answer, membercfg_answer, memberlt_answer, rootcfg_answer, util_answer }
 }
 "#,
     );
@@ -3644,7 +3723,7 @@ fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
         write(
             &dir,
             "lt.profiles/bad.lt",
-            &format!("lt_profile :: package {{\n  {package} :: import \"std\"\n}}\n"),
+            &format!("lt_profile :: package {{\n  {package} :: use \"std\"\n}}\n"),
         );
         let output = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
         assert_eq!(output.status.code(), Some(1), "{package}: {:?}", output);
@@ -3658,7 +3737,7 @@ fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
     write(
         &dir,
         "lt.profiles/bad.lt",
-        "lt_profile :: package {\n  helper :: import\n}\n",
+        "lt_profile :: package {\n  helper :: use\n}\n",
     );
     let local_import = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
     assert_eq!(local_import.status.code(), Some(1), "{:?}", local_import);
@@ -3670,7 +3749,7 @@ fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
     write(
         &dir,
         "lt.profiles/bad.lt",
-        "lt_profile :: package {\n  map { Map } :: import \"std\"\n  export config :: (ctx: ConfigContext) -> ConfigOverlay {\n    deps: Map<Utf8, ConfigDependency> :: map.empty()\n    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()\n    scripts: Map<Utf8, ConfigScript> :: map.empty()\n    ConfigOverlay(build: None, dependencies: deps, native: native, scripts: scripts, api: None, remove: [])\n  }\n}\n",
+        "lt_profile :: package {\n  map { Map } :: use \"std\"\n  config :: (ctx: ConfigContext) -> ConfigOverlay {\n    deps: Map<Utf8, ConfigDependency> :: map.empty()\n    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()\n    scripts: Map<Utf8, ConfigScript> :: map.empty()\n    ConfigOverlay(build: None, dependencies: deps, native: native, scripts: scripts, api: None, remove: [])\n  }\n\n  expose { config }\n}\n",
     );
     let wrong_entry = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
     assert_eq!(wrong_entry.status.code(), Some(1), "{:?}", wrong_entry);
@@ -3990,9 +4069,9 @@ util = { path = "deps/util" }
         &dir,
         "lt.profiles/ctx.lt",
         r#"lt_profile :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+  profile :: (ctx: ConfigContext) -> ConfigOverlay {
     deps: Map<Utf8, ConfigDependency> :: if ctx.command == "test" {
       map.empty().insert(
         "testdep",
@@ -4012,6 +4091,8 @@ util = { path = "deps/util" }
       remove: []
     )
   }
+
+  expose { profile }
 }
 "#,
     );
@@ -4029,9 +4110,9 @@ util = { path = "deps/util" }
         &dir,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     deps: Map<Utf8, ConfigDependency> :: if ctx.command == "build" {
       map.empty().insert(
         "cfgbad",
@@ -4051,6 +4132,8 @@ util = { path = "deps/util" }
       remove: []
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -4183,9 +4266,9 @@ out = "inline-out"
         &project,
         "lt.config.lt",
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     tag: Utf8 :: match ctx.vars["tag"] {
       Some(value) => value
       None => "none"
@@ -4205,6 +4288,8 @@ out = "inline-out"
       remove: []
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -4403,7 +4488,7 @@ fn consumer_loads_dependency_with_file_default_profile() {
     write(
         &dir,
         "dep/util.lt",
-        "util :: package {\n  export value :: () -> I64 { 9 }\n}\n",
+        "util :: package {\n  value :: () -> I64 { 9 }\n\n  expose { value }\n}\n",
     );
     write(
         &dir,
@@ -4413,7 +4498,7 @@ fn consumer_loads_dependency_with_file_default_profile() {
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"util\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
     let output = run_in(&dir, &["check", "app.lt"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -4437,19 +4522,19 @@ util = { path = "../dep-bad" }
     write(
         &dir,
         "app/app.lt",
-        "app :: package {\n  util { value } :: import \"util\"\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  util { value } :: use \"util\"\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
     write(&dir, "dep-ok/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "dep-ok/util.lt",
-        "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+        "util :: package {\n  value :: () -> I64 { 1 }\n\n  expose { value }\n}\n",
     );
     write(&dir, "dep-bad/lt.toml", "[dependencies]\n");
     write(
         &dir,
         "dep-bad/util.lt",
-        "util :: package {\n  export other :: () -> I64 { 2 }\n}\n",
+        "util :: package {\n  other :: () -> I64 { 2 }\n\n  expose { other }\n}\n",
     );
 
     let base = run_in(&dir, &["check", "app/app.lt"]);
@@ -4582,12 +4667,12 @@ fn config_path_predicate_ignores_ancestor_directory_named_lt_profiles() {
     write(
         &dir,
         "src/nested.lt",
-        "nested :: package {\n  export value :: () -> I64 { 3 }\n}\n",
+        "nested :: package {\n  value :: () -> I64 { 3 }\n\n  expose { value }\n}\n",
     );
     write(
         &dir,
         "app.lt",
-        "app :: package {\n  nested { value } :: import\n  export answer :: () -> I64 { value() }\n}\n",
+        "app :: package {\n  nested { value } :: use\n  answer :: () -> I64 { value() }\n\n  expose { answer }\n}\n",
     );
 
     let output = run_in(&dir, &["check", "app.lt"]);
@@ -4601,7 +4686,7 @@ fn migrate_from_workspace_root_uses_member_effective_profile_for_member_files() 
     write(
         &dir,
         "a_root.lt",
-        "root :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+        "root :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
     );
     write(
         &dir,
@@ -4611,7 +4696,7 @@ fn migrate_from_workspace_root_uses_member_effective_profile_for_member_files() 
 blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
 "#,
     );
-    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n";
+    let legacy = "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n";
     write(&dir, "app/src/post.lt", legacy);
     let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
@@ -4619,7 +4704,7 @@ blog = { git = "https://github.com/acme/blog", version = "v1.2.0" }
     let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before
@@ -4637,12 +4722,12 @@ fn migrate_fails_on_invalid_config_overlay_without_writing() {
     write(
         &dir,
         "lt.config.lt",
-        "lt_config :: package {\n  helper :: import\n}\n",
+        "lt_config :: package {\n  helper :: use\n}\n",
     );
     write(
         &dir,
         "src/app.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let output = run_in(&dir, &["migrate", "--write", "src"]);
@@ -4668,14 +4753,14 @@ fn migrate_member_file_reuses_root_workspace_dependency_without_duplicating() {
     write(
         &dir,
         "app/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
     let output = run_in(&dir, &["migrate", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before
@@ -4699,7 +4784,7 @@ fn migrate_member_file_rejects_conflicting_root_workspace_dependency() {
     write(
         &dir,
         "app/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
@@ -4730,7 +4815,7 @@ fn migrate_nested_foreign_manifest_rejects_conflicting_dependency() {
     write(
         &dir,
         "fixtures/proj/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let foreign_before = std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap();
     let output = run_in(&dir, &["migrate", "--write", "."]);
@@ -4761,12 +4846,12 @@ fn migrate_nested_foreign_manifest_adds_reused_version_to_owning_manifest() {
     write(
         &dir,
         "fixtures/proj/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let output = run_in(&dir, &["migrate", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("fixtures/proj/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     let foreign = std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap();
     assert!(
         foreign.contains("blog = { git = \"https://github.com/acme/blog\", version = \"v1.2.0\" }"),
@@ -4785,12 +4870,12 @@ fn migrate_nested_foreign_invalid_config_overlay_fails_without_writing() {
     write(
         &dir,
         "fixtures/proj/lt.config.lt",
-        "lt_config :: package {\n  helper :: import\n}\n",
+        "lt_config :: package {\n  helper :: use\n}\n",
     );
     write(
         &dir,
         "fixtures/proj/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let manifest_before = std::fs::read_to_string(dir.join("fixtures/proj/lt.toml")).unwrap();
     let source_before = std::fs::read_to_string(dir.join("fixtures/proj/src/post.lt")).unwrap();
@@ -4824,14 +4909,14 @@ fn migrate_member_file_uses_root_profile_dependency_without_folding_it_into_memb
     write(
         &dir,
         "app/src/post.lt",
-        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     );
     let root_before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let member_before = std::fs::read_to_string(dir.join("app/lt.toml")).unwrap();
     let output = run_in(&dir, &["migrate", "--profile", "ci", "--write", "."]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let post = std::fs::read_to_string(dir.join("app/src/post.lt")).unwrap();
-    assert!(post.contains("post { Post } :: import \"blog\""), "{post}");
+    assert!(post.contains("post { Post } :: use \"blog\""), "{post}");
     assert_eq!(
         std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
         root_before

@@ -161,15 +161,15 @@ fn emitted_harness_basenames_never_collide() {
     let sources = [
         (
             "d1/a-b.lt",
-            "a :: package {\n  export f :: (x: I64) -> I64 ensures out == x { x }\n}\n",
+            "a :: package {\n  f :: (x: I64) -> I64 ensures out == x { x }\n\n  expose { f }\n}\n",
         ),
         (
             "d2/a_b.lt",
-            "b :: package {\n  export g :: (x: I64) -> I64 ensures out == x { x }\n}\n",
+            "b :: package {\n  g :: (x: I64) -> I64 ensures out == x { x }\n\n  expose { g }\n}\n",
         ),
         (
             "d3/a_b_lt_2",
-            "c :: package {\n  export h :: (x: I64) -> I64 ensures out == x { x }\n}\n",
+            "c :: package {\n  h :: (x: I64) -> I64 ensures out == x { x }\n\n  expose { h }\n}\n",
         ),
     ];
     let mut files = Vec::new();

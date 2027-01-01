@@ -1,7 +1,7 @@
 ok_err :: package {
-  expect, result :: import "std"
+  expect, result :: use "std"
 
-  export api divide :: (a: I64, b: I64) -> Result<I64, Utf8> {
+  divide :: api (a: I64, b: I64) -> Result<I64, Utf8> {
     if b == 0 {
       Err("division by zero")
     } else {
@@ -20,11 +20,11 @@ ok_err :: package {
     expect.eq(divide(1, 0), Err("division by zero"))
   }
 
-  export api ok_is_ok :: () -> Bool {
+  ok_is_ok :: api () -> Bool {
     divide(8, 2).is_ok()
   }
 
-  export api err_is_err :: () -> Bool {
+  err_is_err :: api () -> Bool {
     divide(1, 0).is_err()
   }
 
@@ -32,4 +32,6 @@ ok_err :: package {
     expect.true(ok_is_ok())
     expect.true(err_is_err())
   }
+
+  expose { divide, err_is_err, ok_is_ok }
 }

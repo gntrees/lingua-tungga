@@ -28,7 +28,8 @@ code; **opinion** = author recommendation; **speculation** = not verified.
   for package/dependency metadata, with executable build logic kept in a
   separate, explicit escape hatch. Primary rationale: TOML's own goals and
   comparison with JSON, YAML, and legacy key-value formats (comments,
-  unambiguous hash mapping, easy parsing), and PEP 518's explicit TOML choice ("human-usable", flexible,
+  unambiguous hash mapping, easy parsing), and PEP 518's explicit TOML choice
+  ("human-usable", flexible,
   standardized, "not overly complex" unlike YAML).
 - **Profiles, explicit inheritance, defaults, and overrides are the common
   structural pattern**, not executable config: Cargo profiles (`inherits`,
@@ -251,7 +252,7 @@ survey of developer opinion.
 | Static validation, schema, autocomplete | TypeScript documents a `tsconfig` JSON Schema; Prettier links a JSON Schema; Gradle Kotlin DSL offers compile-time typing and type-safe accessors; Cargo/uv/pyproject validate manifest fields without running project code. | Static formats need per-tool validators/schemas; executable config gets native language tooling but validation depends on the tool and may require running code. |
 | Defaults + named profiles + overrides | Cargo has built-in profiles, `inherits`, `--profile`, and per-package overrides; Vite has modes and `.env.[mode]`; MSBuild has `Directory.Build.props`; Bun local overrides global and CLI overrides both. | More layers create precedence questions; Cargo/ESLint history shows features like `extends`/`overrides`/`root` can accumulate complexity (ESLint Part 1). |
 | Explicit inheritance, not accidental magic | Cargo workspace inheritance is opt-in with `.workspace = true`; tsconfig `extends` accepts an array where later entries override earlier; Cargo `.cargo/config.toml` merges parent/local/user config. | Explicit opt-in is more verbose; implicit merging is shorter but harder to reason about (Go even discourages committing `go.work`). |
-| Reuse existing config formats; add a tool-specific file only when needed | Bun uses `package.json`/`tsconfig.json` where possible and `bunfig.toml` only for Bun-specific settings; Deno supports both `package.json` and `deno.json[c]`; tox can live in `pyproject.toml` or `tox.toml`. | Multiple accepted locations/formats can confuse discovery; tox now has a five-location precedence chain and deprecates INI. |
+| Reuse existing config formats; add a tool-specific file only when needed | Bun uses `package.json`/`tsconfig.json` where possible and `bunfig.toml` only for Bun-specific settings; Deno supports both `package.json` and `deno.json[c]`; tox can live in `pyproject.toml` or `tox.toml`. | Multiple accepted locations/formats can confuse discovery; tox now has a five-location precedence chain and deprecates its legacy format. |
 | Typed/executable escape hatch | Vite config is JS/TS with `defineConfig` types, conditional/async functions, and plugin imports; Next config is a JS/TS function with phases; ESLint flat config uses native JS imports; Python nox uses `noxfile.py`; Cargo uses `build.rs`. | Executable config is arbitrary trusted code: it can depend on environment/network, must be executed to be known, is harder for registries/static analysis, and creates trust/bootstrap issues. ESLint Part 1 explicitly reports the incompatibility that arose when JS objects bypassed non-JS validation. |
 | Non-executable core + separate build script | Cargo keeps `Cargo.toml` data-only and runs optional `build.rs` before building; Zig keeps `build.zig.zon` metadata separate from `build.zig` program. | The escape hatch is still arbitrary code and needs its own sandbox/trust/permission story if dependencies can ship it. |
 

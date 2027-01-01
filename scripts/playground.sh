@@ -49,7 +49,7 @@ lt() { cargo run -q --bin lt -- "$@"; }
 # `_name.lt` files are import targets for a case, not cases themselves.
 cases=(playground/cases/*/[!_]*.lt)
 case_count=${#cases[@]}
-conformance_count=$(grep -hE '^[[:space:]]*[a-z_][a-z0-9_]*[[:space:]]*::[[:space:]]*test([[:space:]]*\{|[[:space:]]*$)' tests/conformance/*.lt | wc -l | tr -d ' ')
+conformance_count=$(grep -ahE '^[[:space:]]*[a-z_][a-z0-9_]*[[:space:]]*::[[:space:]]*test([[:space:]]*\{|[[:space:]]*$)' tests/conformance/*.lt | wc -l | tr -d ' ')
 
 echo "== playground: ${case_count} cases, ${conformance_count} conformance tests =="
 rm -rf out/playground-cases

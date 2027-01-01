@@ -1,9 +1,8 @@
 audit_2026_12_regressions :: package {
-  expect, json, utf8 :: import "std"
+  expect, json, utf8 :: use "std"
 
   // Non-Float regressions from the 2026-12 Python audit that still apply.
-
-  export trailing_is_error :: () -> Bool {
+  trailing_is_error :: () -> Bool {
     match json.parse("1 x") {
       Ok(_) => false
       Err(_) => true
@@ -22,4 +21,6 @@ audit_2026_12_regressions :: package {
   empty_separator_splits_code_points :: test {
     expect.eq("abc".split(""), ["a", "b", "c"])
   }
+
+  expose { trailing_is_error }
 }

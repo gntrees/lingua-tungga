@@ -1,7 +1,7 @@
 expect_case :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api clamp :: (n: I64) -> I64 {
+  clamp :: api (n: I64) -> I64 {
     if n < 0 {
       0
     } else if n > 10 {
@@ -21,4 +21,6 @@ expect_case :: package {
   clamping_keeps_the_bounds :: test {
     expect.eq(clamp(7), 7)
   }
+
+  expose { clamp }
 }

@@ -16,16 +16,16 @@ use lt_syntax::Diagnostic;
 
 use super::ConfigContext;
 
-const CONFIG_IMPORTS: &str = " list as lt_cfg_list { List as LtCfgList }, map as lt_cfg_map { Map as LtCfgMap } :: import \"std\" ";
+const CONFIG_IMPORTS: &str = " list as lt_cfg_list { List as LtCfgList }, map as lt_cfg_map { Map as LtCfgMap } :: use \"std\" ";
 
 const CONFIG_PRELUDE: &str = r#"
-export ConfigBuild :: struct {
+ConfigBuild :: struct {
   out: Utf8?
   target: Utf8?
   packages: LtCfgMap<Utf8, Utf8>
 }
 
-export ConfigDependency :: struct {
+ConfigDependency :: struct {
   git: Utf8?
   path: Utf8?
   registry: Utf8?
@@ -33,23 +33,23 @@ export ConfigDependency :: struct {
   root: Utf8?
 }
 
-export ConfigNativeCommand :: struct {
+ConfigNativeCommand :: struct {
   argv: LtCfgList<Utf8>
   cwd: Utf8?
   managed: Bool
 }
 
-export ConfigScript :: struct {
+ConfigScript :: struct {
   argv: LtCfgList<Utf8>
   cwd: Utf8?
   description: Utf8?
 }
 
-export ConfigApi :: struct {
+ConfigApi :: struct {
   boundary: Utf8?
 }
 
-export ConfigOverlay :: struct {
+ConfigOverlay :: struct {
   build: ConfigBuild?
   dependencies: LtCfgMap<Utf8, ConfigDependency>
   native: LtCfgMap<Utf8, LtCfgMap<Utf8, ConfigNativeCommand>>
@@ -58,7 +58,7 @@ export ConfigOverlay :: struct {
   remove: LtCfgList<Utf8>
 }
 
-export ConfigContext :: struct {
+ConfigContext :: struct {
   command: Utf8
   profiles: LtCfgList<Utf8>
   profile: Utf8
@@ -370,15 +370,20 @@ fn inject_config_prelude(source: &str, package: &ast::PackageDecl) -> Result<Str
     let Some(close_index) = source[..end].rfind('}') else {
         return Err("`lt.config.lt` package has no closing `}`".to_string());
     };
+    let prelude_at = package
+        .exposures
+        .first()
+        .map(|exposure| exposure.span.start.min(close_index))
+        .unwrap_or(close_index);
     let mut augmented =
         String::with_capacity(source.len() + CONFIG_PRELUDE.len() + CONFIG_IMPORTS.len() + 4);
     augmented.push_str(&source[..open_index + 1]);
     augmented.push_str(CONFIG_IMPORTS);
-    augmented.push_str(&source[open_index + 1..close_index]);
+    augmented.push_str(&source[open_index + 1..prelude_at]);
     augmented.push('\n');
     augmented.push_str(CONFIG_PRELUDE);
     augmented.push('\n');
-    augmented.push_str(&source[close_index..]);
+    augmented.push_str(&source[prelude_at..]);
     Ok(augmented)
 }
 

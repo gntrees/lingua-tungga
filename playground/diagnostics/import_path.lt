@@ -1,8 +1,10 @@
 import_path :: package {
-  x { X } :: import
+  x { X } :: use
   "./x"
 
-  export A :: struct {
+  A :: struct {
     x: I64
   }
+
+  expose { A }
 }

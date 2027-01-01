@@ -6,29 +6,30 @@ use lt_ir::lower_program;
 
 const PROGRAM: &str = r#"
 user :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-export Role :: enum {
-  Admin
-  Member(I64)
-}
-
-export User :: struct {
-  name: Utf8
-  role: Role
-}
-
-export label :: (u: User) -> Utf8 {
-  match u.role {
-    Role.Admin => "admin"
-    Role.Member(level) => `member-${level}`
+  Role :: enum {
+    Admin
+    Member(I64)
   }
-}
 
-label_of_admin :: test {
-  expect.eq(label(User(name: "a", role: Role.Admin)), "admin")
-}
+  User :: struct {
+    name: Utf8
+    role: Role
+  }
 
+  label :: (u: User) -> Utf8 {
+    match u.role {
+      Role.Admin => "admin"
+      Role.Member(level) => `member-${level}`
+    }
+  }
+
+  label_of_admin :: test {
+    expect.eq(label(User(name: "a", role: Role.Admin)), "admin")
+  }
+
+  expose { Role, User, label }
 }
 "#;
 

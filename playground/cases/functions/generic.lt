@@ -1,5 +1,5 @@
 generic_fn :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   identity<T> :: (value: T) -> T {
     value
@@ -9,12 +9,12 @@ generic_fn :: package {
     items.get(0)
   }
 
-  export api same :: (value: I64) -> I64 {
+  same :: api (value: I64) -> I64 {
     out: I64 :: identity(value)
     out
   }
 
-  export api first_of :: (a: Utf8, b: Utf8) -> Option<Utf8> {
+  first_of :: api (a: Utf8, b: Utf8) -> Option<Utf8> {
     out: Option<Utf8> :: first([a, b])
     out
   }
@@ -26,4 +26,6 @@ generic_fn :: package {
   infers_from_a_list :: test {
     expect.eq(first_of("a", "b"), Some("a"))
   }
+
+  expose { first_of, same }
 }

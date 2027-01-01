@@ -44,7 +44,7 @@ fn call(src: &str, name: &str, args: Vec<Val>) -> Result<Val, String> {
 #[test]
 fn map_keys_use_typed_ord_and_dict_preserves_insertion_order() {
     let src = r#"mapdict :: package {
-  dict, list { List }, map { Map } :: import "std"
+  dict, list { List }, map { Map } :: use "std"
   map_keys :: () -> List<I64>
     ensures true
   {
@@ -117,7 +117,7 @@ fn map_keys_use_typed_ord_and_dict_preserves_insertion_order() {
 #[test]
 fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
     let map_src = r#"prop_map :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
   use_map :: (m: Map<Utf8, I64>) -> Map<Utf8, I64>
     ensures true
   { m }
@@ -135,7 +135,7 @@ fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
     assert_ne!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
 
     let unknown_src = r#"prop_unknown :: package {
-  ord { Ordering } :: import "std"
+  ord { Ordering } :: use "std"
   use_ordering :: (o: Ordering) -> I64
     ensures true
   { 0 }
@@ -155,7 +155,7 @@ fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
 #[test]
 fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unknown() {
     let src = r#"stdlib :: package {
-  list { List }, option, result, utf8 :: import "std"
+  list { List }, option, result, utf8 :: use "std"
   result_map :: (r: Result<U64, NumError>) -> Result<U64, NumError>
     ensures true
   { r.map((x) => x) }
@@ -244,18 +244,20 @@ fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unkn
 #[test]
 fn solver_propagates_postcondition_unsupported_reason_and_refines() {
     let src = r#"unsup_post :: package {
-  export api bits :: (x: I64) -> I64
+  bits :: api (x: I64) -> I64
     ensures out == (x ^ 1)
   { x }
 
-  export api shift :: (x: I64) -> I64
+  shift :: api (x: I64) -> I64
     ensures out == (x << 1)
   { x }
 
   M :: refine U8 where self == (self << 0)
 
-  export api bad_refine :: (n: U8) -> M
+  bad_refine :: api (n: U8) -> M
   { n }
+
+  expose { bad_refine, bits, shift }
 }"#;
     let pkg = parse_program(src).expect("strict unsupported post package");
     let verifier = Verifier::new(&pkg, "inline.lt");
@@ -285,19 +287,19 @@ fn solver_propagates_postcondition_unsupported_reason_and_refines() {
 #[test]
 fn frontend_marks_unsupported_types_unknown_not_failed() {
     let src = r#"unsup_types :: package {
-  json { JsonNumber } :: import "std"
-  export api Store :: handle
-  export Box<T> :: struct {
+  json { JsonNumber } :: use "std"
+  Store :: api handle
+  Box<T> :: struct {
     value: T
   }
-  export Maybe<T> :: enum {
+  Maybe<T> :: enum {
     Nil
     Just(T)
   }
-  export Wrap :: struct {
+  Wrap :: struct {
     n: JsonNumber
   }
-  export Blob :: refine Bytes where true
+  Blob :: refine Bytes where true
 
   use_json :: (n: JsonNumber) -> I64
     ensures true
@@ -326,6 +328,8 @@ fn frontend_marks_unsupported_types_unknown_not_failed() {
   use_refine_bytes :: (b: Blob) -> I64
     ensures true
   { 0 }
+
+  expose { Blob, Box, Maybe, Store, Wrap }
 }"#;
     let pkg = parse_program(src).expect("strict unsupported types package");
     let verifier = Verifier::new(&pkg, "inline.lt");
@@ -364,18 +368,20 @@ fn imported_types_canonicalize_and_functions_run_in_owning_package() {
         &dir,
         "base.lt",
         r#"base :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Blue
   }
-  export is_red :: (c: Color) -> Bool
+  is_red :: (c: Color) -> Bool
     ensures true
   { c == Color.Red }
 
   helper :: () -> I64 { 1 }
-  export call_helper :: () -> I64
+  call_helper :: () -> I64
     ensures true
   { helper() }
+
+  expose { Color, call_helper, is_red }
 }
 "#,
     );
@@ -383,25 +389,27 @@ fn imported_types_canonicalize_and_functions_run_in_owning_package() {
         &dir,
         "app.lt",
         r#"app :: package {
-  base as b :: import
+  base as b :: use
 
   helper :: () -> I64 { 2 }
 
-  export imported_is_red :: () -> Bool
+  imported_is_red :: () -> Bool
     ensures true
   { b.is_red(b.Color.Red) }
 
-  export call_base_helper :: () -> I64
+  call_base_helper :: () -> I64
     ensures true
   { b.call_helper() }
 
-  export call_local_helper :: () -> I64
+  call_local_helper :: () -> I64
     ensures true
   { helper() }
 
-  export imported_red :: () -> b.Color
+  imported_red :: () -> b.Color
     ensures true
   { b.Color.Red }
+
+  expose { call_base_helper, call_local_helper, imported_is_red, imported_red }
 }
 "#,
     );
@@ -430,13 +438,15 @@ fn imported_types_canonicalize_and_functions_run_in_owning_package() {
         &dir,
         "other.lt",
         r#"other :: package {
-  export Color :: enum {
+  Color :: enum {
     Red
     Blue
   }
-  export red :: () -> Color
+  red :: () -> Color
     ensures true
   { Color.Red }
+
+  expose { Color, red }
 }
 "#,
     );
@@ -454,7 +464,9 @@ fn imported_refined_return_and_api_param_obligations() {
         &temp_dir("imported-refine"),
         "base_refine.lt",
         r#"base_refine :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: refine U8 where self >= 1 && self <= 12
+
+  expose { Month }
 }
 "#,
     );
@@ -467,14 +479,16 @@ fn imported_refined_return_and_api_param_obligations() {
         std::path::Path::new(&refine_file).parent().unwrap(),
         "app_refine.lt",
         r#"app_refine :: package {
-  base_refine as b :: import
+  base_refine as b :: use
 
-  export api mk_good :: (n: U8) -> b.Month
+  mk_good :: api (n: U8) -> b.Month
     requires n >= 1 && n <= 12
   { n }
 
-  export api mk_bad :: (n: U8) -> b.Month
+  mk_bad :: api (n: U8) -> b.Month
   { n }
+
+  expose { mk_bad, mk_good }
 }
 "#,
     );
@@ -503,9 +517,11 @@ fn imported_refined_return_and_api_param_obligations() {
     // also reports this separately; the solver obligation must still exist.
     let mut param_app = parse_program_lenient(
         r#"app_param :: package {
-  export api take_month :: (m: U8) -> U8
+  take_month :: api (m: U8) -> U8
     ensures true
   { m }
+
+  expose { take_month }
 }
 "#,
     )
@@ -532,14 +548,16 @@ fn imported_refined_return_and_api_param_obligations() {
 #[test]
 fn nested_ok() {
     let src = r#"nested_ok :: package {
-  option :: import "std"
-  export nested_ok :: (o: Option<U8?>) -> Bool
+  option :: use "std"
+  nested_ok :: (o: Option<U8?>) -> Bool
     requires o.is_some()
     ensures out
   {
     inner := o.unwrap_or(None)
     inner == None || inner.is_some()
   }
+
+  expose { nested_ok }
 }"#;
     let pkg = parse_program(src).expect("nested optional package parses");
     let ty = &pkg.functions[0].params[0].1;
@@ -562,7 +580,7 @@ fn nested_ok() {
 #[test]
 fn implemented_builtin_methods_execute() {
     let src = r#"builtins :: package {
-  list { List }, set, utf8 :: import "std"
+  list { List }, set, utf8 :: use "std"
   list_any :: (xs: List<I64>) -> Bool
     ensures true
   { xs.any((x) => x > 1) }
@@ -677,12 +695,14 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
     ensures true
   { true }
 
-  export call :: (x: I64) -> I64
+  call :: (x: I64) -> I64
     requires x >= 0
     ensures out == 1
   { helper(x) }
 
-  export Good :: refine U8 where self <= 10
+  Good :: refine U8 where self <= 10
+
+  expose { Good, call }
 }
 "#,
     );
@@ -690,7 +710,7 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
         &dir,
         "app.lt",
         r#"app :: package {
-  base as b :: import
+  base as b :: use
 
   helper :: (x: I64) -> I64
     ensures true
@@ -700,20 +720,22 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
     ensures true
   { false }
 
-  export run :: (x: I64) -> I64
+  run :: (x: I64) -> I64
     requires x >= 0
     ensures out == 1
   { b.call(x) }
 
-  export take :: (m: b.Good) -> U8
+  take :: (m: b.Good) -> U8
     requires m <= 10
     ensures true
   { m }
 
-  export api mk_good :: (n: U8) -> b.Good
+  mk_good :: api (n: U8) -> b.Good
     requires n <= 10
     ensures true
   { n }
+
+  expose { mk_good, run, take }
 }
 "#,
     );
@@ -766,7 +788,7 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
 #[test]
 fn match_unqualified_prelude_enum_variant_is_not_a_binding() {
     let src = r#"prelude_match :: package {
-  export classify_result :: (r: Result<I64, NumError>) -> I64
+  classify_result :: (r: Result<I64, NumError>) -> I64
     requires true
     ensures true
   {
@@ -778,7 +800,7 @@ fn match_unqualified_prelude_enum_variant_is_not_a_binding() {
     }
   }
 
-  export classify_error :: (e: NumError) -> I64
+  classify_error :: (e: NumError) -> I64
     requires true
     ensures true
   {
@@ -788,6 +810,8 @@ fn match_unqualified_prelude_enum_variant_is_not_a_binding() {
       _ => 3
     }
   }
+
+  expose { classify_error, classify_result }
 }"#;
     assert_eq!(
         canonical(&call(src, "classify_result", vec![ok(int(7))]).unwrap()),
@@ -852,22 +876,24 @@ fn match_unqualified_prelude_enum_variant_is_not_a_binding() {
 #[test]
 fn struct_valued_package_binding_field_projection_runtime_and_solver() {
     let src = r#"binding_projection :: package {
-  export Point :: struct {
+  Point :: struct {
     x: I64
     y: I64
   }
 
   B: Point :: Point(x: 3, y: 4)
 
-  export read_x :: () -> I64
+  read_x :: () -> I64
     requires true
     ensures out == B.x
   { B.x }
 
-  export read_y :: () -> I64
+  read_y :: () -> I64
     requires true
     ensures out == B.y
   { B.y }
+
+  expose { Point, read_x, read_y }
 }"#;
     assert_eq!(
         canonical(&call(src, "read_x", vec![]).unwrap()),
@@ -901,15 +927,17 @@ fn struct_valued_package_binding_field_projection_runtime_and_solver() {
 #[test]
 fn spec_sha256_tracks_decimal_and_template_payloads() {
     let base_src = r#"hash_payload :: package {
-  export api decimal_guard :: (x: Decimal<1>) -> Bool
+  decimal_guard :: api (x: Decimal<1>) -> Bool
     requires x > 1.5
     ensures true
   { true }
 
-  export api template_guard :: (name: Utf8, tag: Utf8) -> Bool
+  template_guard :: api (name: Utf8, tag: Utf8) -> Bool
     requires `hello ${name}` == tag
     ensures true
   { true }
+
+  expose { decimal_guard, template_guard }
 }"#;
     let base_pkg = parse_program(base_src).expect("strict hash payload package");
     let base = spec_sha256(&base_pkg);
@@ -946,10 +974,12 @@ fn spec_sha256_tracks_decimal_and_template_payloads() {
 #[test]
 fn try_in_contract_propagates_option_result_false_without_flow_leak() {
     let src = r#"contract_try :: package {
-  export api guarded :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  guarded :: api (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires (r? > 0)
     ensures true
   { Ok(0) }
+
+  expose { guarded }
 }"#;
     let pkg = parse_program(src).expect("strict contract try package");
     let clause = pkg.functions[0].clauses[0].e.clone();
@@ -1026,20 +1056,22 @@ fn spec_sha256_loop_ghosts_include_position_and_loop_header() {
 #[test]
 fn dict_ord_sorts_entries_by_key_and_preserves_iteration_order() {
     let src = r#"wave11_dict_ord :: package {
-  dict, list { List }, ord { Ordering } :: import "std"
-  export api dict_equal_ord :: () -> Ordering {
+  dict, list { List }, ord { Ordering } :: use "std"
+  dict_equal_ord :: api () -> Ordering {
     ord.cmp(["a": 1, "b": 2], ["b": 2, "a": 1])
   }
-  export api dict_keyed_less :: () -> Ordering {
+  dict_keyed_less :: api () -> Ordering {
     ord.cmp(["b": 1, "a": 9], ["a": 9, "b": 2])
   }
-  export api dict_keyed_reverse :: () -> Ordering {
+  dict_keyed_reverse :: api () -> Ordering {
     ord.cmp(["a": 9, "b": 2], ["b": 1, "a": 9])
   }
-  export api dict_keys :: () -> List<Utf8> {
+  dict_keys :: api () -> List<Utf8> {
     d := ["b": 1, "a": 9]
     d.keys()
   }
+
+  expose { dict_equal_ord, dict_keyed_less, dict_keyed_reverse, dict_keys }
 }"#;
     let order = |name: &str| Val::Variant {
         ty: "Ordering".to_string(),
@@ -1071,7 +1103,7 @@ fn dict_ord_sorts_entries_by_key_and_preserves_iteration_order() {
 fn contract_block_returns_are_unsupported_with_and_without_try() {
     use lt_verify::ast::ClauseKind;
     let src = r#"block_return_contracts :: package {
-  export api match_return :: (o: Option<I64>) -> Bool
+  match_return :: api (o: Option<I64>) -> Bool
     requires true
     ensures (match o {
       Some(v) => { return true }
@@ -1079,12 +1111,12 @@ fn contract_block_returns_are_unsupported_with_and_without_try() {
     })
   { true }
 
-  export api if_return :: (b: Bool) -> Bool
+  if_return :: api (b: Bool) -> Bool
     requires true
     ensures (if b { return true } else { false })
   { true }
 
-  export api match_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+  match_return_try :: api (r: Result<I64, NumError>) -> Result<Bool, NumError>
     requires true
     ensures (match r {
       Ok(_) => { return Ok(r? > 0) }
@@ -1092,15 +1124,17 @@ fn contract_block_returns_are_unsupported_with_and_without_try() {
     })
   { Ok(true) }
 
-  export api if_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+  if_return_try :: api (r: Result<I64, NumError>) -> Result<Bool, NumError>
     requires true
     ensures (if true { return Ok(r? > 0) } else { false })
   { Ok(true) }
 
-  export api plain_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+  plain_try :: api (r: Result<I64, NumError>) -> Result<Bool, NumError>
     requires true
     ensures (r? > 0)
   { Ok(true) }
+
+  expose { if_return, if_return_try, match_return, match_return_try, plain_try }
 }"#;
     let pkg = parse_program(src).expect("strict block-return contract package");
     let ensures_clause = |name: &str| {
@@ -1163,30 +1197,32 @@ fn contract_block_returns_are_unsupported_with_and_without_try() {
 #[test]
 fn runtime_trim_indent_reference_edge_cases() {
     let src = r#"trim_ref :: package {
-  utf8 :: import "std"
-  export tab :: () -> Utf8
+  utf8 :: use "std"
+  tab :: () -> Utf8
     ensures true
   { "\ta\n\tb".trim_indent() }
 
-  export spaces_leading :: () -> Utf8
+  spaces_leading :: () -> Utf8
     ensures true
   { "  \n  a".trim_indent() }
 
-  export whitespace_remainder :: () -> Utf8
+  whitespace_remainder :: () -> Utf8
     ensures true
   { "   \n  a".trim_indent() }
 
-  export trailing_spaces :: () -> Utf8
+  trailing_spaces :: () -> Utf8
     ensures true
   { "a\nb  ".trim_indent() }
 
-  export unicode_indent :: () -> Utf8
+  unicode_indent :: () -> Utf8
     ensures true
   { "\u{3000}a\n\u{3000}  b".trim_indent() }
 
-  export blank_edges :: () -> Utf8
+  blank_edges :: () -> Utf8
     ensures true
   { "\n    a\n      b\n".trim_indent() }
+
+  expose { blank_edges, spaces_leading, tab, trailing_spaces, unicode_indent, whitespace_remainder }
 }"#;
     assert_eq!(
         canonical(&call(src, "tab", vec![]).unwrap()),
@@ -1217,16 +1253,18 @@ fn runtime_trim_indent_reference_edge_cases() {
 #[test]
 fn recursive_helper_in_method_lambda_argument_is_bounded() {
     let src = r#"recursive_method :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   helper :: (n: I64) -> List<I64>
     ensures true
   { [n].filter((v) => helper(v).len() >= 0) }
 
-  export api probe :: (x: I64) -> Bool
+  probe :: api (x: I64) -> Bool
     requires true
     ensures helper(x).len() >= 0
     ensures [x].filter((v) => helper(v).len() >= 0).len() >= 0
   { true }
+
+  expose { probe }
 }"#;
     let pkg = parse_program(src).expect("strict recursive-method package");
     let ir = pkg.ir_program.as_ref().expect("compiler IR attached");

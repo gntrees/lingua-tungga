@@ -1,58 +1,88 @@
 tier1_generics :: package {
-  export api Box<T> :: struct {
+  Box<T> :: api struct {
     value: T
   }
 
-  export api Maybe<T> :: enum {
+  Maybe<T> :: api enum {
     Empty
     Item(T)
   }
 
-  export api PairBox :: struct {
+  PairBox :: api struct {
     boxed: Box<I64>
     maybe: Maybe<U8>
   }
 
-  export api sample :: (b: Box<I64>, m: Maybe<I64>, p: PairBox) -> I64
+  sample :: api (b: Box<I64>, m: Maybe<I64>, p: PairBox) -> I64
     requires b.value >= -100
     requires p.boxed.value >= -100
     ensures true
-  { 0 }
+  {
+    0
+  }
 
-  export api box_echo :: (b: Box<I64>) -> Box<I64>
+  box_echo :: api (b: Box<I64>) -> Box<I64>
     requires b.value >= -100
     ensures out == b
-  { b }
+  {
+    b
+  }
 
-  export api maybe_echo :: (m: Maybe<I64>) -> Maybe<I64>
+  maybe_echo :: api (m: Maybe<I64>) -> Maybe<I64>
     ensures out == m
-  { m }
+  {
+    m
+  }
 
-  export api nested_echo :: (p: PairBox) -> PairBox
+  nested_echo :: api (p: PairBox) -> PairBox
     ensures out == p
-  { p }
+  {
+    p
+  }
 
-  export api box_ctor :: (x: I64) -> Box<I64>
+  box_ctor :: api (x: I64) -> Box<I64>
     ensures out.value == x
-  { Box(value: x) }
+  {
+    Box(value: x)
+  }
 
-  export api maybe_ctor :: (x: I64) -> Maybe<I64>
-    ensures (match out {
+  maybe_ctor :: api (x: I64) -> Maybe<I64>
+    ensures match out {
       Empty => false
       Item(v) => v == x
-    })
-  { Maybe.Item(x) }
+    }
+  {
+    Maybe.Item(x)
+  }
 
-  export api bad_box :: (b: Box<I64>) -> I64
+  bad_box :: api (b: Box<I64>) -> I64
     requires b.value >= 0
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
 
-  export api bad_maybe :: (m: Maybe<U8>) -> I64
-    requires (match m {
+  bad_maybe :: api (m: Maybe<U8>) -> I64
+    requires match m {
       Empty => true
       Item(v) => v >= 0
-    })
+    }
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
+
+  expose {
+    Box,
+    Maybe,
+    PairBox,
+    bad_box,
+    bad_maybe,
+    box_ctor,
+    box_echo,
+    maybe_ctor,
+    maybe_echo,
+    nested_echo,
+    sample,
+  }
 }

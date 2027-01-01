@@ -20,11 +20,11 @@
   "Function": {
     "prefix": "function",
     "body": [
-      "export ${1:name} :: (${2:x}: ${3:Int}) -> ${4:Int} {",
+      "${1:name} :: (${2:x}: ${3:I64}) -> ${4:I64} {",
       "\t$0",
       "}"
     ],
-    "description": "An exported function"
+    "description": "A package procedure"
   },
   "Function type": {
     "prefix": "fntype",
@@ -36,28 +36,28 @@
   "Struct": {
     "prefix": "struct",
     "body": [
-      "export ${1:Name} :: struct {",
-      "\t${2:field}: ${3:Int}",
+      "${1:Name} :: struct {",
+      "\t${2:field}: ${3:I64}",
       "}"
     ],
-    "description": "An exported struct"
+    "description": "A struct"
   },
   "Enum": {
     "prefix": "enum",
     "body": [
-      "export ${1:Name} :: enum {",
+      "${1:Name} :: enum {",
       "\t${2:Empty}",
-      "\t${3:Value}(${4:Int})",
+      "\t${3:Value}(${4:I64})",
       "}"
     ],
-    "description": "An exported enum"
+    "description": "An enum"
   },
   "Handle": {
     "prefix": "handle",
     "body": [
-      "export api ${1:Name} :: handle"
+      "${1:Name} :: api handle"
     ],
-    "description": "An exported API handle"
+    "description": "An API handle"
   },
   "Match": {
     "prefix": "match",
@@ -118,19 +118,26 @@
     ],
     "description": "A mutable local binding"
   },
-  "Import": {
-    "prefix": "import",
+  "Use": {
+    "prefix": "use",
     "body": [
-      "${1:package} { ${2:Item} } :: import \"${3:key}\""
+      "${1:package} { ${2:Item} } :: use \"${3:key}\""
     ],
-    "description": "A named import"
+    "description": "A use declaration"
   },
-  "Export import": {
-    "prefix": "exportimport",
+  "Expose": {
+    "prefix": "expose",
     "body": [
-      "${1:package} { export ${2:Item} } :: import \"${3:key}\""
+      "expose { ${1:Item} }"
     ],
-    "description": "Re-export a name as part of this package API"
+    "description": "Publicly expose package items"
+  },
+  "Expose qualified": {
+    "prefix": "exposeto",
+    "body": [
+      "expose { ${1:Item} } to ${2:package}"
+    ],
+    "description": "Expose package items to listed audience packages"
   },
   "Expect eq": {
     "prefix": "expect",

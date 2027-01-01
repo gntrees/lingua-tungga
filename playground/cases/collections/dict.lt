@@ -1,5 +1,5 @@
 dict_case :: package {
-  dict { Dict }, expect, list :: import "std"
+  dict { Dict }, expect, list :: use "std"
 
   prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
@@ -9,38 +9,38 @@ dict_case :: package {
     ["a": 1].insert("b", 2).insert("a", 9)
   }
 
-  export api price_of :: (name: Utf8) -> Option<I64> {
+  price_of :: api (name: Utf8) -> Option<I64> {
     prices()[name]
   }
 
-  export api lookup_text :: (name: Utf8) -> Utf8 {
+  lookup_text :: api (name: Utf8) -> Utf8 {
     match price_of(name) {
       Some(amount) => `${amount}`
       None => "missing"
     }
   }
 
-  export api stock_size :: () -> U64 {
+  stock_size :: api () -> U64 {
     prices().len()
   }
 
-  export api reordered_keys :: () -> Utf8 {
+  reordered_keys :: api () -> Utf8 {
     reorder().keys().join(",")
   }
 
-  export api reordered_text :: () -> Utf8 {
+  reordered_text :: api () -> Utf8 {
     `${reorder()}`
   }
 
-  export api order_ignored :: () -> Bool {
+  order_ignored :: api () -> Bool {
     ["a": 1, "b": 2] == ["b": 2, "a": 1]
   }
 
-  export api display_order_text :: () -> Utf8 {
+  display_order_text :: api () -> Utf8 {
     `${["a": 1, "b": 2]} / ${["b": 2, "a": 1]}`
   }
 
-  export api empty_size :: () -> U64 {
+  empty_size :: api () -> U64 {
     nothing: Dict<I64> :: [:]
     nothing.len()
   }
@@ -65,5 +65,16 @@ dict_case :: package {
   an_empty_dict_needs_an_annotation :: test {
     expect.eq(empty_size(), 0)
     expect.eq(stock_size(), 2)
+  }
+
+  expose {
+    display_order_text,
+    empty_size,
+    lookup_text,
+    order_ignored,
+    price_of,
+    reordered_keys,
+    reordered_text,
+    stock_size,
   }
 }

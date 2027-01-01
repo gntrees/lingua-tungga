@@ -2,11 +2,13 @@
 
 > **Status: implemented on main; first released in 0.18.0.** This document is
 > the source of truth for `name :: native { ... }` declarations and the
-> per-package plugin protocol. It builds on the package/import model in
-> [`../import-v5.md`](../import-v5.md) (package identity and addressing remain
-> [`../import-v4.md`](../import-v4.md)) and the `api`/`export` contract in
-> [`api-surface.md`](api-surface.md) and
-> [`native-types.md`](native-types.md).
+> per-package plugin protocol. It builds on the v6 package/**Use declaration**/
+> **Exposure** model in [`../spec.md`](../spec.md) §6/§13 (package identity and
+> addressing remain [`../import-v4.md`](../import-v4.md), and the historical v5
+> import ledger is [`../import-v5.md`](../import-v5.md)) and the `api` contract in
+> [`api-surface.md`](api-surface.md), [`c-abi.md`](c-abi.md), and
+> [`native-types.md`](native-types.md). Examples below use v6 syntax: contract
+> modifiers after `::` and trailing `expose` blocks.
 
 The change in one sentence: **a package written as `name :: native { ... }`
 declares only interfaces, and a root-configured subprocess plugin supplies its
@@ -63,7 +65,7 @@ Out of scope for this version (explicitly deferred):
 | N9 | Each plugin writes into its own package-target staging directory, reports generated files and diagnostics in `result.json`; the compiler validates and commits the package output atomically. Fail-fast on the first failing package. | No partial package output; failed builds never publish half-written files. |
 | N10 | Compiler fixes every impl symbol name and exposes it in the contract. Plugins MUST define those exact symbols and MUST NOT rename them or overwrite compiler-owned skeleton/wrapper files. | Wrappers can call a deterministic contract; plugins cannot break mangling/visibility. |
 | N11 | Native bindings are emitted as immutable accessors calling a plugin-supplied zero-argument getter. The plugin guarantees the returned value is stable and side-effect-free. | Avoids cross-target static initialization/eager-order problems (Rust/C/Go) while keeping immutable LT binding semantics. |
-| N12 | Type parameters are allowed on native `struct`/`enum` (compiler-emitted) and forbidden on bodyless native procedures/bindings. Receiver functions are allowed. `export`/`api` use normal rules; the compiler wrapper owns `api` boundary conversion/validation. | Keeps v1 scope bounded while matching existing LT type and contract rules. |
+| N12 | Type parameters are allowed on native `struct`/`enum` (compiler-emitted) and forbidden on bodyless native procedures/bindings. Receiver functions are allowed. Exposure and `api` use normal rules; the compiler wrapper owns `api` boundary conversion/validation. | Keeps v1 scope bounded while matching existing LT type and contract rules. |
 | N13 | There is no persistent plugin-output cache and no lockfile provider/plugin-output entry in v1: the provider runs on every build/test for each required `(package, target)`. The lockfile still hashes dependency source files, including `native/**` plugin assets. | Correctness first; caching is a later optimization once measured. |
 | N14 | A native package may import ordinary and native packages normally. Emission is topological; the contract lists target module paths and the compiler skeleton exposes the exact target names of imported public declarations; plugins may call public symbols of already-emitted packages. | Same import/cycle rules; no special case beyond requiring providers for impl-bearing native imports. |
 | N15 | The contract is a versioned, fully resolved JSON model (no raw AST/source parsing required). `protocol_version` is mandatory and checked on both sides. | Plugins do not duplicate the LT front end; schema can evolve explicitly. |
@@ -81,18 +83,20 @@ A file contains one or more package blocks, each either normal or native:
 
 ```lt
 fs :: native {
-  export IoError :: enum { NotFound, Denied }
+  IoError :: enum { NotFound, Denied }
 
-  export MAX_PATH: U64
+  MAX_PATH: U64
 
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-  export write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
+  read :: (path: Utf8) -> Result<Utf8, IoError>
+  write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
+
+  expose { IoError, MAX_PATH, read, write }
 }
 ```
 
 - `name` follows the existing package-name rule (`lowercase_snake`).
 - The package-kind keyword is `native` in place of `package`. Both forms share
-  namespace, visibility, import, re-export, naming, and cycle rules.
+  namespace, visibility/Exposure, **Use declaration**, re-exposure, naming, and cycle rules.
 - `native { ... }` nested inside a normal `package` block, or any other nested
   package form, is a compile error.
 - A file may contain both normal and native blocks; each block is an independent
@@ -102,25 +106,26 @@ fs :: native {
 
 Allowed items:
 
-- **Imports and re-exports** — normal import v5 syntax (`pkg { items } :: import "key"`)
-  and rules, including unused-import errors and cycles. Re-exported names
-  do not require plugin implementation.
+- **Use declarations and re-exposure** — normal v6 **Use declaration** syntax
+  (`pkg { items } :: use "key"`) and rules, including unused-use errors and cycles.
+  Re-exposed names are listed in the trailing `expose` block and do not require
+  plugin implementation.
 - **Types** — `struct`, `enum`, and `handle` declarations, with the same syntax,
-  field/variant rules, `export`/`api` modifiers, and generic rules as ordinary
+  field/variant rules, RHS `api`/`api abi` modifiers, and generic rules as ordinary
   packages. The compiler emits these types for the target.
-- **Procedures** — `export api` modifiers as allowed on procedures normally;
-  receiver functions allowed; a body is forbidden. The declaration ends after
-  the return type:
+- **Procedures** — RHS `api` / `api(convert)` / `api(trap)` modifiers as allowed on
+  procedures normally; receiver functions allowed; a body is forbidden. The declaration
+  ends after the return type:
 
   ```lt
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
+  read :: (path: Utf8) -> Result<Utf8, IoError>
   ```
 
   Type parameters on a native procedure are a compile error in v1.
 - **Bindings** — typed, uppercase, immutable, with no initializer:
 
   ```lt
-  export MAX_PATH: U64
+  MAX_PATH: U64
   ```
 
   `api` is not valid on bindings (existing rule). `:=` and initializers are
@@ -139,23 +144,25 @@ checking (and by the parser/formatter in practice).
 
 ### 3.3 Visibility and contract
 
-`export` and `api` keep their existing meanings:
+Exposure and `api` keep their meanings:
 
-- `export` controls whether other LT packages and the target public surface see
-  the declaration.
+- The trailing `expose` block controls whether other LT packages and the target
+  public surface see the declaration (public or qualified by audience; imported
+  bindings may be re-exposed).
 - `api` marks the target-facing contract surface; only `struct`, `enum`,
-  `handle`, and procedures may carry it, under the existing `api` rules.
+  `handle`, and procedures may carry it, under the existing `api` rules (`api abi`
+  is rejected in native packages for v1).
 - For native procedures marked `api`, the compiler-emitted wrapper performs the
   boundary conversion/validation/trap behavior exactly as for an ordinary
   package. The plugin implementation receives and returns the internal LT
   representation for the target, not the host-facing `api` shape.
 
-### 3.4 Imports
+### 3.4 Use declarations
 
-Native packages use normal package-addressed imports, including imports from
-dependencies via `from "<key>"`. Import resolution, visibility, and cycle
-checking are identical to ordinary packages. A native package may import another
-native package.
+Native packages use normal package-addressed **Use declarations**, including
+external dependencies via a trailing key string such as `pkg { items } :: use "key"`.
+Use resolution, visibility/Exposure, and cycle checking are identical to ordinary
+packages. A native package may use another native package.
 
 ## 4. Provider configuration
 
@@ -297,7 +304,7 @@ dependency fails with the direct-dependency actionable error (§4.2).
 The parser/AST/HIR/checker treat native packages as modules with a native kind:
 
 - No body/initializer is required for declaration validity.
-- Types, signatures, imports, visibility, `api` constraints, naming, and cycles
+- Types, signatures, use declarations, visibility/Exposure, `api` constraints, naming, and cycles
   are checked normally, so callers type-check against the interface without any
   plugin execution.
 - The checker records the impl-bearing items (procedures, bindings) and their
@@ -318,7 +325,7 @@ For each selected target and each required native package, in topological order:
 3. Invoke the provider command with the contract and staging paths (§6).
 4. Validate `result.json`, output paths, and diagnostics (§7).
 5. Emit the compiler-owned **public wrapper** into staging. The wrapper exposes
-   `export`/`api`/private surfaces according to existing naming/mangling rules
+   exposed/`api`/private surfaces according to existing naming/mangling rules
    and calls the plugin-provided impl symbols. Bindings are emitted as immutable
    accessors calling the plugin getter (`N11`).
 6. Commit the package's staging directory to the target output atomically
@@ -354,7 +361,7 @@ Failure behavior (`N9`):
   The plugin MUST return a stable value with no observable side effects; the
   accessor may be called on every read. Reads therefore behave as an immutable
   value binding.
-- The wrapper owns all escaping, `export`/`api` naming and mangling, boundary
+- The wrapper owns all escaping, exposed/`api` naming and mangling, boundary
   conversion, invariant checks, and traps. The plugin lives entirely in the
   internal target representation.
 - The target skeleton contains all target type declarations referenced by the
@@ -378,8 +385,8 @@ invoked, and the compiler emits the normal type declarations for it.
   package's public symbols.
 - For an imported **ordinary** package, the compiler's skeleton imports the
   emitted target declaration surface and exposes imported types plus the exact
-  target names of imported `export`ed declarations (including compiler-mangled
-  names for non-`api` exports). Plugins MUST reference those compiler-provided
+  target names of exposed imported declarations (including compiler-mangled
+  names for exposed non-`api` declarations). Plugins MUST reference those compiler-provided
   names from the skeleton/contract; they MUST NOT re-derive mangling or call
   private declarations.
 - Every imported native package with impl-bearing items still requires its own
@@ -495,7 +502,7 @@ Field semantics:
 - `imports`: resolved imports with the local binding name and target module path
   or include path needed to reference imported public declarations.
 - `types`: compiler-emitted type declarations (struct/enum/handle) with LT name,
-  target name, generics, and `export`/`api` flags. Field/variant details are in
+  target name, generics, and exposed/`api` flags. Field/variant details are in
   the skeleton file.
 - `functions`: every bodyless native procedure with `impl_name`, modifiers,
   receiver flag, parameters (receiver first when `is_receiver`), return type,

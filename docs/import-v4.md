@@ -4,10 +4,11 @@
 > Package identity, dependency loading, addressing, and re-export semantics from
 > this document remain in effect. The v4 import *syntax* is historical and was
 > superseded by import v5 in 0.18.0; do not use the old spellings in new code.
-> The current import spelling is defined by [`import-v5.md`](./import-v5.md):
-> source-first specs, contextual `as`, comma multi-import, per-item `export`,
-> trailing dependency key string, and explicit `std` packages. All old spellings
-> in the historical sections below are rejected under v5. It supersedes the
+> The historical v5 import spelling is recorded in [`import-v5.md`](./import-v5.md);
+> the current v6 spelling is `spec [as local] { items } :: use ["key"]` with trailing
+> `expose { ... }` blocks for **Re-exposure** ([`spec.md`](./spec.md) §6.8/§13,
+> [`adr/0009-exposure-use-syntax-v6.md`](./adr/0009-exposure-use-syntax-v6.md)).
+> All old spellings in the historical sections below are rejected under v6. It supersedes the
 > import-addressing parts of [`import-v3.md`](./import-v3.md); the dependency,
 > manifest, and lock design from v3 is superseded by
 > [`design/dependency-v2.md`](./design/dependency-v2.md).

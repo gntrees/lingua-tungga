@@ -23,60 +23,62 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"native_api :: package {
-  bytes, list { List }, map { Map }, option :: import "std"
+  bytes, list { List }, map { Map }, option :: use "std"
   SEED: List<I64> :: [7, 8]
 
-  export api Holder :: struct {
+  Holder :: api struct {
     name: Utf8
     note: Utf8
   }
 
-  export api Opaque :: handle
+  Opaque :: api handle
 
-  export api Session :: struct {
+  Session :: api struct {
     conn: Opaque
     label: Utf8
   }
 
-  export api items :: () -> List<I64> { [1, 2] }
-  export api seed_copy :: () -> List<I64> { SEED }
-  export api echo :: (s: Utf8) -> Utf8 { s }
-  export api some_empty :: () -> Option<Utf8> { Some("") }
-  export api none_str :: () -> Option<Utf8> { None }
-  export api opt_echo :: (v: Option<Utf8>) -> Utf8 { option.unwrap_or(v, "") }
-  export api list_join :: (xs: List<Utf8>) -> Utf8 { list.join(xs, ",") }
-  export api map_echo :: (m: Map<Utf8, Utf8>) -> Utf8 { option.unwrap_or(map.get(m, "k"), "") }
-  export api holder_name :: (h: Holder) -> Utf8 { h.name }
-  export api session_label :: (s: Session) -> Utf8 { s.label }
+  items :: api () -> List<I64> { [1, 2] }
+  seed_copy :: api () -> List<I64> { SEED }
+  echo :: api (s: Utf8) -> Utf8 { s }
+  some_empty :: api () -> Option<Utf8> { Some("") }
+  none_str :: api () -> Option<Utf8> { None }
+  opt_echo :: api (v: Option<Utf8>) -> Utf8 { option.unwrap_or(v, "") }
+  list_join :: api (xs: List<Utf8>) -> Utf8 { list.join(xs, ",") }
+  map_echo :: api (m: Map<Utf8, Utf8>) -> Utf8 { option.unwrap_or(map.get(m, "k"), "") }
+  holder_name :: api (h: Holder) -> Utf8 { h.name }
+  session_label :: api (s: Session) -> Utf8 { s.label }
 
   SEED_BYTES: Bytes :: bytes.from_utf8("seed")
 
-  export api Blob :: struct {
+  Blob :: api struct {
     data: Bytes
     label: Utf8
   }
 
-  export api Packet :: enum {
+  Packet :: api enum {
     Raw(Bytes)
     Label(Utf8)
   }
 
-  export api bytes_echo :: (b: Bytes) -> Bytes { b }
-  export api seed_bytes_copy :: () -> Bytes { SEED_BYTES }
-  export api bytes_to_str_opt :: (b: Bytes) -> Option<Utf8> { bytes.to_utf8(b) }
-  export api bytes_len :: (b: Bytes) -> U64 { bytes.len(b) }
-  export api blob_data :: (b: Blob) -> Bytes { b.data }
-  export api raw_payload :: (p: Packet) -> Bytes {
+  bytes_echo :: api (b: Bytes) -> Bytes { b }
+  seed_bytes_copy :: api () -> Bytes { SEED_BYTES }
+  bytes_to_str_opt :: api (b: Bytes) -> Option<Utf8> { bytes.to_utf8(b) }
+  bytes_len :: api (b: Bytes) -> U64 { bytes.len(b) }
+  blob_data :: api (b: Blob) -> Bytes { b.data }
+  raw_payload :: api (p: Packet) -> Bytes {
     match p {
       Packet.Raw(data) => data
       Packet.Label(_) => bytes.empty()
     }
   }
+
+  expose { Blob, Holder, Opaque, Packet, Session, blob_data, bytes_echo, bytes_len, bytes_to_str_opt, echo, holder_name, items, list_join, map_echo, none_str, opt_echo, raw_payload, seed_bytes_copy, seed_copy, session_label, some_empty }
 }
 "#;
 
 const COLLECTION_SOURCE: &str = r#"collections_api :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
+  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
   SEED_LIST: List<I64> :: [7, 8]
   SEED_DICT: Dict<I64> :: ["b": 2, "a": 1]
   SEED_MAP: Map<Utf8, I64> :: map.empty().insert("b", 2).insert("a", 1)
@@ -89,12 +91,12 @@ const COLLECTION_SOURCE: &str = r#"collections_api :: package {
     .insert(Point(x: 2, y: 0))
     .insert(Point(x: 1, y: 0))
 
-  export api Point :: struct {
+  Point :: api struct {
     x: I64
     y: I64
   }
 
-  export api Holder :: struct {
+  Holder :: api struct {
     items: List<I64>
     lookup: Map<Utf8, I64>
   }
@@ -104,31 +106,33 @@ const COLLECTION_SOURCE: &str = r#"collections_api :: package {
     lookup: map.empty().insert("x", 9)
   )
 
-  export api list_items :: () -> List<I64> { SEED_LIST }
-  export api list_echo :: (xs: List<I64>) -> List<I64> { xs }
-  export api dict_items :: () -> Dict<I64> { SEED_DICT }
-  export api dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
-  export api map_items :: () -> Map<Utf8, I64> { SEED_MAP }
-  export api map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
-  export api set_items :: () -> Set<I64> { SEED_SET }
-  export api set_echo :: (s: Set<I64>) -> Set<I64> { s }
-  export api nested_list :: () -> List<List<I64>> { SEED_NESTED }
-  export api nested_echo :: (xs: List<List<I64>>) -> List<List<I64>> { xs }
-  export api holder_items :: () -> Holder { SEED_HOLDER }
-  export api holder_echo :: (h: Holder) -> Holder { h }
-  export api composite_map :: () -> Map<Point, I64> { SEED_COMPOSITE_MAP }
-  export api composite_map_keys :: () -> List<Point> { SEED_COMPOSITE_MAP.keys() }
-  export api composite_map_get :: (p: Point) -> Option<I64> { map.get(SEED_COMPOSITE_MAP, p) }
-  export api composite_map_echo :: (m: Map<Point, I64>) -> Map<Point, I64> { m }
-  export api composite_set :: () -> Set<Point> { SEED_COMPOSITE_SET }
-  export api composite_set_contains :: (p: Point) -> Bool { set.contains(SEED_COMPOSITE_SET, p) }
-  export api composite_set_echo :: (s: Set<Point>) -> Set<Point> { s }
-  export api maybe_dict :: () -> Option<Dict<I64>> { Some(SEED_DICT) }
-  export api maybe_map :: () -> Option<Map<Utf8, I64>> { Some(SEED_MAP) }
-  export api desc_list :: (xs: List<I64>) -> Utf8 { `${xs}` }
-  export api desc_dict :: (d: Dict<I64>) -> Utf8 { `${d}` }
-  export api desc_map :: (m: Map<Utf8, I64>) -> Utf8 { `${m}` }
-  export api desc_set :: (s: Set<I64>) -> Utf8 { `${s}` }
+  list_items :: api () -> List<I64> { SEED_LIST }
+  list_echo :: api (xs: List<I64>) -> List<I64> { xs }
+  dict_items :: api () -> Dict<I64> { SEED_DICT }
+  dict_echo :: api (d: Dict<I64>) -> Dict<I64> { d }
+  map_items :: api () -> Map<Utf8, I64> { SEED_MAP }
+  map_echo :: api (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  set_items :: api () -> Set<I64> { SEED_SET }
+  set_echo :: api (s: Set<I64>) -> Set<I64> { s }
+  nested_list :: api () -> List<List<I64>> { SEED_NESTED }
+  nested_echo :: api (xs: List<List<I64>>) -> List<List<I64>> { xs }
+  holder_items :: api () -> Holder { SEED_HOLDER }
+  holder_echo :: api (h: Holder) -> Holder { h }
+  composite_map :: api () -> Map<Point, I64> { SEED_COMPOSITE_MAP }
+  composite_map_keys :: api () -> List<Point> { SEED_COMPOSITE_MAP.keys() }
+  composite_map_get :: api (p: Point) -> Option<I64> { map.get(SEED_COMPOSITE_MAP, p) }
+  composite_map_echo :: api (m: Map<Point, I64>) -> Map<Point, I64> { m }
+  composite_set :: api () -> Set<Point> { SEED_COMPOSITE_SET }
+  composite_set_contains :: api (p: Point) -> Bool { set.contains(SEED_COMPOSITE_SET, p) }
+  composite_set_echo :: api (s: Set<Point>) -> Set<Point> { s }
+  maybe_dict :: api () -> Option<Dict<I64>> { Some(SEED_DICT) }
+  maybe_map :: api () -> Option<Map<Utf8, I64>> { Some(SEED_MAP) }
+  desc_list :: api (xs: List<I64>) -> Utf8 { `${xs}` }
+  desc_dict :: api (d: Dict<I64>) -> Utf8 { `${d}` }
+  desc_map :: api (m: Map<Utf8, I64>) -> Utf8 { `${m}` }
+  desc_set :: api (s: Set<I64>) -> Utf8 { `${s}` }
+
+  expose { Holder, Point, composite_map, composite_map_echo, composite_map_get, composite_map_keys, composite_set, composite_set_contains, composite_set_echo, desc_dict, desc_list, desc_map, desc_set, dict_echo, dict_items, holder_echo, holder_items, list_echo, list_items, map_echo, map_items, maybe_dict, maybe_map, nested_echo, nested_list, set_echo, set_items }
 }
 "#;
 
@@ -456,7 +460,7 @@ fn c_rejects_generic_api_declarations() {
     let entry = dir.join("generic.lt");
     std::fs::write(
         &entry,
-        "generic_api :: package {\n  api identity<T> :: (value: T) -> T { value }\n}\n",
+        "generic_api :: package {\n  identity<T> :: api (value: T) -> T { value }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -481,16 +485,18 @@ fn rust_generic_api_validation_bounds_compile() {
     std::fs::write(
         &entry,
         r#"generic_api :: package {
-  export api Point :: struct {
+  Point :: api struct {
     name: Utf8
     x: I64
   }
-  export api Named<T> :: struct {
+  Named<T> :: api struct {
     name: Utf8
     value: T
   }
-  export api id<T> :: (value: T) -> T { value }
-  export api keep :: (n: Named<Point>) -> Utf8 { n.name }
+  id<T> :: api (value: T) -> T { value }
+  keep :: api (n: Named<Point>) -> Utf8 { n.name }
+
+  expose { Named, Point, id, keep }
 }
 "#,
     )
@@ -514,7 +520,7 @@ fn native_targets_validate_generic_api_parameters() {
     let entry = dir.join("generic.lt");
     std::fs::write(
         &entry,
-        "generic_api :: package {\n  export api echo<T> :: (value: T) -> T { value }\n}\n",
+        "generic_api :: package {\n  echo<T> :: api (value: T) -> T { value }\n\n  expose { echo }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");
@@ -536,21 +542,23 @@ fn rust_handle_and_fn_leaves_build_in_api_validation() {
     std::fs::write(
         &entry,
         r#"leaves :: package {
-  list { List }, map { Map } :: import "std"
-  export api Opaque :: handle
-  export api Both<T> :: struct { value: T }
+  list { List }, map { Map } :: use "std"
+  Opaque :: api handle
+  Both<T> :: api struct { value: T }
 
-  export api res_handle :: (r: Result<Opaque, Utf8>) -> I64 {
+  res_handle :: api (r: Result<Opaque, Utf8>) -> I64 {
     match r {
       Ok(_) => 1
       Err(_) => 0
     }
   }
 
-  export api list_handle :: (xs: List<Opaque>) -> U64 { list.len(xs) }
-  export api map_handle :: (m: Map<Utf8, Opaque>) -> U64 { map.len(m) }
-  export api both_handle :: (b: Both<Opaque>) -> I64 { 1 }
-  export api apply_fn :: (f: (I64) -> I64, x: I64) -> I64 { f(x) }
+  list_handle :: api (xs: List<Opaque>) -> U64 { list.len(xs) }
+  map_handle :: api (m: Map<Utf8, Opaque>) -> U64 { map.len(m) }
+  both_handle :: api (b: Both<Opaque>) -> I64 { 1 }
+  apply_fn :: api (f: (I64) -> I64, x: I64) -> I64 { f(x) }
+
+  expose { Both, Opaque, apply_fn, both_handle, list_handle, map_handle, res_handle }
 }
 "#,
     )

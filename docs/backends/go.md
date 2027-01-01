@@ -25,14 +25,14 @@ conformance suite passes in `go test`.
 | `Map<K,V>` | `map[K]V` with sorted-key helpers for comparable primitive keys; `lt.Map[K,V]` ordered-entry fallback for non-comparable/composite keys |
 | `Dict<V>` | `lt.Dict[V]` generated insertion-order wrapper (`Entries` plus exported `Index`) because Go maps do not preserve order; keys are `Utf8` |
 | `(A) -> R` | `func(A) R`; a lambda becomes a func literal |
-| `Value` | enum exported by the `json` package (`json { Value } :: import "std"`) as `lt.Variant` with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
+| `Value` | enum exported by the `json` package (`json { Value } :: use "std"`) as `lt.Variant` with `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)` (the variant name `Str` is historical; its payload is the current `Utf8` type); `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
 | `Set<T>` | `map[T]struct{}` with sorted helpers for comparable primitive elements; `lt.Set[T]` ordered-entry fallback for non-comparable/composite elements |
 | `Option<T>` / `Result<T,E>` | `lt.Variant` (or `lt.Opt[T]`/`lt.Res[T,E]` aliases) in both `api` and non-`api` positions |
 | `Handle` (`Name :: handle`) | `any` |
 | `Option<Handle>` | `lt.Variant` |
 | `enum` | `lt.Variant` with `Type` = enum name, `Package` = declaring package, and constructor `EnumVariant(...)` |
 | `struct` | `struct` with exported fields + `NewUser(...)`; `api` and non-`api` use the same type (no `*Impl`/conversion layer) |
-| package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private; `api` functions are emitted directly with boundary mode wrappers |
+| package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for exposed without `api`, `func name(...)` (camelCase) for private; `api` functions are emitted directly with boundary mode wrappers |
 | package bindings | `UPPER_SNAKE_CASE` bindings map to exported `MaxAmount` or private `maxAmount` (never `MAXAMOUNT`) |
 | `package` | one package directory: `gen/<package>/<package>.go` |
 | receiver functions | remain package-level functions; `p.len()` becomes `len(p)` when lowering |
@@ -77,8 +77,8 @@ Cross-package imports use the module path: `import m1 "linguatungga/gen/user"`.
 
 ## Contract names (`api`)
 
-Only `api` declarations are the target contract. `export` without `api` keeps working for
-LT imports and generated tests but is renamed out of the contract namespace
+Only `api` declarations are the target contract. An exposed declaration without `api` keeps
+working for LT imports and generated tests but is renamed out of the contract namespace
 (`Lt_<Package><Name>`); `lt api` never lists it.
 
 `api` declarations use the same representation as non-`api` declarations: scalars, arrays,

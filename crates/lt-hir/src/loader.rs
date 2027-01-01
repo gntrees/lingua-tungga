@@ -198,23 +198,23 @@ pub const PRELUDE_PATH: &str = "__prelude__.lt";
 
 pub const PRELUDE_SOURCE: &str = "\
 value :: package {
-  export Ordering :: enum {
+  Ordering :: enum {
     Less
     Equal
     Greater
   }
 
-  export Pair<A, B> :: struct {
+  Pair<A, B> :: struct {
     first: A
     second: B
   }
 
-  export Entry<K, V> :: struct {
+  Entry<K, V> :: struct {
     key: K
     value: V
   }
 
-  export Value :: enum {
+  Value :: enum {
     Null
     Bool(Bool)
     Int(I64)
@@ -224,20 +224,22 @@ value :: package {
     Object(Dict<Value>)
   }
 
-  export NumError :: enum {
+  NumError :: enum {
     DivisionByZero
     Overflow
     ScaleOverflow
     NonTerminating
   }
 
-  export Rounding :: enum {
+  Rounding :: enum {
     HalfEven
     HalfUp
     Trunc
     Floor
     Ceil
   }
+
+  expose { Entry, NumError, Ordering, Pair, Rounding, Value }
 }
 ";
 
@@ -522,7 +524,7 @@ impl<'a> Loader<'a> {
             self.diagnostics.push((
                 path.clone(),
                 Diagnostic::error(
-                    "imports must be inside a `package` block; move this import into the package that uses it"
+                    "use declarations must be inside a `package` block; move this use declaration into the package that uses it"
                         .to_string(),
                     decl.span,
                     line,
@@ -605,7 +607,7 @@ impl<'a> Loader<'a> {
                         path.clone(),
                         Diagnostic::error(
                             format!(
-                                "path import `{}` is not supported; write `{} :: import` or `{} :: import \"<key>\"`",
+                                "path use `{}` is not supported; write `{} :: use` or `{} :: use \"<key>\"`",
                                 decl.path, decl.package, decl.package
                             ),
                             decl.span,
@@ -623,7 +625,7 @@ impl<'a> Loader<'a> {
                             self.diagnostics.push((
                                 path.clone(),
                                 Diagnostic::error(
-                                    format!("`{binding}` is imported twice in this package"),
+                                    format!("`{binding}` is bound twice by use declarations in this package"),
                                     decl.span,
                                     line,
                                     col,
@@ -831,7 +833,7 @@ fn check_import_cycles(modules: &[Module], diagnostics: &mut Vec<(PathBuf, Diagn
                     diagnostics.push((
                         module.path.clone(),
                         Diagnostic::error(
-                            format!("import cycle: {}", chain.join(" -> ")),
+                            format!("use cycle: {}", chain.join(" -> ")),
                             module.ast.span,
                             loc.line,
                             loc.col,

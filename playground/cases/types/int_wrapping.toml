@@ -1,3 +1,3 @@
-title = "Int arithmetic is checked at the i64 boundary"
+title = "I64 arithmetic is checked at the i64 boundary"
 feature = "types/int"
-why = "Overflow, including -Int.min, returns Err(NumError.Overflow) instead of wrapping."
+why = "Overflow, including -I64.min, returns Err(NumError.Overflow) instead of wrapping."

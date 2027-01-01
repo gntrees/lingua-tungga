@@ -1,32 +1,32 @@
 to_string_override :: package {
-  display, expect :: import "std"
+  display, expect :: use "std"
 
-  export api Price :: struct {
+  Price :: api struct {
     cents: I64
   }
 
-  export api Label :: struct {
+  Label :: api struct {
     text: Utf8
   }
 
-  export api to_string :: (p: Price) -> Utf8 {
+  to_string :: api (p: Price) -> Utf8 {
     `${p.cents} cents`
   }
 
-  export api render :: (p: Price) -> Utf8 {
+  render :: api (p: Price) -> Utf8 {
     `${p}`
   }
 
-  export api render_to_string :: (p: Price) -> Utf8 {
+  render_to_string :: api (p: Price) -> Utf8 {
     p.to_string()
   }
 
-  export api label_text :: () -> Utf8 {
+  label_text :: api () -> Utf8 {
     label :: Label(text: "hi")
     `${label}`
   }
 
-  export api label_to_string :: () -> Utf8 {
+  label_to_string :: api () -> Utf8 {
     Label(text: "hi").to_string()
   }
 
@@ -44,4 +44,6 @@ to_string_override :: package {
     expect.eq(label_text(), "Label(text: hi)")
     expect.eq(label_to_string(), "Label(text: hi)")
   }
+
+  expose { Label, Price, label_text, label_to_string, render, render_to_string, to_string }
 }

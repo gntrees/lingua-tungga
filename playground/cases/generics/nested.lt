@@ -1,7 +1,7 @@
 nested :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export Box<T> :: struct {
+  Box<T> :: struct {
     value: T
   }
 
@@ -9,7 +9,7 @@ nested :: package {
     b.value
   }
 
-  export api nested_get :: (value: I64) -> I64 {
+  nested_get :: api (value: I64) -> I64 {
     inner: Box<I64> :: Box(value: value)
     outer: Box<Box<I64>> :: Box(value: inner)
     out: I64 :: get(get(outer))
@@ -19,4 +19,6 @@ nested :: package {
   nested_get_2 :: test {
     expect.eq(nested_get(5), 5)
   }
+
+  expose { Box, nested_get }
 }

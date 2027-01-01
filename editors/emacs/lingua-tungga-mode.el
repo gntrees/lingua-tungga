@@ -45,13 +45,19 @@
 
      :language 'lingua-tungga
      :feature 'keyword
-     '(["package" "import" "as" "export" "api" "abi" "struct" "enum"
+     '(["package" "expose" "use" "api" "abi" "struct" "enum"
         "return" "if" "else" "for" "in" "while" "match"]
        @font-lock-keyword-face
-       ;; `test` and `handle` are contextual after `::`, and `embed` is a
-       ;; contextual field marker; highlight them only in those positions.
+       ;; `test` and `handle` are contextual after `::`; `to` is contextual
+       ;; only in exposure clauses; `as` is contextual in alias positions; and
+       ;; `embed` is a contextual field marker. Highlight them only in those
+       ;; positions.
        (test_declaration "test" @font-lock-keyword-face)
        (handle_declaration "handle" @font-lock-keyword-face)
+       (exposure_declaration "to" @font-lock-keyword-face)
+       (use_spec "as" @font-lock-keyword-face)
+       (use_item "as" @font-lock-keyword-face)
+       (destructure_item "as" @font-lock-keyword-face)
        (embed) @font-lock-keyword-face
        ;; `break` and `continue` are the whole statement node, not visible
        ;; anonymous tokens, so they cannot be listed as strings above.

@@ -1,7 +1,7 @@
 indent :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
-  export api menu :: () -> Utf8 {
+  menu :: api () -> Utf8 {
     `
       a
       b
@@ -11,4 +11,6 @@ indent :: package {
   removes_common_indent :: test {
     expect.eq(menu(), "a\nb")
   }
+
+  expose { menu }
 }

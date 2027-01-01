@@ -38,14 +38,16 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 #[test]
 fn mutable_non_native_map_uses_insert_and_remove_methods() {
     let src = r#"map_mut :: package {
-  map { Map } :: import "std"
-  export Key :: struct { n: I64 }
-  export f :: (k: Key) -> U64 {
+  map { Map } :: use "std"
+  Key :: struct { n: I64 }
+  f :: (k: Key) -> U64 {
     m: Map<Key, I64> := map.empty()
     m = m.insert(k, 1)
     m = m.remove(k)
     m.len()
   }
+
+  expose { Key, f }
 }"#;
     let files = emit(&[("map_mut.lt", src)], "map_mut.lt");
     let module = find(&files, "gen/map_mut/map_mut.go");
@@ -58,20 +60,22 @@ fn mutable_non_native_map_uses_insert_and_remove_methods() {
 #[test]
 fn underscore_distinct_fields_and_locals_are_injective() {
     let src = r#"names :: package {
-  export Holder :: struct {
+  Holder :: struct {
     _z: I64
     z: I64
     a_b: I64
     a__b: I64
   }
-  export f :: (_x: I64, x_: I64) -> I64 {
+  f :: (_x: I64, x_: I64) -> I64 {
     if _x == x_ { _x } else { x_ }
   }
-  export g :: () -> I64 {
+  g :: () -> I64 {
     x: I64 :: 1
     x_: I64 :: 2
     x
   }
+
+  expose { Holder, f, g }
 }"#;
     let files = emit(&[("names.lt", src)], "names.lt");
     let module = find(&files, "gen/names/names.go");
@@ -87,8 +91,10 @@ fn underscore_distinct_fields_and_locals_are_injective() {
 #[test]
 fn generic_call_with_erased_type_argument_keeps_explicit_type_args() {
     let src = r#"generic_call :: package {
-  export wrap<T> :: (x: T) -> Option<T> { Some(x) }
-  export outer<T> :: (x: T) -> Option<T> { wrap(x) }
+  wrap<T> :: (x: T) -> Option<T> { Some(x) }
+  outer<T> :: (x: T) -> Option<T> { wrap(x) }
+
+  expose { outer, wrap }
 }"#;
     let files = emit(&[("generic_call.lt", src)], "generic_call.lt");
     let module = find(&files, "gen/generic_call/generic_call.go");
@@ -98,10 +104,12 @@ fn generic_call_with_erased_type_argument_keeps_explicit_type_args() {
 #[test]
 fn enum_display_override_registers_before_package_bindings() {
     let src = r#"override_init :: package {
-  display :: import "std"
-  export E :: enum { A }
+  display :: use "std"
+  E :: enum { A }
   to_string :: (e: E) -> Utf8 { "custom" }
-  export SHOWN: Utf8 :: display.to_string(E.A)
+  SHOWN: Utf8 :: display.to_string(E.A)
+
+  expose { E, SHOWN }
 }"#;
     let files = emit(&[("override_init.lt", src)], "override_init.lt");
     let module = find(&files, "gen/override_init/override_init.go");
@@ -116,14 +124,16 @@ fn enum_display_override_registers_before_package_bindings() {
 #[test]
 fn usage_bridge_does_not_import_modules_only_used_by_main() {
     let a = r#"a :: package {
-  expect :: import "std"
-  b :: import
+  expect :: use "std"
+  b :: use
   helper :: (x: I64) -> I64 { x }
   call_b :: test { expect.eq(b.answer(), 7) }
   call_helper :: test { expect.eq(helper(1), 1) }
 }"#;
     let b = r#"b :: package {
-  export answer :: () -> I64 { 7 }
+  answer :: () -> I64 { 7 }
+
+  expose { answer }
 }"#;
     let ir = lower(&[("a.lt", a), ("b.lt", b)], "a.lt");
     let files = emit_usage(&ir);
@@ -142,19 +152,21 @@ fn usage_bridge_does_not_import_modules_only_used_by_main() {
 #[test]
 fn unit_values_use_struct_and_immediate_calls_in_value_positions() {
     let src = r#"unit_value :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   tick :: () { }
-  export xs :: () -> U64 {
+  xs :: () -> U64 {
     values :: [tick()]
     values.len()
   }
-  export some_tick :: () -> U64 {
+  some_tick :: () -> U64 {
     o :: Some(tick())
     match o {
       Some(_) => 1
       None => 0
     }
   }
+
+  expose { some_tick, xs }
 }"#;
     let files = emit(&[("unit_value.lt", src)], "unit_value.lt");
     let module = find(&files, "gen/unit_value/unit_value.go");
@@ -165,15 +177,17 @@ fn unit_values_use_struct_and_immediate_calls_in_value_positions() {
 #[test]
 fn unit_function_types_omit_the_return_value() {
     let src = r#"unit_fn_ty :: package {
-  expect :: import "std"
+  expect :: use "std"
   ignore :: (x: I64) { }
-  export apply :: (f: (I64)) -> I64 {
+  apply :: (f: (I64)) -> I64 {
     f(0)
     42
   }
   run :: test {
     expect.eq(apply(ignore), 42)
   }
+
+  expose { apply }
 }"#;
     let files = emit(&[("unit_fn_ty.lt", src)], "unit_fn_ty.lt");
     let module = find(&files, "gen/unit_fn_ty/unit_fn_ty.go");
@@ -187,7 +201,7 @@ fn unit_function_types_omit_the_return_value() {
 #[test]
 fn emitted_tests_avoid_parameter_name_collision_for_t() {
     let src = r#"test_t :: package {
-  expect :: import "std"
+  expect :: use "std"
   uses_t :: test {
     t: I64 :: 1
     expect.eq(t, 1)

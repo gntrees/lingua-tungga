@@ -1,17 +1,17 @@
 api_collections :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
-  export api Item :: struct {
+  Item :: api struct {
     name: Utf8
     count: I64
   }
 
-  export api Status :: enum {
+  Status :: api enum {
     Open
     Closed(I64)
   }
 
-  export api summarize :: (items: List<Item>, status: Status) -> Utf8 {
+  summarize :: api (items: List<Item>, status: Status) -> Utf8 {
     parts :: items.map((item) => `${item.name}:${item.count}`)
     label :: match status {
       Status.Open => "open"
@@ -20,17 +20,19 @@ api_collections :: package {
     `${list.join(parts, ",")}|${label}`
   }
 
-  export api positive :: (items: List<Item>) -> List<Item> {
-    items.filter((item) => item.count > 0).map((item) => {
-      count :: match item.count + 1 {
-        Ok(value) => value
-        Err(_) => item.count
-      }
-      Item(name: item.name, count: count)
-    })
+  positive :: api (items: List<Item>) -> List<Item> {
+    items.filter((item) => item.count > 0).map(
+      (item) => {
+        count :: match item.count + 1 {
+          Ok(value) => value
+          Err(_) => item.count
+        }
+        Item(name: item.name, count: count)
+      },
+    )
   }
 
-  export api open_status :: () -> Status {
+  open_status :: api () -> Status {
     Status.Open
   }
 
@@ -46,4 +48,6 @@ api_collections :: package {
     }
     expect.eq(first.count, 2)
   }
+
+  expose { Item, Status, open_status, positive, summarize }
 }

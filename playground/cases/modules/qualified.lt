@@ -1,8 +1,8 @@
 qualified_case :: package {
-  shapes :: import
-  expect :: import "std"
+  shapes :: use
+  expect :: use "std"
 
-  export api bump :: (p: shapes.Priority) -> Result<shapes.Priority, NumError> {
+  bump :: api (p: shapes.Priority) -> Result<shapes.Priority, NumError> {
     match p {
       shapes.Priority.Low => Ok(shapes.Priority.High(1))
       shapes.Priority.High(level) => match level + 1 {
@@ -12,7 +12,7 @@ qualified_case :: package {
     }
   }
 
-  export api badge :: () -> shapes.Badge {
+  badge :: api () -> shapes.Badge {
     <shapes.Badge label="new" />
   }
 
@@ -20,4 +20,6 @@ qualified_case :: package {
     expect.eq(bump(shapes.Priority.Low), shapes.Priority.High(1))
     expect.eq(badge().label, "new")
   }
+
+  expose { badge, bump }
 }

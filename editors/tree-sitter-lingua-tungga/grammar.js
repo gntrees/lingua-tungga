@@ -4,13 +4,15 @@
 // suite runs (`tests/`, `examples/`, `playground/cases`, `bench/`) can be parsed
 // as a drift check — see `editors/README.md`.
 //
-// Note: Lingua Tungga has contextual keywords (`in` is a legal field/function/
-// binding name, `test`/`handle` are contextual after `::`, and `as` is
-// contextual only in import/destructuring alias positions), so this grammar
-// does *not* declare `word: $ => $.identifier`. Tree-sitter lexes
-// state-dependently, which lets an identifier be read as a keyword only where
-// the keyword is expected. `from`, `let`, `fn`, `mut`, `class`, `pub`,
-// `static` and `self` are ordinary identifiers.
+// Note: Lingua Tungga has contextual keywords (`in` is a legal declaration/
+// field/binding name, `to` is contextual only in exposure clauses, `as` is
+// contextual only in use/destructuring alias positions, and `test`/`handle`
+// are contextual after `::`), so this grammar does *not* declare
+// `word: $ => $.identifier`. Tree-sitter lexes state-dependently, which lets
+// an identifier be read as a keyword only where the keyword is expected.
+// `from`, `import`, `export`, `let`, `fn`, `mut`, `class`, `pub`, `static` and
+// `self` are ordinary identifiers. Old `:: import` and prefix `export` forms
+// are deliberately not accepted.
 
 module.exports = grammar({
   name: "lingua_tungga",
@@ -19,16 +21,19 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.return_statement],
+    [$.api_modifier],
     [
-      $.import_spec,
+      $.use_spec,
       $.struct_declaration,
       $.enum_declaration,
       $.handle_declaration,
       $.function_declaration,
       $.binding_declaration,
       $.test_declaration,
+      $.refine_declaration,
+      $.model_declaration,
+      $.ghost_declaration,
     ],
-    [$.struct_declaration, $.enum_declaration, $.handle_declaration, $.api_modifier],
     [$._primary, $.lambda_parameter],
     [$._primary, $.type_path],
     [$.parameter, $.lambda_parameter],
@@ -47,39 +52,64 @@ module.exports = grammar({
 
     identifier: ($) => /[A-Za-z_][A-Za-z0-9_]*/,
 
-    // ---------------------------------------------------------------- imports
-    // Source-first import declaration, inside a package block:
-    //   user :: import
-    //   user { User, format as fmt } :: import
-    //   money as cash { Price as P } :: import "wallet"
-    //   json { export Value as JSONValue, parse } :: import "std"
-    import_declaration: ($) =>
+    // ------------------------------------------------------------- uses
+    // Source-first Use declaration, inside a package block:
+    //   user :: use
+    //   user { User, format as fmt } :: use
+    //   money as cash { Price as P } :: use "wallet"
+    //   json { Value as JSONValue, parse } :: use "std"
+    use_declaration: ($) =>
       seq(
-        commaSep1($.import_spec),
+        commaSep1($.use_spec),
         "::",
-        "import",
+        "use",
         optional(field("dependency", $.string)),
       ),
 
-    import_spec: ($) =>
+    use_spec: ($) =>
       seq(
         field("package", $.identifier),
         optional(seq("as", field("binding", $.identifier))),
-        optional($.import_items),
+        optional($.use_items),
       ),
 
-    import_items: ($) =>
+    use_items: ($) =>
       seq(
         "{",
-        commaSep($.import_item),
+        $.use_item,
+        repeat(seq(",", $.use_item)),
         "}",
       ),
 
-    import_item: ($) =>
+    use_item: ($) =>
       seq(
-        optional("export"),
-        field("name", choice($.identifier, "true", "false", "None")),
+        field("name", choice($._soft_name, "true", "false")),
         optional(seq("as", field("alias", $.identifier))),
+      ),
+
+    _soft_name: ($) => choice($.identifier, "in"),
+
+    // --------------------------------------------------------- exposures
+    // Trailing visibility block at the end of a package/native block:
+    //   expose { Price, format }
+    //   expose { Price } to billing, wallet/audit
+    exposure_declaration: ($) =>
+      seq(
+        "expose",
+        "{",
+        $.exposure_item,
+        repeat(seq(",", $.exposure_item)),
+        optional(","),
+        "}",
+        optional(seq("to", $.audience_ref, repeat(seq(",", $.audience_ref)))),
+      ),
+
+    exposure_item: ($) => field("name", $._soft_name),
+
+    audience_ref: ($) =>
+      choice(
+        seq(field("dependency", $._soft_name), "/", field("package", $._soft_name)),
+        field("package", $._soft_name),
       ),
 
     // --------------------------------------------------------------- packages
@@ -87,9 +117,11 @@ module.exports = grammar({
       seq(
         field("name", $.identifier),
         "::",
-        "package",
+        choice("package", "native"),
         "{",
-        repeat(choice($.import_declaration, $._package_item)),
+        repeat($.use_declaration),
+        repeat($._package_item),
+        repeat($.exposure_declaration),
         "}",
       ),
 
@@ -101,19 +133,22 @@ module.exports = grammar({
         $.function_declaration,
         $.binding_declaration,
         $.test_declaration,
+        $.refine_declaration,
+        $.model_declaration,
+        $.ghost_declaration,
       ),
 
     struct_declaration: ($) =>
       seq(
-        optional("export"),
-        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
         optional($.generics),
         "::",
+        optional($.api_modifier),
         "struct",
         "{",
         repeat($.field),
         "}",
+        optional(seq("invariant", $._expression)),
       ),
 
     // `embed` is only a marker when another field name follows it; a field
@@ -131,26 +166,24 @@ module.exports = grammar({
 
     enum_declaration: ($) =>
       seq(
-        optional("export"),
-        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
         optional($.generics),
         "::",
+        optional($.api_modifier),
         "enum",
         "{",
         repeat($.variant),
         "}",
+        optional(seq("invariant", $._expression)),
       ),
 
     variant: ($) => seq(field("name", $.identifier), optional(seq("(", commaSep($._type), ")"))),
 
     handle_declaration: ($) =>
       seq(
-        optional("export"),
-        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
-        optional($.generics),
         "::",
+        $.api_modifier,
         "handle",
       ),
 
@@ -165,27 +198,35 @@ module.exports = grammar({
 
     function_declaration: ($) =>
       seq(
-        optional("export"),
-        optional($.api_modifier),
         field("name", $.identifier),
         optional($.generics),
         "::",
+        optional($.api_modifier),
         "(",
         commaSep($.parameter),
         ")",
         optional(seq("->", field("return_type", $._type))),
-        $.block,
+        optional($.clauses),
+        optional($.block),
+      ),
+
+    clauses: ($) =>
+      repeat1(
+        choice(
+          seq("requires", $._expression),
+          seq("ensures", $._expression),
+          seq("assume", $._expression),
+          seq("decreases", $._expression),
+        ),
       ),
 
     parameter: ($) => seq(field("name", $.identifier), ":", field("type", $._type)),
 
     binding_declaration: ($) =>
       seq(
-        optional("export"),
         field("name", $.identifier),
         optional(seq(":", field("type", $._type))),
-        "::",
-        field("value", $._expression),
+        optional(seq("::", field("value", $._expression))),
       ),
 
     test_declaration: ($) =>
@@ -194,6 +235,47 @@ module.exports = grammar({
         "::",
         "test",
         $.block,
+      ),
+
+    refine_declaration: ($) =>
+      seq(
+        field("name", $.identifier),
+        optional($.generics),
+        "::",
+        optional("api"),
+        "refine",
+        field("base", $._type),
+        "where",
+        field("predicate", $._expression),
+      ),
+
+    model_declaration: ($) =>
+      seq(
+        field("name", $.identifier),
+        "::",
+        optional("api"),
+        "verify",
+        ".",
+        "model",
+        "{",
+        repeat($.model_field),
+        "}",
+      ),
+
+    model_field: ($) =>
+      seq(field("name", $.identifier), ":", $._expression),
+
+    ghost_declaration: ($) =>
+      seq(
+        field("name", $.identifier),
+        "::",
+        "spec",
+        "(",
+        commaSep($.parameter),
+        ")",
+        optional(seq("->", field("return_type", $._type))),
+        optional($.clauses),
+        optional($.block),
       ),
 
     // ------------------------------------------------------------------ types

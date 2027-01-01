@@ -251,13 +251,17 @@ function CaseTree(props: {
 }
 
 const defaultSource = `playground :: package {
-  export answer :: () -> Int {
+  expect :: use "std"
+
+  answer :: () -> I64 {
     42
   }
 
   answers :: test {
     expect.eq(answer(), 42)
   }
+
+  expose { answer }
 }
 `;
 

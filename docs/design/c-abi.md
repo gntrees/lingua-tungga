@@ -8,6 +8,8 @@ a self-contained C ABI without changing the default native output of any target.
 C ABI v1 is export-only (LT declarations exported to C); importing C functions
 into LT, collections across the ABI, and per-symbol ELF symbol versioning are
 deferred beyond v1. `api abi` is rejected in `native { ... }` packages for v1.
+The syntax below is v6: contract modifiers follow `::` and LT visibility comes
+from the trailing `expose` block.
 
 ## Problem
 
@@ -33,41 +35,46 @@ runtime ABI. They are left out of v1 instead of being approximated.
 The only accepted spelling is:
 
 ```lt
-[export] api abi Name :: ...
+Name [<Generics>] :: api abi ...
 ```
 
 `abi` is a refinement of `api`, not a sibling modifier. `api` is required,
-`abi` must follow it, and `export` remains first when present:
+`api` must come before `abi`, and both follow `::` (after the declared name and
+optional generics):
 
 ```lt
-export api abi Book :: struct {
-  title: Utf8
-  price: Decimal<2, I64>
+shop :: package {
+  Book :: api abi struct {
+    title: Utf8
+    price: Decimal<2, I64>
+  }
+
+  lookup :: api abi (id: U64) -> Option<Book> { ... }
+
+  Store :: api abi handle
+
+  label :: api abi (b: Book) -> Utf8 { ... }
+
+  expose { Book, Store, label, lookup }
 }
-
-export api abi lookup :: (id: U64) -> Option<Book> { ... }
-
-api abi Store :: handle
-
-api abi label :: (b: Book) -> Utf8 { ... }
 ```
 
 `abi` is an active keyword. `api abi` applies only to `struct`, `enum`,
 `handle`, and procedures. The following are compile errors:
 
-- bare `export abi Name :: ...` (and bare `abi Name :: ...`);
-- `export api ffi_safe` or any other third modifier name;
+- old prefix forms (`export api abi Name :: ...`, `api abi Name :: ...`) and
+  bare `abi`/`export abi Name :: ...`;
+- `api ffi_safe`/`export api ffi_safe` or any other modifier name;
 - `api(convert) abi`, `api(trap) abi`, and `api abi(convert)`/`api abi(trap)`;
-- `api abi` on bindings, tests, and imports;
+- `api abi` on bindings, tests, and use declarations;
 - `api abi` in a `native { ... }` package (v1 is for ordinary `package` blocks);
-- `abi` on generic declarations (`api abi Box<T> :: ...`,
-  `api abi id<T> :: (...)`).
+- `abi` on generic declarations (`Box<T> :: api abi ...`, `id<T> :: api abi (...)`).
 
-`export` keeps its existing meaning: visibility to LT imports. `api` means
-membership in the target contract. `abi` implies `api` contract membership and
-adds ABI export plus the ABI-safe restrictions below. `export api abi` is
-therefore both LT-importable and ABI-exported; `api abi` without `export` is
-ABI-exported but LT-private.
+Listing a declaration in the trailing `expose` block gives it LT import
+visibility. `api` means membership in the target contract. `abi` implies `api`
+contract membership and adds ABI export plus the ABI-safe restrictions below. A
+declaration with `expose` and `api abi` is therefore both LT-importable and
+ABI-exported; `api abi` without exposure is ABI-exported but LT-private.
 
 ## ABI-safe types
 
@@ -87,7 +94,7 @@ Built-in ABI-safe types:
 - thin function pointers `(A, ...) -> R`;
 - `NumError`;
 - `Unit` and procedures with no result;
-- handles declared `api abi ... :: handle`.
+- handles declared `Name :: api abi handle`.
 
 Allowed composites are fixed arrays, `Option<T>`, `Result<T, E>`, `struct`s,
 and `enum`s built from ABI-safe types, plus thin function pointers whose
@@ -325,14 +332,16 @@ coexist in the same build. v1 has no per-symbol ELF versioning.
 
 ```lt
 shop :: package {
-  export api abi Book :: struct {
+  Book :: api abi struct {
     title: Utf8
     price: Decimal<2, I64>
   }
 
-  export api abi lookup :: (id: U64) -> Option<Book> { ... }
+  lookup :: api abi (id: U64) -> Option<Book> { ... }
 
-  export api abi label :: (b: Book) -> Utf8 { ... }
+  label :: api abi (b: Book) -> Utf8 { ... }
+
+  expose { Book, label, lookup }
 }
 ```
 

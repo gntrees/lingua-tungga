@@ -295,9 +295,9 @@ fn api_manifest_uses_emitted_c_names_for_prelude_enums() {
     std::fs::write(
         &entry,
         r#"prelude_c :: package {
-  decimal { Rounding } :: import "std"
-  api keep_num_error :: (e: NumError) -> NumError { e }
-  api keep_rounding :: (r: Rounding) -> Rounding { r }
+  decimal { Rounding } :: use "std"
+  keep_num_error :: api (e: NumError) -> NumError { e }
+  keep_rounding :: api (r: Rounding) -> Rounding { r }
 }
 "#,
     )
@@ -452,16 +452,16 @@ fn rust_plain_api_lowering_compiles() {
     std::fs::write(
         &entry,
         r#"plain_rs :: package {
-  array, option :: import "std"
-  api G :: enum { A }
-  api B :: struct { g: G }
-  api E :: enum { V(I64, I64) }
+  array, option :: use "std"
+  G :: api enum { A }
+  B :: api struct { g: G }
+  E :: api enum { V(I64, I64) }
 
-  api ok :: (x: Bool) -> Bool { x }
-  api make :: () -> E { E.V(1, 2) }
-  api len :: (xs: I64[2]) -> U64 { xs.len() }
-  api has :: (x: Option<I64>) -> Bool { x.is_some() }
-  api next :: (x: Option<I64>) -> Option<I64> {
+  ok :: api (x: Bool) -> Bool { x }
+  make :: api () -> E { E.V(1, 2) }
+  len :: api (xs: I64[2]) -> U64 { xs.len() }
+  has :: api (x: Option<I64>) -> Bool { x.is_some() }
+  next :: api (x: Option<I64>) -> Option<I64> {
     y :: x?
     match y + 1 {
       Ok(n) => Some(n)
@@ -496,7 +496,7 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
     let entry = dir.join("only.lt");
     std::fs::write(
         &entry,
-        "only_fn :: package {\n  api add :: (a: I64, b: I64) -> I64 {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
+        "only_fn :: package {\n  add :: api (a: I64, b: I64) -> I64 {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");
@@ -524,12 +524,12 @@ fn rust_plain_str_lowering_compiles() {
     std::fs::write(
         &entry,
         r#"plain_str :: package {
-  utf8 :: import "std"
-  api up :: (s: Utf8) -> Utf8 { s.upper() }
-  api has :: (s: Utf8, x: Utf8) -> Bool { s.contains(x) }
-  api label :: (n: I64) -> Utf8 { `n=${n}` }
-  api same :: (a: Utf8, b: Utf8) -> Bool { a == b }
-  api first :: (s: Utf8) -> Utf8 { s.slice(0, 1) }
+  utf8 :: use "std"
+  up :: api (s: Utf8) -> Utf8 { s.upper() }
+  has :: api (s: Utf8, x: Utf8) -> Bool { s.contains(x) }
+  label :: api (n: I64) -> Utf8 { `n=${n}` }
+  same :: api (a: Utf8, b: Utf8) -> Bool { a == b }
+  first :: api (s: Utf8) -> Utf8 { s.slice(0, 1) }
 }
 "#,
     )
@@ -554,11 +554,11 @@ fn api_handle_crosses_the_boundary() {
     std::fs::write(
         &entry,
         r#"h :: package {
-  api Catalog :: handle
+  Catalog :: api handle
 
-  api count :: (c: Catalog, f: (Catalog) -> I64) -> I64 { f(c) }
-  api echo :: (c: Catalog) -> Catalog { c }
-  api maybe :: (c: Option<Catalog>) -> Option<Catalog> { c }
+  count :: api (c: Catalog, f: (Catalog) -> I64) -> I64 { f(c) }
+  echo :: api (c: Catalog) -> Catalog { c }
+  maybe :: api (c: Option<Catalog>) -> Option<Catalog> { c }
 }
 "#,
     )
@@ -659,10 +659,12 @@ fn api_manifest_target_mapping() {
     std::fs::write(
         &generic_entry,
         r#"generic_manifest :: package {
-  export api Box<T> :: struct {
+  Box<T> :: api struct {
     value: T
   }
-  export api unwrap_int :: (b: Box<I64>) -> I64 { b.value }
+  unwrap_int :: api (b: Box<I64>) -> I64 { b.value }
+
+  expose { Box, unwrap_int }
 }
 "#,
     )
@@ -745,16 +747,16 @@ fn api_target_maps_bytes_consistently() {
     std::fs::write(
         &entry,
         r#"bytes_api :: package {
-  api Blob :: struct {
+  Blob :: api struct {
     data: Bytes
   }
 
-  api Chunk :: enum {
+  Chunk :: api enum {
     Raw(Bytes)
   }
 
-  api echo :: (b: Bytes) -> Bytes { b }
-  api maybe_bytes :: (b: Bytes) -> Option<Bytes> { Some(b) }
+  echo :: api (b: Bytes) -> Bytes { b }
+  maybe_bytes :: api (b: Bytes) -> Option<Bytes> { Some(b) }
 }
 "#,
     )
@@ -891,7 +893,7 @@ fn api_target_maps_bytes_consistently() {
     let plain = dir.join("plain.lt");
     std::fs::write(
         &plain,
-        "plain_c :: package {\n  api one :: () -> I64 { 1 }\n}\n",
+        "plain_c :: package {\n  one :: api () -> I64 { 1 }\n}\n",
     )
     .unwrap();
     let plain_out = dir.join("plain-c");
@@ -909,13 +911,13 @@ fn api_manifest_maps_native_and_fallback_collections() {
     std::fs::write(
         &entry,
         r#"collections_map :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
-  export api Point :: struct {
+  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
+  Point :: api struct {
     x: I64
     y: I64
   }
 
-  export api Shapes :: struct {
+  Shapes :: api struct {
     names: List<Utf8>
     prices: Dict<I64>
     by_id: Map<I64, Utf8>
@@ -925,12 +927,14 @@ fn api_manifest_maps_native_and_fallback_collections() {
     points: Set<Point>
   }
 
-  export api echo_lists :: (xs: List<I64>) -> List<I64> { xs }
-  export api echo_dicts :: (d: Dict<I64>) -> Dict<I64> { d }
-  export api echo_maps :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
-  export api echo_fallback_maps :: (m: Map<Point, I64>) -> Map<Point, I64> { m }
-  export api echo_sets :: (s: Set<I64>) -> Set<I64> { s }
-  export api echo_fallback_sets :: (s: Set<Point>) -> Set<Point> { s }
+  echo_lists :: api (xs: List<I64>) -> List<I64> { xs }
+  echo_dicts :: api (d: Dict<I64>) -> Dict<I64> { d }
+  echo_maps :: api (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  echo_fallback_maps :: api (m: Map<Point, I64>) -> Map<Point, I64> { m }
+  echo_sets :: api (s: Set<I64>) -> Set<I64> { s }
+  echo_fallback_sets :: api (s: Set<Point>) -> Set<Point> { s }
+
+  expose { Point, Shapes, echo_dicts, echo_fallback_maps, echo_fallback_sets, echo_lists, echo_maps, echo_sets }
 }
 "#,
     )
@@ -1024,12 +1028,14 @@ fn api_manifest_maps_fixed_width_integer_types() {
     std::fs::write(
         &entry,
         r#"fixed_api :: package {
-  export api Fixes :: struct {
+  Fixes :: api struct {
     a: U8
     b: I128
     c: U128
   }
-  export api conv :: (x: I64) -> Option<U16> { x.try_to_U16() }
+  conv :: api (x: I64) -> Option<U16> { x.try_to_U16() }
+
+  expose { Fixes, conv }
 }
 "#,
     )
@@ -1084,7 +1090,7 @@ fn api_manifest_qualifies_cross_package_named_types() {
     std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dep.join("alpha.lt"),
-        "alpha :: package {\n  export api Point :: struct {\n    x: I64\n  }\n}\n",
+        "alpha :: package {\n  Point :: api struct {\n    x: I64\n  }\n\n  expose { Point }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -1095,7 +1101,7 @@ fn api_manifest_qualifies_cross_package_named_types() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  alpha { Point } :: import \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
+        "app :: package {\n  alpha { Point } :: use \"alpha\"\n\n  wrap :: api (p: Point) -> Point { p }\n\n  expose { wrap }\n}\n",
     )
     .unwrap();
 
@@ -1127,9 +1133,11 @@ fn api_manifest_matches_emitter_for_prelude_pair_and_ordering() {
     std::fs::write(
         &entry,
         r#"pair_ord :: package {
-  ord { Ordering } :: import "std"
-  export api pair_it :: (p: Pair<I64, I64>) -> Pair<I64, I64> { p }
-  export api order_it :: (o: Ordering) -> Ordering { o }
+  ord { Ordering } :: use "std"
+  pair_it :: api (p: Pair<I64, I64>) -> Pair<I64, I64> { p }
+  order_it :: api (o: Ordering) -> Ordering { o }
+
+  expose { order_it, pair_it }
 }
 "#,
     )
@@ -1193,7 +1201,7 @@ fn api_manifest_encodes_dependency_module_names_for_c_and_rs() {
     std::fs::write(dir.join("dep/lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dep.join("types.lt"),
-        "types :: package {\n  export api Thing :: struct { x: I64 }\n}\n",
+        "types :: package {\n  Thing :: api struct { x: I64 }\n\n  expose { Thing }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -1204,7 +1212,7 @@ fn api_manifest_encodes_dependency_module_names_for_c_and_rs() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  types { Thing } :: import \"dep\"\n  export api wrap :: (t: Thing) -> Thing { t }\n}\n",
+        "app :: package {\n  types { Thing } :: use \"dep\"\n  wrap :: api (t: Thing) -> Thing { t }\n\n  expose { wrap }\n}\n",
     )
     .unwrap();
     for target in ["c", "rs"] {

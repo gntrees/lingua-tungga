@@ -1,11 +1,13 @@
 escape :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api literal :: () -> Utf8 {
+  literal :: api () -> Utf8 {
     `a \` b \${not} ${1}`
   }
 
   escapes :: test {
     expect.eq(literal(), "a ` b ${not} 1")
   }
+
+  expose { literal }
 }

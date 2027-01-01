@@ -1,12 +1,14 @@
 qualified :: package {
-  wallet :: import
-  expect :: import "std"
+  wallet :: use
+  expect :: use "std"
 
-  export api checkout :: (subtotal: I64) -> Utf8 {
+  checkout :: api (subtotal: I64) -> Utf8 {
     wallet.format(wallet.add_vat(wallet.Money(amount: subtotal)))
   }
 
   qualified_access_reaches_types_bindings_and_functions :: test {
     expect.eq(checkout(100), "Rp111")
   }
+
+  expose { checkout }
 }

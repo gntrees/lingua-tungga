@@ -106,14 +106,16 @@ fn match_guard_prelude_reference_is_seen() {
     let ir = lower(
         r#"
 p :: package {
-  ord { Ordering } :: import "std"
+  ord { Ordering } :: use "std"
 
-  export pick :: (a: Option<I64>, b: I64) -> I64 {
+  pick :: (a: Option<I64>, b: I64) -> I64 {
     match a {
       Some(x) if ord.cmp(x, b) == Ordering.Less => 1
       _ => 2
     }
   }
+
+  expose { pick }
 }
 "#,
     );
@@ -125,9 +127,11 @@ fn builtin_result_type_prelude_reference_is_seen() {
     let ir = lower(
         r#"
 p :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
 
-  export count :: (xs: List<I64>) -> U64 { xs.enumerate().len() }
+  count :: (xs: List<I64>) -> U64 { xs.enumerate().len() }
+
+  expose { count }
 }
 "#,
     );
@@ -139,17 +143,19 @@ fn generic_receiver_call_uses_concrete_receiver_type_args() {
     let ir = lower(
         r#"
 p :: package {
-  export Box<T> :: enum {
+  Box<T> :: enum {
     Empty
     Full(T)
   }
-  export show<T> :: (b: Box<T>) -> I64 {
+  show<T> :: (b: Box<T>) -> I64 {
     match b {
       Box.Empty => 0
       Box.Full(_) => 1
     }
   }
-  export use_it :: (b: Box<I64>) -> I64 { b.show() }
+  use_it :: (b: Box<I64>) -> I64 { b.show() }
+
+  expose { Box, show, use_it }
 }
 "#,
     );
@@ -171,16 +177,18 @@ fn lowers_refine_and_invariant_metadata_for_runtime_checks() {
     let ir = lower(
         r#"
 p :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: api refine U8 where self >= 1 && self <= 12
   Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
-  export api Range :: struct {
+  Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Green
   } invariant self == Color.Red || self == Color.Green
+
+  expose { Color, Month, Range }
 }
 "#,
     );
@@ -227,20 +235,22 @@ fn api_abi_declarations_carry_the_flag_and_a_strict_boundary() {
     let mut loader = MapLoader::new();
     let source = r#"
 p :: package {
-  export api abi Box :: struct {
+  Box :: api abi struct {
     value: I64
   }
 
-  export api abi Color :: enum {
+  Color :: api abi enum {
     Red
     Green(I64)
   }
 
-  export api abi Counter :: handle
+  Counter :: api abi handle
 
-  export api abi echo :: (b: Box) -> Box { b }
+  echo :: api abi (b: Box) -> Box { b }
 
-  export api plain :: (n: I64) -> I64 { n }
+  plain :: api (n: I64) -> I64 { n }
+
+  expose { Box, Color, Counter, echo, plain }
 }
 "#;
     loader.add("p.lt", source);

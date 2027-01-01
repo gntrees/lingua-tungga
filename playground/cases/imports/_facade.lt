@@ -1,3 +1,5 @@
 facade :: package {
-  money { export Price } :: import
+  money { Price } :: use
+
+  expose { Price }
 }

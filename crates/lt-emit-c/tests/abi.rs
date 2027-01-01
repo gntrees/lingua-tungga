@@ -39,12 +39,14 @@ fn has(files: &[EmittedFile], path: &str) -> bool {
 fn packages_without_abi_emit_no_abi_files() {
     let src = r#"
 plain :: package {
-  export api add :: (a: I64, b: I64) -> I64 {
+  add :: api (a: I64, b: I64) -> I64 {
     match a + b {
       Ok(v) => v
       Err(_) => 0
     }
   }
+
+  expose { add }
 }
 "#;
     let files = emit(&[("plain.lt", src)], "plain.lt");
@@ -60,60 +62,62 @@ plain :: package {
 fn abi_header_is_self_contained_and_lowers_procedures() {
     let src = r#"
 demo :: package {
-  export api abi Counter :: handle
+  Counter :: api abi handle
 
-  export api abi Price :: struct {
+  Price :: api abi struct {
     amount: Decimal<2, I64>
     label: Utf8
   }
 
-  export api abi Color :: enum {
+  Color :: api abi enum {
     Red
     Green(I64)
   }
 
-  export api abi Callback :: struct {
+  Callback :: api abi struct {
     f: (I64) -> I64
     maybe: Option<(I64) -> I64>
   }
 
-  export api abi pick :: (a: I64) -> I64 { a }
+  pick :: api abi (a: I64) -> I64 { a }
 
-  export api abi ping :: () { }
+  ping :: api abi () { }
 
-  export api abi echo :: (s: Utf8) -> Utf8 { s }
+  echo :: api abi (s: Utf8) -> Utf8 { s }
 
-  export api abi checked_add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
+  checked_add :: api abi (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
-  export api abi some_text :: (s: Utf8) -> Option<Utf8> { Some(s) }
+  some_text :: api abi (s: Utf8) -> Option<Utf8> { Some(s) }
 
-  export api abi none_text :: () -> Option<Utf8> { None }
+  none_text :: api abi () -> Option<Utf8> { None }
 
-  export api abi split :: (x: Bool, s: Utf8) -> Result<Utf8, Utf8> {
+  split :: api abi (x: Bool, s: Utf8) -> Result<Utf8, Utf8> {
     if x { Ok(s) } else { Err(s) }
   }
 
-  export api abi some_handle :: (h: Counter) -> Option<Counter> { Some(h) }
+  some_handle :: api abi (h: Counter) -> Option<Counter> { Some(h) }
 
-  export api abi none_handle :: () -> Option<Counter> { None }
+  none_handle :: api abi () -> Option<Counter> { None }
 
-  export api abi color_code :: (c: Color) -> Option<I64> {
+  color_code :: api abi (c: Color) -> Option<I64> {
     match c {
       Color.Red => Some(0)
       Color.Green(n) => Some(n)
     }
   }
 
-  export api abi apply_cb :: (c: Callback, x: I64) -> I64 { c.f(x) }
+  apply_cb :: api abi (c: Callback, x: I64) -> I64 { c.f(x) }
 
-  export api abi call_opt :: (f: Option<(I64) -> I64>, x: I64) -> I64 {
+  call_opt :: api abi (f: Option<(I64) -> I64>, x: I64) -> I64 {
     match f {
       Some(g) => g(x)
       None => 0
     }
   }
 
-  export api abi price_echo :: (p: Price) -> Price { p }
+  price_echo :: api abi (p: Price) -> Price { p }
+
+  expose { Callback, Color, Counter, Price, apply_cb, call_opt, checked_add, color_code, echo, none_handle, none_text, pick, ping, price_echo, some_handle, some_text, split }
 }
 "#;
     let files = emit(&[("demo.lt", src)], "demo.lt");
@@ -349,9 +353,9 @@ demo :: package {
 fn abi_json_helpers_and_unit_meta_are_isolated_and_valid() {
     let src = r#"
 demo :: package {
-  json :: import "std"
+  json :: use "std"
 
-  export api abi roundtrip :: (s: Utf8) -> Utf8 {
+  roundtrip :: api abi (s: Utf8) -> Utf8 {
     match json.parse(s) {
       Ok(v) => json.stringify(v)
       Err(e) => e
@@ -360,7 +364,7 @@ demo :: package {
 
   helper :: () { }
 
-  export api abi same_opt :: (x: Bool) -> Bool {
+  same_opt :: api abi (x: Bool) -> Bool {
     a :: if x {
       Some(helper())
     } else {
@@ -373,6 +377,8 @@ demo :: package {
     }
     a == b
   }
+
+  expose { roundtrip, same_opt }
 }
 "#;
     let files = emit(&[("demo.lt", src)], "demo.lt");

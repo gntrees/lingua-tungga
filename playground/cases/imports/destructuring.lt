@@ -1,12 +1,14 @@
 destructuring :: package {
-  geometry { Point, distance } :: import
-  expect :: import "std"
+  geometry { Point, distance } :: use
+  expect :: use "std"
 
-  export api diagonal :: () -> I64 {
+  diagonal :: api () -> I64 {
     distance(Point(x: 0, y: 0), Point(x: 3, y: 4))
   }
 
   imported_names_are_used_without_a_qualifier :: test {
     expect.eq(diagonal(), 7)
   }
+
+  expose { diagonal }
 }

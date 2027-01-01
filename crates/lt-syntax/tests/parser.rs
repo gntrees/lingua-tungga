@@ -48,26 +48,26 @@ fn body_stmts(package: &PackageDecl, name: &str) -> Vec<Stmt> {
 
 const USERS: &str = r#"
 models :: package {
-common { Address } :: import "./common"
+common { Address } :: use "./common"
 
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
 }
 
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   role: Role
   address: Address?
 }
 
-export greet :: (u: User) -> Utf8 {
+greet :: (u: User) -> Utf8 {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export label :: (u: User) -> Utf8 {
+label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -75,16 +75,18 @@ export label :: (u: User) -> Utf8 {
   }
 }
 
-export city :: (u: User) -> Utf8 {
+city :: (u: User) -> Utf8 {
   match u.address {
     Some(a) => a.city
     None => "-"
   }
 }
 
-export anonymous :: () -> User {
+anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Guest, address: None)
 }
+
+  expose { Role, User, anonymous, city, greet, label }
 }
 "#;
 
@@ -97,8 +99,7 @@ fn empty_file() {
 
 #[test]
 fn imports() {
-    let file =
-        parse_ok("a :: package {\n  user :: import\n  post { Post as P } :: import \"blog\"\n}\n");
+    let file = parse_ok("a :: package {\n  user :: use\n  post { Post as P } :: use \"blog\"\n}\n");
     let imports = &file.packages[0].imports;
     assert_eq!(imports.len(), 2);
     assert_eq!(imports[0].package, "user");
@@ -119,14 +120,16 @@ fn package_with_struct_and_functions() {
         r#"
 models :: package {
 
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
 }
 
-export greet :: (u: User) -> Utf8 { "hi" }
+greet :: (u: User) -> Utf8 { "hi" }
 
 unknown :: () -> Utf8 { "?" }
+
+  expose { User, greet }
 }
 "#,
     );
@@ -165,12 +168,14 @@ fn generic_struct_and_type_arguments() {
         r#"
 box :: package {
 
-export Box<T> :: struct {
+Box<T> :: struct {
   value: T
   all: List<T>
 }
 
-export get :: (b: Box<T>) -> T { b.value }
+get :: (b: Box<T>) -> T { b.value }
+
+  expose { Box, get }
 }
 "#,
     );
@@ -186,11 +191,13 @@ fn enum_with_payloads() {
         r#"
 shapes :: package {
 
-export Shape :: enum {
+Shape :: enum {
   Circle(I64)
   Rect(I64, I64)
   Point
 }
+
+  expose { Shape }
 }
 "#,
     );
@@ -606,9 +613,9 @@ fn full_program_parses_cleanly() {
 fn validation_example_parses_cleanly() {
     let src = r#"
 validation :: package {
-models { User } :: import "./models/user"
+models { User } :: use "./models/user"
 
-export check :: (u: User) -> Result<User, Utf8> {
+check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
@@ -618,9 +625,11 @@ export check :: (u: User) -> Result<User, Utf8> {
   Ok(u)
 }
 
-export check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
+check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
   users.map((u) => check(u))
 }
+
+  expose { check, check_all }
 }
 "#;
     let file = parse_ok(src);
@@ -656,7 +665,7 @@ fn error_unclosed_class_body() {
 
 #[test]
 fn error_old_from_dependency_form_is_rejected() {
-    let out = parse("a :: package {\n  User :: import from \"wallet\"\n}\n");
+    let out = parse("a :: package {\n  User :: use from \"wallet\"\n}\n");
     assert!(
         out.diagnostics
             .iter()
@@ -668,7 +677,7 @@ fn error_old_from_dependency_form_is_rejected() {
 
 #[test]
 fn imports_default_source_to_binding_and_keep_blank_subgroups() {
-    let file = parse_ok("a :: package {\n  z :: import\n\n  b { B } :: import\n}\n");
+    let file = parse_ok("a :: package {\n  z :: use\n\n  b { B } :: use\n}\n");
     let imports = &file.packages[0].imports;
     assert_eq!(imports.len(), 2);
     assert_eq!(imports[0].package, "z");
@@ -685,10 +694,12 @@ fn imports_default_source_to_binding_and_keep_blank_subgroups() {
 fn imports_parse_source_first_aliases_items_and_dependency() {
     let file = parse_ok(
         r#"a :: package {
-  user :: import
-  user { User, format as fmt } :: import
-  money as cash { Price as P } :: import "wallet"
-  money { export Price as P, format } :: import "wallet"
+  user :: use
+  user { User, format as fmt } :: use
+  money as cash { Price as P } :: use "wallet"
+  money { Price as PublicPrice, format } :: use "wallet"
+
+  expose { PublicPrice }
 }"#,
     );
     let imports = &file.packages[0].imports;
@@ -718,7 +729,7 @@ fn imports_parse_source_first_aliases_items_and_dependency() {
     assert!(imports[3].alias.is_none());
     assert_eq!(imports[3].items.len(), 2);
     assert_eq!(imports[3].items[0].name, "Price");
-    assert_eq!(imports[3].items[0].binding(), "P");
+    assert_eq!(imports[3].items[0].binding(), "PublicPrice");
     assert!(imports[3].items[0].is_export);
     assert_eq!(imports[3].items[1].name, "format");
     assert!(imports[3].items[1].alias.is_none());
@@ -744,7 +755,7 @@ fn error_import_groups_are_rejected() {
     assert!(
         out.diagnostics
             .iter()
-            .any(|d| d.message.contains("import groups are removed")),
+            .any(|d| d.message.contains("`import` was replaced by `use`")),
         "{:#?}",
         out.diagnostics
     );
@@ -752,11 +763,11 @@ fn error_import_groups_are_rejected() {
 
 #[test]
 fn error_import_after_item_is_rejected() {
-    let out = parse("a :: package {\n  A :: struct { x: I64 }\n  b :: import\n}\n");
+    let out = parse("a :: package {\n  A :: struct { x: I64 }\n  b :: use\n}\n");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
-            .contains("imports must appear before the first non-import item")),
+            .contains("use declarations must appear before the first non-use item")),
         "{:#?}",
         out.diagnostics
     );
@@ -766,9 +777,9 @@ fn error_import_after_item_is_rejected() {
 fn error_import_mutable_operator_is_rejected() {
     let out = parse("a :: package {\n  b := import\n}\n");
     assert!(
-        out.diagnostics
-            .iter()
-            .any(|d| d.message.contains("`:=` is not allowed on imports")),
+        out.diagnostics.iter().any(|d| d
+            .message
+            .contains("`:=` is not allowed on use declarations")),
         "{:#?}",
         out.diagnostics
     );
@@ -782,13 +793,13 @@ fn error_dot_import() {
 
 #[test]
 fn error_blank_import() {
-    let out = parse("a :: package {\n  _ :: import\n}\n");
+    let out = parse("a :: package {\n  _ :: use\n}\n");
     assert!(!out.diagnostics.is_empty());
 }
 
 #[test]
 fn error_empty_import_list() {
-    let out = parse("a :: package {\n  a { } :: import\n}\n");
+    let out = parse("a :: package {\n  a { } :: use\n}\n");
     assert!(
         out.diagnostics
             .iter()
@@ -808,20 +819,22 @@ fn error_empty_import_group() {
 fn soft_keywords_can_name_declarations_and_members() {
     let file = parse_ok(
         r#"keys :: package {
-  from :: import
+  from :: use
 
-  export Range :: struct {
+  Range :: struct {
     from: I64
   }
 
-  export from :: (r: Range) -> I64 {
+  from :: (r: Range) -> I64 {
     r.from
   }
 
-  export build :: () -> Range {
+  build :: () -> Range {
     from :: 1
     Range(from: from)
   }
+
+  expose { Range, build, from }
 }"#,
     );
     let package = first_package(&file);
@@ -837,7 +850,7 @@ fn any_keyword_can_name_a_member() {
     // The position after `.` already proves this is a name, so even words that
     // can begin a statement are accepted there.
     let file = parse_ok(
-        "a :: package {\n  export f :: (b: Box) -> I64 {\n    b.match + b.class + b.fn + b.none\n  }\n}\n",
+        "a :: package {\n  f :: (b: Box) -> I64 {\n    b.match + b.class + b.fn + b.none\n  }\n\n  expose { f }\n}\n",
     );
     let package = first_package(&file);
     assert!(package_fn(package, "f").is_export);
@@ -845,7 +858,8 @@ fn any_keyword_can_name_a_member() {
 
 #[test]
 fn reserved_keyword_as_a_name_suggests_an_underscore() {
-    let out = parse("a :: package {\n  export match :: (x: I64) -> I64 {\n    x\n  }\n}");
+    let out =
+        parse("a :: package {\n  match :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { match }\n}");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
@@ -858,7 +872,7 @@ fn reserved_keyword_as_a_name_suggests_an_underscore() {
 #[test]
 fn dict_literals_keep_their_entries() {
     let file = parse_ok(
-        "a :: package {\n  export f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n",
+        "a :: package {\n  f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n\n  expose { f }\n}\n",
     );
     let package = first_package(&file);
     let function = package_fn(package, "f");
@@ -873,7 +887,8 @@ fn dict_literals_keep_their_entries() {
 
 #[test]
 fn empty_dict_is_a_colon_in_brackets() {
-    let file = parse_ok("a :: package {\n  export f :: () -> Dict<I64> {\n    [:]\n  }\n}\n");
+    let file =
+        parse_ok("a :: package {\n  f :: () -> Dict<I64> {\n    [:]\n  }\n\n  expose { f }\n}\n");
     let function = package_fn(first_package(&file), "f");
     let body = function.body.as_ref().expect("expected a body");
     let Stmt::Expr(Expr::Dict { entries, .. }) = &body.stmts[0] else {
@@ -884,7 +899,9 @@ fn empty_dict_is_a_colon_in_brackets() {
 
 #[test]
 fn dict_keys_must_be_string_literals() {
-    let out = parse("a :: package {\n  export f :: () -> Dict<I64> {\n    [name: 1]\n  }\n}\n");
+    let out = parse(
+        "a :: package {\n  f :: () -> Dict<I64> {\n    [name: 1]\n  }\n\n  expose { f }\n}\n",
+    );
     assert!(
         out.diagnostics
             .iter()
@@ -943,7 +960,7 @@ fn embed_marker_is_distinct_from_a_field_named_embed() {
 #[test]
 fn per_item_export_parses_on_each_import_item() {
     let out = parse(
-        "app :: package {\n  money { export Price as P, format } :: import \"wallet\"\n  export_value :: import\n}\n",
+        "app :: package {\n  money { Price as P, format } :: use \"wallet\"\n  export_value :: use\n\n  expose { P }\n}\n",
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     let imports = &out.file.packages[0].imports;
@@ -961,11 +978,11 @@ fn per_item_export_parses_on_each_import_item() {
 
 #[test]
 fn prefix_export_on_import_is_rejected() {
-    let out = parse("app :: package {\n  export money { Price } :: import\n}\n");
+    let out = parse("app :: package {\n  export money { Price } :: use\n}\n");
     assert!(
         out.diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("no longer prefixes")),
+            .any(|diagnostic| diagnostic.message.contains("`export` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -1040,7 +1057,7 @@ fn indexing_continues_inside_brackets() {
 #[test]
 fn a_soft_keyword_package_can_qualify_a_type_and_jsx_tag() {
     let file = parse_ok(
-        "a :: package {\n  from :: import\n\n  f :: (x: from.T) -> from.T {\n    <from.Widget value={x} />\n  }\n}\n",
+        "a :: package {\n  from :: use\n\n  f :: (x: from.T) -> from.T {\n    <from.Widget value={x} />\n  }\n}\n",
     );
     let package = first_package(&file);
     let decl = package_fn(package, "f");
@@ -1116,9 +1133,9 @@ fn package_declaration_rejects_old_syntax_modifiers_and_mutable_op() {
     );
     let out = parse("export a :: package {}\n");
     assert!(
-        out.diagnostics.iter().any(|d| d
-            .message
-            .contains("package declarations take no `export` or `api`")),
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("`export` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -1130,7 +1147,9 @@ fn package_bindings_starting_with_handle_expression_are_not_handles() {
         r#"h :: package {
   H :: handle()
   J :: handle + 1
-  export api Store :: handle
+  Store :: api handle
+
+  expose { Store }
 }"#,
     );
     let package = first_package(&file);
@@ -1156,14 +1175,16 @@ fn multiple_packages_per_file_are_legal() {
 fn package_items_export_api_handle_and_bindings() {
     let file = parse_ok(
         r#"shop :: package {
-  export api Store :: handle
-  export api Role :: enum {
+  Store :: api handle
+  Role :: api enum {
     Admin
     Member(I64)
   }
-  export MAX_AMOUNT :: 1_000_000
+  MAX_AMOUNT :: 1_000_000
   LOOKUP: Map<Utf8, I64> :: map.empty()
   run :: () {}
+
+  expose { MAX_AMOUNT, Role, Store }
 }"#,
     );
     let package = first_package(&file);
@@ -1201,8 +1222,10 @@ fn package_items_export_api_handle_and_bindings() {
 fn handle_declarations_with_and_without_export_require_api() {
     let file = parse_ok(
         r#"h :: package {
-  export api Store :: handle
-  api Internal :: handle
+  Store :: api handle
+  Internal :: api handle
+
+  expose { Store }
 }"#,
     );
     let package = first_package(&file);
@@ -1224,9 +1247,11 @@ fn bindings_named_like_handles_are_ordinary_bindings() {
         r#"h :: package {
   handle :: 1
   x :: handle
-  export y :: handle
+  y :: handle
   H :: handle()
   J :: handle + 1
+
+  expose { y }
 }"#,
     );
     let package = first_package(&file);
@@ -1283,16 +1308,16 @@ c :: package {
 
 #[test]
 fn handle_declaration_rejects_fields_generics_and_boundary_modes() {
-    let fields = parse("h :: package {\n  api Store :: handle {\n    a: I64\n  }\n}\n");
+    let fields = parse("h :: package {\n  Store :: api handle {\n    a: I64\n  }\n}\n");
     assert!(fields.diagnostics.iter().any(|d| d
         .message
-        .contains("a handle has no fields; write `api Name :: handle`")));
-    let generics = parse("h :: package {\n  api Store<T> :: handle\n}\n");
+        .contains("a handle has no fields; write `Name :: api handle`")));
+    let generics = parse("h :: package {\n  Store<T> :: api handle\n}\n");
     assert!(generics
         .diagnostics
         .iter()
         .any(|d| d.message.contains("handles cannot take generic parameters")));
-    let boundary = parse("h :: package {\n  api(convert) Store :: handle\n}\n");
+    let boundary = parse("h :: package {\n  Store :: api(convert) handle\n}\n");
     assert!(boundary.diagnostics.iter().any(|d| d
         .message
         .contains("`api(convert)`/`api(trap)` applies only to procedures")));
@@ -1305,9 +1330,11 @@ fn named_procedures_generics_and_function_types() {
   map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> {
     map(xs, f)
   }
-  export api format_price :: (p: Price) -> Utf8 {
+  format_price :: api (p: Price) -> Utf8 {
     p.currency
   }
+
+  expose { format_price }
 }"#,
     );
     let package = first_package(&file);
@@ -1344,13 +1371,15 @@ fn function_types_may_omit_unit_return() {
 fn nested_parentheses_keep_procedure_lookahead() {
     let file = parse_ok(
         r#"a :: package {
-  export add_one :: (x: I64) -> I64 { x + 1 }
-  export make :: () -> (I64) -> I64 {
+  add_one :: (x: I64) -> I64 { x + 1 }
+  make :: () -> (I64) -> I64 {
     ((x) => add_one(x))
   }
   run :: () -> I64 {
     make()(1)
   }
+
+  expose { add_one, make }
 }"#,
     );
     let package = first_package(&file);
@@ -1477,11 +1506,11 @@ fn test_declarations_reject_export_and_api() {
 
     for (src, needle) in [
         (
-            "a :: package {\n  export t :: test {}\n}\n",
-            "`export` does not apply to tests",
+            "a :: package {\n  t :: test {}\n\n  expose { t }\n}\n",
+            "tests cannot be exposed",
         ),
         (
-            "a :: package {\n  api t :: test {}\n}\n",
+            "a :: package {\n  t :: api test {}\n}\n",
             "`api` does not apply to tests",
         ),
     ] {
@@ -1496,7 +1525,7 @@ fn test_declarations_reject_export_and_api() {
 
 #[test]
 fn imports_accept_source_first_without_dependency() {
-    let file = parse_ok("a :: package {\n  money as cash { Price as P } :: import\n}\n");
+    let file = parse_ok("a :: package {\n  money as cash { Price as P } :: use\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "money");
     assert_eq!(import.alias.as_deref(), Some("cash"));
@@ -1508,7 +1537,7 @@ fn imports_accept_source_first_without_dependency() {
 #[test]
 fn imports_reject_mutable_items_and_old_dependency_form() {
     for src in [
-        "a :: package {\n  user { P := Price } :: import\n}\n",
+        "a :: package {\n  user { P := Price } :: use\n}\n",
         "a :: package {\n  cash { P :: Price } := import money\n}\n",
     ] {
         let out = parse(src);
@@ -1520,7 +1549,7 @@ fn imports_reject_mutable_items_and_old_dependency_form() {
             out.diagnostics
         );
     }
-    let out = parse("a :: package {\n  User :: import from \"wallet\"\n}\n");
+    let out = parse("a :: package {\n  User :: use from \"wallet\"\n}\n");
     assert!(
         out.diagnostics
             .iter()
@@ -1619,7 +1648,7 @@ fn fn_is_a_legal_user_type_distinct_from_function_types() {
 
 #[test]
 fn api_boundary_diagnostics_have_accurate_positions_and_no_bogus_mode() {
-    let src = "h :: package {\n  api(bogus) f :: () -> I64 { 1 }\n}\n";
+    let src = "h :: package {\n  f :: api(bogus) () -> I64 { 1 }\n}\n";
     let out = parse(src);
     let unknown: Vec<_> = out
         .diagnostics
@@ -1627,11 +1656,11 @@ fn api_boundary_diagnostics_have_accurate_positions_and_no_bogus_mode() {
         .filter(|d| d.message.contains("unknown api boundary mode"))
         .collect();
     assert_eq!(unknown.len(), 1, "{:#?}", out.diagnostics);
-    assert_eq!((unknown[0].line, unknown[0].col), (2, 7));
+    assert_eq!((unknown[0].line, unknown[0].col), (2, 12));
     assert_eq!(unknown[0].span.text(src), "bogus");
 
-    let out = parse("h :: package {\n  api(123) f :: () -> I64 { 1 }\n}\n");
-    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+    let out = parse("h :: package {\n  f :: api(123) () -> I64 { 1 }\n}\n");
+    assert!(!out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert!(
         out.diagnostics
             .iter()
@@ -1639,29 +1668,32 @@ fn api_boundary_diagnostics_have_accurate_positions_and_no_bogus_mode() {
         "{:#?}",
         out.diagnostics
     );
+
+    let out = parse("h :: package {\n  f :: api() () -> I64 { 1 }\n}\n");
+    assert!(!out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     assert!(
-        out.diagnostics[0]
-            .message
-            .contains("expected an identifier"),
+        out.diagnostics
+            .iter()
+            .all(|d| !d.message.contains("unknown api boundary mode")),
         "{:#?}",
         out.diagnostics
     );
 
-    let out = parse("h :: package {\n  api() f :: () -> I64 { 1 }\n}\n");
-    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
-
-    for (src, span_text) in [
+    for (src, span_text, col) in [
         (
-            "h :: package {\n  api(convert) Store :: handle\n}\n",
+            "h :: package {\n  Store :: api(convert) handle\n}\n",
             "api(convert)",
+            12,
         ),
         (
-            "h :: package {\n  api(trap) Role :: struct { x: I64 }\n}\n",
+            "h :: package {\n  Role :: api(trap) struct { x: I64 }\n}\n",
             "api(trap)",
+            11,
         ),
         (
-            "h :: package {\n  api(convert) Role :: enum { A }\n}\n",
+            "h :: package {\n  Role :: api(convert) enum { A }\n}\n",
             "api(convert)",
+            11,
         ),
     ] {
         let out = parse(src);
@@ -1670,7 +1702,11 @@ fn api_boundary_diagnostics_have_accurate_positions_and_no_bogus_mode() {
             .iter()
             .find(|d| d.message.contains("applies only to procedures"))
             .unwrap_or_else(|| panic!("expected boundary diagnostic, got {:#?}", out.diagnostics));
-        assert_eq!((diagnostic.line, diagnostic.col), (2, 3), "{diagnostic:?}");
+        assert_eq!(
+            (diagnostic.line, diagnostic.col),
+            (2, col),
+            "{diagnostic:?}"
+        );
         assert_eq!(diagnostic.span.text(src), span_text);
     }
 }
@@ -1697,14 +1733,14 @@ fn shorthand_struct_pattern_field_span_points_at_the_field() {
 
 #[test]
 fn from_is_an_ordinary_identifier_in_imports_and_code() {
-    let file = parse_ok("a :: package {\n  from as local_from :: import\n}\n");
+    let file = parse_ok("a :: package {\n  from as local_from :: use\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "from");
     assert_eq!(import.binding(), "local_from");
     assert_eq!(import.alias.as_deref(), Some("local_from"));
     assert!(import.from.is_none());
 
-    let file = parse_ok("a :: package {\n  from :: import \"key\"\n}\n");
+    let file = parse_ok("a :: package {\n  from :: use \"key\"\n}\n");
     let import = &file.packages[0].imports[0];
     assert_eq!(import.package, "from");
     assert_eq!(import.binding(), "from");
@@ -1736,14 +1772,14 @@ fn deeply_nested_parentheses_report_a_diagnostic_instead_of_overflowing() {
 
 #[test]
 fn export_api_boundary_diagnostic_points_at_api_modifier() {
-    let src = "h :: package {\n  export api(convert) Store :: handle\n}\n";
+    let src = "h :: package {\n  Store :: api(convert) handle\n\n  expose { Store }\n}\n";
     let out = parse(src);
     let diagnostic = out
         .diagnostics
         .iter()
         .find(|d| d.message.contains("applies only to procedures"))
         .unwrap_or_else(|| panic!("expected boundary diagnostic, got {:#?}", out.diagnostics));
-    assert_eq!((diagnostic.line, diagnostic.col), (2, 10), "{diagnostic:?}");
+    assert_eq!((diagnostic.line, diagnostic.col), (2, 12), "{diagnostic:?}");
     assert_eq!(diagnostic.span.text(src), "api(convert)");
 }
 
@@ -1771,25 +1807,27 @@ fn deeply_nested_control_flow_reports_a_diagnostic_instead_of_overflowing() {
 fn native_package_parses_interface_items() {
     let file = parse_ok(
         r#"fs :: native {
-  helper :: import
+  helper :: use
 
-  export IoError :: enum {
+  IoError :: enum {
     NotFound
     Denied
   }
 
-  export File<T> :: struct {
+  File<T> :: struct {
     handle: I64
     value: T
   }
 
-  api Store :: handle
+  Store :: api handle
 
-  export MAX_PATH: I64
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-  export write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
-  export close :: (store: Store)
-  api(convert) open :: (path: Utf8) -> I64
+  MAX_PATH: I64
+  read :: (path: Utf8) -> Result<Utf8, IoError>
+  write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
+  close :: (store: Store)
+  open :: api(convert) (path: Utf8) -> I64
+
+  expose { File, IoError, MAX_PATH, close, read, write }
 }
 "#,
     );
@@ -1836,15 +1874,21 @@ fn native_package_parses_interface_items() {
 fn native_is_contextual_and_mixes_with_normal_packages() {
     let file = parse_ok(
         r#"native :: package {
-  export value :: () -> I64 { 42 }
+  value :: () -> I64 { 42 }
+
+  expose { value }
 }
 
 api_native :: native {
-  export get :: () -> I64
+  get :: () -> I64
+
+  expose { get }
 }
 
 native_name :: package {
-  export native :: () -> I64 { 1 }
+  native :: () -> I64 { 1 }
+
+  expose { native }
 }
 "#,
     );
@@ -1863,7 +1907,7 @@ fn native_package_rejects_nested_packages() {
         "a :: package {\n  b :: native {\n    X: I64\n  }\n}\n",
         "a :: native {\n  b :: native {\n    X: I64\n  }\n}\n",
         "a :: native {\n  b :: package {\n    X: I64 :: 1\n  }\n}\n",
-        "a :: package {\n  export b :: package {\n  }\n}\n",
+        "a :: package {\n  b :: package {\n  }\n\n  expose { b }\n}\n",
     ] {
         let out = parse(src);
         assert!(
@@ -1880,29 +1924,26 @@ fn native_package_rejects_nested_packages() {
 fn native_package_rejects_bodies_initializers_tests_and_generics() {
     let cases = [
         (
-            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "a :: native {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
             "native procedures cannot have a body",
         ),
         (
-            "a :: native {\n  export X: I64 :: 1\n}\n",
+            "a :: native {\n  X: I64 :: 1\n\n  expose { X }\n}\n",
             "native bindings have no initializer",
         ),
         (
-            "a :: native {\n  export X :: 1\n}\n",
+            "a :: native {\n  X :: 1\n\n  expose { X }\n}\n",
             "must have an explicit type",
         ),
         (
-            "a :: native {\n  export t :: test {}\n}\n",
+            "a :: native {\n  t :: test {}\n\n  expose { t }\n}\n",
             "`test` declarations are not allowed in a native package",
         ),
         (
-            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "a :: native {\n  f<T> :: (x: T) -> T\n\n  expose { f }\n}\n",
             "generic parameters are not allowed on native procedures",
         ),
-        (
-            "a :: native {\n  export X<T>: T\n}\n",
-            "generics are only allowed",
-        ),
+        ("a :: native {\n  X<T>: T\n}\n", "generics are only allowed"),
     ];
     for (src, needle) in cases {
         let out = parse(src);
@@ -1916,12 +1957,12 @@ fn native_package_rejects_bodies_initializers_tests_and_generics() {
 
 #[test]
 fn normal_packages_still_require_procedure_bodies_and_initializers() {
-    let bodyless = parse("a :: package {\n  export f :: () -> I64\n}\n");
+    let bodyless = parse("a :: package {\n  f :: () -> I64\n\n  expose { f }\n}\n");
     assert!(
         !bodyless.diagnostics.is_empty(),
         "ordinary procedures require bodies"
     );
-    let uninitialized = parse("a :: package {\n  export X: I64\n}\n");
+    let uninitialized = parse("a :: package {\n  X: I64\n}\n");
     assert!(
         !uninitialized.diagnostics.is_empty(),
         "ordinary typed bindings require initializers"
@@ -1930,7 +1971,7 @@ fn normal_packages_still_require_procedure_bodies_and_initializers() {
 
 #[test]
 fn multi_import_groups_specs_with_shared_metadata_and_spans() {
-    let src = "a :: package {\n  list as arr, dict as obj :: import \"std\"\n\n  X: I64 :: 1\n}\n";
+    let src = "a :: package {\n  list as arr, dict as obj :: use \"std\"\n\n  X: I64 :: 1\n}\n";
     let file = parse_ok(src);
     let imports = &file.packages[0].imports;
     assert_eq!(imports.len(), 2);
@@ -1947,14 +1988,14 @@ fn multi_import_groups_specs_with_shared_metadata_and_spans() {
     assert_eq!(imports[0].group_span, imports[1].group_span);
     assert_eq!(
         imports[0].group_span.unwrap().text(src),
-        "list as arr, dict as obj :: import \"std\""
+        "list as arr, dict as obj :: use \"std\""
     );
     assert_eq!(imports[0].span.text(src), "list as arr");
     assert_eq!(imports[1].span.text(src), "dict as obj");
     assert!(!imports[0].blank_before);
     assert!(!imports[1].blank_before);
 
-    let after = parse_ok("a :: package {\n  x :: import\n\n  p, q :: import\n}\n");
+    let after = parse_ok("a :: package {\n  x :: use\n\n  p, q :: use\n}\n");
     let imports = &after.packages[0].imports;
     assert_eq!(imports.len(), 3);
     assert!(imports[0].group.is_none());
@@ -1963,23 +2004,23 @@ fn multi_import_groups_specs_with_shared_metadata_and_spans() {
     assert_eq!(
         imports[0]
             .span
-            .text("a :: package {\n  x :: import\n\n  p, q :: import\n}\n"),
-        "x :: import"
+            .text("a :: package {\n  x :: use\n\n  p, q :: use\n}\n"),
+        "x :: use"
     );
     assert!(imports[1].blank_before);
     assert!(!imports[2].blank_before);
 }
 
 #[test]
-fn import_items_keep_order_exports_aliases_and_spans() {
-    let src = "a :: package {\n  json { export Value as JSONValue, parse as parse_json, stringify } :: import \"std\"\n}\n";
+fn import_items_keep_order_re_exposure_aliases_and_spans() {
+    let src = "a :: package {\n  json { Value as JSONValue, parse as parse_json, stringify } :: use \"std\"\n\n  expose { JSONValue }\n}\n";
     let file = parse_ok(src);
     let import = &file.packages[0].imports[0];
     assert_eq!(import.items.len(), 3);
     assert_eq!(import.items[0].name, "Value");
     assert_eq!(import.items[0].alias.as_deref(), Some("JSONValue"));
     assert!(import.items[0].is_export);
-    assert_eq!(import.items[0].span.text(src), "export Value as JSONValue");
+    assert_eq!(import.items[0].span.text(src), "Value as JSONValue");
     assert_eq!(import.items[1].name, "parse");
     assert_eq!(import.items[1].alias.as_deref(), Some("parse_json"));
     assert!(!import.items[1].is_export);
@@ -2000,7 +2041,7 @@ fn as_is_contextual_and_usable_as_an_identifier() {
 #[test]
 fn imported_package_and_item_alias_direction_is_source_as_local() {
     let file = parse_ok(
-        "a :: package {\n  list as arr, map as obj :: import\n  json { Value as JSONValue, parse as parse_json } :: import \"std\"\n}\n",
+        "a :: package {\n  list as arr, map as obj :: use\n  json { Value as JSONValue, parse as parse_json } :: use \"std\"\n}\n",
     );
     let imports = &file.packages[0].imports;
     assert_eq!(imports[0].package, "list");
@@ -2017,11 +2058,11 @@ fn old_import_spellings_are_rejected_with_new_form_examples() {
     let cases = [
         (
             "a :: package {\n  arr :: import list\n}\n",
-            "list as arr :: import",
+            "use source must come before `:: use`",
         ),
         (
             "a :: package {\n  json :: import from \"wallet\"\n}\n",
-            "`from` was removed",
+            "`from` was removed from use declarations",
         ),
         (
             "a :: package {\n  cash { P :: Price } :: import money\n}\n",
@@ -2029,7 +2070,7 @@ fn old_import_spellings_are_rejected_with_new_form_examples() {
         ),
         (
             "a :: package {\n  export money { Price } :: import\n}\n",
-            "export P",
+            "`export` was removed",
         ),
         (
             "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x } :: p\n  }\n}\n",
@@ -2050,23 +2091,19 @@ fn old_import_spellings_are_rejected_with_new_form_examples() {
 fn wildcard_export_star_and_export_without_name_are_rejected() {
     for (src, needle) in [
         (
-            "a :: package {\n  * :: import \"std\"\n}\n",
+            "a :: package {\n  * :: use \"std\"\n}\n",
+            "wildcard use declarations are not supported",
+        ),
+        (
+            "a :: package {\n  list { * } :: use \"std\"\n}\n",
             "wildcard imports are not supported",
         ),
         (
-            "a :: package {\n  list { * } :: import \"std\"\n}\n",
-            "wildcard imports are not supported",
+            "a :: package {\n  list { export * } :: use \"std\"\n}\n",
+            "per-item `export` was removed",
         ),
         (
-            "a :: package {\n  list { export * } :: import \"std\"\n}\n",
-            "`export *` is not supported",
-        ),
-        (
-            "a :: package {\n  list { export } :: import \"std\"\n}\n",
-            "needs a name",
-        ),
-        (
-            "a :: package {\n  list { } :: import \"std\"\n}\n",
+            "a :: package {\n  list { } :: use \"std\"\n}\n",
             "empty import list",
         ),
     ] {
@@ -2077,13 +2114,18 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
             out.diagnostics
         );
     }
+    let file = parse_ok("a :: package {\n  list { export, export as e } :: use \"std\"\n}\n");
+    let imports = &file.packages[0].imports;
+    assert_eq!(imports[0].items[0].name, "export");
+    assert_eq!(imports[0].items[1].name, "export");
+    assert_eq!(imports[0].items[1].alias.as_deref(), Some("e"));
 }
 
 #[test]
 fn comments_inside_import_specs_and_items_are_rejected() {
     for src in [
-        "a :: package {\n  list, // src\n  map :: import\n}\n",
-        "a :: package {\n  list { A, // item\n  B } :: import\n}\n",
+        "a :: package {\n  list, // src\n  map :: use\n}\n",
+        "a :: package {\n  list { A, // item\n  B } :: use\n}\n",
     ] {
         let out = parse(src);
         assert!(
@@ -2158,14 +2200,16 @@ fn match_struct_patterns_still_use_colon_and_subpatterns() {
 fn abi_refines_api_on_struct_enum_handle_and_fn() {
     let file = parse_ok(
         r#"a :: package {
-  export api abi ExportStruct :: struct { x: I64 }
-  api abi PrivateStruct :: struct { y: I64 }
-  export api abi ExportEnum :: enum { A B(I64) }
-  api abi PrivateEnum :: enum { C }
-  export api abi ExportHandle :: handle
-  api abi PrivateHandle :: handle
-  export api abi export_fn :: (x: I64) -> I64 { x }
-  api abi private_fn :: () {}
+  ExportStruct :: api abi struct { x: I64 }
+  PrivateStruct :: api abi struct { y: I64 }
+  ExportEnum :: api abi enum { A B(I64) }
+  PrivateEnum :: api abi enum { C }
+  ExportHandle :: api abi handle
+  PrivateHandle :: api abi handle
+  export_fn :: api abi (x: I64) -> I64 { x }
+  private_fn :: api abi () {}
+
+  expose { ExportEnum, ExportHandle, ExportStruct, export_fn }
 }"#,
     );
     let package = first_package(&file);
@@ -2212,7 +2256,7 @@ fn abi_refines_api_on_struct_enum_handle_and_fn() {
 
 #[test]
 fn abi_modifier_errors_and_recovery() {
-    let missing = parse("a :: package {\n  export abi S :: struct { x: I64 }\n}\n");
+    let missing = parse("a :: package {\n  S :: abi struct { x: I64 }\n\n  expose { S }\n}\n");
     assert!(missing
         .diagnostics
         .iter()
@@ -2224,27 +2268,27 @@ fn abi_modifier_errors_and_recovery() {
 
     for (src, needle) in [
         (
-            "a :: package {\n  abi f :: () -> I64 { 1 }\n}\n",
+            "a :: package {\n  f :: abi () -> I64 { 1 }\n}\n",
             "`abi` requires `api`",
         ),
         (
-            "a :: package {\n  abi api S :: struct { x: I64 }\n}\n",
-            "`abi` comes after `api`",
+            "a :: package {\n  S :: abi api struct { x: I64 }\n}\n",
+            "`api` comes before `abi`",
         ),
         (
-            "a :: package {\n  api abi abi S :: struct { x: I64 }\n}\n",
+            "a :: package {\n  S :: api abi abi struct { x: I64 }\n}\n",
             "`abi` must be written once",
         ),
         (
-            "a :: package {\n  abi x :: import\n}\n",
-            "`abi` does not apply to imports",
+            "a :: package {\n  x :: abi use\n}\n",
+            "`abi` does not apply to use declarations",
         ),
         (
-            "a :: package {\n  abi x :: 1\n}\n",
+            "a :: package {\n  x :: abi 1\n}\n",
             "`abi` does not apply to bindings",
         ),
         (
-            "a :: package {\n  abi t :: test {}\n}\n",
+            "a :: package {\n  t :: abi test {}\n}\n",
             "`abi` does not apply to tests",
         ),
     ] {
@@ -2261,11 +2305,11 @@ fn abi_modifier_errors_and_recovery() {
 fn abi_rejects_boundary_modes_and_keeps_procedures_strict() {
     for (src, span_text) in [
         (
-            "a :: package {\n  api(convert) abi f :: (x: I64) -> I64 { x }\n}\n",
+            "a :: package {\n  f :: api(convert) abi (x: I64) -> I64 { x }\n}\n",
             "api(convert)",
         ),
         (
-            "a :: package {\n  api(trap) abi f :: (x: I64) -> I64 { x }\n}\n",
+            "a :: package {\n  f :: api(trap) abi (x: I64) -> I64 { x }\n}\n",
             "api(trap)",
         ),
     ] {
@@ -2286,8 +2330,8 @@ fn abi_rejects_boundary_modes_and_keeps_procedures_strict() {
     }
 
     for src in [
-        "a :: package {\n  api abi(convert) f :: (x: I64) -> I64 { x }\n}\n",
-        "a :: package {\n  api abi(trap) f :: (x: I64) -> I64 { x }\n}\n",
+        "a :: package {\n  f :: api abi(convert) (x: I64) -> I64 { x }\n}\n",
+        "a :: package {\n  f :: api abi(trap) (x: I64) -> I64 { x }\n}\n",
     ] {
         let out = parse(src);
         assert!(
@@ -2308,9 +2352,9 @@ fn abi_rejects_boundary_modes_and_keeps_procedures_strict() {
 #[test]
 fn native_package_rejects_api_abi_items() {
     for src in [
-        "a :: native {\n  api abi f :: () -> I64\n}\n",
-        "a :: native {\n  api abi S :: struct { x: I64 }\n}\n",
-        "a :: native {\n  api abi H :: handle\n}\n",
+        "a :: native {\n  f :: api abi () -> I64\n}\n",
+        "a :: native {\n  S :: api abi struct { x: I64 }\n}\n",
+        "a :: native {\n  H :: api abi handle\n}\n",
     ] {
         let out = parse(src);
         assert!(

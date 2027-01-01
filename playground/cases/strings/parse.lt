@@ -1,7 +1,7 @@
 parse :: package {
-  expect, utf8 :: import "std"
+  expect, utf8 :: use "std"
 
-  export api to_int :: (text: Utf8) -> Option<I64> {
+  to_int :: api (text: Utf8) -> Option<I64> {
     text.parse_int()
   }
 
@@ -9,4 +9,6 @@ parse :: package {
     expect.eq(to_int(" 42 "), Some(42))
     expect.eq(to_int("nope"), None)
   }
+
+  expose { to_int }
 }

@@ -1,3 +1,3 @@
-title = "json.parse returns Int or exact Decimal values"
+title = "json.parse returns Value.Int or exact JsonNumber lexemes"
 feature = "types/json"
-why = "Plain JSON integers become Value.Int, non-integer and out-of-range forms become Value.Decimal when exact, and errors come back as Result."
+why = "Plain JSON integers fitting I64 become Value.Int, every other valid number becomes Value.Number(JsonNumber), and errors come back as Result."

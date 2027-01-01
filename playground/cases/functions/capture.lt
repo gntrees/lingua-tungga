@@ -1,5 +1,5 @@
 capture_case :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   snapshot :: () -> List<Result<I64, NumError>> {
     total := 1
@@ -22,16 +22,16 @@ capture_case :: package {
   }
 
   // A snapshot keeps the value it saw: the copy sums 2 + 3, not 101 + 102.
-  export api snapshot_sum :: () -> Result<I64, NumError> {
+  snapshot_sum :: api () -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
     snapshot().fold(start, (total, x) => total + x)
   }
 
-  export api nested_total :: () -> Result<I64, NumError> {
+  nested_total :: api () -> Result<I64, NumError> {
     nested()
   }
 
-  export api adder_total :: (base: I64, value: I64) -> Result<I64, NumError> {
+  adder_total :: api (base: I64, value: I64) -> Result<I64, NumError> {
     make_adder(base)(value)
   }
 
@@ -46,4 +46,6 @@ capture_case :: package {
   a_returned_closure_keeps_its_environment :: test {
     expect.eq(adder_total(10, 5), 15)
   }
+
+  expose { adder_total, nested_total, snapshot_sum }
 }

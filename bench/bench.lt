@@ -3,9 +3,9 @@
 // expectations are the checksums that keep the work from being optimised away.
 // The timing comes from the host, not from the program.
 bench :: package {
-  dict { Dict }, expect, json { Value }, list { List }, map { Map, Entry } :: import "std"
+  dict { Dict }, expect, json { Value }, list { List }, map { Map, Entry } :: use "std"
 
-  export fill :: (n: U64) -> Result<Map<U64, U64>, NumError> {
+  fill :: (n: U64) -> Result<Map<U64, U64>, NumError> {
     pairs: List<Entry<U64, U64>> := []
     i: U64 := 0
     while i < n {
@@ -16,7 +16,7 @@ bench :: package {
     Ok(map.from(pairs))
   }
 
-  export lookups :: (table: Map<U64, U64>, rounds: U64) -> Result<U64, NumError> {
+  lookups :: (table: Map<U64, U64>, rounds: U64) -> Result<U64, NumError> {
     total: U64 := 0
     i: U64 := 0
     size :: table.len()
@@ -33,7 +33,7 @@ bench :: package {
     Ok(total)
   }
 
-  export list_push_loop :: (n: I64) -> Result<U64, NumError> {
+  list_push_loop :: (n: I64) -> Result<U64, NumError> {
     xs: List<I64> := []
     i: I64 := 0
     while i < n {
@@ -43,7 +43,7 @@ bench :: package {
     Ok(xs.len())
   }
 
-  export map_insert_loop :: (n: I64) -> Result<U64, NumError> {
+  map_insert_loop :: (n: I64) -> Result<U64, NumError> {
     m: Map<I64, I64> := map.empty()
     i: I64 := 0
     while i < n {
@@ -53,7 +53,7 @@ bench :: package {
     Ok(m.len())
   }
 
-  export dict_round_trip :: (n: I64) -> Result<U64, NumError> {
+  dict_round_trip :: (n: I64) -> Result<U64, NumError> {
     counts: Dict<U64> := [:]
     i: I64 := 0
     while i < n {
@@ -68,7 +68,7 @@ bench :: package {
     Ok(counts.len())
   }
 
-  export sort_and_json :: (n: I64) -> Result<I64, NumError> {
+  sort_and_json :: (n: I64) -> Result<I64, NumError> {
     xs: List<I64> := []
     i: I64 := 0
     while i < n {
@@ -102,9 +102,13 @@ bench :: package {
     expect.eq(list_push_loop(2000), 2000)
     expect.eq(map_insert_loop(1000), 1000)
     expect.eq(map_insert_loop(2000), 2000)
-    expect.true(match sort_and_json(500) {
-      Ok(value) => value > 0
-      Err(_) => false
-    })
+    expect.true(
+      match sort_and_json(500) {
+        Ok(value) => value > 0
+        Err(_) => false
+      },
+    )
   }
+
+  expose { dict_round_trip, fill, list_push_loop, lookups, map_insert_loop, sort_and_json }
 }

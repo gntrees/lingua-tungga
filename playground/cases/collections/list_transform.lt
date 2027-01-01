@@ -1,35 +1,39 @@
 list_transform :: package {
-  expect, list { List } :: import "std"
+  expect, list { List } :: use "std"
 
   doubled :: (xs: List<I64>) -> List<I64> {
-    xs.map((x) => match x * 2 {
-      Ok(value) => value
-      Err(_) => 0
-    })
+    xs.map(
+      (x) => (match x * 2 {
+        Ok(value) => value
+        Err(_) => 0
+      }),
+    )
   }
 
   evens :: (xs: List<I64>) -> List<I64> {
-    xs.filter((x) => match x % 2 {
-      Ok(rem) => rem == 0
-      Err(_) => false
-    })
+    xs.filter(
+      (x) => (match x % 2 {
+        Ok(rem) => rem == 0
+        Err(_) => false
+      }),
+    )
   }
 
   appended :: (xs: List<I64>, x: I64) -> List<I64> {
     xs.push(x)
   }
 
-  export api doubled_sum :: (a: I64, b: I64) -> Result<I64, NumError> {
+  doubled_sum :: api (a: I64, b: I64) -> Result<I64, NumError> {
     start: Result<I64, NumError> :: Ok(0)
     doubled([a, b]).fold(start, (total, x) => total + x)
   }
 
-  export api even_count :: (a: I64, b: I64, c: I64) -> U64 {
+  even_count :: api (a: I64, b: I64, c: I64) -> U64 {
     evens([a, b, c]).len()
   }
 
   // The original list stays two long; only the copy grows.
-  export api appended_lengths :: (a: I64, b: I64, extra: I64) -> Utf8 {
+  appended_lengths :: api (a: I64, b: I64, extra: I64) -> Utf8 {
     xs :: [a, b]
     ys :: appended(xs, extra)
     `${xs.len()},${ys.len()}`
@@ -46,4 +50,6 @@ list_transform :: package {
   original_unchanged :: test {
     expect.eq(appended_lengths(1, 2, 3), "2,3")
   }
+
+  expose { appended_lengths, doubled_sum, even_count }
 }

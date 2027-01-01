@@ -26,8 +26,8 @@ fn write_source(dir: &Path) -> PathBuf {
     std::fs::write(
         &entry,
         r#"go_low :: package {
-  bytes, dict { Dict }, display, json { JsonNumber }, list { List }, map { Map }, set { Set } :: import "std"
-  export api TextKeys :: struct {
+  bytes, dict { Dict }, display, json { JsonNumber }, list { List }, map { Map }, set { Set } :: use "std"
+  TextKeys :: api struct {
     ascii: Map<Ascii, I64>
     utf8: Map<Utf8, I64>
     utf16: Map<Utf16, I64>
@@ -38,42 +38,44 @@ fn write_source(dir: &Path) -> PathBuf {
     utf32_set: Set<Utf32>
   }
 
-  export api(trap) echo_dict :: (d: Dict<I64>) -> Dict<I64> { d }
-  export api(trap) echo_map :: (m: Map<Utf16, I64>) -> Map<Utf16, I64> { m }
-  export api(trap) echo_set :: (s: Set<Utf32>) -> Set<Utf32> { s }
-  export api(trap) echo_generic<T> :: (value: T) -> T { value }
-  export api parse_num :: (text: Utf8) -> Option<JsonNumber> { json.number(text) }
+  echo_dict :: api(trap) (d: Dict<I64>) -> Dict<I64> { d }
+  echo_map :: api(trap) (m: Map<Utf16, I64>) -> Map<Utf16, I64> { m }
+  echo_set :: api(trap) (s: Set<Utf32>) -> Set<Utf32> { s }
+  echo_generic<T> :: api(trap) (value: T) -> T { value }
+  parse_num :: api (text: Utf8) -> Option<JsonNumber> { json.number(text) }
 
-  export api raw_utf16_le :: (u: Utf16) -> Bytes { bytes.from_utf16_le(u) }
-  export api raw_utf16_be :: (u: Utf16) -> Bytes { bytes.from_utf16_be(u) }
-  export api opt_utf16_le :: (u: Utf16) -> Option<Bytes> { u.to_bytes_le() }
-  export api opt_utf16_be :: (u: Utf16) -> Option<Bytes> { u.to_bytes_be() }
+  raw_utf16_le :: api (u: Utf16) -> Bytes { bytes.from_utf16_le(u) }
+  raw_utf16_be :: api (u: Utf16) -> Bytes { bytes.from_utf16_be(u) }
+  opt_utf16_le :: api (u: Utf16) -> Option<Bytes> { u.to_bytes_le() }
+  opt_utf16_be :: api (u: Utf16) -> Option<Bytes> { u.to_bytes_be() }
 
-  export Box<T> :: struct { value: T }
-  export show_box :: (b: Box<List<U8>>) -> Utf8 { display.to_string(b) }
+  Box<T> :: struct { value: T }
+  show_box :: (b: Box<List<U8>>) -> Utf8 { display.to_string(b) }
 
-  export Price :: struct { items: List<U8> }
+  Price :: struct { items: List<U8> }
   to_string :: (p: Price) -> Utf8 { "price" }
-  export Empty :: struct { }
-  export Wrap :: struct {
+  Empty :: struct { }
+  Wrap :: struct {
     price: Price
     raw: List<U8>
     empty: Empty
   }
-  export show_wrap :: (w: Wrap) -> Utf8 { display.to_string(w) }
+  show_wrap :: (w: Wrap) -> Utf8 { display.to_string(w) }
 
-  export E :: enum {
+  E :: enum {
     Raw(List<U8>)
     Next(E)
   }
-  export show_recursive :: (e: E) -> Utf8 { display.to_string(e) }
+  show_recursive :: (e: E) -> Utf8 { display.to_string(e) }
 
-  export K<T> :: enum {
+  K<T> :: enum {
     Marker(List<U8>)
     Raw(T)
     Next(K<List<T>>)
   }
-  export show_recursive_generic :: (k: K<U8>) -> Utf8 { display.to_string(k) }
+  show_recursive_generic :: (k: K<U8>) -> Utf8 { display.to_string(k) }
+
+  expose { Box, E, Empty, K, Price, TextKeys, Wrap, echo_dict, echo_generic, echo_map, echo_set, opt_utf16_be, opt_utf16_le, parse_num, raw_utf16_be, raw_utf16_le, show_box, show_recursive, show_recursive_generic, show_wrap }
 }
 "#,
     )

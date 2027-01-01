@@ -1,74 +1,82 @@
 # Declarations
 
-Every package item is name-first with `::`:
+Every package item is name-first with `::`, and contract modifiers follow `::`:
 
 ```lt
-[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test>
-[export] api abi Name :: <struct|enum|handle|procedure>   // C ABI v1 refinement
+Name [<Generics>] :: [api [abi] | api(convert) | api(trap)] <struct|enum|handle|binding|procedure|test>
+Name [<Generics>] :: api abi <struct|enum|handle|procedure>   // C ABI v1 refinement
 ```
 
-`export` and `api` are prefix modifiers on package items in that canonical order, and
-`api abi` is the only spelling of the ABI refinement (`abi` is an active keyword; it is
-never accepted without `api`). Imports have their own declaration syntax and per-item
-`export` inside the item
-list ([Packages and files](packages.md#imports)). Types (`struct`, `enum`,
-`handle`, enum variants), type parameters, and import type aliases use
-`PascalCase`; functions, fields, parameters, locals, and import value aliases use
+`api` and `api abi` are the canonical contract modifiers after `::`, with `api` before
+`abi` (`abi` is an active keyword and is never accepted without `api`). Procedures may
+write `api(convert)` or `api(trap)` to override the boundary mode. Visibility is never
+inline: list exposed names in a trailing `expose { ... } [to ...]` block (§6.8 of the
+[specification](../spec.md)). **Use declarations** have their own source-first syntax
+inside the package block ([Packages and files](packages.md#use-declarations)). Types
+(`struct`, `enum`, `handle`, enum variants), type parameters, and use type aliases use
+`PascalCase`; functions, fields, parameters, locals, and use value aliases use
 `snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
 
 ## Contract surface (`api`)
 
 `api` marks the declarations that generated target code exposes as its stable
-contract. It is independent of `export`:
+contract. It is independent of **Exposure**:
 
 ```lt
-export api parse :: (s: Utf8) -> Option<Book>  // contract + importable from LT
-api encode :: (b: Book) -> Utf8                // contract, LT-private
-export helper :: (b: Book) -> I64              // LT-only, not contract
-scratch :: () {}                               // private to the package
+book_api :: package {
+  parse :: api (s: Utf8) -> Option<Book>   // contract + exposed to LT imports
+  encode :: api (b: Book) -> Utf8          // contract, LT-private
+  helper :: (b: Book) -> I64               // LT-only, not contract
+  scratch :: () {}                         // private to the package
+
+  expose { helper, parse }
+}
 ```
 
-- `api` applies to `struct`, `enum`, `handle`, and procedures. `api` bindings,
-  `api` tests, and `api` imports do not exist. Tests reject `export` and `api`.
-  Procedures may write `api(convert)` or `api(trap)` to set the parameter boundary
-  mode; bare `api` uses the `[api] boundary` default from `lt.toml`.
+- `api` applies to `struct`, `enum`, `handle`, procedures, refinements, and verification
+  models. `api` bindings, `api` tests, and `api` use declarations do not exist. Tests
+  reject `api` and cannot be listed in an `expose` block. Procedures may write
+  `api(convert)` or `api(trap)` to set the parameter boundary mode; bare `api` uses the
+  `[api] boundary` default from `lt.toml`.
 - `api` is the public target-native surface. Its signatures may use core types,
-  imported `std` types (with the corresponding package import in the package),
-  fixed arrays, generics, function values, `api handle`, and other `api`-marked
-  types; every named user type in a signature, field, or payload must itself be
-  declared `api` (explicit closure).
+  `std` types brought in with a use declaration (or qualified), fixed arrays, generics,
+  function values, `api handle`, and other `api`-marked types; every named user type in a
+  signature, field, or payload must itself be declared `api` (explicit closure).
 - Recursive `api` type graphs remain rejected by the checker, except through a
   function pointer signature where the pointer breaks the by-value cycle. A
   target that cannot represent a construct (for example a generic `api`
   declaration in C) reports a target-specific diagnostic instead of silently
   dropping it.
-- `export` without `api` remains visible to other LT packages, but target code
-  renames it out of the contract namespace. Run `lt api <entry>` to print the
+- An exposed declaration without `api` remains visible to other LT packages, but target
+  code renames it out of the contract namespace. Run `lt api <entry>` to print the
   canonical manifest of `api` declarations.
 
 ### C ABI contract (`api abi`)
 
 `api abi` is an opt-in refinement of `api` for a self-contained C ABI v1. The only
-accepted syntax is `[export] api abi Name :: ...`; `abi` must follow bare `api`.
-Bare `export abi`, `export api ffi_safe`, `api(convert) abi`, `api(trap) abi`,
-`api abi(convert)`, and `abi` on bindings, tests, imports, or `native { ... }` packages
-are compile errors. `export` remains LT import visibility; `api abi` is contract
-membership plus ABI export. It has no convert/trap mode. C ABI v1 is export-only:
-importing C foreign functions into LT, collections across the ABI, and per-symbol symbol
-versioning are deferred beyond v1.
+accepted syntax is `Name [<Generics>] :: api abi ...` (`Name` first, `api abi` after
+`::`); `abi` must follow bare `api`. Old prefix forms (`export api abi Name :: ...`,
+`api abi Name :: ...`), bare `abi`, `api ffi_safe`, `api(convert) abi`, `api(trap) abi`,
+`api abi(convert)`, `api abi(trap)`, and `abi` on bindings, tests, use declarations, or
+`native { ... }` packages are compile errors. Listing a declaration in `expose` remains
+LT import visibility; `api abi` is contract membership plus ABI export. It has no
+convert/trap mode. C ABI v1 is export-only: importing C foreign functions into LT,
+collections across the ABI, and per-symbol symbol versioning are deferred beyond v1.
 
 ```lt
 shop :: package {
-  export api abi Book :: struct {
+  Book :: api abi struct {
     title: Utf8
     price: Decimal<2, I64>
   }
 
-  export api abi lookup :: (id: U64) -> Option<Book> { ... }
+  lookup :: api abi (id: U64) -> Option<Book> { ... }
 
-  export api abi Store :: handle
+  Store :: api abi handle
 
-  export api abi label :: (b: Book) -> Utf8 { ... }
+  label :: api abi (b: Book) -> Utf8 { ... }
+
+  expose { Book, Store, label, lookup }
 }
 ```
 
@@ -114,7 +122,7 @@ package-prefixed and unmangled (for example `shop_lookup`). See the
 ## Structs
 
 ```lt
-export User :: struct {
+User :: struct {
   name: Utf8
   age: I64
   address: Address?
@@ -124,8 +132,8 @@ export User :: struct {
 - Fields are immutable. There are no private fields; construction across packages must be able to fill every field.
 - Construction uses named arguments and requires every field: `User(name: "Ada", age: 36, address: None)`. Order is free.
 - There is no constructor, inheritance, `override`, or `abstract`.
-- An empty struct is valid and useful as a marker: `export Unit :: struct {}`.
-- Generics attach to the name: `export Box<T> :: struct { value: T }`.
+- An empty struct is valid and useful as a marker: `Unit :: struct {}`.
+- Generics attach to the name: `Box<T> :: struct { value: T }`.
 - At most one field may be `embed`; see [Types](types.md#widening-with-embed).
 
 ## Handles
@@ -134,14 +142,13 @@ A handle is an opaque host-owned value, not a pointer and not an integer ID.
 It is declared with `api`:
 
 ```lt
-export api Store :: handle
+Store :: api handle
 ```
 
-- Syntax is `[export] api Name :: handle` (or `[export] api abi Name :: handle`
-  for an ABI-safe handle). `api` is required: `Name :: handle` without `api` is
-  an ordinary binding, not a handle declaration. `handle` is contextual, not a
-  reserved keyword, and remains usable as an ordinary identifier; only
-  `api ... :: handle` declares a handle.
+- Syntax is `Name :: api handle` (or `Name :: api abi handle` for an ABI-safe handle).
+  `api` is required: `Name :: handle` without `api` is an ordinary binding, not a handle
+  declaration. `handle` is contextual, not a reserved keyword, and remains usable as an
+  ordinary identifier; only `N :: api handle` declares a handle.
 - A handle has no fields, no constructor, and no generics. The host creates,
   owns, and frees it; LT never allocates or frees it.
 - LT can store a handle in fields, payloads, arrays, `Option`, and `Result`,
@@ -168,14 +175,16 @@ A short C host example:
 
 ```lt
 shop :: package {
-  export api Store :: handle
+  Store :: api handle
 
-  export api describe :: (s: Option<Store>, label: (Store) -> Utf8) -> Utf8 {
+  describe :: api (s: Option<Store>, label: (Store) -> Utf8) -> Utf8 {
     match s {
       None => "no store"
       Some(store) => label(store)
     }
   }
+
+  expose { Store, describe }
 }
 ```
 
@@ -211,7 +220,7 @@ int main(void) {
 ## Enums
 
 ```lt
-export Role :: enum {
+Role :: enum {
   Admin
   Member(I64)
   Guest
@@ -229,13 +238,15 @@ Named procedures use the same `(...) -> Ret { ... }` form as procedure types;
 there is no `fn` keyword. `-> Ret` is optional for `Unit`/no result.
 
 ```lt
-export add :: (c: Catalog, b: Book) -> Catalog {
+add :: (c: Catalog, b: Book) -> Catalog {
   Catalog(books: c.books.push(b))
 }
 
 // c.add(b) is add(c, b)
 
-export empty :: () -> Catalog { Catalog(books: []) }
+empty :: () -> Catalog { Catalog(books: []) }
+
+expose { add, empty }
 ```
 
 A receiver procedure is an ordinary procedure whose **first parameter** has a
@@ -245,7 +256,7 @@ identifiers now, not reserved words.)
 
 Rules:
 
-- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch. For stdlib receiver functions, the receiver type's home package must be imported from `std` (for example `list` for `xs.map(f)`); importing with an alias still enables the sugar, and missing the home package is a compile error naming the missing import.
+- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch. For stdlib receiver functions, the receiver type's home package must be used from `std` (for example `list` for `xs.map(f)`); using an alias still enables the sugar, and missing the home package is a compile error naming the missing use declaration.
 - A receiver procedure must live in the same package as its receiver type.
 - Overloading is allowed only when the receiver type differs. Overloading by name or arity is forbidden.
 - Parameters have nominal or primitive types. No varargs and no default values.
@@ -255,25 +266,27 @@ Rules:
 
 ```lt
 money :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export DEFAULT_CURRENCY :: "IDR"
+  DEFAULT_CURRENCY :: "IDR"
   LOOKUP: Map<Utf8, I64> :: map.empty()
+
+  expose { DEFAULT_CURRENCY }
 }
 ```
 
 `::` declares an immutable binding or definition. It may contain a runtime
 expression (`p :: Price(...)` is valid); there is no compile-time-only
 evaluator and no comptime. Bindings are eager and parameterless. They may refer
-to other bindings in the same package as long as no cycle forms. `export`
-exposes them as `money.DEFAULT_CURRENCY` or through destructuring. Use
-`UPPER_SNAKE_CASE` for package-level bindings.
+to other bindings in the same package as long as no cycle forms. Listing a binding in the
+package's `expose` block makes it available as `money.DEFAULT_CURRENCY` or through
+destructuring. Use `UPPER_SNAKE_CASE` for package-level bindings.
 
 ## Tests
 
 ```lt
 money :: package {
-  expect :: import "std"
+  expect :: use "std"
 
   formats_with_currency :: test {
     p :: Price(amount: 12.50, currency: "IDR")
@@ -283,12 +296,11 @@ money :: package {
 ```
 
 A test is a package item with a single `snake_case` identifier name; it has no
-string title, and it rejects `export`/`api`. Test names share the package
-namespace and its collision rule. Tests are not emitted by `lt build`; only
-`lt test` produces native test files. A test body is a normal statement block
-with no parameters and no return type, and it may use private declarations.
-`expect.*` assertions are valid only in tests and require importing `expect`
-from `std`.
+string title, rejects `api`, and cannot be listed in an `expose` block. Test names share
+the package namespace and its collision rule. Tests are not emitted by `lt build`; only
+`lt test` produces native test files. A test body is a normal statement block with no
+parameters and no return type, and it may use private declarations. `expect.*`
+assertions are valid only in tests and require `expect :: use "std"`.
 
 ## Complete example
 

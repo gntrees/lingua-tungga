@@ -25,105 +25,105 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"c_abi :: package {
-  json, option :: import "std"
+  json, option :: use "std"
 
-  export api abi Counter :: handle
+  Counter :: api abi handle
 
-  export api abi Price :: struct {
+  Price :: api abi struct {
     amount: Decimal<2, I64>
     label: Utf8
   }
 
-  export api abi Color :: enum {
+  Color :: api abi enum {
     Red
     Green(I64)
   }
 
-  export api abi Grid :: struct {
+  Grid :: api abi struct {
     cells: I64[2]
   }
 
-  export api abi Choice :: struct {
+  Choice :: api abi struct {
     label: Utf8
     flag: Bool
     color: Color
     maybe: Option<I64>
   }
 
-  export api abi Marker :: struct {}
+  Marker :: api abi struct {}
 
-  export api abi Combo :: enum {
+  Combo :: api abi enum {
     Mix(I64, Bool)
   }
 
-  export api abi accept_utf16 :: (s: Utf16) -> Bool { true }
+  accept_utf16 :: api abi (s: Utf16) -> Bool { true }
 
-  export api abi marker_id :: (m: Marker) -> I64 { 0 }
+  marker_id :: api abi (m: Marker) -> I64 { 0 }
 
-  export api abi pair_flag :: (p: Combo) -> Bool {
+  pair_flag :: api abi (p: Combo) -> Bool {
     match p {
       Combo.Mix(n, b) => b
     }
   }
 
-  export api abi Callback :: struct {
+  Callback :: api abi struct {
     f: (I64) -> I64
     maybe: Option<(I64) -> I64>
   }
 
-  export api abi pick :: (a: I64) -> I64 { a }
+  pick :: api abi (a: I64) -> I64 { a }
 
-  export api abi ping :: () { }
+  ping :: api abi () { }
 
-  export api abi echo :: (s: Utf8) -> Utf8 { s }
+  echo :: api abi (s: Utf8) -> Utf8 { s }
 
-  export api abi greet :: (s: Utf8) -> Result<Utf8, Utf8> {
+  greet :: api abi (s: Utf8) -> Result<Utf8, Utf8> {
     Ok(`hi ${s}`)
   }
 
-  export api abi checked_add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
+  checked_add :: api abi (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
-  export api abi split :: (x: Bool, s: Utf8) -> Result<Utf8, Utf8> {
+  split :: api abi (x: Bool, s: Utf8) -> Result<Utf8, Utf8> {
     if x { Ok(`ok ${s}`) } else { Err(`bad ${s}`) }
   }
 
-  export api abi text_or_num :: (x: Bool, s: Utf8) -> Result<Utf8, NumError> {
+  text_or_num :: api abi (x: Bool, s: Utf8) -> Result<Utf8, NumError> {
     if x { Ok(s) } else { Err(NumError.Overflow) }
   }
 
-  export api abi some_text :: (s: Utf8) -> Option<Utf8> { Some(`[${s}]`) }
+  some_text :: api abi (s: Utf8) -> Option<Utf8> { Some(`[${s}]`) }
 
-  export api abi none_text :: () -> Option<Utf8> { None }
+  none_text :: api abi () -> Option<Utf8> { None }
 
-  export api abi color_code :: (c: Color) -> Option<I64> {
+  color_code :: api abi (c: Color) -> Option<I64> {
     match c {
       Color.Red => Some(0)
       Color.Green(n) => Some(n)
     }
   }
 
-  export api abi check_choice :: (c: Choice) -> Option<I64> { Some(1) }
+  check_choice :: api abi (c: Choice) -> Option<I64> { Some(1) }
 
-  export api abi some_handle :: (h: Counter) -> Option<Counter> { Some(h) }
+  some_handle :: api abi (h: Counter) -> Option<Counter> { Some(h) }
 
-  export api abi none_handle :: () -> Option<Counter> { None }
+  none_handle :: api abi () -> Option<Counter> { None }
 
-  export api abi apply_cb :: (c: Callback, x: I64) -> I64 { c.f(x) }
+  apply_cb :: api abi (c: Callback, x: I64) -> I64 { c.f(x) }
 
-  export api abi call_opt :: (f: Option<(I64) -> I64>, x: I64) -> I64 {
+  call_opt :: api abi (f: Option<(I64) -> I64>, x: I64) -> I64 {
     match f {
       Some(g) => g(x)
       None => 0
     }
   }
 
-  export api abi grid_sum :: (g: Grid) -> Result<I64, NumError> {
+  grid_sum :: api abi (g: Grid) -> Result<I64, NumError> {
     a :: option.unwrap_or(g.cells[0], 0)
     b :: option.unwrap_or(g.cells[1], 0)
     a + b
   }
 
-  export api abi is_overflow :: (e: NumError) -> Bool {
+  is_overflow :: api abi (e: NumError) -> Bool {
     match e {
       NumError.Overflow => true
       NumError.DivisionByZero => false
@@ -132,9 +132,9 @@ const SOURCE: &str = r#"c_abi :: package {
     }
   }
 
-  export api abi price_echo :: (p: Price) -> Price { p }
+  price_echo :: api abi (p: Price) -> Price { p }
 
-  export api abi json_roundtrip :: (s: Utf8) -> Utf8 {
+  json_roundtrip :: api abi (s: Utf8) -> Utf8 {
     match json.parse(s) {
       Ok(v) => json.stringify(v)
       Err(e) => e
@@ -143,7 +143,7 @@ const SOURCE: &str = r#"c_abi :: package {
 
   helper :: () { }
 
-  export api abi same_opt :: (x: Bool) -> Bool {
+  same_opt :: api abi (x: Bool) -> Bool {
     a :: if x {
       Some(helper())
     } else {
@@ -156,6 +156,8 @@ const SOURCE: &str = r#"c_abi :: package {
     }
     a == b
   }
+
+  expose { Callback, Choice, Color, Combo, Counter, Grid, Marker, Price, accept_utf16, apply_cb, call_opt, check_choice, checked_add, color_code, echo, greet, grid_sum, is_overflow, json_roundtrip, marker_id, none_handle, none_text, pair_flag, pick, ping, price_echo, same_opt, some_handle, some_text, split, text_or_num }
 }
 "#;
 
@@ -645,33 +647,35 @@ fn c_abi_test_runner_links_native_and_abi_sources() {
     std::fs::write(
         &entry,
         r#"abi_test :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-  export api abi Color :: enum {
+  Color :: api abi enum {
     Red
     Green(I64)
   }
 
-  export api abi Counter :: handle
+  Counter :: api abi handle
 
-  export api abi Price :: struct {
+  Price :: api abi struct {
     amount: Decimal<2, I64>
     label: Utf8
   }
 
-  export api abi pick :: (a: I64) -> I64 { a }
+  pick :: api abi (a: I64) -> I64 { a }
 
-  export api abi echo :: (s: Utf8) -> Utf8 { s }
+  echo :: api abi (s: Utf8) -> Utf8 { s }
 
-  export api abi eq_colors :: (a: Color, b: Color) -> Bool { a == b }
+  eq_colors :: api abi (a: Color, b: Color) -> Bool { a == b }
 
-  export api abi price_echo :: (p: Price) -> Price { p }
+  price_echo :: api abi (p: Price) -> Price { p }
 
   smoke :: test {
     expect.eq(pick(2), 2)
     expect.eq(echo("ok"), "ok")
     expect.eq(eq_colors(Color.Red, Color.Red), true)
   }
+
+  expose { Color, Counter, Price, echo, eq_colors, pick, price_echo }
 }
 "#,
     )
@@ -713,11 +717,11 @@ fn c_abi_unit_payload_operations_compile_and_run() {
     std::fs::write(
         &entry,
         r#"unit_abi :: package {
-  option, result, utf8 :: import "std"
+  option, result, utf8 :: use "std"
 
   helper :: () { }
 
-  export api abi opt_probe :: (b: Bool) -> Bool {
+  opt_probe :: api abi (b: Bool) -> Bool {
     a :: if b { Some(helper()) } else { None }
     d :: a.map((x) => true)
     f :: match a {
@@ -746,7 +750,7 @@ fn c_abi_unit_payload_operations_compile_and_run() {
     option.unwrap_or(d, false) && f && result.unwrap_or(mr, false) && mu
   }
 
-  export api abi try_probe :: (b: Bool) -> Bool {
+  try_probe :: api abi (b: Bool) -> Bool {
     try_opt :: (q: Bool) => {
       o :: if q { Some(helper()) } else { None }
       o?
@@ -761,6 +765,8 @@ fn c_abi_unit_payload_operations_compile_and_run() {
     result.unwrap_or(try_res(b), 0)
     b
   }
+
+  expose { opt_probe, try_probe }
 }
 "#,
     )
