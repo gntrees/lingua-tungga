@@ -75,9 +75,7 @@ pub fn module_helper(std_package: &str, item: &str) -> Option<ModuleHelper> {
         ("int", "abs") => ("abs".to_string(), 1, false),
         ("expect", "contains") => ("contains".to_string(), 2, false),
         ("expect", name @ ("some" | "none" | "ok" | "err")) => (format!("expect_{name}"), 1, false),
-        ("hex" | "base64", name @ ("encode" | "decode")) => {
-            (format!("_{std_package}_{name}"), 1, true)
-        }
+        ("hex" | "base64", name @ ("encode" | "decode")) => (name.to_string(), 1, true),
         ("utf8", "parse_decimal") => ("parse_decimal".to_string(), 1, true),
         ("json", name @ ("parse" | "stringify" | "number")) => (name.to_string(), 1, true),
         ("json", "pretty") => ("pretty".to_string(), 2, true),
@@ -130,7 +128,7 @@ fn resolve_import_binding(
     seen.push(ptr);
     for (local, dep, original) in &pkg.imported_bindings {
         if local == name {
-            if is_std_package_name(&dep.name) {
+            if lt_hir::std_catalog::is_std_package(&dep.name) {
                 return Some((dep.name.clone(), original.clone()));
             }
             if let Some(found) = resolve_import_binding(dep, original, seen) {
@@ -140,7 +138,7 @@ fn resolve_import_binding(
     }
     for (local, dep) in &pkg.imports {
         if local == name {
-            if is_std_package_name(&dep.name) {
+            if lt_hir::std_catalog::is_std_package(&dep.name) {
                 return Some((dep.name.clone(), name.to_string()));
             }
         }
@@ -161,12 +159,12 @@ fn resolve_qualified(
     seen.push(ptr);
     for (local, dep) in &pkg.imports {
         if local == binding {
-            if is_std_package_name(&dep.name) {
+            if lt_hir::std_catalog::is_std_package(&dep.name) {
                 return Some((dep.name.clone(), item.to_string()));
             }
             for (import_local, target, original) in &dep.imported_bindings {
                 if import_local == item {
-                    if is_std_package_name(&target.name) {
+                    if lt_hir::std_catalog::is_std_package(&target.name) {
                         return Some((target.name.clone(), original.clone()));
                     }
                     if let Some(found) = resolve_import_binding(target, original, seen) {
@@ -177,33 +175,6 @@ fn resolve_qualified(
         }
     }
     None
-}
-
-fn is_std_package_name(name: &str) -> bool {
-    matches!(
-        name,
-        "display"
-            | "int"
-            | "decimal"
-            | "utf8"
-            | "ascii"
-            | "utf16"
-            | "utf32"
-            | "bytes"
-            | "hex"
-            | "base64"
-            | "list"
-            | "map"
-            | "dict"
-            | "set"
-            | "array"
-            | "option"
-            | "result"
-            | "eq"
-            | "ord"
-            | "json"
-            | "expect"
-    )
 }
 
 /// Resolve a call path such as `utf8.byte_len`, `text.byte_size`, or a
@@ -220,23 +191,4 @@ pub fn resolve_std_call(pkg: &Package, parts: &[String]) -> Option<(String, Stri
 pub fn resolve_std_helper(pkg: &Package, parts: &[String]) -> Option<ModuleHelper> {
     let (std_package, item) = resolve_std_call(pkg, parts)?;
     module_helper(&std_package, &item)
-}
-
-/// Native-harness-unsupported host helpers/constructs stay explicit unknown.
-pub fn is_host_only_helper(helper: &ModuleHelper) -> bool {
-    helper.host_only
-}
-
-#[allow(dead_code)]
-pub(crate) fn unsupported_wave1_module_call(pkg: &Package, parts: &[String]) -> bool {
-    // Host-only and portable helpers are evaluated by the shared interpreter.
-    let _ = (pkg, parts);
-    false
-}
-
-#[allow(dead_code)]
-pub(crate) fn unsupported_wave1_method(method: &str) -> bool {
-    // All portable Wave 1/2 methods are supported by the shared interpreter.
-    let _ = method;
-    false
 }

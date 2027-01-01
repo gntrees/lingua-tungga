@@ -14,9 +14,9 @@ pub use lt_interp::runtime::{
     UNSUPPORTED_CONSTRUCT,
 };
 pub use lt_interp::value::{
-    bool_, call_method, canonical, dict_get, dict_insert, err, expect_arg, fixed, int, int128,
-    map_get, map_insert, none, num_error, numeric_cmp, numeric_i128, ok, pretty, set_insert, some,
-    str_, unit, val_cmp, val_cmp_with_ir, val_eq, value_to_json, HostClosure, HostFn, IrFnVal, Val,
+    bool_, canonical, dict_get, dict_insert, err, expect_arg, fixed, int, int128, map_get,
+    map_insert, none, num_error, numeric_cmp, numeric_i128, ok, pretty, set_insert, some, str_,
+    unit, val_cmp, val_cmp_with_ir, val_eq, value_to_json, HostClosure, HostFn, IrFnVal, Val,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -251,7 +251,7 @@ fn eval_int_builtin(op: &str, args: &[Val]) -> EvalResult<Val> {
                 _ => unreachable!(),
             }
         }
-        other => return Err(unsupported_wave1_error(&format!("int.{other}"))),
+        other => return Err(unsupported_builtin_error(&format!("int.{other}"))),
     };
     match res {
         Ok(v) => Ok(ok(fixed(ty, v))),
@@ -314,7 +314,7 @@ impl<'a> Runtime<'a> {
         self.pkg = owner;
         let result = (|| -> EvalResult<Val> {
             let env = Env::new();
-            let value = eval_expr(value_expr, &env, self, ctx)?;
+            let value = eval_expr_expected(value_expr, &env, self, ctx, decl.ty.as_ref())?;
             match &decl.ty {
                 Some(ty) => coerce_value_to_type(value, ty, owner),
                 None => Ok(value),
@@ -394,7 +394,14 @@ impl<'a> Runtime<'a> {
             env.declare(pname, bound, false);
         }
         ctx.stack.push(name.to_string());
-        let result = eval_stmts(&fn_decl.body, &mut env, self, ctx);
+        let result = eval_stmts_with_expected(
+            &fn_decl.body,
+            &mut env,
+            self,
+            ctx,
+            fn_decl.ret.as_ref(),
+            fn_decl.ret.as_ref(),
+        );
         ctx.stack.pop();
         ctx.depth -= 1;
         let result = match result {
@@ -495,6 +502,16 @@ impl InterpRuntime for Runtime<'_> {
 }
 
 pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
+    eval_expr_expected(e, env, rt, ctx, None)
+}
+
+fn eval_expr_expected(
+    e: &Expr,
+    env: &Env,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
+) -> EvalResult<Val> {
     match &e.kind {
         ExprKind::Num(v) => {
             if let Some(n) = v.to_i128() {
@@ -514,19 +531,36 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             };
             let lit = lt_hir::parse_signed_decimal_literal(body, negative)
                 .map_err(|e| format!("invalid decimal literal `{raw}`: {e}"))?;
-            Ok(Val::Decimal {
+            let value = Val::Decimal {
                 coef: lit.coef,
                 scale: lit.scale,
                 width: lt_hir::DecimalWidth::I128,
-            })
+            };
+            if let Some((scale, width)) = expected.and_then(decimal_expected_target) {
+                let target = TypeExpr {
+                    name: "Decimal".to_string(),
+                    args: Vec::new(),
+                    decimal: Some((scale, width)),
+                };
+                coerce_value_to_type(value, &target, rt.pkg)
+            } else {
+                Ok(value)
+            }
         }
         ExprKind::Bytes(bytes) => Ok(Val::Bytes(bytes.clone())),
         ExprKind::Bool(b) => Ok(bool_(*b)),
         ExprKind::Str(s) => Ok(str_(s)),
         ExprKind::List(items) => {
+            let item_expected = expected.and_then(|ty| {
+                if ty.name == "List" && ty.args.len() == 1 {
+                    ty.args.first()
+                } else {
+                    None
+                }
+            });
             let mut out = Vec::with_capacity(items.len());
             for x in items {
-                out.push(eval_expr(x, env, rt, ctx)?);
+                out.push(eval_expr_expected(x, env, rt, ctx, item_expected)?);
             }
             Ok(Val::List(out))
         }
@@ -671,8 +705,10 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                 }
                 matched = true;
                 result = match &arm.body {
-                    MatchBody::Expr(e) => eval_expr(e, &arm_env, rt, ctx),
-                    MatchBody::Block(stmts) => eval_block_value(stmts, &arm_env, rt, ctx),
+                    MatchBody::Expr(e) => eval_expr_expected(e, &arm_env, rt, ctx, expected),
+                    MatchBody::Block(stmts) => {
+                        eval_block_value_expected(stmts, &arm_env, rt, ctx, expected)
+                    }
                 };
                 break 'arms;
             }
@@ -689,9 +725,10 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             body: body.clone(),
             env: Env::from_parent(env),
         }))),
-        ExprKind::Call { callee, args } => eval_call(callee, args, env, rt, ctx),
+        ExprKind::Call { callee, args } => eval_call(callee, args, env, rt, ctx, expected),
         ExprKind::Un { op, e } => {
-            let v = eval_expr(e, env, rt, ctx)?;
+            let inner_expected = if op == "-" { expected } else { None };
+            let v = eval_expr_expected(e, env, rt, ctx, inner_expected)?;
             if op == "!" {
                 match v {
                     Val::Bool(b) => Ok(bool_(!b)),
@@ -724,18 +761,18 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                         }
                     }
                     Val::Decimal { coef, scale, width } => match coef.checked_neg() {
-                        Some(c) => Ok(ok(Val::Decimal {
+                        Some(c) if lt_interp::host::dec_fits(c, width) => Ok(ok(Val::Decimal {
                             coef: c,
                             scale,
                             width,
                         })),
-                        None => Ok(err(num_error(NumError::Overflow))),
+                        Some(_) | None => Ok(err(num_error(NumError::Overflow))),
                     },
                     _ => Err("unary - expects Int".to_string()),
                 }
             }
         }
-        ExprKind::Bin { op, l, r } => eval_bin(op, l, r, env, rt, ctx),
+        ExprKind::Bin { op, l, r } => eval_bin(op, l, r, env, rt, ctx, expected),
         ExprKind::If {
             cond,
             then_body,
@@ -743,10 +780,10 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
         } => {
             let c = eval_expr(cond, env, rt, ctx)?;
             match c {
-                Val::Bool(true) => eval_block_value(then_body, env, rt, ctx),
+                Val::Bool(true) => eval_block_value_expected(then_body, env, rt, ctx, expected),
                 Val::Bool(false) => {
                     if let Some(els) = else_body {
-                        eval_block_value(els, env, rt, ctx)
+                        eval_block_value_expected(els, env, rt, ctx, expected)
                     } else {
                         Ok(unit())
                     }
@@ -1020,25 +1057,582 @@ fn val_kind(v: &Val) -> &'static str {
     }
 }
 
+fn type_decimal_info(ty: &TypeExpr) -> Option<(u8, lt_hir::DecimalWidth)> {
+    if ty.name == "Decimal" {
+        Some(ty.decimal.unwrap_or((2, lt_hir::DecimalWidth::I128)))
+    } else {
+        None
+    }
+}
+
+/// Extract the contextual `Decimal<S, W>` target from an expected result or
+/// decimal type (mirrors the checker's `decimal_expected_target`).
+fn decimal_expected_target(ty: &TypeExpr) -> Option<(u8, lt_hir::DecimalWidth)> {
+    let mut cur = ty.clone();
+    for _ in 0..8 {
+        if cur.name == "Result" && cur.args.len() == 2 {
+            let err = &cur.args[1];
+            if err.name == "NumError" || err.name.ends_with("::NumError") {
+                cur = cur.args[0].clone();
+                continue;
+            }
+            return None;
+        }
+        return type_decimal_info(&cur);
+    }
+    None
+}
+
+/// Extract the contextual `Option<Decimal<S, W>>` target.
+fn option_decimal_expected_target(ty: &TypeExpr) -> Option<(u8, lt_hir::DecimalWidth)> {
+    let mut cur = ty.clone();
+    for _ in 0..8 {
+        if cur.name == "Option" && cur.args.len() == 1 {
+            cur = cur.args[0].clone();
+            continue;
+        }
+        return type_decimal_info(&cur);
+    }
+    None
+}
+
+/// Extract the contextual `Option<T>` fixed-width integer target for
+/// `utf8.parse`.
+fn option_fixed_expected_target(ty: &TypeExpr, pkg: &Package) -> Option<IntType> {
+    if ty.name == "Option" && ty.args.len() == 1 {
+        fixed_type_of(&ty.args[0], pkg)
+    } else {
+        None
+    }
+}
+
+fn constructor_inner_expected(expected: Option<&TypeExpr>, ctor: &str) -> Option<TypeExpr> {
+    let ty = expected?;
+    match ctor {
+        "Some" if ty.name == "Option" && ty.args.len() == 1 => ty.args.first().cloned(),
+        "Ok" if ty.name == "Result" && ty.args.len() == 2 => ty.args.first().cloned(),
+        "Err" if ty.name == "Result" && ty.args.len() == 2 => ty.args.get(1).cloned(),
+        _ => None,
+    }
+}
+
+fn unsupported_decimal_context(what: &str) -> String {
+    format!(
+        "{}: `{what}` needs a contextual Decimal<S, W> target",
+        UNSUPPORTED_CONSTRUCT
+    )
+}
+
+fn unsupported_parse_context(what: &str) -> String {
+    format!(
+        "{}: `{what}` needs a contextual fixed-width integer Option<T> target",
+        UNSUPPORTED_CONSTRUCT
+    )
+}
+
+fn verifier_dec_round_quotient(num: i128, den: i128, mode: &str) -> Result<i128, NumError> {
+    if den == 0 {
+        return Err(NumError::DivisionByZero);
+    }
+    let (num, den) = if den < 0 {
+        (
+            num.checked_neg().ok_or(NumError::Overflow)?,
+            den.checked_neg().ok_or(NumError::Overflow)?,
+        )
+    } else {
+        (num, den)
+    };
+    let q = num.checked_div(den).ok_or(NumError::Overflow)?;
+    let r = num.checked_rem(den).ok_or(NumError::Overflow)?;
+    if r == 0 {
+        return Ok(q);
+    }
+    let negative = num < 0;
+    let twice = r.unsigned_abs().checked_mul(2).ok_or(NumError::Overflow)?;
+    let den_u = den.unsigned_abs();
+    let away = if negative { -1 } else { 1 };
+    match mode {
+        "Trunc" => Ok(q),
+        "Floor" => {
+            if negative {
+                q.checked_sub(1).ok_or(NumError::Overflow)
+            } else {
+                Ok(q)
+            }
+        }
+        "Ceil" => {
+            if negative {
+                Ok(q)
+            } else {
+                q.checked_add(1).ok_or(NumError::Overflow)
+            }
+        }
+        "HalfUp" => {
+            if twice >= den_u {
+                q.checked_add(away).ok_or(NumError::Overflow)
+            } else {
+                Ok(q)
+            }
+        }
+        "HalfEven" => {
+            if twice > den_u {
+                q.checked_add(away).ok_or(NumError::Overflow)
+            } else if twice < den_u {
+                Ok(q)
+            } else if q % 2 == 0 {
+                Ok(q)
+            } else {
+                q.checked_add(away).ok_or(NumError::Overflow)
+            }
+        }
+        _ => Ok(q),
+    }
+}
+
+fn verifier_dec_round_to_scale(coef: i128, from: u8, to: u8, mode: &str) -> Result<i128, NumError> {
+    if from == to {
+        return Ok(coef);
+    }
+    if from < to {
+        let factor = lt_interp::host::pow10_i128((to - from) as u32).ok_or(NumError::Overflow)?;
+        coef.checked_mul(factor).ok_or(NumError::Overflow)
+    } else {
+        let den = lt_interp::host::pow10_i128((from - to) as u32).ok_or(NumError::Overflow)?;
+        verifier_dec_round_quotient(coef, den, mode)
+    }
+}
+
+fn fixed_decimal_value(
+    coef: i128,
+    scale: u8,
+    width: lt_hir::DecimalWidth,
+) -> Result<Val, NumError> {
+    if lt_interp::host::dec_fits(coef, width) {
+        Ok(Val::Decimal { coef, scale, width })
+    } else {
+        Err(NumError::Overflow)
+    }
+}
+
+fn wrap_num_result(result: Result<Val, NumError>) -> Val {
+    match result {
+        Ok(v) => ok(v),
+        Err(e) => err(num_error(e)),
+    }
+}
+
+fn rounding_mode_name(v: &Val) -> Option<String> {
+    match v {
+        Val::Variant { variant, .. } => Some(variant.clone()),
+        _ => None,
+    }
+}
+
+fn parse_fixed_text(text: &str, kind: IntType) -> Val {
+    let trimmed = text.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+    if trimmed.is_empty() {
+        return none();
+    }
+    let (negative, body) = if let Some(rest) = trimmed.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, trimmed.strip_prefix('+').unwrap_or(trimmed))
+    };
+    if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_digit()) {
+        return none();
+    }
+    if !kind.is_signed() && negative {
+        return none();
+    }
+    let significant = body.trim_start_matches('0');
+    let digits = if significant.is_empty() {
+        "0"
+    } else {
+        significant
+    };
+    if digits.len() > 39 {
+        return none();
+    }
+    let Ok(magnitude) = digits.parse::<u128>() else {
+        return none();
+    };
+    if kind.is_signed() {
+        let max_magnitude = if kind.bits() == 128 {
+            1u128 << 127
+        } else {
+            1u128 << (kind.bits() - 1)
+        };
+        if negative {
+            if magnitude > max_magnitude {
+                return none();
+            }
+            let value = if magnitude == (1u128 << 127) {
+                i128::MIN
+            } else {
+                -(magnitude as i128)
+            };
+            some(fixed(kind, IntValue::Signed(value)))
+        } else {
+            if magnitude >= max_magnitude {
+                return none();
+            }
+            some(fixed(kind, IntValue::Signed(magnitude as i128)))
+        }
+    } else {
+        let max = if kind.bits() == 128 {
+            u128::MAX
+        } else {
+            (1u128 << kind.bits()) - 1
+        };
+        if magnitude > max {
+            return none();
+        }
+        some(fixed(kind, IntValue::Unsigned(magnitude)))
+    }
+}
+
+fn parse_fixed_expected(
+    text: &str,
+    expected: Option<&TypeExpr>,
+    pkg: &Package,
+    what: &str,
+) -> EvalResult<Val> {
+    let Some(kind) = expected.and_then(|ty| option_fixed_expected_target(ty, pkg)) else {
+        return Err(unsupported_parse_context(what));
+    };
+    Ok(parse_fixed_text(text, kind))
+}
+
+fn parse_decimal_expected(text: &str, expected: Option<&TypeExpr>, what: &str) -> EvalResult<Val> {
+    let Some((scale, width)) = expected.and_then(option_decimal_expected_target) else {
+        return Err(format!(
+            "{}: `{what}` needs a contextual Option<Decimal<S, W>> target",
+            UNSUPPORTED_CONSTRUCT
+        ));
+    };
+    Ok(match lt_interp::host::dec_parse_fixed(text, scale, width) {
+        Some(coef) => some(Val::Decimal { coef, scale, width }),
+        None => none(),
+    })
+}
+
+/// Check a decimal result returned by the shared host methods against its
+/// declared coefficient width; out-of-range coefficients become `Err(Overflow)`.
+fn check_decimal_result_width(v: Val) -> EvalResult<Val> {
+    match v {
+        Val::Variant {
+            ref ty,
+            ref variant,
+            ref payload,
+        } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+            if let Val::Decimal { coef, width, .. } = &payload[0] {
+                if !lt_interp::host::dec_fits(*coef, *width) {
+                    return Ok(err(num_error(NumError::Overflow)));
+                }
+            }
+            Ok(v)
+        }
+        Val::Decimal { coef, width, .. } if !lt_interp::host::dec_fits(coef, width) => {
+            Err(format!("decimal value out of range for {}", width.name()))
+        }
+        other => Ok(other),
+    }
+}
+
+fn decimal_operand(v: &Val) -> Option<(i128, u8, lt_hir::DecimalWidth)> {
+    match v {
+        Val::Decimal { coef, scale, width } => Some((*coef, *scale, *width)),
+        Val::Int(n) => Some((*n, 0, lt_hir::DecimalWidth::I128)),
+        _ => None,
+    }
+}
+
+fn decimal_binary_result(method: &str, left: Val, right: Val) -> EvalResult<Val> {
+    let left = match unwrap_arith_result(left) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let right = match unwrap_arith_result(right) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let (Some((a, sa, width)), Some((b, sb, _))) =
+        (decimal_operand(&left), decimal_operand(&right))
+    else {
+        return Err(format!("decimal.{method} expects Decimal operands"));
+    };
+    let result = match method {
+        "add" => lt_interp::host::dec_add((a, sa), (b, sb)),
+        "sub" => lt_interp::host::dec_sub((a, sa), (b, sb)),
+        "mul" => lt_interp::host::dec_mul((a, sa), (b, sb)),
+        "div" => lt_interp::host::dec_div((a, sa), (b, sb)),
+        "rem" => lt_interp::host::dec_rem((a, sa), (b, sb)),
+        _ => return Err(format!("unknown decimal method `{method}`")),
+    };
+    let result = result.and_then(|(coef, scale)| fixed_decimal_value(coef, scale, width));
+    Ok(wrap_num_result(result))
+}
+
+fn decimal_unary_result(method: &str, value: Val) -> EvalResult<Val> {
+    let value = match unwrap_arith_result(value) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let Some((coef, scale, width)) = decimal_operand(&value) else {
+        return Err(format!("decimal.{method} expects a Decimal operand"));
+    };
+    let result = match method {
+        "neg" => coef.checked_neg().ok_or(NumError::Overflow),
+        "abs" => coef.checked_abs().ok_or(NumError::Overflow),
+        _ => return Err(format!("unknown decimal method `{method}`")),
+    }
+    .and_then(|c| fixed_decimal_value(c, scale, width));
+    Ok(wrap_num_result(result))
+}
+
+fn decimal_round_call(method: &str, args: &[Val], expected: Option<&TypeExpr>) -> EvalResult<Val> {
+    let Some((target_scale, target_width)) = expected.and_then(decimal_expected_target) else {
+        return Err(unsupported_decimal_context(&format!("decimal.{method}")));
+    };
+    let (vals, mode_arg) = match method {
+        "round" => {
+            expect_arg(args, 2, "decimal.round")?;
+            (&args[..1], &args[1])
+        }
+        "add_round" | "sub_round" | "mul_round" | "div_round" => {
+            expect_arg(args, 3, &format!("decimal.{method}"))?;
+            (&args[..2], &args[2])
+        }
+        _ => return Err(format!("unknown decimal rounding method `{method}`")),
+    };
+    let mode = rounding_mode_name(mode_arg)
+        .ok_or_else(|| format!("decimal.{method} expects a Rounding mode"))?;
+    let mut operands: Vec<(i128, u8)> = Vec::with_capacity(vals.len());
+    for (index, v) in vals.iter().enumerate() {
+        let value = match unwrap_arith_result(v.clone()) {
+            Ok(v) => v,
+            Err(e) => return Ok(e),
+        };
+        let operand = match decimal_operand(&value) {
+            Some((coef, scale, _)) => (coef, scale),
+            None => {
+                return Err(format!(
+                    "decimal.{method} expects Decimal argument {}",
+                    index + 1
+                ))
+            }
+        };
+        operands.push(operand);
+    }
+    let result: Result<(i128, u8), NumError> = (|| -> Result<(i128, u8), NumError> {
+        match method {
+            "round" => {
+                let (coef, from) = operands[0];
+                verifier_dec_round_to_scale(coef, from, target_scale, &mode)
+                    .map(|c| (c, target_scale))
+            }
+            "add_round" | "sub_round" => {
+                let (a, sa) = operands[0];
+                let (b, sb) = operands[1];
+                let common = sa.max(sb);
+                let combined = (|| -> Result<i128, NumError> {
+                    let left =
+                        lt_interp::host::dec_align(a, sa, common).ok_or(NumError::Overflow)?;
+                    let right =
+                        lt_interp::host::dec_align(b, sb, common).ok_or(NumError::Overflow)?;
+                    if method == "add_round" {
+                        left.checked_add(right).ok_or(NumError::Overflow)
+                    } else {
+                        left.checked_sub(right).ok_or(NumError::Overflow)
+                    }
+                })()?;
+                verifier_dec_round_to_scale(combined, common, target_scale, &mode)
+                    .map(|c| (c, target_scale))
+            }
+            "mul_round" => {
+                let (a, sa) = operands[0];
+                let (b, sb) = operands[1];
+                let product = a.checked_mul(b).ok_or(NumError::Overflow)?;
+                verifier_dec_round_to_scale(product, sa + sb, target_scale, &mode)
+                    .map(|c| (c, target_scale))
+            }
+            "div_round" => {
+                let (a, sa) = operands[0];
+                let (b, sb) = operands[1];
+                if b == 0 {
+                    Err(NumError::DivisionByZero)
+                } else {
+                    let num = a
+                        .checked_mul(
+                            lt_interp::host::pow10_i128(sb as u32 + target_scale as u32)
+                                .ok_or(NumError::Overflow)?,
+                        )
+                        .ok_or(NumError::Overflow)?;
+                    let den = b
+                        .checked_mul(
+                            lt_interp::host::pow10_i128(sa as u32).ok_or(NumError::Overflow)?,
+                        )
+                        .ok_or(NumError::Overflow)?;
+                    verifier_dec_round_quotient(num, den, &mode).map(|c| (c, target_scale))
+                }
+            }
+            _ => unreachable!(),
+        }
+    })();
+    let result = result.and_then(|(c, s)| fixed_decimal_value(c, s, target_width));
+    Ok(wrap_num_result(result))
+}
+
+fn decimal_from_int_call(
+    method: &str,
+    args: &[Val],
+    expected: Option<&TypeExpr>,
+) -> EvalResult<Option<Val>> {
+    if method == "from_json_number" {
+        let Some((scale, width)) = expected.and_then(option_decimal_expected_target) else {
+            return Err(format!(
+                "{}: `decimal.from_json_number` needs a contextual Option<Decimal<S, W>> target",
+                UNSUPPORTED_CONSTRUCT
+            ));
+        };
+        expect_arg(args, 1, "decimal.from_json_number")?;
+        let Val::JsonNumber(raw) = &args[0] else {
+            return Err("decimal.from_json_number expects JsonNumber".to_string());
+        };
+        return Ok(Some(
+            match lt_interp::host::dec_parse_fixed(raw, scale, width) {
+                Some(coef) => some(Val::Decimal { coef, scale, width }),
+                None => none(),
+            },
+        ));
+    }
+    let Some((scale, width)) = expected.and_then(decimal_expected_target) else {
+        return Err(unsupported_decimal_context(&format!("decimal.{method}")));
+    };
+    expect_arg(args, 1, &format!("decimal.{method}"))?;
+    let Some(kind) = method.strip_prefix("from_").and_then(IntType::from_name) else {
+        return Ok(None);
+    };
+    let value = match unwrap_arith_result(args[0].clone()) {
+        Ok(v) => v,
+        Err(e) => return Ok(Some(e)),
+    };
+    let result: Result<Val, NumError> = (|| {
+        let int_value = match &value {
+            Val::Fixed { value, .. } => match value {
+                IntValue::Signed(n) => *n,
+                IntValue::Unsigned(u) => i128::try_from(*u).map_err(|_| NumError::Overflow)?,
+            },
+            Val::Int(n) => *n,
+            _ => return Err(NumError::Overflow),
+        };
+        let factor = lt_interp::host::pow10_i128(scale as u32).ok_or(NumError::Overflow)?;
+        let coef = int_value.checked_mul(factor).ok_or(NumError::Overflow)?;
+        let _ = kind;
+        fixed_decimal_value(coef, scale, width)
+    })();
+    Ok(Some(wrap_num_result(result)))
+}
+
+/// Verifier-side method dispatch: serves as the public compatibility seam and
+/// enforce decimal coefficient width limits on host-method results.
+pub fn call_method(
+    base: Val,
+    method: &str,
+    args: &[Val],
+    ir: Option<&lt_ir::IrProgram>,
+    rt: &mut dyn InterpRuntime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let result = lt_interp::value::call_method(base, method, args, ir, rt, ctx)?;
+    let needs_decimal_width_check = match &result {
+        Val::Decimal { .. } => true,
+        Val::Variant { ty, variant, .. } => ty == "Result" && variant == "Ok",
+        _ => false,
+    };
+    if needs_decimal_width_check {
+        return check_decimal_result_width(result);
+    }
+    Ok(result)
+}
+
+fn call_method_with_context(
+    base: Val,
+    method: &str,
+    args: &[Val],
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
+) -> EvalResult<Val> {
+    match (&base, method) {
+        (Val::Str(text), "parse") => {
+            expect_arg(args, 0, "parse")?;
+            return parse_fixed_expected(text, expected, rt.pkg, "parse");
+        }
+        (Val::Str(text), "parse_decimal") => {
+            expect_arg(args, 0, "parse_decimal")?;
+            return parse_decimal_expected(text, expected, "parse_decimal");
+        }
+        (Val::JsonNumber(raw), "to_decimal" | "parse_decimal") => {
+            expect_arg(args, 0, method)?;
+            return parse_decimal_expected(raw, expected, method);
+        }
+        _ => {}
+    }
+    call_method(base, method, args, rt.ir, rt, ctx)
+}
+
+fn resolve_arg_expectations(
+    callee: &Expr,
+    call_args: &[CallArg],
+    rt: &Runtime,
+    expected: Option<&TypeExpr>,
+) -> Vec<Option<TypeExpr>> {
+    let mut out = vec![None; call_args.len()];
+    if let ExprKind::Path(parts) = &callee.kind {
+        let name = parts.join(".");
+        if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
+            if let Some(inner) = constructor_inner_expected(expected, &name) {
+                if let Some(slot) = out.first_mut() {
+                    *slot = Some(inner);
+                }
+            }
+            return out;
+        }
+        if let Some((owner, decl)) = rt.pkg.find_fn_owner(&name) {
+            let _ = owner;
+            for (idx, (_, pty)) in decl.params.iter().enumerate() {
+                if idx < out.len() {
+                    out[idx] = Some(pty.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
 fn eval_call(
     callee: &Expr,
     call_args: &[CallArg],
     env: &Env,
     rt: &mut Runtime,
     ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
 ) -> EvalResult<Val> {
+    let arg_expectations = resolve_arg_expectations(callee, call_args, rt, expected);
     let mut args: Vec<Val> = Vec::new();
-    for a in call_args {
+    let mut positional_idx = 0usize;
+    for (idx, a) in call_args.iter().enumerate() {
         if a.name.is_none() {
-            args.push(eval_expr(&a.e, env, rt, ctx)?);
+            let arg_expected = arg_expectations.get(idx).and_then(|e| e.as_ref());
+            args.push(eval_expr_expected(&a.e, env, rt, ctx, arg_expected)?);
+            positional_idx += 1;
         }
     }
+    let _ = positional_idx;
     if let ExprKind::Field { base, name } = &callee.kind {
-        if is_unsupported_wave1_method(name) {
-            return Err(unsupported_wave1_error(name));
-        }
         let base_val = eval_expr(base, env, rt, ctx)?;
-        return call_method(base_val, name, &args, rt.ir, rt, ctx);
+        return call_method_with_context(base_val, name, &args, rt, ctx, expected);
     }
     if let ExprKind::Path(parts) = &callee.kind {
         // Receiver method: base.len(...) or base.field.method(...).
@@ -1056,13 +1650,7 @@ fn eval_call(
                 };
             }
             let method = parts.last().unwrap().as_str();
-            if is_unsupported_wave1_method(method) {
-                return Err(unsupported_wave1_error(method));
-            }
-            return call_method(cur, method, &args, rt.ir, rt, ctx);
-        }
-        if is_unsupported_wave1_module_call(rt.pkg, parts) {
-            return Err(unsupported_wave1_error(&parts.join(".")));
+            return call_method_with_context(cur, method, &args, rt, ctx, expected);
         }
         let name = parts.join(".");
         if name == "Some" || name == "Ok" || name == "Err" {
@@ -1085,7 +1673,8 @@ fn eval_call(
             if helper.std_package == "expect" {
                 return lt_interp::ir_interp::eval_expect(&helper.item, &args);
             }
-            if let Some(v) = builtin_module_call(&helper.std_package, &helper.item, &args, rt, ctx)?
+            if let Some(v) =
+                builtin_module_call(&helper.std_package, &helper.item, &args, rt, ctx, expected)?
             {
                 return Ok(v);
             }
@@ -1119,7 +1708,7 @@ fn eval_call(
         {
             let owner = parts[0].as_str();
             let method = parts[1..].join(".");
-            if let Some(v) = builtin_module_call(owner, &method, &args, rt, ctx)? {
+            if let Some(v) = builtin_module_call(owner, &method, &args, rt, ctx, expected)? {
                 return Ok(v);
             }
         }
@@ -1165,10 +1754,19 @@ fn eval_call(
             let mut fields = BTreeMap::new();
             let has_named = call_args.iter().any(|a| a.name.is_some());
             if has_named {
+                let field_types: HashMap<String, TypeExpr> = struct_decl
+                    .fields
+                    .iter()
+                    .map(|(fname, fty)| (fname.clone(), fty.clone()))
+                    .collect();
                 for a in call_args {
                     match &a.name {
                         Some(key) => {
-                            fields.insert(key.clone(), eval_expr(&a.e, env, rt, ctx)?);
+                            let expected_field = field_types.get(key);
+                            fields.insert(
+                                key.clone(),
+                                eval_expr_expected(&a.e, env, rt, ctx, expected_field)?,
+                            );
                         }
                         None => {
                             return Err(format!("struct {} mixes named and positional args", name))
@@ -1304,15 +1902,8 @@ fn eval_call(
         _ => Err("callee is not callable".to_string()),
     }
 }
-pub(crate) fn is_unsupported_wave1_module_call(pkg: &Package, parts: &[String]) -> bool {
-    crate::support::unsupported_wave1_module_call(pkg, parts)
-}
 
-pub(crate) fn is_unsupported_wave1_method(method: &str) -> bool {
-    crate::support::unsupported_wave1_method(method)
-}
-
-fn unsupported_wave1_error(label: &str) -> String {
+fn unsupported_builtin_error(label: &str) -> String {
     format!(
         "{}: builtin `{label}` is not implemented",
         UNSUPPORTED_CONSTRUCT
@@ -1325,7 +1916,13 @@ fn builtin_module_call(
     args: &[Val],
     rt: &mut Runtime,
     ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
 ) -> EvalResult<Option<Val>> {
+    if owner == "decimal" && method.starts_with("from_") {
+        if let Some(v) = decimal_from_int_call(method, args, expected)? {
+            return Ok(Some(v));
+        }
+    }
     let val = match (owner, method) {
         ("map", "empty") => {
             expect_arg(args, 0, "map.empty")?;
@@ -1499,34 +2096,30 @@ fn builtin_module_call(
             if args.is_empty() {
                 return Err(format!("bytes.{method} expects a receiver argument"));
             }
-            return call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx).map(Some);
+            return call_method_with_context(
+                args[0].clone(),
+                method,
+                &args[1..],
+                rt,
+                ctx,
+                expected,
+            )
+            .map(Some);
         }
         ("decimal", "add" | "sub" | "mul" | "div" | "rem") => {
             expect_arg(args, 2, &format!("decimal.{method}"))?;
-            let result = call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx)?;
-            return Ok(Some(result));
+            return Ok(Some(decimal_binary_result(
+                method,
+                args[0].clone(),
+                args[1].clone(),
+            )?));
         }
-        ("decimal", "neg" | "abs" | "round") => {
+        ("decimal", "neg" | "abs") => {
             expect_arg(args, 1, &format!("decimal.{method}"))?;
-            let result = call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx)?;
-            return Ok(Some(result));
+            return Ok(Some(decimal_unary_result(method, args[0].clone())?));
         }
-        ("decimal", method) if method.starts_with("from_") => {
-            expect_arg(args, 1, &format!("decimal.{method}"))?;
-            let Some(value) = numeric_i128(&args[0]) else {
-                return Err(format!("decimal.{method} expects an integer argument"));
-            };
-            let (scale, width) = (0u8, lt_hir::DecimalWidth::I128);
-            let val = if lt_interp::host::dec_fits(value, width) {
-                Val::Decimal {
-                    coef: value,
-                    scale,
-                    width,
-                }
-            } else {
-                return Ok(Some(err(num_error(NumError::Overflow))));
-            };
-            return Ok(Some(ok(val)));
+        ("decimal", "round" | "add_round" | "sub_round" | "mul_round" | "div_round") => {
+            return Ok(Some(decimal_round_call(method, args, expected)?));
         }
         ("json", "number") => {
             expect_arg(args, 1, "json.number")?;
@@ -1566,6 +2159,20 @@ fn builtin_module_call(
                 .map_err(|e| format!("json.pretty: {e}"))?;
             return Ok(Some(str_(&text)));
         }
+        ("utf8", "parse") => {
+            expect_arg(args, 1, "utf8.parse")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("utf8.parse expects Utf8".to_string());
+            };
+            return parse_fixed_expected(text, expected, rt.pkg, "utf8.parse").map(Some);
+        }
+        ("utf8", "parse_decimal") => {
+            expect_arg(args, 1, "utf8.parse_decimal")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("utf8.parse_decimal expects Utf8".to_string());
+            };
+            return parse_decimal_expected(text, expected, "utf8.parse_decimal").map(Some);
+        }
         ("ord", _) | ("eq", _) | ("array", _) => {
             return Err(format!(
                 "{}: builtin `{}.{}` is not implemented",
@@ -1585,30 +2192,15 @@ fn builtin_module_call(
             if args.is_empty() {
                 return Err(format!("{}.{} expects a receiver argument", owner, method));
             }
-            // `utf8.parse` is contextual at the language level; in the AST
-            // evaluator parse as an integer and let equality compare values.
-            if owner == "utf8" && method == "parse" {
-                if args.len() != 1 {
-                    return Err("utf8.parse expects 1 argument".to_string());
-                }
-                let Val::Str(text) = &args[0] else {
-                    return Err("utf8.parse expects Utf8".to_string());
-                };
-                let trimmed = text.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
-                let (neg, body) = if let Some(rest) = trimmed.strip_prefix('-') {
-                    (true, rest)
-                } else {
-                    (false, trimmed.strip_prefix('+').unwrap_or(trimmed))
-                };
-                if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
-                    return Ok(Some(none()));
-                }
-                return Ok(Some(match body.parse::<i128>() {
-                    Ok(n) => some(int128(if neg { -n } else { n })),
-                    Err(_) => none(),
-                }));
-            }
-            return call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx).map(Some);
+            return call_method_with_context(
+                args[0].clone(),
+                method,
+                &args[1..],
+                rt,
+                ctx,
+                expected,
+            )
+            .map(Some);
         }
         _ => return Ok(None),
     };
@@ -1716,6 +2308,7 @@ fn eval_bin(
     env: &Env,
     rt: &mut Runtime,
     ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
 ) -> EvalResult<Val> {
     if op == "&&" {
         let lv = eval_expr(l, env, rt, ctx)?;
@@ -1743,8 +2336,12 @@ fn eval_bin(
             _ => Err("|| expects Bool".to_string()),
         };
     }
-    let lv = eval_expr(l, env, rt, ctx)?;
-    let rv = eval_expr(r, env, rt, ctx)?;
+    let operand_expected = match op {
+        "+" | "-" | "/" | "%" => expected,
+        _ => None,
+    };
+    let lv = eval_expr_expected(l, env, rt, ctx, operand_expected)?;
+    let rv = eval_expr_expected(r, env, rt, ctx, operand_expected)?;
     match op {
         "==" => Ok(bool_(val_eq(&lv, &rv))),
         "!=" => Ok(bool_(!val_eq(&lv, &rv))),
@@ -1810,15 +2407,18 @@ fn eval_bin(
             {
                 let width = *width;
                 let result = match op {
-                    "+" => crate::runtime::host_dec_add(*a, *sa, *b, *sb),
-                    "-" => crate::runtime::host_dec_add(*a, *sa, -(*b), *sb),
+                    "+" => lt_interp::host::dec_add((*a, *sa), (*b, *sb)),
+                    "-" => lt_interp::host::dec_sub((*a, *sa), (*b, *sb)),
                     "*" => lt_interp::host::dec_mul((*a, *sa), (*b, *sb)),
                     "/" => lt_interp::host::dec_div((*a, *sa), (*b, *sb)),
                     "%" => lt_interp::host::dec_rem((*a, *sa), (*b, *sb)),
                     _ => unreachable!(),
                 };
                 return match result {
-                    Ok((coef, scale)) => Ok(ok(Val::Decimal { coef, scale, width })),
+                    Ok((coef, scale)) if lt_interp::host::dec_fits(coef, width) => {
+                        Ok(ok(Val::Decimal { coef, scale, width }))
+                    }
+                    Ok(_) => Ok(err(num_error(NumError::Overflow))),
                     Err(e) => Ok(err(num_error(e))),
                 };
             }
@@ -1865,8 +2465,20 @@ pub fn eval_stmts(
     rt: &mut Runtime,
     ctx: &mut CallCtx,
 ) -> EvalResult<ExecResult> {
+    eval_stmts_with_expected(stmts, env, rt, ctx, None, None)
+}
+
+fn eval_stmts_with_expected(
+    stmts: &[Stmt],
+    env: &mut Env,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+    tail_expected: Option<&TypeExpr>,
+    ret_expected: Option<&TypeExpr>,
+) -> EvalResult<ExecResult> {
     let mut last = unit();
-    for s in stmts {
+    for (stmt_idx, s) in stmts.iter().enumerate() {
+        let is_last = stmt_idx + 1 == stmts.len();
         ctx.fuel -= 1;
         if ctx.fuel <= 0 {
             return Err("fuel exhausted".to_string());
@@ -1878,7 +2490,10 @@ pub fn eval_stmts(
                 mutable,
                 e,
             } => {
-                let v = eval_expr(e, env, rt, ctx)?;
+                let rhs_expected = ty
+                    .as_ref()
+                    .or_else(|| if is_last { tail_expected } else { None });
+                let v = eval_expr_expected(e, env, rt, ctx, rhs_expected)?;
                 let v = match ty {
                     Some(t) => coerce_value_to_type(v, t, rt.pkg)?,
                     None => v,
@@ -1908,7 +2523,7 @@ pub fn eval_stmts(
             }
             Stmt::Return(e) => {
                 let v = match e {
-                    Some(expr) => eval_expr(expr, env, rt, ctx)?,
+                    Some(expr) => eval_expr_expected(expr, env, rt, ctx, ret_expected)?,
                     None => unit(),
                 };
                 return Ok(ExecResult { ret: true, v });
@@ -1942,7 +2557,7 @@ pub fn eval_stmts(
                     }
                     env.push();
                     env.declare(var, item, false);
-                    let r = eval_stmts(body, env, rt, ctx);
+                    let r = eval_stmts_with_expected(body, env, rt, ctx, None, ret_expected);
                     env.pop();
                     match r {
                         Ok(r) if r.ret => return Ok(r),
@@ -1965,7 +2580,8 @@ pub fn eval_stmts(
                 last = unit();
             }
             Stmt::Expr(e) => {
-                last = eval_expr(e, env, rt, ctx)?;
+                let stmt_expected = if is_last { tail_expected } else { None };
+                last = eval_expr_expected(e, env, rt, ctx, stmt_expected)?;
             }
             Stmt::Assume(e) => {
                 let v = eval_expr(e, env, rt, ctx)?;
@@ -1983,9 +2599,17 @@ pub fn eval_stmts(
                     Val::Bool(b) => b,
                     _ => return Err("if condition is not Bool".to_string()),
                 };
+                let branch_expected = if is_last { tail_expected } else { None };
                 if b {
                     env.push();
-                    let r = eval_stmts(then_body, env, rt, ctx);
+                    let r = eval_stmts_with_expected(
+                        then_body,
+                        env,
+                        rt,
+                        ctx,
+                        branch_expected,
+                        ret_expected,
+                    );
                     env.pop();
                     let r = r?;
                     if r.ret {
@@ -1994,7 +2618,8 @@ pub fn eval_stmts(
                     last = r.v;
                 } else if let Some(els) = else_body {
                     env.push();
-                    let r = eval_stmts(els, env, rt, ctx);
+                    let r =
+                        eval_stmts_with_expected(els, env, rt, ctx, branch_expected, ret_expected);
                     env.pop();
                     let r = r?;
                     if r.ret {
@@ -2019,7 +2644,7 @@ pub fn eval_stmts(
                         return Err("loop step limit exceeded".to_string());
                     }
                     env.push();
-                    let r = eval_stmts(body, env, rt, ctx);
+                    let r = eval_stmts_with_expected(body, env, rt, ctx, None, ret_expected);
                     env.pop();
                     match r {
                         Ok(r) if r.ret => return Ok(r),
@@ -2055,9 +2680,19 @@ pub fn eval_block_value(
     rt: &mut Runtime,
     ctx: &mut CallCtx,
 ) -> EvalResult<Val> {
+    eval_block_value_expected(stmts, env, rt, ctx, None)
+}
+
+fn eval_block_value_expected(
+    stmts: &[Stmt],
+    env: &Env,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+    expected: Option<&TypeExpr>,
+) -> EvalResult<Val> {
     let mut e = Env::from_parent(env);
     e.push();
-    match eval_stmts(stmts, &mut e, rt, ctx) {
+    match eval_stmts_with_expected(stmts, &mut e, rt, ctx, expected, None) {
         Ok(r) if r.ret => {
             ctx.flow = Some(Flow::Return(r.v));
             flow_error()
@@ -2218,10 +2853,6 @@ pub fn eval_contract(
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),
     }
-}
-
-fn host_dec_add(a: i128, sa: u8, b: i128, sb: u8) -> Result<(i128, u8), NumError> {
-    lt_interp::host::dec_add((a, sa), (b, sb))
 }
 
 fn fixed_from_bits(kind: lt_hir::FixedInt, bits: u128) -> Val {
