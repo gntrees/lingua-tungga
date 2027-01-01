@@ -133,8 +133,11 @@ thin executable/`main`, verification completeness) stay outside Wave 2.
 ### Type alias
 
 - A package-level declaration has the source form `Name [<Generics>] :: Type`.
-  The alias name follows type naming rules; it is a **Type alias**, distinct
-  from a Use declaration alias and a destructuring alias.
+  The alias name follows type naming rules: `PascalCase` with at least one
+  lowercase letter (for example `Url`); uppercase-only names such as `URL`/`ID`
+  are rejected with a diagnostic as reserved for `UPPER_SNAKE_CASE` bindings. It
+  is a **Type alias**, distinct from a Use declaration alias and a destructuring
+  alias.
 - Aliases are **transparent**: the alias and its expanded type are identical for
   checking, equality, ordering, and values. They introduce no nominal type and
   no runtime representation.
@@ -185,7 +188,11 @@ thin executable/`main`, verification completeness) stay outside Wave 2.
 
 - New explicit **Std package**s `hex` and `base64` expose `encode(Bytes) -> Utf8`
   and `decode(Utf8) -> Option<Bytes>`, requiring their Use declarations like
-  other standard packages and supporting receiver sugar.
+  other standard packages and supporting receiver sugar. `Bytes.encode()` and
+  `Utf8.decode()` resolve to `hex` or `base64` only when exactly one of those
+  packages is used in the current package (package aliases and item lists
+  count); importing both is an ambiguity compile error and importing neither is
+  a missing-use/no-method compile error, while explicit qualified calls remain.
 - Hex encoding is lowercase; decoding accepts lowercase and uppercase hex
   digits. Empty input decodes to `Some(empty)`. Odd length, invalid characters,
   whitespace, and `0x`/`0X` prefixes decode to `None`.
@@ -257,16 +264,17 @@ thin executable/`main`, verification completeness) stay outside Wave 2.
 - All portable Wave 1 helpers (`utf8.byte_len`, `utf8.utf16_len`, `utf8.find`,
   `utf8.lines`, `utf8.repeat`, `dict.empty`, `set.is_subset`,
   `set.is_superset`, `set.symmetric_difference`, `int.abs`, `expect.contains`)
-  and all Wave 2 portable helpers (`hex`/`base64` encode/decode, the five
-  `option`/`result` combinators, contextual `utf8.parse`, `utf8.parse_bool`,
-  and `expect.some`/`none`/`ok`/`err` where applicable) are supported by the
-  shared verifier IR interpreter and the five target harness generators, with
-  equivalent semantics to runtimes.
-- Host-only values (`Decimal`, `Bytes`, `JsonNumber`, `parse_decimal`) are
+  and portable Wave 2 helpers (the five `option`/`result` combinators,
+  contextual `utf8.parse`, `utf8.parse_bool`, and `expect.some`/`none`/`ok`/`err`
+  where applicable) are supported by the shared verifier IR interpreter and
+  the five target harness generators, with equivalent semantics to runtimes.
+- Host-only values and Bytes-dependent helpers (`Decimal`, `Bytes`,
+  `JsonNumber`, `parse_decimal`, and `hex`/`base64` `encode`/`decode`) are
   supported in the shared verifier IR interpreter through the shared interpreter
   value model. Target-generated harnesses keep reporting explicit
-  `unknown: unsupported-construct` for host-only constructs and any helper
-  outside the supported fragment; no silent fallback or divergent semantics.
+  `unknown: unsupported-construct` for host-only constructs (including
+  Bytes-dependent `hex`/`base64`) and any helper outside the supported fragment;
+  no silent fallback or divergent semantics.
 - Solver/evaluator handling of helpers remains explicit: expressible helpers
   are encoded, unsupported forms report explicit `unknown` reasons.
 
@@ -326,8 +334,9 @@ the relevant seam.
 - `expect` predicates beyond `some`, `none`, `ok`, `err`.
 - Function values or handles through `lt call`; generic function
   support in `lt call` (existing restriction remains).
-- Host-only value support in the five target-generated verification harnesses
-  (they remain explicit `unknown` in Wave 2).
+- Host-only value support in the five target-generated verification harnesses,
+  including Bytes-dependent `hex`/`base64` (they remain explicit `unknown` in
+  Wave 2).
 - Any IO, environment, or filesystem access in pure-LT config overlays.
 
 ## Further Notes
