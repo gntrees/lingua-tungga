@@ -169,6 +169,20 @@ impl<'a> Lexer<'a> {
 
     // ----------------------------------------------------------- trivia
 
+    /// True when a comment shares its start or end line with non-whitespace
+    /// source code. Standalone comments on their own line(s) are allowed.
+    fn comment_is_inline(&self, start: usize, end: usize) -> bool {
+        let line_start = self.src[..start]
+            .rfind('\n')
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let line_end = self.src[end..]
+            .find('\n')
+            .map(|index| end + index)
+            .unwrap_or(self.src.len());
+        !self.src[line_start..start].trim().is_empty() || !self.src[end..line_end].trim().is_empty()
+    }
+
     /// Skip whitespace and comments. Returns false when at EOF.
     fn skip_trivia(&mut self) -> bool {
         loop {
@@ -184,7 +198,14 @@ impl<'a> Lexer<'a> {
                         }
                         self.bump();
                     }
-                    self.comments.push(Span::new(start.pos, self.pos));
+                    let span = Span::new(start.pos, self.pos);
+                    if self.comment_is_inline(span.start, span.end) {
+                        self.error_at(
+                            start,
+                            "inline comments are not allowed; put the comment on its own line",
+                        );
+                    }
+                    self.comments.push(span);
                 }
                 Some('/') if self.peek_at(1) == Some('*') => {
                     let start = self.mark();
@@ -204,7 +225,14 @@ impl<'a> Lexer<'a> {
                             }
                         }
                     }
-                    self.comments.push(Span::new(start.pos, self.pos));
+                    let span = Span::new(start.pos, self.pos);
+                    if self.comment_is_inline(span.start, span.end) {
+                        self.error_at(
+                            start,
+                            "inline comments are not allowed; put the comment on its own line",
+                        );
+                    }
+                    self.comments.push(span);
                 }
                 _ => return self.peek().is_some(),
             }

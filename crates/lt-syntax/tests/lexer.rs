@@ -176,7 +176,7 @@ fn string_escapes() {
 #[test]
 fn comments_are_skipped() {
     assert_eq!(
-        kinds("// line\nx :: 1 /* inline */ + 2"),
+        kinds("// line\nx :: 1\n/* standalone */\n+ 2"),
         vec![
             TokenKind::Ident("x".into()),
             TokenKind::ColonColon,

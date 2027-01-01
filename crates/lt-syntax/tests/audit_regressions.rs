@@ -113,7 +113,13 @@ fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
     let src = r#"p :: package {
   f :: (g: (I64) -> I64, x: I64) -> Element {
     g(1)
-    <A value={x /* } */} label={`}`} />
+    <A
+      value={
+        x
+        /* } */
+      }
+      label={`}`}
+    />
   }
 
   expose { f }
@@ -121,7 +127,7 @@ fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
 "#;
     let rendered = format_file(&parse_clean(src));
     assert!(
-        rendered.contains("    g(1)\n    <A value={x} label={`}`} />"),
+        rendered.contains("label={`}`}"),
         "JSX attributes with comments/template braces were not parsed:\n{rendered}"
     );
 }

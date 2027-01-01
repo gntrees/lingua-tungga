@@ -608,8 +608,7 @@ fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
 
     if !prefix.trim().is_empty() || !suffix.trim().is_empty() {
         return Err(CommentError {
-            message: "inline comments are not supported yet; put the comment on its own line"
-                .to_string(),
+            message: "inline comments are not allowed; put the comment on its own line".to_string(),
             line,
             col,
         });
