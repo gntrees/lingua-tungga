@@ -430,9 +430,9 @@ JsxText        = { Character - ( "<" | "{" ) } ;
 Identifier     = letter , { letter | digit | "_" } ;
 
 IntLit         = decimal_int
-               | "0x" , hex_digit , { hex_digit | "_" }
-               | "0b" , bin_digit , { bin_digit | "_" }
-               | "0o" , oct_digit , { oct_digit | "_" } ;
+               | "0x" , hex_digit , { [ "_" ] , hex_digit }
+               | "0b" , bin_digit , { [ "_" ] , bin_digit }
+               | "0o" , oct_digit , { [ "_" ] , oct_digit } ;
    (* decimal integers, or lowercase 0x/0b/0o prefixes; `_` only between digits *)
 
 (* Decimal literal: digits.digits, no exponent literal. `1.` is field access,
@@ -442,7 +442,7 @@ IntLit         = decimal_int
    A non-zero digit beyond S is a compile error, never rounded. *)
 DecimalLit     = digit , { digit | "_" } , "." , digit , { digit | "_" } ;
 
-decimal_int    = digit , { digit | "_" } ;
+decimal_int    = digit , { [ "_" ] , digit } ;
 hex_digit      = digit | "a" | "b" | "c" | "d" | "e" | "f"
                | "A" | "B" | "C" | "D" | "E" | "F" ;
 bin_digit      = "0" | "1" ;
@@ -456,7 +456,7 @@ StringLit      = '"' , { StringChar } , '"' ;   (* produces Utf8; \u{0} allowed 
    raw non-ASCII and \u{...} are rejected. *)
 BytesLit       = "b" , '"' , { ByteChar | ByteEscape } , '"' ;
 ByteChar       = printable_ascii - ('"' | "\\") ;
-ByteEscape     = "\\\\" | "\"" | "n" | "r" | "t" | "x" , hex_digit , hex_digit ;
+ByteEscape     = "\\" , ( "\\" | '"' | "n" | "r" | "t" | "x" , hex_digit , hex_digit ) ;
 
 StringChar     = ordinary_char | Escape ;
 

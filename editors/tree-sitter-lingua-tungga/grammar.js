@@ -501,21 +501,21 @@ module.exports = grammar({
 
     try_expression: ($) => prec.left(13, seq($._expression, "?")),
 
-    // Precedence low to high: ||, &&, |, ^, &, == !=, < <= > >=, << >>,
+    // Precedence low to high: ||, &&, == !=, < <= > >=, |, ^, &, << >>,
     // + -, * / %, unary ! - ~, postfix.
     _binary: ($) =>
       choice(
         ...binary($, "||", 1),
         ...binary($, "&&", 2),
-        ...binary($, "|", 3),
-        ...binary($, "^", 4),
-        ...binary($, "&", 5),
-        ...binary($, "==", 6),
-        ...binary($, "!=", 6),
-        ...binary($, "<", 7),
-        ...binary($, "<=", 7),
-        ...binary($, ">", 7),
-        ...binary($, ">=", 7),
+        ...binary($, "==", 3),
+        ...binary($, "!=", 3),
+        ...binary($, "<", 4),
+        ...binary($, "<=", 4),
+        ...binary($, ">", 4),
+        ...binary($, ">=", 4),
+        ...binary($, "|", 5),
+        ...binary($, "^", 6),
+        ...binary($, "&", 7),
         ...binary($, "<<", 8),
         ...binary($, ">>", 8),
         ...binary($, "+", 9),

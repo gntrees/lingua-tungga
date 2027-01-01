@@ -10344,10 +10344,10 @@ impl<'a> Checker<'a> {
                 let haystack = self.check_expr(items[0], None);
                 let haystack = self.resolve_deep(&haystack);
                 let needle_expected = match &haystack {
-                    Ty::Text(TextType::Utf8) => Some(Ty::Text(TextType::Utf8)),
-                    Ty::List(element) | Ty::Set(element) => Some(*(*element).clone()),
-                    Ty::Map(key, _) => Some(*(*key).clone()),
-                    Ty::Dict(_) => Some(Ty::Text(TextType::Utf8)),
+                    Ty::Text(TextType::Utf8) => Ty::Text(TextType::Utf8),
+                    Ty::List(element) | Ty::Set(element) => *(*element).clone(),
+                    Ty::Map(key, _) => *(*key).clone(),
+                    Ty::Dict(_) => Ty::Text(TextType::Utf8),
                     Ty::Error => return Ty::Error,
                     other => {
                         let shown = self.display_ty(other);
@@ -10360,7 +10360,7 @@ impl<'a> Checker<'a> {
                         return Ty::Error;
                     }
                 };
-                if self.type_contains_fnptr(&needle_expected.clone().unwrap_or(Ty::Error)) {
+                if self.type_contains_fnptr(&needle_expected) {
                     self.diag(
                         items[1].span(),
                         "values containing a function or opaque handle cannot be compared"
@@ -10368,15 +10368,13 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Error;
                 }
-                if let Some(expected) = needle_expected {
-                    let ty = self.check_expr(items[1], Some(&expected));
-                    self.expect(
-                        items[1].span(),
-                        &expected,
-                        &ty,
-                        " as the `expect.contains` needle",
-                    );
-                }
+                let ty = self.check_expr(items[1], Some(&needle_expected));
+                self.expect(
+                    items[1].span(),
+                    &needle_expected,
+                    &ty,
+                    " as the `expect.contains` needle",
+                );
                 Ty::Unit
             }
             _ => {

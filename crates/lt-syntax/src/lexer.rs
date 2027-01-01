@@ -751,7 +751,10 @@ impl<'a> Lexer<'a> {
                         self.bump_n(2);
                         self.error_at(
                             mark,
-                            format!("use lowercase `0{prefix}` for {label} integer literals"),
+                            format!(
+                                "use lowercase `0{}` for {label} integer literals",
+                                prefix.to_ascii_lowercase()
+                            ),
                         );
                         while let Some(c) = self.peek() {
                             if c.is_ascii_alphanumeric() || c == '_' {
@@ -952,14 +955,28 @@ impl<'a> Lexer<'a> {
                 Some(c) => {
                     let at = self.mark();
                     self.bump();
-                    self.error_at(
-                        at,
-                        format!(
-                            "bytes literal may only contain printable ASCII or escapes; use `\\x{:02x}` for byte {:#04x}",
-                            c as u32 & 0xff,
-                            c as u32
-                        ),
-                    );
+                    if c.is_ascii() {
+                        self.error_at(
+                            at,
+                            format!(
+                                "bytes literal may only contain printable ASCII or escapes; use `\\x{:02x}` for control byte {:#04x}",
+                                c as u32, c as u32
+                            ),
+                        );
+                    } else {
+                        let mut encoded = [0u8; 4];
+                        let escapes: String = c
+                            .encode_utf8(&mut encoded)
+                            .bytes()
+                            .map(|byte| format!("\\x{byte:02x}"))
+                            .collect();
+                        self.error_at(
+                            at,
+                            format!(
+                                "bytes literal may only contain printable ASCII or escapes; write `{c}` as its UTF-8 bytes `{escapes}`"
+                            ),
+                        );
+                    }
                 }
             }
         }

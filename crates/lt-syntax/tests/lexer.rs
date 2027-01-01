@@ -686,13 +686,19 @@ fn radix_integer_literals_lex_as_integers() {
             errors[0]
         );
     }
-    let (_, errors) = tokenize("0X1");
-    assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(
-        errors[0].message.contains("lowercase `0X`"),
-        "{:?}",
-        errors[0]
-    );
+    for (src, expected) in [
+        ("0X1", "lowercase `0x`"),
+        ("0B1", "lowercase `0b`"),
+        ("0O7", "lowercase `0o`"),
+    ] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains(expected),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
 }
 
 #[test]
@@ -702,6 +708,18 @@ fn bytes_literals_lex_printable_ascii_and_escapes() {
         vec![TokenKind::Bytes(vec![
             b'A', b'\n', b'\\', b'"', b'\t', b'\r', 0, 255
         ])]
+    );
+    let (_, errors) = tokenize(r#"b"é""#);
+    assert!(
+        errors[0].message.contains("`\\xc3\\xa9`"),
+        "{:?}",
+        errors[0]
+    );
+    let (_, errors) = tokenize(r#"b"👍""#);
+    assert!(
+        errors[0].message.contains("`\\xf0\\x9f\\x91\\x8d`"),
+        "{:?}",
+        errors[0]
     );
     for src in [
         r#"b"é""#,
