@@ -65,6 +65,28 @@ func SetDifference[T comparable](left map[T]struct{}, right map[T]struct{}) map[
 	return out
 }
 
+func SetIsSubset[T comparable](left map[T]struct{}, right map[T]struct{}) bool {
+	for item := range left {
+		if _, ok := right[item]; !ok { return false }
+	}
+	return true
+}
+
+func SetIsSuperset[T comparable](left map[T]struct{}, right map[T]struct{}) bool {
+	return SetIsSubset(right, left)
+}
+
+func SetSymmetricDifference[T comparable](left map[T]struct{}, right map[T]struct{}) map[T]struct{} {
+	out := make(map[T]struct{})
+	for item := range left {
+		if _, ok := right[item]; !ok { out[item] = struct{}{} }
+	}
+	for item := range right {
+		if _, ok := left[item]; !ok { out[item] = struct{}{} }
+	}
+	return out
+}
+
 func SetItems[T comparable](value map[T]struct{}) []T {
 	items := make([]T, 0, len(value))
 	for item := range value {
@@ -145,6 +167,26 @@ func (s Set[T]) Difference(other Set[T]) Set[T] {
 		}
 	}
 	return setOf(kept)
+}
+
+func (s Set[T]) IsSubset(other Set[T]) bool {
+	for _, item := range s.Items {
+		if !other.Contains(item) { return false }
+	}
+	return true
+}
+
+func (s Set[T]) IsSuperset(other Set[T]) bool { return other.IsSubset(s) }
+
+func (s Set[T]) SymmetricDifference(other Set[T]) Set[T] {
+	out := make([]T, 0, len(s.Items)+len(other.Items))
+	for _, item := range s.Items {
+		if !other.Contains(item) { out = append(out, item) }
+	}
+	for _, item := range other.Items {
+		if !s.Contains(item) { out = append(out, item) }
+	}
+	return setOf(out)
 }
 
 func (s Set[T]) LtEq(other any) bool {

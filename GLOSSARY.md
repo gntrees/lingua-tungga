@@ -21,6 +21,14 @@ _Avoid_: union, tagged union, algebraic type
 An opaque host-owned value in an **Api** surface; it cannot be inspected, compared, ordered, or displayed.
 _Avoid_: opaque type, pointer, resource id
 
+**Built-in trait**:
+One of `Eq`, `Ord`, or `Display`; a structural capability required by the checker and propagated through generics, never a user-declared trait or a written generic bound.
+_Avoid_: typeclass, trait bound, constraint syntax
+
+**No-result**:
+A procedure or function type whose result is omitted; it produces no value. The checker's internal representation is not a source-level type.
+_Avoid_: `Unit` type, void type
+
 **Receiver function**:
 A package-level procedure whose first parameter is a `struct` or `enum` type, callable directly or with receiver syntax `value.proc(...)`; there is no implicit `self`.
 _Avoid_: method, member function
@@ -96,6 +104,10 @@ _Avoid_: backend, output language
 **Project profile**:
 A named configuration layer that overrides a project's manifest settings when selected for a run of the toolchain.
 _Avoid_: build profile, config profile, target profile, profile
+
+**Build entry**:
+A **Package** identity (`<package>` or `<dependency>/<package>`) selected for a build, explicitly on the command line or through `[build.packages]`, together with the **Target** chosen for it.
+_Avoid_: build root, target package, input file
 
 **Config overlay**:
 A pure, `std`-only Lingua Tungga function (`lt.config.lt` project overlay or `lt.profiles/<name>.lt` profile overlay) that receives a `ConfigContext` and returns a `ConfigOverlay` merged above the static manifest layers.

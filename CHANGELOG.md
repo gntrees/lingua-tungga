@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Wave 1 syntax and helpers.** Integer literals accept `0x`/`0b`/`0o` (`_` between
+  digits, lowercase prefixes); `b"..."` is a core `Bytes` literal with ASCII/`\xHH`
+  escapes; nested struct destructuring supports `Outer { inner: Inner { x as ox }, y }`;
+  Use item lists accept a trailing comma. `utf8` gains `byte_len`, `utf16_len`, `find`,
+  `lines`, and `repeat`; `dict.empty()`, `set.is_subset`/`is_superset`/
+  `symmetric_difference`, `int.abs`, and `expect.contains` are available.
+- **Portable helper semantics and config preflight.** `utf8.trim`/`parse_int` trim ASCII
+  whitespace only, `parse_decimal` rejects surrounding whitespace, `lower`/`upper` are
+  ASCII-only, and `trim_indent` uses canonical Unicode White_Space rules across targets and
+  verification harnesses (ADR-0010). Config overlays preflight unsupported
+  `Decimal`/`Bytes`/JSON helpers and `utf8.parse_decimal` before evaluation.
+
+- **Grouped function-type suffixes in `api` positions.** `((A) -> B)[N]` is a fixed
+  array of thin function pointers and `((A) -> B)?` is the optional form; both are
+  rejected outside `api` positions, and the grammar, guide, and tree-sitter grammar
+  document them.
+
+### Changed
+
+- **Bitwise operators bind above comparisons.** Operator precedence is now `||`, `&&`,
+  `== !=`, `< <= > >=`, `|`, `^`, `&`, `<< >>`, `+ -`, `* / %`, unary, postfix (matching
+  Rust/Go placement).
+- **Inline comments are rejected by the compiler.** `lt check`, `lt build`, `lt test`,
+  and `lt fmt` now agree that comments sharing a line with code (for example
+  `x: I64 // note`) are compile errors; comments on their own line remain valid.
+- **Newline continuation rules are explicit.** Postfix `.` and `?` expressions may continue
+  on a new line, while binding, destructuring, and assignment values must begin on the same
+  line as their `::`, `:=`, or `=` operator.
+
 ## 0.20.0 — 2027-01-01
 
 ### Breaking changes

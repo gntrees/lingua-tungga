@@ -2244,10 +2244,10 @@ impl<'a> Emitter<'a> {
                         Ok(fixed_literal(*kind, bits))
                     }
                     Ty::Int => {
-                        let clean = raw.replace('_', "");
-                        let value = clean
-                            .parse::<i64>()
-                            .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                        let value = lt_hir::parse_integer_magnitude(raw)
+                            .ok()
+                            .and_then(|magnitude| i64::try_from(magnitude).ok())
+                            .ok_or_else(|| format!("invalid integer literal `{raw}`"))?;
                         Ok(int_literal(value))
                     }
                     Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
@@ -2333,10 +2333,18 @@ impl<'a> Emitter<'a> {
                                 Ok(fixed_literal(*kind, bits))
                             }
                             Ty::Int => {
-                                let text = format!("-{}", raw.replace('_', ""));
-                                let value = text.parse::<i64>().map_err(|error| {
-                                    format!("invalid integer literal `{text}`: {error}")
-                                })?;
+                                let value = lt_hir::parse_integer_magnitude(raw)
+                                    .ok()
+                                    .and_then(|magnitude| {
+                                        if magnitude == (i64::MAX as u128) + 1 {
+                                            Some(i64::MIN)
+                                        } else if magnitude <= i64::MAX as u128 {
+                                            Some(-(magnitude as i64))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .ok_or_else(|| format!("invalid integer literal `-{raw}`"))?;
                                 Ok(int_literal(value))
                             }
                             Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(format!("(-({raw}))")),
@@ -2708,7 +2716,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Ty::Int,
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
-            IrExpr::Str { ty, .. } => ty.clone(),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
             IrExpr::Template { ty, .. } => ty.clone(),
@@ -2772,6 +2780,20 @@ impl<'a> Emitter<'a> {
                 Ty::Text(TextType::Utf32) => "crate::lt::Utf32(std::vec::Vec::new())".to_string(),
                 _ => format!("std::string::String::from({})", rust_string(value)),
             },
+            IrExpr::Bytes { value, .. } => {
+                if value.is_empty() {
+                    "crate::lt::Bytes(std::vec::Vec::new())".to_string()
+                } else {
+                    format!(
+                        "crate::lt::Bytes(std::vec![{}])",
+                        value
+                            .iter()
+                            .map(|byte| format!("0x{byte:02x}u8"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
                 let code = ident(name);
@@ -3009,8 +3031,27 @@ impl<'a> Emitter<'a> {
                 self.require_builtin_bounds(*kind, recv_ty, ty, &arg_tys);
                 self.builtin(*kind, receiver, recv_ty, &rendered, ty)
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg)).collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let needle_ty = tys.get(1).cloned().unwrap_or(Ty::Error);
+                    let hay = self.helper_local("haystack");
+                    let needle = self.helper_local("needle");
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("crate::lt::utf8_contains(&({hay}), &({needle}))"),
+                        Ty::List(_) => format!("({hay}).contains(&({needle}))"),
+                        Ty::Set(_) => format!("({hay}).contains(&({needle}))"),
+                        Ty::Map(_, _) => format!("({hay}).contains_key(&({needle}))"),
+                        Ty::Dict(_) => format!("({hay}).get(&({needle})).is_some()"),
+                        _ => "false".to_string(),
+                    };
+                    let disp = self.display_code(&needle_ty, &needle);
+                    return format!(
+                        "{{ let {hay} = {}; let {needle} = {}; if !({cond}) {{ panic!(\"assertion failed: expected container to contain {{}}\", {disp}); }} }}",
+                        rendered[0], rendered[1]
+                    );
+                }
                 match name.as_str() {
                     "true" => format!("assert!({})", rendered[0]),
                     "false" => format!("assert!(!({}))", rendered[0]),
@@ -3359,7 +3400,15 @@ impl<'a> Emitter<'a> {
             | DictContainsKey => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
-            SetInsert | SetRemove | SetContains | SetUnion | SetIntersect | SetDifference
+            SetInsert
+            | SetRemove
+            | SetContains
+            | SetUnion
+            | SetIntersect
+            | SetDifference
+            | SetIsSubset
+            | SetIsSuperset
+            | SetSymmetricDifference
             | SetItems => {
                 if let Ty::Set(inner) = recv_ty {
                     self.require_ty_bound(inner, "std::cmp::Ord");
@@ -3595,6 +3644,11 @@ impl<'a> Emitter<'a> {
                     format!("crate::lt::decimal_parse(&({recv}))")
                 }
             }
+            Builtin::StrByteLen => format!("crate::lt::utf8_byte_len(&({recv}))"),
+            Builtin::StrUtf16Len => format!("crate::lt::utf8_utf16_len(&({recv}))"),
+            Builtin::StrFind => format!("crate::lt::utf8_find(&({recv}), &({}))", arg(0)),
+            Builtin::StrLines => format!("crate::lt::utf8_lines(&({recv}))"),
+            Builtin::StrRepeat => format!("crate::lt::utf8_repeat(&({recv}), {})", arg(0)),
             Builtin::IntAdd => format!("crate::lt::int_add({recv}, {})", arg(0)),
             Builtin::IntSub => format!("crate::lt::int_sub({recv}, {})", arg(0)),
             Builtin::IntMul => format!("crate::lt::int_mul({recv}, {})", arg(0)),
@@ -3627,6 +3681,7 @@ impl<'a> Emitter<'a> {
                 arg(0)
             ),
             Builtin::FixedNeg(k) => format!("crate::lt::fixed::{}::neg({recv})", fixed_module(k)),
+            Builtin::FixedAbs(k) => format!("crate::lt::fixed::{}::abs({recv})", fixed_module(k)),
             Builtin::FixedBitAnd(k) => format!(
                 "crate::lt::fixed::{}::bit_and({recv}, {})",
                 fixed_module(k),
@@ -4095,6 +4150,12 @@ impl<'a> Emitter<'a> {
                     arg(0)
                 )
             }
+            Builtin::SetIsSubset => format!("({recv}).is_subset(&{})", arg(0)),
+            Builtin::SetIsSuperset => format!("({recv}).is_superset(&{})", arg(0)),
+            Builtin::SetSymmetricDifference => format!(
+                "({recv}).symmetric_difference(&{}).cloned().collect::<std::collections::BTreeSet<_>>()",
+                arg(0)
+            ),
             Builtin::SetItems => format!("({recv}).iter().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::MapEntries | Builtin::DictEntries => {
                 let entry = list_elem(result_ty);
@@ -4649,6 +4710,7 @@ fn walk_expr(
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::BindingRef { .. }
@@ -4788,7 +4850,7 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::Decimal(_) => Ty::Decimal,
         IrExpr::DecimalFixed { ty, .. } => ty.clone(),
-        IrExpr::Str { ty, .. } => ty.clone(),
+        IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => ty.clone(),
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,
         IrExpr::ToStr { out, .. } => out.clone(),

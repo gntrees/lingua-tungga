@@ -225,6 +225,22 @@ fn eval_fixed_neg(kind: FixedInt, receiver: Val, ty: &Ty) -> EvalResult<Val> {
     wrap_arith_result(ty, checked_neg(target, a).map(|v| fixed(target, v)))
 }
 
+fn eval_fixed_abs(kind: FixedInt, receiver: Val, ty: &Ty) -> EvalResult<Val> {
+    let target = int_type_of(kind);
+    let a = fixed_operand(&receiver, target)?;
+    let result = match a {
+        IntValue::Signed(n) => {
+            if n == target.min_i128() {
+                Err(NumError::Overflow)
+            } else {
+                Ok(IntValue::Signed(n.abs()))
+            }
+        }
+        IntValue::Unsigned(u) => Ok(IntValue::Unsigned(u)),
+    };
+    wrap_arith_result(ty, result.map(|v| fixed(target, v)))
+}
+
 fn eval_int_bin(op: BinOp, a: Val, b: Val, ty: &Ty) -> EvalResult<Val> {
     let x = match a {
         Val::Int(v) => v,
@@ -553,19 +569,50 @@ pub fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
                 )),
             }
         }
+        "contains" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "expect.contains expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let found = match &args[0] {
+                Val::Str(text) => matches!(&args[1], Val::Str(needle) if text.contains(needle)),
+                Val::List(items) | Val::Set(items) => {
+                    items.iter().any(|item| val_eq(item, &args[1]))
+                }
+                Val::Map(entries) | Val::Dict(entries) => {
+                    entries.iter().any(|(key, _)| val_eq(key, &args[1]))
+                }
+                _ => return Err("expect.contains expects a container or Utf8 haystack".to_string()),
+            };
+            if found {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: container does not contain {}",
+                    pretty(&args[1])
+                ))
+            }
+        }
         other => Err(unsupported(format!("expect.{}", other))),
     }
 }
 
 fn eval_predicate_int_literal(raw: &str, ty: &Ty, negated: bool) -> EvalResult<Val> {
-    let text = if negated {
-        let trimmed = raw.strip_prefix('-').unwrap_or(raw);
-        format!("-{trimmed}")
+    let (raw_negated, digits) = if let Some(rest) = raw.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = raw.strip_prefix('+') {
+        (false, rest)
     } else {
-        raw.to_string()
+        (false, raw)
     };
-    let lit = IntLit::parse_decimal(&text)
-        .ok_or_else(|| format!("invalid predicate integer literal `{text}`"))?;
+    let magnitude = lt_hir::parse_integer_magnitude(digits)
+        .map_err(|_| format!("invalid predicate integer literal `{raw}`"))?;
+    let lit = IntLit {
+        neg: (raw_negated ^ negated) && magnitude != 0,
+        mag: magnitude,
+    };
     if let Ty::Fixed(kind) = ty {
         let target = int_type_of(*kind);
         let value = lit
@@ -1288,6 +1335,7 @@ fn eval_ir_expr(
         IrExpr::FixedInt { ty, bits } => Ok(fixed_value(*ty, *bits)),
         IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => Err(unsupported("decimal")),
         IrExpr::Str { value, .. } => Ok(str_(value)),
+        IrExpr::Bytes { .. } => Err(unsupported("bytes")),
         IrExpr::Bool(b) => Ok(bool_(*b)),
         IrExpr::List { items, .. } => {
             let mut out = Vec::with_capacity(items.len());
@@ -1815,6 +1863,7 @@ fn eval_builtin(
         Builtin::FixedDiv(k) => eval_fixed_bin(BinOp::Div, *k, receiver, &args, ty),
         Builtin::FixedRem(k) => eval_fixed_bin(BinOp::Rem, *k, receiver, &args, ty),
         Builtin::FixedNeg(k) => eval_fixed_neg(*k, receiver, ty),
+        Builtin::FixedAbs(k) => eval_fixed_abs(*k, receiver, ty),
         Builtin::IntAdd | Builtin::IntSub | Builtin::IntMul | Builtin::IntDiv | Builtin::IntRem => {
             let op = match kind {
                 Builtin::IntAdd => BinOp::Add,
@@ -2120,6 +2169,11 @@ fn eval_builtin_method(
         StrReplace => call_method_named(rt, receiver, "replace", &args, ctx),
         StrParseInt => call_method_named(rt, receiver, "parse_int", &args, ctx),
         StrParseDecimal => call_method_named(rt, receiver, "parse_decimal", &args, ctx),
+        StrByteLen => call_method_named(rt, receiver, "byte_len", &args, ctx),
+        StrUtf16Len => call_method_named(rt, receiver, "utf16_len", &args, ctx),
+        StrFind => call_method_named(rt, receiver, "find", &args, ctx),
+        StrLines => call_method_named(rt, receiver, "lines", &args, ctx),
+        StrRepeat => call_method_named(rt, receiver, "repeat", &args, ctx),
         StrChar => call_method_named(rt, receiver, "get", &args, ctx),
         ListLen | ArrayLen => call_method_named(rt, receiver, "len", &args, ctx),
         ListGet | ArrayGet => call_method_named(rt, receiver, "get", &args, ctx),
@@ -2163,6 +2217,11 @@ fn eval_builtin_method(
         SetUnion => call_method_named(rt, receiver, "union", &args, ctx),
         SetIntersect => call_method_named(rt, receiver, "intersect", &args, ctx),
         SetDifference => call_method_named(rt, receiver, "difference", &args, ctx),
+        SetIsSubset => call_method_named(rt, receiver, "is_subset", &args, ctx),
+        SetIsSuperset => call_method_named(rt, receiver, "is_superset", &args, ctx),
+        SetSymmetricDifference => {
+            call_method_named(rt, receiver, "symmetric_difference", &args, ctx)
+        }
         OptionIsSome => call_method_named(rt, receiver, "is_some", &args, ctx),
         OptionIsNone => call_method_named(rt, receiver, "is_none", &args, ctx),
         OptionUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),

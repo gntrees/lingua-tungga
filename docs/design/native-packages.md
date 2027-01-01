@@ -88,7 +88,7 @@ fs :: native {
   MAX_PATH: U64
 
   read :: (path: Utf8) -> Result<Utf8, IoError>
-  write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
+  write :: (path: Utf8, text: Utf8) -> Result<Bool, IoError>
 
   expose { IoError, MAX_PATH, read, write }
 }

@@ -1718,6 +1718,43 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrPredicate::Unary { op, value, .. } => {
+                if matches!(op, UnOp::Neg) {
+                    if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                        match ty {
+                            Ty::Fixed(kind) => {
+                                if kind.bits() > 64 {
+                                    return Err(format!(
+                                        "negation of `{kind:?}` is not supported in a predicate"
+                                    ));
+                                }
+                                let bits = kind.parse_literal(raw, true).map_err(|error| {
+                                    format!("invalid integer literal `-{raw}`: {error}")
+                                })?;
+                                return Ok(go_fixed_literal(*kind, bits));
+                            }
+                            Ty::Int => {
+                                let value = lt_hir::parse_integer_magnitude(raw)
+                                    .ok()
+                                    .and_then(|magnitude| {
+                                        if magnitude == (i64::MAX as u128) + 1 {
+                                            Some(i64::MIN)
+                                        } else if magnitude <= i64::MAX as u128 {
+                                            Some(-(magnitude as i64))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .ok_or_else(|| format!("invalid integer literal `-{raw}`"))?;
+                                return Ok(if value == i64::MIN {
+                                    "int64(-9223372036854775808)".to_string()
+                                } else {
+                                    format!("int64({value})")
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
@@ -2002,7 +2039,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
-            IrExpr::Str { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
             IrExpr::FnCall { ty, .. }
@@ -3343,6 +3380,21 @@ impl<'a> Emitter<'a> {
                     _ => quote(value),
                 },
             },
+            IrExpr::Bytes { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: if value.is_empty() {
+                    "[]byte{}".to_string()
+                } else {
+                    format!(
+                        "[]byte{{{}}}",
+                        value
+                            .iter()
+                            .map(|byte| format!("0x{byte:02x}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+            },
             IrExpr::Bool(value) => Frag {
                 prelude: Vec::new(),
                 code: value.to_string(),
@@ -3693,7 +3745,7 @@ impl<'a> Emitter<'a> {
                 };
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3703,6 +3755,40 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    // Evaluate both arguments once, left to right, so the
+                    // needle is not repeated by the condition and message.
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}{hay} := {}", rendered[0]));
+                    prelude.push(format!("{pad}{needle} := {}", rendered[1]));
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("lt.Utf8Contains({hay}, {needle})"),
+                        Ty::List(_) => format!("lt.ListContains({hay}, {needle})"),
+                        Ty::Set(inner) => {
+                            if self.native_key(inner) {
+                                format!("lt.SetContains({hay}, {needle})")
+                            } else {
+                                format!("{hay}.Contains({needle})")
+                            }
+                        }
+                        Ty::Map(key, _) => {
+                            if self.native_key(key) {
+                                format!("lt.MapContainsKey({hay}, {needle})")
+                            } else {
+                                format!("{hay}.ContainsKey({needle})")
+                            }
+                        }
+                        Ty::Dict(_) => format!("{hay}.ContainsKey({needle})"),
+                        _ => "false".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("lt.ExpectContains({cond}, {needle})"),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "ExpectEqual",
                     "not_equal" => "ExpectNotEqual",
@@ -4321,6 +4407,12 @@ impl<'a> Emitter<'a> {
                 }
                 format!("lt.DecimalParse(string({recv}))")
             }
+            Builtin::StrByteLen => format!("lt.Utf8ByteLen({recv})"),
+            Builtin::StrUtf16Len => format!("lt.Utf8Utf16Len({recv})"),
+            Builtin::StrFind => format!("lt.Utf8Find({recv}, {})", args.join(", ")),
+            Builtin::StrLines => format!("lt.Utf8Lines({recv})"),
+            Builtin::StrRepeat => format!("lt.Utf8Repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => go_fixed_abs(k, recv),
             Builtin::IntAdd => format!("lt.IntAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.IntSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.IntMul({recv}, {})", args.join(", ")),
@@ -4645,6 +4737,27 @@ impl<'a> Emitter<'a> {
                     format!("{recv}.Difference({})", args.join(", "))
                 }
             }
+            Builtin::SetIsSubset => {
+                if set_native {
+                    format!("lt.SetIsSubset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.IsSubset({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSuperset => {
+                if set_native {
+                    format!("lt.SetIsSuperset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.IsSuperset({})", args.join(", "))
+                }
+            }
+            Builtin::SetSymmetricDifference => {
+                if set_native {
+                    format!("lt.SetSymmetricDifference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.SymmetricDifference({})", args.join(", "))
+                }
+            }
             Builtin::MapLen => {
                 if map_native {
                     format!("lt.MapLen({recv})")
@@ -4964,6 +5077,7 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. } => false,
     }
@@ -5198,6 +5312,16 @@ fn go_fixed_neg(kind: FixedInt, recv: &str) -> String {
     } else {
         let prefix = if kind.signed() { "I128" } else { "U128" };
         format!("lt.{prefix}Neg({recv})")
+    }
+}
+
+fn go_fixed_abs(kind: FixedInt, recv: &str) -> String {
+    if kind.bits() <= 64 {
+        let sign = if kind.signed() { "Signed" } else { "Unsigned" };
+        format!("lt.FixedAbs{sign}({recv}, {})", kind.bits())
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}Abs({recv})")
     }
 }
 

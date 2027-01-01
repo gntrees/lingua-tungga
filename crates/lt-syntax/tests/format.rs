@@ -599,8 +599,8 @@ fn comment_before_a_multi_import_stays_before_the_line() {
 #[test]
 fn formatter_rejects_comments_inside_import_specs_and_items() {
     for src in [
-        "a :: package {\n  list, // between specs\n  map :: use\n}\n",
-        "a :: package {\n  list { A, // between items\n  B } :: use\n}\n",
+        "a :: package {\n  list,\n  // between specs\n  map :: use\n}\n",
+        "a :: package {\n  list { A,\n  // between items\n  B } :: use\n}\n",
     ] {
         let lexed = lt_syntax::tokenize_full(src);
         let out = parse(src);
@@ -611,6 +611,15 @@ fn formatter_rejects_comments_inside_import_specs_and_items() {
             "{error:?}"
         );
     }
+    let inline = "a :: package {\n  list, // between specs\n  map :: use\n}\n";
+    let lexed = lt_syntax::tokenize_full(inline);
+    let out = parse(inline);
+    let error =
+        lt_syntax::format_file_with_comments(&out.file, inline, &lexed.comments).unwrap_err();
+    assert!(
+        error.message.contains("inline comments are not allowed"),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -793,4 +802,40 @@ fn abi_formatting_never_prints_a_boundary_mode() {
         "expected canonical abi header, got:\n{formatted}"
     );
     assert!(!formatted.contains("convert"), "{formatted}");
+}
+
+#[test]
+fn radix_spelling_and_trailing_use_comma_format_canonically() {
+    let src = "a :: package {\n  list { List, } :: use \"std\"\n  f :: () -> I64 {\n    0xFF + 0b1010 + 0o17\n  }\n\n  expose { f }\n}\n";
+    let expected = "a :: package {\n  list { List } :: use \"std\"\n\n  f :: () -> I64 {\n    0xFF + 0b1010 + 0o17\n  }\n\n  expose { f }\n}\n";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn bitwise_precedence_parenthesizes_only_when_needed() {
+    let src = "a :: package {\n  f :: (x: I64, y: I64) -> Bool {\n    x & y == 0\n  }\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}
+
+#[test]
+fn bytes_literals_format_canonically_and_idempotently() {
+    let src = r#"a :: package {
+  B :: b"\x41\n\xff"
+}
+"#;
+    let expected = r#"a :: package {
+  B :: b"A\n\xff"
+}
+"#;
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn nested_struct_destructuring_formats_canonically() {
+    let src = "a :: package {\n  f :: (t: Tagged) {\n    Tagged { point: Point { x as px, y }, label } :: t\n  }\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
 }

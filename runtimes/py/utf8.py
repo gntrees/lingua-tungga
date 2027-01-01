@@ -307,27 +307,64 @@ def utf8_chars(value: str) -> list[str]:
     return list(value)
 
 
+_ASCII_WS = " \t\n\r"
+
+
+def _trim_ascii(value: str) -> str:
+    return value.strip(_ASCII_WS)
+
+
+def _is_unicode_whitespace(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x0009 <= cp <= 0x000D
+        or cp == 0x0020
+        or cp == 0x0085
+        or cp == 0x00A0
+        or cp == 0x1680
+        or 0x2000 <= cp <= 0x200A
+        or cp in (0x2028, 0x2029, 0x202F, 0x205F, 0x3000)
+    )
+
+
+def _is_blank_line(line: str) -> bool:
+    return all(_is_unicode_whitespace(ch) for ch in line)
+
+
+def _leading_whitespace_count(line: str) -> int:
+    count = 0
+    for ch in line:
+        if not _is_unicode_whitespace(ch):
+            break
+        count += 1
+    return count
+
+
 def utf8_trim(value: str) -> str:
-    return value.strip()
+    return _trim_ascii(value)
 
 
 def utf8_trim_indent(value: str) -> str:
     lines = value.split("\n")
     if lines and lines[0] == "":
         lines = lines[1:]
-    while lines and lines[-1].strip() == "":
+    while lines and _is_blank_line(lines[-1]):
         lines.pop()
-    indents = [len(line) - len(line.lstrip()) for line in lines if line.strip() != ""]
-    indent = min(indents, default=0)
-    return "\n".join(line[indent:] for line in lines)
+    non_blank = [line for line in lines if not _is_blank_line(line)]
+    common = min((_leading_whitespace_count(line) for line in non_blank), default=0)
+    return "\n".join(line[common:] for line in lines)
 
 
 def utf8_lower(value: str) -> str:
-    return value.lower()
+    return "".join(
+        chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in value
+    )
 
 
 def utf8_upper(value: str) -> str:
-    return value.upper()
+    return "".join(
+        chr(ord(ch) - 32) if "a" <= ch <= "z" else ch for ch in value
+    )
 
 
 def utf8_split(value: str, separator: str) -> list[str]:
@@ -352,12 +389,54 @@ def utf8_replace(value: str, old: str, new: str) -> str:
     return value.replace(old, new) if old else value
 
 
+def utf8_byte_len(value: str) -> int:
+    return len(value.encode("utf-8"))
+
+
+def utf8_utf16_len(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
+
+
+def utf8_find(value: str, needle: str) -> Opt[int]:
+    if needle == "":
+        return Some(0)
+    index = value.find(needle)
+    if index < 0:
+        return None_()
+    return Some(index)
+
+
+def utf8_lines(value: str) -> list[str]:
+    if value == "":
+        return []
+    parts = value.split("\n")
+    if value.endswith("\n"):
+        parts.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in parts]
+
+
+def utf8_repeat(value: str, count: int) -> str:
+    length = utf8_byte_len(value)
+    if length == 0 or count == 0:
+        return ""
+    max_repeat_bytes = (1 << 53) - 1
+    if count > max_repeat_bytes // length:
+        raise OverflowError("utf8.repeat length overflow")
+    return value * count
+
+
 def utf8_parse_int(value: str) -> Opt[int]:
-    text = value.strip()
+    text = _trim_ascii(value)
+    negative = text[:1] == "-"
     digits = text[1:] if text[:1] in ("+", "-") else text
     if not digits or not all(char in "0123456789" for char in digits):
         return None_()
-    parsed = int(text)
+    # Bound the digit count before calling int(): Python 3.11+ rejects very
+    # long digit strings with ValueError instead of parsing them.
+    significant = digits.lstrip("0") or "0"
+    if len(significant) > 19:
+        return None_()
+    parsed = -int(significant) if negative else int(significant)
     if parsed < -(1 << 63) or parsed > (1 << 63) - 1:
         return None_()
     return Some(parsed)
@@ -378,12 +457,16 @@ __all__ = [
     "text_to_bytes_option",
     "text_validate",
     "validate_text",
+    "utf8_byte_len",
     "utf8_chars",
     "utf8_contains",
     "utf8_ends_with",
+    "utf8_find",
     "utf8_len",
+    "utf8_lines",
     "utf8_lower",
     "utf8_parse_int",
+    "utf8_repeat",
     "utf8_replace",
     "utf8_slice",
     "utf8_split",
@@ -391,6 +474,7 @@ __all__ = [
     "utf8_trim",
     "utf8_trim_indent",
     "utf8_upper",
+    "utf8_utf16_len",
     "boundary_text",
 ]
 

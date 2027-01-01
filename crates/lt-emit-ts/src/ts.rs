@@ -918,7 +918,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
-            IrExpr::Str { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
             IrExpr::Template { ty, .. } => Some(ty.clone()),
@@ -3114,6 +3114,21 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: quote(value),
             },
+            IrExpr::Bytes { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: if value.is_empty() {
+                    "new Uint8Array()".to_string()
+                } else {
+                    format!(
+                        "new Uint8Array([{}])",
+                        value
+                            .iter()
+                            .map(|byte| byte.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+            },
             IrExpr::Bool(value) => Frag {
                 prelude: Vec::new(),
                 code: value.to_string(),
@@ -3477,7 +3492,7 @@ impl<'a> Emitter<'a> {
                 let code = self.builtin(*kind, &recv.code, recv_ty, &rendered, ty);
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3487,6 +3502,26 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}const {hay} = {};", rendered[0]));
+                    prelude.push(format!("{pad}const {needle} = {};", rendered[1]));
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("lt.utf8Contains({hay}, {needle})"),
+                        Ty::List(_) => format!("lt.listContains({hay}, {needle})"),
+                        Ty::Set(_) => format!("lt.setContains({hay}, {needle})"),
+                        Ty::Map(_, _) => format!("lt.mapContainsKey({hay}, {needle})"),
+                        Ty::Dict(_) => format!("lt.dictContainsKey({hay}, {needle})"),
+                        _ => "false".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("lt.expectContains({cond}, {needle})"),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "expectEqual",
                     "not_equal" => "expectNotEqual",
@@ -4000,6 +4035,12 @@ impl<'a> Emitter<'a> {
                 }
                 format!("lt.decimalParse({recv})")
             }
+            Builtin::StrByteLen => format!("lt.utf8ByteLen({recv})"),
+            Builtin::StrUtf16Len => format!("lt.utf8Utf16Len({recv})"),
+            Builtin::StrFind => format!("lt.utf8Find({recv}, {})", args.join(", ")),
+            Builtin::StrLines => format!("lt.utf8Lines({recv})"),
+            Builtin::StrRepeat => format!("lt.utf8Repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => format!("lt.{}", ts_fixed_un("fixedAbs", k, recv)),
             Builtin::IntAdd => format!("lt.intAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.intSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.intMul({recv}, {})", args.join(", ")),
@@ -4186,6 +4227,11 @@ impl<'a> Emitter<'a> {
             Builtin::SetUnion => format!("lt.setUnion({recv}, {})", args.join(", ")),
             Builtin::SetIntersect => format!("lt.setIntersect({recv}, {})", args.join(", ")),
             Builtin::SetDifference => format!("lt.setDifference({recv}, {})", args.join(", ")),
+            Builtin::SetIsSubset => format!("lt.setIsSubset({recv}, {})", args.join(", ")),
+            Builtin::SetIsSuperset => format!("lt.setIsSuperset({recv}, {})", args.join(", ")),
+            Builtin::SetSymmetricDifference => {
+                format!("lt.setSymmetricDifference({recv}, {})", args.join(", "))
+            }
             Builtin::MapLen => format!("lt.mapLen({recv})"),
             Builtin::MapGet => format!("lt.mapGet({recv}, {})", args.join(", ")),
             Builtin::MapInsert => format!("lt.mapInsert({recv}, {})", args.join(", ")),

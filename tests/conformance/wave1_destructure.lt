@@ -1,0 +1,31 @@
+wave1_destructure :: package {
+  expect :: use "std"
+
+  Point :: struct {
+    x: I64
+    y: I64
+  }
+
+  Tagged :: struct {
+    point: Point
+    label: Utf8
+  }
+
+  sum :: (t: Tagged) -> I64 {
+    Tagged { point: Point { x as px, y }, label } :: t
+    if px == 2 { y } else { 0 }
+  }
+
+  bump :: (t: Tagged) -> I64 {
+    Tagged { point: Point { x as px, y }, label } := t
+    px = y
+    label = "changed"
+    if label == "changed" { px } else { 0 }
+  }
+
+  nested_destructuring_works :: test {
+    value :: Tagged(point: Point(x: 2, y: 3), label: "a")
+    expect.eq(sum(value), 3)
+    expect.eq(bump(value), 3)
+  }
+}

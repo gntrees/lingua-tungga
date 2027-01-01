@@ -1115,7 +1115,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
-            IrExpr::Str { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
             IrExpr::Template { ty, .. } => Some(ty.clone()),
@@ -3270,6 +3270,19 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: quote(value),
             },
+            IrExpr::Bytes { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: if value.is_empty() {
+                    "b\"\"".to_string()
+                } else {
+                    let mut text = String::from("b\"");
+                    for byte in value {
+                        text.push_str(&format!("\\x{byte:02x}"));
+                    }
+                    text.push('"');
+                    text
+                },
+            },
             IrExpr::Bool(value) => Frag {
                 prelude: Vec::new(),
                 code: if *value { "True" } else { "False" }.to_string(),
@@ -3700,7 +3713,7 @@ impl<'a> Emitter<'a> {
                 let code = self.with_named_type_metadata(ty, built);
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3710,6 +3723,38 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let pad = indent(level);
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    prelude.push(format!("{pad}{hay} = {}", rendered[0]));
+                    prelude.push(format!("{pad}{needle} = {}", rendered[1]));
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("_lt.utf8_contains({hay}, {needle})"),
+                        Ty::List(_) => format!("_lt.list_contains({hay}, {needle})"),
+                        Ty::Set(inner) => {
+                            if self.native_key(inner) {
+                                format!("_lt.set_contains({hay}, {needle})")
+                            } else {
+                                format!("{hay}.contains({needle})")
+                            }
+                        }
+                        Ty::Map(key, _) => {
+                            if self.native_key(key) {
+                                format!("_lt.map_contains_key({hay}, {needle})")
+                            } else {
+                                format!("{hay}.contains_key({needle})")
+                            }
+                        }
+                        Ty::Dict(_) => format!("_lt.dict_contains_key({hay}, {needle})"),
+                        _ => "False".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("_lt.expect_contains({cond}, {needle})"),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "expect_equal",
                     "not_equal" => "expect_not_equal",
@@ -4289,6 +4334,12 @@ impl<'a> Emitter<'a> {
                 }
                 format!("_lt.decimal_parse({recv})")
             }
+            Builtin::StrByteLen => format!("_lt.utf8_byte_len({recv})"),
+            Builtin::StrUtf16Len => format!("_lt.utf8_utf16_len({recv})"),
+            Builtin::StrFind => format!("_lt.utf8_find({recv}, {})", args.join(", ")),
+            Builtin::StrLines => format!("_lt.utf8_lines({recv})"),
+            Builtin::StrRepeat => format!("_lt.utf8_repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => format!("_lt.fixed_abs({recv}, {})", fixed_meta(k)),
             Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("_lt.int_mul({recv}, {})", args.join(", ")),
@@ -4523,6 +4574,27 @@ impl<'a> Emitter<'a> {
                     format!("_lt.set_difference({recv}, {})", args.join(", "))
                 } else {
                     format!("{recv}.difference({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSubset => {
+                if set_native {
+                    format!("_lt.set_is_subset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.is_subset({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSuperset => {
+                if set_native {
+                    format!("_lt.set_is_superset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.is_superset({})", args.join(", "))
+                }
+            }
+            Builtin::SetSymmetricDifference => {
+                if set_native {
+                    format!("_lt.set_symmetric_difference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.symmetric_difference({})", args.join(", "))
                 }
             }
             Builtin::MapLen => {

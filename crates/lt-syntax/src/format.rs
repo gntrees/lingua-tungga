@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
-use crate::span::Span;
+use crate::lexer::{inline_comment_flags, INLINE_COMMENT_MESSAGE};
+use crate::span::{line_cols_at, Span};
 use crate::token::TokenKind;
 
 pub const WIDTH: usize = 100;
@@ -116,28 +117,32 @@ impl Attachment {
                     .map(|import| import.group_span.unwrap_or(import.span)),
             );
         }
-        for span in comments {
+        let inline_comments = inline_comment_flags(src, comments);
+        let comment_offsets: Vec<usize> = comments.iter().map(|span| span.start).collect();
+        let comment_positions = line_cols_at(src, &comment_offsets);
+        for (comment_index, span) in comments.iter().enumerate() {
             let offset = span.start;
+            let pos = comment_positions[comment_index];
+            if inline_comments[comment_index] {
+                return Err(CommentError {
+                    message: INLINE_COMMENT_MESSAGE.to_string(),
+                    line: pos.line,
+                    col: pos.col,
+                });
+            }
             if import_spans
                 .iter()
                 .any(|import_span| import_span.start < offset && offset < import_span.end)
             {
-                let line = src[..offset].matches('\n').count() as u32 + 1;
-                let col = src[..offset]
-                    .rsplit_once('\n')
-                    .map_or(&src[..offset], |(_, rest)| rest)
-                    .chars()
-                    .count() as u32
-                    + 1;
                 return Err(CommentError {
                     message:
                         "comments inside an import declaration are not supported; put the comment on its own line before the declaration"
                             .to_string(),
-                    line,
-                    col,
+                    line: pos.line,
+                    col: pos.col,
                 });
             }
-            let text = normalize_comment(src, *span)?;
+            let text = normalize_comment(src, *span);
 
             let container = containers
                 .iter()
@@ -569,6 +574,7 @@ impl<'a> Collector<'a> {
             Expr::Int { .. }
             | Expr::Decimal { .. }
             | Expr::Str { .. }
+            | Expr::Bytes { .. }
             | Expr::Bool { .. }
             | Expr::NoneLit { .. }
             | Expr::Ident { .. } => {}
@@ -591,41 +597,20 @@ impl<'a> Collector<'a> {
     }
 }
 
-fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
+fn normalize_comment(src: &str, span: Span) -> String {
     let text = &src[span.start..span.end];
-    let line_start = src[..span.start]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let prefix = &src[line_start..span.start];
-    let line_end = src[span.end..]
-        .find('\n')
-        .map(|index| span.end + index)
-        .unwrap_or(src.len());
-    let suffix = &src[span.end..line_end];
-    let col = src[line_start..span.start].chars().count() as u32 + 1;
-    let line = src[..span.start].matches('\n').count() as u32 + 1;
-
-    if !prefix.trim().is_empty() || !suffix.trim().is_empty() {
-        return Err(CommentError {
-            message: "inline comments are not supported yet; put the comment on its own line"
-                .to_string(),
-            line,
-            col,
-        });
-    }
 
     if let Some(rest) = text.strip_prefix("//") {
         // Keep `///` (and longer runs of slashes) intact.
         if rest.starts_with('/') {
-            return Ok(format!("//{}", rest.trim_end()));
+            return format!("//{}", rest.trim_end());
         }
         let content = rest.trim();
-        return Ok(if content.is_empty() {
+        return if content.is_empty() {
             "//".to_string()
         } else {
             format!("// {content}")
-        });
+        };
     }
 
     let inner = text
@@ -635,11 +620,11 @@ fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
     let lines: Vec<&str> = inner.lines().collect();
     if lines.len() <= 1 {
         let content = inner.trim();
-        return Ok(if content.is_empty() {
+        return if content.is_empty() {
             "/**/".to_string()
         } else {
             format!("/* {content} */")
-        });
+        };
     }
 
     let mut contents: Vec<String> = lines
@@ -671,7 +656,7 @@ fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
     }
     out.push('\n');
     out.push_str(" */");
-    Ok(out)
+    out
 }
 
 /// Grouping helpers for imports: declarations are the output lines. Specs of
@@ -1337,18 +1322,12 @@ impl Formatter<'_> {
                 value,
                 ..
             } => {
-                let rendered: Vec<String> = fields
-                    .iter()
-                    .map(|(field, alias)| match alias {
-                        Some(alias) if alias != field => format!("{field} as {alias}"),
-                        _ => field.clone(),
-                    })
-                    .collect();
+                let rendered = destructure_fields_text(fields);
                 let op = if *mutable { ":=" } else { "::" };
                 format!(
                     "{} {{ {} }} {op} {}",
                     path.join("."),
-                    rendered.join(", "),
+                    rendered,
                     self.expr(value, indent)
                 )
             }
@@ -1416,6 +1395,7 @@ impl Formatter<'_> {
         match value {
             Expr::Int { raw, .. } | Expr::Decimal { raw, .. } => raw.clone(),
             Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
+            Expr::Bytes { value, .. } => format!("b\"{}\"", escape_bytes(value)),
             Expr::Bool { value, .. } => value.to_string(),
             Expr::NoneLit { .. } => "None".to_string(),
             Expr::Ident { name, .. } => name.clone(),
@@ -1543,11 +1523,11 @@ impl Formatter<'_> {
                 let prec = match op {
                     BinOp::Or => 1,
                     BinOp::And => 2,
-                    BinOp::BitOr => 3,
-                    BinOp::BitXor => 4,
-                    BinOp::BitAnd => 5,
-                    BinOp::Eq | BinOp::Ne => 6,
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 7,
+                    BinOp::Eq | BinOp::Ne => 3,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+                    BinOp::BitOr => 5,
+                    BinOp::BitXor => 6,
+                    BinOp::BitAnd => 7,
                     BinOp::Shl | BinOp::Shr => 8,
                     BinOp::Add | BinOp::Sub => 9,
                     BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
@@ -1784,9 +1764,19 @@ fn generics_text(generics: &[String]) -> String {
 }
 
 fn type_text(ty: &Type) -> String {
+    let has_suffix = !ty.array_dims.is_empty() || ty.optional;
     let mut out = if ty.is_fn {
         let args: Vec<String> = ty.args.iter().map(type_text).collect();
-        format!("({})", args.join(", "))
+        let mut fn_text = format!("({})", args.join(", "));
+        if let Some(ret) = &ty.ret {
+            fn_text.push_str(" -> ");
+            fn_text.push_str(&type_text(ret));
+        }
+        if has_suffix {
+            format!("({fn_text})")
+        } else {
+            fn_text
+        }
     } else {
         let mut out = ty.path.join(".");
         if !ty.decimal_args.is_empty() {
@@ -1801,13 +1791,13 @@ fn type_text(ty: &Type) -> String {
         }
         out
     };
-    if let Some(ret) = &ty.ret {
-        out.push_str(" -> ");
-        out.push_str(&type_text(ret));
-    }
-    for length in &ty.array_dims {
+    for (index, length) in ty.array_dims.iter().enumerate() {
         out.push('[');
-        out.push_str(&length.to_string());
+        if let Some(raw) = ty.array_dim_spellings.get(index) {
+            out.push_str(raw);
+        } else {
+            out.push_str(&length.to_string());
+        }
         out.push(']');
     }
     if ty.optional {
@@ -1821,11 +1811,11 @@ fn precedence(expr: &Expr) -> u8 {
         Expr::Binary { op, .. } => match op {
             BinOp::Or => 1,
             BinOp::And => 2,
-            BinOp::BitOr => 3,
-            BinOp::BitXor => 4,
-            BinOp::BitAnd => 5,
-            BinOp::Eq | BinOp::Ne => 6,
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 7,
+            BinOp::Eq | BinOp::Ne => 3,
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
+            BinOp::BitOr => 5,
+            BinOp::BitXor => 6,
+            BinOp::BitAnd => 7,
             BinOp::Shl | BinOp::Shr => 8,
             BinOp::Add | BinOp::Sub => 9,
             BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
@@ -1896,6 +1886,45 @@ fn pattern_text(pattern: &Pattern) -> String {
             out
         }
     }
+}
+
+fn destructure_fields_text(fields: &[DestructureField]) -> String {
+    fields
+        .iter()
+        .map(|field| match field {
+            DestructureField::Binding { field, alias, .. } => match alias {
+                Some(alias) if alias != field => format!("{field} as {alias}"),
+                _ => field.clone(),
+            },
+            DestructureField::Nested {
+                field,
+                path,
+                fields,
+                ..
+            } => format!(
+                "{field}: {} {{ {} }}",
+                path.join("."),
+                destructure_fields_text(fields)
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn escape_bytes(value: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in value {
+        match byte {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\r' => out.push_str("\\r"),
+            0x20..=0x7e => out.push(byte as char),
+            other => out.push_str(&format!("\\x{other:02x}")),
+        }
+    }
+    out
 }
 
 fn escape_string(input: &str) -> String {

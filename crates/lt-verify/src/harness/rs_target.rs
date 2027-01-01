@@ -545,6 +545,17 @@ fn ltvCmp(a: LVal, b: LVal) -> i128 {
         _ => 0,
     }
 }
+fn ltv_trim_ascii(value: &str) -> &str {
+    value.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+}
+fn ltv_is_ws(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0009..=0x000D).contains(&cp) || cp == 0x0020 || cp == 0x0085 || cp == 0x00A0 ||
+        cp == 0x1680 || (0x2000..=0x200A).contains(&cp) ||
+        matches!(cp, 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000)
+}
+fn ltv_blank_line(line: &str) -> bool { line.chars().all(ltv_is_ws) }
+fn ltv_ws_count(line: &str) -> usize { line.chars().take_while(|ch| ltv_is_ws(*ch)).count() }
 fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
     let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
     match name {
@@ -765,25 +776,25 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
         _ => {
             if let LVal::Str(text) = &base {
                 match name {
-                    "trim" => return ltvStr(text.trim().to_string()),
+                    "trim" => return ltvStr(ltv_trim_ascii(text).to_string()),
                     "trim_indent" => {
                         let mut lines: Vec<&str> = text.split('\n').collect();
                         if lines.first().is_some_and(|line| line.is_empty()) {
                             lines.remove(0);
                         }
-                        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+                        while lines.last().is_some_and(|line| ltv_blank_line(line)) {
                             lines.pop();
                         }
-                        let cut = lines.iter().filter(|line| !line.trim().is_empty())
-                            .map(|line| line.chars().count().saturating_sub(line.trim_start().chars().count()))
+                        let cut = lines.iter().filter(|line| !ltv_blank_line(line))
+                            .map(|line| ltv_ws_count(line))
                             .min().unwrap_or(0);
                         let out: Vec<String> = lines.into_iter()
                             .map(|line| line.chars().skip(cut).collect())
                             .collect();
                         return ltvStr(out.join("\n"));
                     }
-                    "lower" => return ltvStr(text.to_lowercase()),
-                    "upper" => return ltvStr(text.to_uppercase()),
+                    "lower" => return ltvStr(text.chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c }).collect::<String>()),
+                    "upper" => return ltvStr(text.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c }).collect::<String>()),
                     "chars" => return ltvList(text.chars().map(|c| ltvStr(c.to_string())).collect()),
                     "split" if args.len() == 1 => {
                         let sep = match &args[0] { LVal::Str(s) => s.clone(), _ => panic!("split expects Utf8") };
@@ -818,7 +829,7 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                         return ltvStr(chars[start as usize..end as usize].iter().collect::<String>());
                     }
                     "parse_int" if args.is_empty() => {
-                        return match text.trim().parse::<i64>() {
+                        return match ltv_trim_ascii(text).parse::<i64>() {
                             Ok(n) => ltvSome(ltvIntN(n as i128)),
                             Err(_) => ltvNone(),
                         };

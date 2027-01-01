@@ -214,3 +214,19 @@ fn emitted_tests_avoid_parameter_name_collision_for_t() {
     assert!(tests.contains("t_ := int64(1)"), "{tests}");
     assert!(tests.contains("lt.ExpectEqual(t_, int64(1))"), "{tests}");
 }
+
+#[test]
+fn predicate_negative_minimum_literals_render_without_overflow() {
+    let src = r#"pred_min_go :: package {
+  I8HexMin :: refine I8 where self >= -0x80
+  I8DecMin :: refine I8 where self >= -128
+  I64Min :: refine I64 where self >= -9223372036854775808
+
+  expose { I8DecMin, I8HexMin, I64Min }
+}"#;
+    let files = emit(&[("pred_min_go.lt", src)], "pred_min_go.lt");
+    let module = find(&files, "gen/pred_min_go/pred_min_go.go");
+    assert!(module.contains("int8(-128)"), "{module}");
+    assert!(module.contains("int64(-9223372036854775808)"), "{module}");
+    assert!(!module.contains("Unsupported refine"), "{module}");
+}

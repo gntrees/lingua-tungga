@@ -390,6 +390,10 @@ pub enum IrExpr {
         value: String,
         ty: Ty,
     },
+    Bytes {
+        value: Vec<u8>,
+        ty: Ty,
+    },
     Bool(bool),
     List {
         items: Vec<IrExpr>,
@@ -655,6 +659,11 @@ pub enum Builtin {
     StrChars,
     StrParseInt,
     StrParseDecimal,
+    StrByteLen,
+    StrUtf16Len,
+    StrFind,
+    StrLines,
+    StrRepeat,
     TextLen,
     TextSlice,
     TextGet,
@@ -681,6 +690,7 @@ pub enum Builtin {
     IntDiv,
     IntRem,
     IntNeg,
+    FixedAbs(FixedInt),
     DecimalFromInt,
     DecimalToInt,
     DecimalScale,
@@ -836,6 +846,9 @@ pub enum Builtin {
     SetUnion,
     SetIntersect,
     SetDifference,
+    SetIsSubset,
+    SetIsSuperset,
+    SetSymmetricDifference,
     StrChar,
     SetItems,
     DictLen,
@@ -907,6 +920,11 @@ impl Builtin {
                 | Builtin::BytesGet
                 | Builtin::BytesSlice
                 | Builtin::BytesToStr
+                | Builtin::StrByteLen
+                | Builtin::StrUtf16Len
+                | Builtin::StrFind
+                | Builtin::StrLines
+                | Builtin::StrRepeat
                 | Builtin::JsonNumber
         )
     }
@@ -1010,6 +1028,11 @@ impl Builtin {
                     "chars" => Some(StrChars),
                     "parse_int" => Some(StrParseInt),
                     "parse_decimal" => Some(StrParseDecimal),
+                    "byte_len" => Some(StrByteLen),
+                    "utf16_len" => Some(StrUtf16Len),
+                    "find" => Some(StrFind),
+                    "lines" => Some(StrLines),
+                    "repeat" => Some(StrRepeat),
                     "get" => Some(TextGet),
                     _ => None,
                 };
@@ -1085,6 +1108,11 @@ impl Builtin {
             (Ty::Str, "chars") => StrChars,
             (Ty::Str, "parse_int") => StrParseInt,
             (Ty::Str, "parse_decimal") => StrParseDecimal,
+            (Ty::Str, "byte_len") => StrByteLen,
+            (Ty::Str, "utf16_len") => StrUtf16Len,
+            (Ty::Str, "find") => StrFind,
+            (Ty::Str, "lines") => StrLines,
+            (Ty::Str, "repeat") => StrRepeat,
             (Ty::Bytes, "len") => BytesLen,
             (Ty::Bytes, "get") => BytesGet,
             (Ty::Bytes, "slice") => BytesSlice,
@@ -1119,6 +1147,9 @@ impl Builtin {
             (Ty::Set(_), "union") => SetUnion,
             (Ty::Set(_), "intersect") => SetIntersect,
             (Ty::Set(_), "difference") => SetDifference,
+            (Ty::Set(_), "is_subset") => SetIsSubset,
+            (Ty::Set(_), "is_superset") => SetIsSuperset,
+            (Ty::Set(_), "symmetric_difference") => SetSymmetricDifference,
             (Ty::Dict(_), "len") => DictLen,
             (Ty::Dict(_), "get") => DictGet,
             (Ty::Dict(_), "insert") => DictInsert,

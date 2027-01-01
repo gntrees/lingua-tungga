@@ -599,6 +599,23 @@ impl<'a> Ctx<'a> {
                 })
             }
             IrPredicate::Unary { op, value, .. } => {
+                if matches!(op, UnOp::Neg) {
+                    if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                        if let Ty::Fixed(kind) = ty {
+                            if kind.bits() > 64 {
+                                return Err(format!(
+                                    "negation of `{}` is not supported in a predicate",
+                                    kind.name()
+                                ));
+                            }
+                            let bits = kind.parse_literal(raw, true).map_err(|error| {
+                                format!("invalid integer literal `-{raw}`: {error}")
+                            })?;
+                            let literal = c_fixed_literal(*kind, bits);
+                            return Ok(self.predicate_leaf(literal, ty));
+                        }
+                    }
+                }
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
@@ -1214,6 +1231,7 @@ impl<'a> Ctx<'a> {
                 Ty::Text(kind) => self.text_literal(value, *kind),
                 _ => Frag::plain(c_string(value)),
             },
+            IrExpr::Bytes { value, .. } => self.bytes_literal(value),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -1410,6 +1428,64 @@ impl<'a> Ctx<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = self.resolve(&tys.first().cloned().unwrap_or(Ty::Error));
+                    let needle_ty = self.resolve(&tys.get(1).cloned().unwrap_or(Ty::Error));
+                    // Evaluate both arguments once, left to right. In
+                    // particular the needle must not be re-evaluated by the
+                    // membership loop or reused for the failure message.
+                    let hay = self.temp("hay");
+                    let needle = self.temp("needle");
+                    let hay_c = self.type_ref(&hay_ty);
+                    let needle_c = self.type_ref(&needle_ty);
+                    prelude.push(format!("{hay_c} {hay} = {};", rendered[0]));
+                    prelude.push(format!("{needle_c} {needle} = {};", rendered[1]));
+                    let cond = match &hay_ty {
+                        Ty::Text(kind) => {
+                            format!("lt_{}_contains({hay}, {needle})", crate::c_text_name(*kind))
+                        }
+                        Ty::List(inner) => {
+                            let eq = self.meta_name(inner, MetaKind::Eq);
+                            let elem = self.type_ref(inner);
+                            let has = self.temp("has");
+                            let index = self.temp("i");
+                            prelude.push(format!("bool {has} = false;"));
+                            prelude.push(format!(
+                                "for (size_t {index} = 0; {index} < lt_list_len(&{hay}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{hay}, {index}); if ({eq}(*e, {needle})) {{ {has} = true; break; }} }}"
+                            ));
+                            has
+                        }
+                        Ty::Set(inner) => {
+                            let has = self.temp("has");
+                            let arg = self.addr_temp(&mut prelude, inner, &needle);
+                            prelude.push(format!("bool {has} = lt_set_contains(&{hay}, &{arg});"));
+                            has
+                        }
+                        Ty::Map(key, _) => {
+                            let has = self.temp("has");
+                            let arg = self.addr_temp(&mut prelude, key, &needle);
+                            prelude
+                                .push(format!("bool {has} = lt_map_get(&{hay}, &{arg}) != NULL;"));
+                            has
+                        }
+                        Ty::Dict(_) => {
+                            let has = self.temp("has");
+                            prelude.push(format!(
+                                "bool {has} = lt_dict_get(&{hay}, {needle}) != NULL;"
+                            ));
+                            has
+                        }
+                        _ => "false".to_string(),
+                    };
+                    let disp = self.meta_name(&needle_ty, MetaKind::Disp);
+                    return Frag {
+                        prelude,
+                        code: format!(
+                            "lt_expect_contains({cond}, {disp}({needle}), {})",
+                            c_string("test")
+                        ),
+                    };
+                }
                 if matches!(name.as_str(), "eq" | "not_equal")
                     && tys
                         .first()
@@ -2834,6 +2910,15 @@ impl<'a> Ctx<'a> {
                 ),
                 &result_ty,
             ),
+            Builtin::FixedAbs(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_abs({}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code
+                ),
+                &result_ty,
+            ),
             Builtin::FixedBitAnd(k) => Frag {
                 prelude,
                 code: format!(
@@ -3092,6 +3177,38 @@ impl<'a> Ctx<'a> {
                 Frag {
                     prelude,
                     code: format!("lt_{}_len({})", crate::c_text_name(kind), recv.code),
+                }
+            }
+            Builtin::StrByteLen => Frag {
+                prelude,
+                code: format!("lt_utf8_byte_len({})", recv.code),
+            },
+            Builtin::StrUtf16Len => Frag {
+                prelude,
+                code: format!("lt_utf8_utf16_len({})", recv.code),
+            },
+            Builtin::StrFind => self.checked_option(
+                prelude,
+                &format!("lt_utf8_find({}, {}, &__OUT__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::StrLines => {
+                let value = self.temp("lines");
+                prelude.push(format!("lt_list {value} = lt_utf8_lines({});", recv.code));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::StrRepeat => {
+                let value = self.temp("rep");
+                prelude.push(format!(
+                    "lt_utf8 {value} = lt_utf8_repeat({}, {});",
+                    recv.code, rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
                 }
             }
             Builtin::StrTrim => {
@@ -3935,6 +4052,22 @@ impl<'a> Ctx<'a> {
                 let out = self.temp("set");
                 prelude.push(format!(
                     "lt_set {out} = {function}({}, {});",
+                    recv.code, rendered[0]
+                ));
+                Frag { prelude, code: out }
+            }
+            Builtin::SetIsSubset => Frag {
+                prelude,
+                code: format!("lt_set_is_subset({}, {})", recv.code, rendered[0]),
+            },
+            Builtin::SetIsSuperset => Frag {
+                prelude,
+                code: format!("lt_set_is_superset({}, {})", recv.code, rendered[0]),
+            },
+            Builtin::SetSymmetricDifference => {
+                let out = self.temp("set");
+                prelude.push(format!(
+                    "lt_set {out} = lt_set_symmetric_difference({}, {});",
                     recv.code, rendered[0]
                 ));
                 Frag { prelude, code: out }
@@ -5697,6 +5830,22 @@ impl<'a> Ctx<'a> {
         matches!(self.resolve(ty), Ty::Unit)
     }
 
+    fn bytes_literal(&mut self, value: &[u8]) -> Frag {
+        if value.is_empty() {
+            return Frag::plain("(lt_bytes){ .data = NULL, .len = 0 }".to_string());
+        }
+        let data = self.temp("bytes");
+        let items = value
+            .iter()
+            .map(|byte| format!("0x{byte:02x}u"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Frag {
+            prelude: vec![format!("static const uint8_t {data}[] = {{ {items} }};")],
+            code: format!("(lt_bytes){{ .data = {data}, .len = {} }}", value.len()),
+        }
+    }
+
     /// Render an encoded text literal. UTF-16/UTF-32 data is stored in a
     /// function-local `static const` array so returning the value cannot leave
     /// a dangling compound-literal pointer; the value itself is still built
@@ -5888,6 +6037,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {

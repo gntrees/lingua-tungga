@@ -5,7 +5,7 @@
 //! three different things (block end, interpolation end, JSX expression end)
 //! without the parser having to re-lex anything.
 
-use crate::span::Span;
+use crate::span::{line_cols_at, Span};
 use crate::token::{LexError, Token, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,92 @@ pub struct LexOutput {
     pub comments: Vec<Span>,
 }
 
+pub(crate) const INLINE_COMMENT_MESSAGE: &str =
+    "inline comments are not allowed; put the comment on its own line";
+
+/// Flags each comment that shares its start or end line with non-whitespace
+/// code. Other comments on the same line do not count as code. One pass over
+/// the source builds code runs, so many comments on one line stay fast.
+pub(crate) fn inline_comment_flags(src: &str, comments: &[Span]) -> Vec<bool> {
+    if comments.is_empty() {
+        return Vec::new();
+    }
+    let mut order: Vec<usize> = (0..comments.len()).collect();
+    order.sort_by_key(|&index| comments[index].start);
+    let sorted: Vec<Span> = order.iter().map(|&index| comments[index]).collect();
+
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut offset = 0usize;
+    let mut comment_index = 0usize;
+    while offset < src.len() {
+        while comment_index < sorted.len() && sorted[comment_index].end <= offset {
+            comment_index += 1;
+        }
+        if comment_index < sorted.len()
+            && offset >= sorted[comment_index].start
+            && offset < sorted[comment_index].end
+        {
+            offset = sorted[comment_index].end;
+            continue;
+        }
+        let ch = src[offset..].chars().next().expect("char boundary");
+        if ch.is_whitespace() {
+            offset += ch.len_utf8();
+            continue;
+        }
+        let run_start = offset;
+        loop {
+            while comment_index < sorted.len() && sorted[comment_index].end <= offset {
+                comment_index += 1;
+            }
+            if comment_index < sorted.len()
+                && offset >= sorted[comment_index].start
+                && offset < sorted[comment_index].end
+            {
+                break;
+            }
+            let Some(next) = src[offset..].chars().next() else {
+                break;
+            };
+            if next.is_whitespace() {
+                break;
+            }
+            offset += next.len_utf8();
+        }
+        if offset > run_start {
+            runs.push((run_start, offset));
+        }
+    }
+
+    let newlines: Vec<usize> = src.match_indices('\n').map(|(index, _)| index).collect();
+    let line_bounds = |at: usize| -> (usize, usize) {
+        let index = newlines.partition_point(|&newline| newline < at);
+        let start = if index == 0 {
+            0
+        } else {
+            newlines[index - 1] + 1
+        };
+        let end = newlines.get(index).copied().unwrap_or(src.len());
+        (start, end)
+    };
+    let has_code = |from: usize, to: usize| -> bool {
+        if from >= to {
+            return false;
+        }
+        let index = runs.partition_point(|&(_, end)| end <= from);
+        runs.get(index).is_some_and(|&(start, _)| start < to)
+    };
+
+    comments
+        .iter()
+        .map(|comment| {
+            let (start_line, _) = line_bounds(comment.start);
+            let (_, end_line) = line_bounds(comment.end);
+            has_code(start_line, comment.start) || has_code(comment.end, end_line)
+        })
+        .collect()
+}
+
 impl<'a> Lexer<'a> {
     pub fn new(src: &'a str) -> Self {
         Self {
@@ -90,6 +176,22 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
+        let inline = inline_comment_flags(self.src, &self.comments);
+        let inline_spans: Vec<&Span> = self
+            .comments
+            .iter()
+            .zip(inline)
+            .filter(|(_, is_inline)| *is_inline)
+            .map(|(span, _)| span)
+            .collect();
+        let offsets: Vec<usize> = inline_spans.iter().map(|span| span.start).collect();
+        let positions = line_cols_at(self.src, &offsets);
+        let inline_errors: Vec<LexError> = inline_spans
+            .iter()
+            .zip(positions)
+            .map(|(span, pos)| LexError::error(INLINE_COMMENT_MESSAGE, **span, pos.line, pos.col))
+            .collect();
+        self.errors.extend(inline_errors);
         LexOutput {
             tokens,
             errors: self.errors,
@@ -223,6 +325,10 @@ impl<'a> Lexer<'a> {
             let c = self.peek().expect("checked above");
 
             match c {
+                'b' if self.peek_at(1) == Some('"') => {
+                    self.bump();
+                    return self.lex_bytes(mark);
+                }
                 '"' => return self.lex_string(mark),
                 '`' => {
                     self.bump();
@@ -632,6 +738,52 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_number(&mut self, mark: Mark) -> Token {
+        if self.peek() == Some('0') {
+            if let Some(prefix) = self.peek_at(1) {
+                let radix = match prefix {
+                    'x' | 'X' => Some((16u32, "hexadecimal")),
+                    'b' | 'B' => Some((2u32, "binary")),
+                    'o' | 'O' => Some((8u32, "octal")),
+                    _ => None,
+                };
+                if let Some((radix, label)) = radix {
+                    if prefix.is_ascii_uppercase() {
+                        self.bump_n(2);
+                        self.error_at(
+                            mark,
+                            format!(
+                                "use lowercase `0{}` for {label} integer literals",
+                                prefix.to_ascii_lowercase()
+                            ),
+                        );
+                        while let Some(c) = self.peek() {
+                            if c.is_ascii_alphanumeric() || c == '_' {
+                                self.bump();
+                            } else {
+                                break;
+                            }
+                        }
+                        return self.emit(TokenKind::Int, mark);
+                    }
+                    self.bump_n(2);
+                    let digits_start = self.pos;
+                    while let Some(c) = self.peek() {
+                        if c.is_ascii_alphanumeric() || c == '_' {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.validate_radix_digits(
+                        mark,
+                        &self.src[digits_start..self.pos],
+                        radix,
+                        label,
+                    );
+                    return self.emit(TokenKind::Int, mark);
+                }
+            }
+        }
         while let Some(c) = self.peek() {
             if c.is_ascii_digit() || c == '_' {
                 self.bump();
@@ -704,6 +856,40 @@ impl<'a> Lexer<'a> {
         self.emit(kind, mark)
     }
 
+    fn validate_radix_digits(&mut self, mark: Mark, digits: &str, radix: u32, label: &str) {
+        if digits.is_empty() {
+            self.error_at(
+                mark,
+                format!("{label} integer literal is missing digits after its prefix"),
+            );
+            return;
+        }
+        let chars: Vec<char> = digits.chars().collect();
+        let mut previous_underscore = false;
+        for (index, ch) in chars.iter().copied().enumerate() {
+            if ch == '_' {
+                if index == 0
+                    || index + 1 == chars.len()
+                    || previous_underscore
+                    || chars[index + 1] == '_'
+                {
+                    self.error_at(mark, "numeric literal may not start, end, or repeat `_`");
+                    return;
+                }
+                previous_underscore = true;
+                continue;
+            }
+            previous_underscore = false;
+            if ch.to_digit(radix).is_none() {
+                self.error_at(
+                    mark,
+                    format!("invalid digit `{ch}` for {label} integer literal"),
+                );
+                return;
+            }
+        }
+    }
+
     fn lex_ident(&mut self, mark: Mark) -> Token {
         while let Some(c) = self.peek() {
             if is_ident_continue(c) {
@@ -739,6 +925,118 @@ impl<'a> Lexer<'a> {
             _ => TokenKind::Ident(text.to_string()),
         };
         self.emit(kind, mark)
+    }
+
+    fn lex_bytes(&mut self, mark: Mark) -> Token {
+        self.bump(); // opening quote
+        let mut out = Vec::new();
+        loop {
+            match self.peek() {
+                None => {
+                    self.error_at(mark, "unterminated bytes literal");
+                    return self.emit_eof();
+                }
+                Some('"') => {
+                    self.bump();
+                    return self.emit(TokenKind::Bytes(out), mark);
+                }
+                Some('\n') => {
+                    self.error_at(mark, "bytes literal may not contain a raw newline");
+                    return self.emit(TokenKind::Bytes(out), mark);
+                }
+                Some('\\') => {
+                    self.bump();
+                    self.lex_byte_escape(&mut out, mark);
+                }
+                Some(c) if c.is_ascii() && (0x20..=0x7e).contains(&(c as u32)) => {
+                    out.push(c as u8);
+                    self.bump();
+                }
+                Some(c) => {
+                    let at = self.mark();
+                    self.bump();
+                    if c.is_ascii() {
+                        self.error_at(
+                            at,
+                            format!(
+                                "bytes literal may only contain printable ASCII or escapes; use `\\x{:02x}` for control byte {:#04x}",
+                                c as u32, c as u32
+                            ),
+                        );
+                    } else {
+                        let mut encoded = [0u8; 4];
+                        let escapes: String = c
+                            .encode_utf8(&mut encoded)
+                            .bytes()
+                            .map(|byte| format!("\\x{byte:02x}"))
+                            .collect();
+                        self.error_at(
+                            at,
+                            format!(
+                                "bytes literal may only contain printable ASCII or escapes; write `{c}` as its UTF-8 bytes `{escapes}`"
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn lex_byte_escape(&mut self, out: &mut Vec<u8>, mark: Mark) {
+        let Some(c) = self.peek() else {
+            self.error_at(mark, "unterminated escape sequence");
+            return;
+        };
+        match c {
+            'n' => {
+                out.push(b'\n');
+                self.bump();
+            }
+            't' => {
+                out.push(b'\t');
+                self.bump();
+            }
+            'r' => {
+                out.push(b'\r');
+                self.bump();
+            }
+            '\\' => {
+                out.push(b'\\');
+                self.bump();
+            }
+            '"' => {
+                out.push(b'"');
+                self.bump();
+            }
+            'x' => {
+                let esc = self.mark();
+                self.bump();
+                let hi = self.peek();
+                let lo = self.peek_at(1);
+                let parse = |c: Option<char>| c.and_then(|ch| ch.to_digit(16));
+                if let (Some(hi_v), Some(lo_v)) = (parse(hi), parse(lo)) {
+                    if hi.is_some_and(|ch| ch.is_ascii_hexdigit())
+                        && lo.is_some_and(|ch| ch.is_ascii_hexdigit())
+                    {
+                        self.bump_n(2);
+                        out.push((hi_v * 16 + lo_v) as u8);
+                        return;
+                    }
+                }
+                self.error_at(esc, "invalid `\\xHH` byte escape");
+                while let Some(ch) = self.peek() {
+                    if ch == '"' || ch == '\n' {
+                        break;
+                    }
+                    self.bump();
+                }
+            }
+            other => {
+                let esc = self.mark();
+                self.error_at(esc, format!("invalid escape `\\{other}` in bytes literal"));
+                self.bump();
+            }
+        }
     }
 
     fn lex_string(&mut self, mark: Mark) -> Token {

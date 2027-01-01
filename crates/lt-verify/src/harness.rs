@@ -576,6 +576,9 @@ fn desc_from_ty(
     })
 }
 
+// Wave 1 method/function additions are intentionally absent here; see the
+// unsupported list in `crates/lt-verify/README.md` so verification reports an
+// explicit unsupported construct instead of drifting from the runtimes.
 fn collection_method_arity(method: &str) -> Option<&'static [usize]> {
     match method {
         "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err"

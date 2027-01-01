@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use lt_hir::{check_entries, normalize, MapLoader};
+use lt_hir::{check_entries, normalize, MapLoader, Program, Ty};
 use lt_interp::{invoke_fn, named_tag, new_ctx, Val};
 use lt_syntax::ast;
 use lt_syntax::span::line_col_at;
@@ -150,6 +150,13 @@ fn evaluate_overlay(
             &checked.diagnostics,
         ));
     }
+    let module_id = checked
+        .program
+        .modules
+        .iter()
+        .position(|module| module.path == normalized_path)
+        .ok_or_else(|| format!("{}: config package was not loaded", path.display()))?;
+    validate_supported_config_types(path, &augmented, &checked, module_id)?;
     let names: Vec<String> = checked
         .program
         .modules
@@ -254,6 +261,14 @@ fn validate_config_imports(path: &Path, source: &str, file: &ast::File) -> Resul
                     line_col_at(source, decl.span.start),
                     format!(
                         "config `.lt` files may import only from `std`; {source_label} is not allowed"
+                    ),
+                )
+            } else if matches!(decl.package.as_str(), "decimal" | "bytes" | "json") {
+                (
+                    line_col_at(source, decl.span.start),
+                    format!(
+                        "config `.lt` files cannot use `std.{}`; the pure interpreter cannot evaluate Decimal, Bytes, or JSON values",
+                        decl.package
                     ),
                 )
             } else if !lt_hir::std_catalog::is_std_package(&decl.package) {
@@ -667,4 +682,349 @@ fn decode_named_map<'a>(value: &'a Val, what: &str) -> Result<BTreeMap<String, &
         out.insert(key, value);
     }
     Ok(out)
+}
+
+fn validate_supported_config_types(
+    path: &Path,
+    source: &str,
+    checked: &lt_hir::CheckOutput,
+    module_id: usize,
+) -> Result<(), String> {
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for (module, span, ty) in checked.types.iter() {
+        if module != module_id {
+            continue;
+        }
+        if let Some(label) = unsupported_config_ty(&checked.program, ty) {
+            found.push((
+                span.start,
+                span.end,
+                format!(
+                    "`{label}` is not supported in pure config overlays; the interpreter cannot evaluate Decimal, Bytes, or JSON values (related helpers such as `utf8.parse_decimal` are unavailable)"
+                ),
+            ));
+        }
+    }
+    if let Some(module) = checked.program.modules.get(module_id) {
+        collect_unsupported_ast_spans(&module.ast, &mut found);
+    }
+    found.sort_by_key(|(start, end, _)| (*start, *end));
+    found.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    let diagnostics: Vec<Diagnostic> = found
+        .into_iter()
+        .map(|(start, end, message)| {
+            let span = lt_syntax::Span::new(start, end);
+            let loc = line_col_at(source, start);
+            Diagnostic::error(message, span, loc.line, loc.col)
+        })
+        .collect();
+    if diagnostics.is_empty() {
+        Ok(())
+    } else {
+        Err(render_syntax_diagnostics(path, source, &diagnostics))
+    }
+}
+
+fn unsupported_config_ty(program: &Program, ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Decimal => Some("Decimal".to_string()),
+        Ty::DecimalFixed { scale, width } => Some(format!("Decimal<{scale}, {}>", width.name())),
+        Ty::Bytes => Some("Bytes".to_string()),
+        Ty::JsonNumber => Some("JsonNumber".to_string()),
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Option(inner)
+        | Ty::Dict(inner)
+        | Ty::Array(inner, _) => unsupported_config_ty(program, inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            unsupported_config_ty(program, key).or_else(|| unsupported_config_ty(program, value))
+        }
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => params
+            .iter()
+            .find_map(|param| unsupported_config_ty(program, param))
+            .or_else(|| unsupported_config_ty(program, ret)),
+        Ty::Named(name, args) => {
+            if let Some(pkg) = program.std_package_name(name.module) {
+                if matches!(pkg, "decimal" | "bytes" | "json") {
+                    return Some(format!("{pkg}.{}", name.name));
+                }
+            }
+            if name.name == "Value" && program.prelude() == Some(name.module) {
+                return Some("json.Value".to_string());
+            }
+            args.iter()
+                .find_map(|arg| unsupported_config_ty(program, arg))
+        }
+        _ => None,
+    }
+}
+
+fn collect_unsupported_ast_spans(
+    package: &ast::PackageDecl,
+    out: &mut Vec<(usize, usize, String)>,
+) {
+    for item in &package.items {
+        match item {
+            ast::PackageItem::Struct(decl) => {
+                for field in &decl.fields {
+                    collect_unsupported_type(&field.ty, out);
+                }
+                if let Some(invariant) = &decl.invariant {
+                    collect_expr_types(invariant, out);
+                }
+            }
+            ast::PackageItem::Enum(decl) => {
+                for variant in &decl.variants {
+                    for payload in &variant.payload {
+                        collect_unsupported_type(payload, out);
+                    }
+                }
+                if let Some(invariant) = &decl.invariant {
+                    collect_expr_types(invariant, out);
+                }
+            }
+            ast::PackageItem::Fn(decl) => {
+                for param in &decl.params {
+                    collect_unsupported_type(&param.ty, out);
+                }
+                if let Some(ret) = &decl.ret {
+                    collect_unsupported_type(ret, out);
+                }
+                for clause in &decl.clauses {
+                    collect_expr_types(&clause.expr, out);
+                }
+                if let Some(decreases) = &decl.decreases {
+                    collect_expr_types(decreases, out);
+                }
+                if let Some(body) = &decl.body {
+                    collect_block_types(body, out);
+                }
+            }
+            ast::PackageItem::Binding(decl) => {
+                if let Some(ty) = &decl.ty {
+                    collect_unsupported_type(ty, out);
+                }
+                if let Some(value) = &decl.value {
+                    collect_expr_types(value, out);
+                }
+            }
+            ast::PackageItem::Test(decl) => collect_block_types(&decl.body, out),
+            ast::PackageItem::Refine(decl) => {
+                collect_unsupported_type(&decl.base, out);
+                collect_expr_types(&decl.predicate, out);
+            }
+            ast::PackageItem::VerifyModel(decl) => {
+                collect_unsupported_type(&decl.state, out);
+                collect_unsupported_type(&decl.action, out);
+                collect_expr_types(&decl.init, out);
+                collect_expr_types(&decl.actions, out);
+                collect_expr_types(&decl.step, out);
+                collect_expr_types(&decl.check, out);
+                if let Some(limits) = &decl.limits {
+                    collect_expr_types(limits, out);
+                }
+            }
+            ast::PackageItem::Handle(_) => {}
+        }
+    }
+}
+
+fn collect_unsupported_type(ty: &ast::Type, out: &mut Vec<(usize, usize, String)>) {
+    let name = ty.path.join(".");
+    if matches!(name.as_str(), "Decimal" | "Bytes" | "JsonNumber")
+        || matches!(
+            ty.path.as_slice(),
+            [pkg, item] if matches!(pkg.as_str(), "decimal" | "bytes" | "json")
+                && matches!(item.as_str(), "Rounding" | "Value" | "JsonNumber")
+        )
+    {
+        out.push((
+            ty.span.start,
+            ty.span.end,
+            format!(
+                "`{name}` is not supported in pure config overlays; the interpreter cannot evaluate Decimal, Bytes, or JSON values (related helpers such as `utf8.parse_decimal` are unavailable)"
+            ),
+        ));
+    }
+    for arg in &ty.args {
+        collect_unsupported_type(arg, out);
+    }
+    if let Some(ret) = &ty.ret {
+        collect_unsupported_type(ret, out);
+    }
+}
+
+fn collect_block_types(block: &ast::Block, out: &mut Vec<(usize, usize, String)>) {
+    for stmt in &block.stmts {
+        collect_stmt_types(stmt, out);
+    }
+}
+
+fn collect_stmt_types(stmt: &ast::Stmt, out: &mut Vec<(usize, usize, String)>) {
+    match stmt {
+        ast::Stmt::Let { ty, value, .. } => {
+            if let Some(ty) = ty {
+                collect_unsupported_type(ty, out);
+            }
+            collect_expr_types(value, out);
+        }
+        ast::Stmt::LetDestructure { value, .. } => collect_expr_types(value, out),
+        ast::Stmt::Assign { value, .. } => collect_expr_types(value, out),
+        ast::Stmt::Return {
+            value: Some(value), ..
+        } => collect_expr_types(value, out),
+        ast::Stmt::Return { value: None, .. }
+        | ast::Stmt::Break { .. }
+        | ast::Stmt::Continue { .. } => {}
+        ast::Stmt::For {
+            iter,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            collect_expr_types(iter, out);
+            if let Some(invariant) = invariant {
+                collect_expr_types(invariant, out);
+            }
+            if let Some(decreases) = decreases {
+                collect_expr_types(decreases, out);
+            }
+            collect_block_types(body, out);
+        }
+        ast::Stmt::While {
+            cond,
+            invariant,
+            decreases,
+            body,
+            ..
+        } => {
+            collect_expr_types(cond, out);
+            if let Some(invariant) = invariant {
+                collect_expr_types(invariant, out);
+            }
+            if let Some(decreases) = decreases {
+                collect_expr_types(decreases, out);
+            }
+            collect_block_types(body, out);
+        }
+        ast::Stmt::Expr(expr) => collect_expr_types(expr, out),
+    }
+}
+
+fn collect_expr_types(expr: &ast::Expr, out: &mut Vec<(usize, usize, String)>) {
+    match expr {
+        ast::Expr::Decimal { span, .. } => out.push((
+            span.start,
+            span.end,
+            "`Decimal` literals are not supported in pure config overlays; the interpreter cannot evaluate Decimal values (related helpers such as `utf8.parse_decimal` are unavailable)".to_string(),
+        )),
+        ast::Expr::Lambda { params, body, .. } => {
+            for param in params {
+                if let Some(ty) = &param.ty {
+                    collect_unsupported_type(ty, out);
+                }
+            }
+            match body {
+                ast::LambdaBody::Expr(expr) => collect_expr_types(expr, out),
+                ast::LambdaBody::Block(block) => collect_block_types(block, out),
+            }
+        }
+        ast::Expr::List { items, .. } => {
+            for item in items {
+                collect_expr_types(item, out);
+            }
+        }
+        ast::Expr::Dict { entries, .. } => {
+            for (key, value) in entries {
+                collect_expr_types(key, out);
+                collect_expr_types(value, out);
+            }
+        }
+        ast::Expr::Index { base, index, .. } => {
+            collect_expr_types(base, out);
+            collect_expr_types(index, out);
+        }
+        ast::Expr::Call { callee, args, .. } => {
+            collect_expr_types(callee, out);
+            match args {
+                ast::Args::Positional(items) => {
+                    for item in items {
+                        collect_expr_types(item, out);
+                    }
+                }
+                ast::Args::Named(items) => {
+                    for item in items {
+                        collect_expr_types(&item.value, out);
+                    }
+                }
+                ast::Args::Empty => {}
+            }
+        }
+        ast::Expr::Field { base, .. } | ast::Expr::Try { value: base, .. } => {
+            collect_expr_types(base, out);
+        }
+        ast::Expr::Template { exprs, .. } => {
+            for expr in exprs {
+                collect_expr_types(expr, out);
+            }
+        }
+        ast::Expr::TaggedTemplate { tag, exprs, .. } => {
+            collect_expr_types(tag, out);
+            for expr in exprs {
+                collect_expr_types(expr, out);
+            }
+        }
+        ast::Expr::Jsx(element) => collect_jsx_types(element, out),
+        ast::Expr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_expr_types(cond, out);
+            collect_block_types(then_block, out);
+            if let Some(branch) = else_branch {
+                match branch {
+                    ast::ElseBranch::Block(block) => collect_block_types(block, out),
+                    ast::ElseBranch::If(expr) => collect_expr_types(expr, out),
+                }
+            }
+        }
+        ast::Expr::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr_types(scrutinee, out);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_expr_types(guard, out);
+                }
+                match &arm.body {
+                    ast::MatchBody::Expr(expr) => collect_expr_types(expr, out),
+                    ast::MatchBody::Block(block) => collect_block_types(block, out),
+                }
+            }
+        }
+        ast::Expr::Binary { lhs, rhs, .. } => {
+            collect_expr_types(lhs, out);
+            collect_expr_types(rhs, out);
+        }
+        ast::Expr::Unary { value, .. } => collect_expr_types(value, out),
+        _ => {}
+    }
+}
+
+fn collect_jsx_types(element: &ast::JsxElement, out: &mut Vec<(usize, usize, String)>) {
+    for attr in &element.attrs {
+        if let ast::JsxAttrValue::Expr(expr) = &attr.value {
+            collect_expr_types(expr, out);
+        }
+    }
+    for child in &element.children {
+        match child {
+            ast::JsxChild::Expr(expr) => collect_expr_types(expr, out),
+            ast::JsxChild::Element(element) => collect_jsx_types(element, out),
+            ast::JsxChild::Text(_) => {}
+        }
+    }
 }

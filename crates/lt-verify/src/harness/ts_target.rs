@@ -387,6 +387,31 @@ const ltvRem = (a: LVal, b: LVal): LVal => {
 };
 const ltvNeg = (a: LVal): LVal => ({ k: "int", n: -ltvNum(a) });
 const ltvNot = (a: LVal): LVal => ltvBool(!ltvTruth(a));
+const ltvAsciiWs = " \t\n\r";
+const ltvTrimAscii = (value: string): string => {
+  let start = 0;
+  let end = value.length;
+  while (start < end && ltvAsciiWs.includes(value[start])) start += 1;
+  while (end > start && ltvAsciiWs.includes(value[end - 1])) end -= 1;
+  return value.slice(start, end);
+};
+const ltvIsWs = (ch: string): boolean => {
+  const cp = ch.codePointAt(0) ?? 0;
+  return (
+    (cp >= 0x0009 && cp <= 0x000d) || cp === 0x0020 || cp === 0x0085 ||
+    cp === 0x00a0 || cp === 0x1680 || (cp >= 0x2000 && cp <= 0x200a) ||
+    cp === 0x2028 || cp === 0x2029 || cp === 0x202f || cp === 0x205f || cp === 0x3000
+  );
+};
+const ltvBlankLine = (line: string): boolean => [...line].every(ltvIsWs);
+const ltvWsCount = (line: string): number => {
+  let count = 0;
+  for (const ch of line) {
+    if (!ltvIsWs(ch)) break;
+    count += 1;
+  }
+  return count;
+};
 const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (argList.k !== "list") throw new Error("expected method args");
   const args = argList.items;
@@ -517,19 +542,17 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   }
   if (base.k === "str" && base.s !== undefined) {
     const chars = [...base.s];
-    if (name === "trim" && args.length === 0) return ltvStr(base.s.trim());
+    if (name === "trim" && args.length === 0) return ltvStr(ltvTrimAscii(base.s));
     if (name === "trim_indent" && args.length === 0) {
       const lines = base.s.split("\n");
       if (lines.length > 0 && lines[0] === "") lines.shift();
-      while (lines.length > 0 && lines[lines.length - 1].trim().length === 0) lines.pop();
-      const indents = lines
-        .filter((l) => l.trim().length > 0)
-        .map((l) => Array.from(l).length - Array.from(l.trimStart()).length);
-      const cut = indents.length === 0 ? 0 : Math.min(...indents);
+      while (lines.length > 0 && ltvBlankLine(lines[lines.length - 1])) lines.pop();
+      const nonBlank = lines.filter((l) => !ltvBlankLine(l));
+      const cut = nonBlank.length === 0 ? 0 : Math.min(...nonBlank.map(ltvWsCount));
       return ltvStr(lines.map((l) => Array.from(l).slice(cut).join("")).join("\n"));
     }
-    if (name === "lower" && args.length === 0) return ltvStr(base.s.toLowerCase());
-    if (name === "upper" && args.length === 0) return ltvStr(base.s.toUpperCase());
+    if (name === "lower" && args.length === 0) return ltvStr(base.s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32)));
+    if (name === "upper" && args.length === 0) return ltvStr(base.s.replace(/[a-z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 32)));
     if (name === "chars" && args.length === 0) return ltvList(chars.map((ch) => ltvStr(ch)));
     if (name === "split" && args.length === 1 && args[0].k === "str") {
       return ltvList(args[0].s.length === 0 ? chars.map((ch) => ltvStr(ch)) : base.s.split(args[0].s).map((part) => ltvStr(part)));
@@ -551,7 +574,7 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
       return ltvStr(chars.slice(from, to).join(""));
     }
     if (name === "parse_int" && args.length === 0) {
-      const trimmed = base.s.trim();
+      const trimmed = ltvTrimAscii(base.s);
       if (!/^[+-]?[0-9]+$/.test(trimmed)) return ltvNone();
       const n = BigInt(trimmed);
       if (n < -9223372036854775808n || n > 9223372036854775807n) return ltvNone();

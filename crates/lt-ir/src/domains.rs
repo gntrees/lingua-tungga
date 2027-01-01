@@ -164,7 +164,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
         IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => d.decimal = true,
         IrExpr::FixedInt { .. } => d.fixed = true,
         IrExpr::Int(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
-        IrExpr::Str { ty, .. } => visit_ty(ty, d),
+        IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => visit_ty(ty, d),
         IrExpr::List { items, ty } => {
             visit_ty(ty, d);
             for item in items {
@@ -283,6 +283,11 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrChars
                 | Builtin::StrParseInt
                 | Builtin::StrParseDecimal
+                | Builtin::StrByteLen
+                | Builtin::StrUtf16Len
+                | Builtin::StrFind
+                | Builtin::StrLines
+                | Builtin::StrRepeat
                 | Builtin::StrChar
                 | Builtin::TextChars => {
                     if text_receiver {
@@ -323,6 +328,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::FixedDiv(_)
                 | Builtin::FixedRem(_)
                 | Builtin::FixedNeg(_)
+                | Builtin::FixedAbs(_)
                 | Builtin::FixedBitAnd(_)
                 | Builtin::FixedBitOr(_)
                 | Builtin::FixedBitXor(_)
@@ -416,6 +422,9 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::SetUnion
                 | Builtin::SetIntersect
                 | Builtin::SetDifference
+                | Builtin::SetIsSubset
+                | Builtin::SetIsSuperset
+                | Builtin::SetSymmetricDifference
                 | Builtin::SetItems => d.set = true,
                 Builtin::OptionIsSome
                 | Builtin::OptionIsNone

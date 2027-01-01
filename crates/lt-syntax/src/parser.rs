@@ -7,6 +7,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
+use crate::ints::{parse_integer_magnitude, IntegerLiteralError};
 use crate::span::Span;
 use crate::token::{Token, TokenKind};
 
@@ -15,13 +16,25 @@ pub struct ParseOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+const INTERIOR_COMMENT_PREFIX: &str = "comments are not allowed inside";
+
 /// Parse a whole `.lt` source file. Never panics; errors are collected.
 pub fn parse(src: &str) -> ParseOutput {
     let (tokens, lex_errors) = crate::tokenize(src);
     let mut parser = Parser::new(src, tokens);
     let file = parser.parse_file();
     let mut diagnostics = lex_errors;
-    diagnostics.append(&mut parser.errors);
+    for error in parser.errors {
+        let duplicate_inline_comment = error.message.starts_with(INTERIOR_COMMENT_PREFIX)
+            && diagnostics.iter().any(|existing| {
+                existing.message == crate::lexer::INLINE_COMMENT_MESSAGE
+                    && existing.span.start < error.span.end
+                    && error.span.start < existing.span.end
+            });
+        if !duplicate_inline_comment {
+            diagnostics.push(error);
+        }
+    }
     ParseOutput { file, diagnostics }
 }
 
@@ -103,15 +116,15 @@ fn binop_of(kind: &TokenKind) -> Option<(BinOp, u8)> {
     Some(match kind {
         TokenKind::PipePipe => (BinOp::Or, 1),
         TokenKind::AmpAmp => (BinOp::And, 2),
-        TokenKind::Pipe => (BinOp::BitOr, 3),
-        TokenKind::Caret => (BinOp::BitXor, 4),
-        TokenKind::Amp => (BinOp::BitAnd, 5),
-        TokenKind::EqEq => (BinOp::Eq, 6),
-        TokenKind::BangEq => (BinOp::Ne, 6),
-        TokenKind::Lt => (BinOp::Lt, 7),
-        TokenKind::LtEq => (BinOp::Le, 7),
-        TokenKind::Gt => (BinOp::Gt, 7),
-        TokenKind::GtEq => (BinOp::Ge, 7),
+        TokenKind::EqEq => (BinOp::Eq, 3),
+        TokenKind::BangEq => (BinOp::Ne, 3),
+        TokenKind::Lt => (BinOp::Lt, 4),
+        TokenKind::LtEq => (BinOp::Le, 4),
+        TokenKind::Gt => (BinOp::Gt, 4),
+        TokenKind::GtEq => (BinOp::Ge, 4),
+        TokenKind::Pipe => (BinOp::BitOr, 5),
+        TokenKind::Caret => (BinOp::BitXor, 6),
+        TokenKind::Amp => (BinOp::BitAnd, 7),
         TokenKind::Shl => (BinOp::Shl, 8),
         TokenKind::Shr => (BinOp::Shr, 8),
         TokenKind::Plus => (BinOp::Add, 9),
@@ -389,6 +402,21 @@ impl<'a> Parser<'a> {
     /// May this token continue the previous line's expression?
     fn continuation_ok(&self, line: u32) -> bool {
         self.bracket_depth > 0 || line == self.last_end_line
+    }
+
+    /// Binding, destructuring, and assignment values must start on the same
+    /// line as their operator.
+    fn require_same_line(&mut self, op: &str) {
+        if !self.at_eof() && self.peek().line != self.last_end_line {
+            let token = self.peek().clone();
+            let (line, col) = self.position(token.span.start);
+            self.error(
+                format!("the value after `{op}` must start on the same line"),
+                token.span,
+                line,
+                col,
+            );
+        }
     }
 
     /// Is the given 1-based source line empty or whitespace only?
@@ -911,7 +939,7 @@ impl<'a> Parser<'a> {
                     });
                     if self.eat(&TokenKind::Comma).is_some() {
                         if self.at(&TokenKind::RBrace) {
-                            self.error_here("expected an imported name after `,`");
+                            break;
                         }
                         continue;
                     }
@@ -1569,10 +1597,10 @@ impl<'a> Parser<'a> {
     }
 
     /// Package-scope definition operator: `::` only. `:=` is only for locals.
-    fn expect_package_def_op(&mut self) {
+    fn expect_package_def_op(&mut self) -> Option<&'static str> {
         if self.at(&TokenKind::ColonColon) {
             self.bump();
-            return;
+            return Some("::");
         }
         if self.at(&TokenKind::ColonEq) {
             let next_is_use = matches!(self.peek_at(1).kind, TokenKind::Use)
@@ -1583,7 +1611,7 @@ impl<'a> Parser<'a> {
                 "`:=` is only allowed for local declarations; package items are immutable, use `::`"
             });
             self.bump();
-            return;
+            return Some(":=");
         }
         let token = self.peek().clone();
         self.error(
@@ -1592,6 +1620,7 @@ impl<'a> Parser<'a> {
             token.line,
             token.col,
         );
+        None
     }
 
     fn parse_rhs_contract_modifiers(
@@ -1888,7 +1917,9 @@ impl<'a> Parser<'a> {
                             "`:=` is only allowed for local declarations; package items are immutable, use `::`",
                         );
                     }
+                    let op = if mutable_op { ":=" } else { "::" };
                     self.bump();
+                    self.require_same_line(op);
                     let value = self.parse_expr()?;
                     if !mutable_op {
                         let (line, col) = self.position(name_span.start);
@@ -1904,7 +1935,7 @@ impl<'a> Parser<'a> {
                     None
                 }
             } else {
-                self.expect_package_def_op();
+                let def_op = self.expect_package_def_op();
                 self.parse_rhs_contract_modifiers(
                     &mut is_api,
                     &mut api_explicit,
@@ -1922,6 +1953,9 @@ impl<'a> Parser<'a> {
                         "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
                     );
                 }
+                if let Some(op) = def_op {
+                    self.require_same_line(op);
+                }
                 Some(self.parse_expr()?)
             };
             return Some(PackageItem::Binding(BindingDecl {
@@ -1933,7 +1967,7 @@ impl<'a> Parser<'a> {
             }));
         }
 
-        self.expect_package_def_op();
+        let def_op = self.expect_package_def_op();
         self.parse_rhs_contract_modifiers(
             &mut is_api,
             &mut api_explicit,
@@ -2157,6 +2191,9 @@ impl<'a> Parser<'a> {
             self.error_here(
                 "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
             );
+        }
+        if let Some(op) = def_op {
+            self.require_same_line(op);
         }
         let value = self.parse_expr()?;
         if is_native {
@@ -2718,12 +2755,29 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
+            if ret.is_none()
+                && params.len() == 1
+                && params[0].is_fn
+                && (self.at(&TokenKind::LBracket) || self.at(&TokenKind::Question))
+            {
+                if !params[0].array_dims.is_empty() || params[0].optional {
+                    self.error_here(
+                        "a grouped function type cannot wrap an already-suffixed function type; write the suffix once",
+                    );
+                    return None;
+                }
+                let mut grouped = params.pop().expect("one function type");
+                self.parse_type_suffixes(&mut grouped)?;
+                grouped.span = Span::new(open.span.start, self.last_end);
+                return Some(grouped);
+            }
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
                 is_fn: true,
                 decimal_args: Vec::new(),
                 array_dims: Vec::new(),
+                array_dim_spellings: Vec::new(),
                 optional: false,
                 ret,
                 span: Span::new(open.span.start, self.last_end),
@@ -2741,10 +2795,10 @@ impl<'a> Parser<'a> {
         if path == ["Decimal"] && self.eat(&TokenKind::Lt).is_some() {
             let scale = self.peek().clone();
             if !matches!(scale.kind, TokenKind::Int) {
-                self.error_here("Decimal scale must be a decimal integer literal");
+                self.error_here("Decimal scale must be an integer literal");
             } else {
                 self.bump();
-                decimal_args.push(scale.span.text(self.src).replace('_', ""));
+                decimal_args.push(scale.span.text(self.src).to_string());
             }
             if self.eat(&TokenKind::Comma).is_some() {
                 let width = self.peek().clone();
@@ -2772,26 +2826,59 @@ impl<'a> Parser<'a> {
             self.expect_gt("to close type arguments")?;
         }
 
-        let mut array_dims = Vec::new();
+        let mut ty = Type {
+            path,
+            args,
+            is_fn: false,
+            decimal_args,
+            array_dims: Vec::new(),
+            array_dim_spellings: Vec::new(),
+            optional: false,
+            ret: None,
+            span: Span::new(fspan.start, self.last_end),
+        };
+        self.parse_type_suffixes(&mut ty)?;
+        ty.span = Span::new(fspan.start, self.last_end);
+        Some(ty)
+    }
+
+    fn parse_type_suffixes(&mut self, ty: &mut Type) -> Option<()> {
         while self.at(&TokenKind::LBracket) {
             self.bump();
             let token = self.peek().clone();
             if !matches!(token.kind, TokenKind::Int) {
-                self.error_here("an array length must be a decimal integer literal");
+                self.error_here("an array length must be an integer literal");
                 break;
             }
             self.bump();
             let raw = token.span.text(self.src);
-            match raw.replace('_', "").parse::<u64>() {
+            match parse_integer_magnitude(raw) {
                 Ok(0) => self.error(
                     "an array length must be at least 1".to_string(),
                     token.span,
                     token.line,
                     token.col,
                 ),
-                Ok(length) => array_dims.push(length),
-                Err(_) => self.error(
+                Ok(magnitude) => match u64::try_from(magnitude) {
+                    Ok(length) => {
+                        ty.array_dims.push(length);
+                        ty.array_dim_spellings.push(raw.to_string());
+                    }
+                    Err(_) => self.error(
+                        "an array length does not fit in 64 bits".to_string(),
+                        token.span,
+                        token.line,
+                        token.col,
+                    ),
+                },
+                Err(IntegerLiteralError::Overflow) => self.error(
                     "an array length does not fit in 64 bits".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                ),
+                Err(_) => self.error(
+                    "an array length must be an integer literal".to_string(),
                     token.span,
                     token.line,
                     token.col,
@@ -2800,21 +2887,11 @@ impl<'a> Parser<'a> {
             self.expect(TokenKind::RBracket, "to close an array length")?;
         }
 
-        let optional = self.eat(&TokenKind::Question).is_some();
-        if optional && self.at(&TokenKind::LBracket) {
+        ty.optional = ty.optional || self.eat(&TokenKind::Question).is_some();
+        if ty.optional && self.at(&TokenKind::LBracket) {
             self.error_here("write the array length before `?`: `Item[3]?`");
         }
-
-        Some(Type {
-            path,
-            args,
-            is_fn: false,
-            decimal_args,
-            array_dims,
-            optional,
-            ret: None,
-            span: Span::new(fspan.start, self.last_end),
-        })
+        Some(())
     }
 
     // -------------------------------------------------------- statements
@@ -2967,6 +3044,7 @@ impl<'a> Parser<'a> {
             self.error_here("expected `::` (immutable) or `:=` (mutable) in a local binding");
             return None;
         };
+        self.require_same_line(if mutable { ":=" } else { "::" });
         let value = self.parse_expr()?;
         Some(Stmt::Let {
             mutable,
@@ -2988,6 +3066,29 @@ impl<'a> Parser<'a> {
             );
         }
         self.expect(TokenKind::LBrace, "to start the destructuring list")?;
+        let fields = self.parse_destructure_fields()?;
+        let mutable = if self.eat(&TokenKind::ColonColon).is_some() {
+            false
+        } else if self.eat(&TokenKind::ColonEq).is_some() {
+            true
+        } else {
+            self.error_here(
+                "expected `::` (immutable) or `:=` (mutable) after a destructuring pattern",
+            );
+            return None;
+        };
+        self.require_same_line(if mutable { ":=" } else { "::" });
+        let value = self.parse_expr()?;
+        Some(Stmt::LetDestructure {
+            mutable,
+            path,
+            fields,
+            value,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    fn parse_destructure_fields(&mut self) -> Option<Vec<DestructureField>> {
         let mut fields = Vec::new();
         while !self.at(&TokenKind::RBrace) {
             if self.at_eof() {
@@ -2995,6 +3096,7 @@ impl<'a> Parser<'a> {
                 return None;
             }
             let (first, first_span) = self.expect_any_name("as a field to destructure")?;
+            let field_start = first_span.start;
             if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
                 let op = if self.at(&TokenKind::ColonEq) {
                     ":="
@@ -3012,42 +3114,56 @@ impl<'a> Parser<'a> {
                     line,
                     col,
                 );
-                fields.push((source, Some(first)));
+                fields.push(DestructureField::Binding {
+                    field: source,
+                    alias: Some(first),
+                    span: Span::new(field_start, self.last_end),
+                });
+            } else if self.at(&TokenKind::Colon) {
+                self.bump();
+                let (first_seg, _) = self.expect_soft_name("as the nested destructuring type")?;
+                let mut nested_path = vec![first_seg];
+                while self.eat(&TokenKind::Dot).is_some() {
+                    nested_path.push(
+                        self.expect_member_name("after `.` in a nested destructuring path")?
+                            .0,
+                    );
+                }
+                self.expect(TokenKind::LBrace, "to start the nested destructuring list")?;
+                let nested = self.parse_destructure_fields()?;
+                fields.push(DestructureField::Nested {
+                    field: first,
+                    path: nested_path,
+                    fields: nested,
+                    span: Span::new(field_start, self.last_end),
+                });
             } else if self.at_contextual("as") {
                 self.bump();
                 let (alias, _) = self.expect_soft_name("as a destructuring alias")?;
-                fields.push((first, Some(alias)));
+                fields.push(DestructureField::Binding {
+                    field: first,
+                    alias: Some(alias),
+                    span: Span::new(field_start, self.last_end),
+                });
             } else {
-                fields.push((first, None));
+                fields.push(DestructureField::Binding {
+                    field: first,
+                    alias: None,
+                    span: Span::new(field_start, self.last_end),
+                });
             }
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }
         }
         self.expect(TokenKind::RBrace, "to close the destructuring list")?;
-        let mutable = if self.eat(&TokenKind::ColonColon).is_some() {
-            false
-        } else if self.eat(&TokenKind::ColonEq).is_some() {
-            true
-        } else {
-            self.error_here(
-                "expected `::` (immutable) or `:=` (mutable) after a destructuring pattern",
-            );
-            return None;
-        };
-        let value = self.parse_expr()?;
-        Some(Stmt::LetDestructure {
-            mutable,
-            path,
-            fields,
-            value,
-            span: Span::new(start, self.last_end),
-        })
+        Some(fields)
     }
 
     fn parse_assign(&mut self) -> Option<Stmt> {
         let (name, nspan) = self.expect_soft_name("in an assignment")?;
         self.expect(TokenKind::Eq, "in an assignment")?;
+        self.require_same_line("=");
         let value = self.parse_expr()?;
         Some(Stmt::Assign {
             name,
@@ -3387,6 +3503,13 @@ impl<'a> Parser<'a> {
             TokenKind::Str(value) => {
                 self.bump();
                 Some(Expr::Str {
+                    value,
+                    span: token.span,
+                })
+            }
+            TokenKind::Bytes(value) => {
+                self.bump();
+                Some(Expr::Bytes {
                     value,
                     span: token.span,
                 })

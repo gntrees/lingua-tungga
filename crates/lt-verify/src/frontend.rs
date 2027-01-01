@@ -727,9 +727,9 @@ impl<'a> LowerCtx<'a> {
     fn convert_expr(&self, expr: &sast::Expr) -> Expr {
         let line = line_of(self.src, expr.span().start);
         let kind = match expr {
-            sast::Expr::Int { raw, .. } => match IntLit::parse_decimal(&raw.replace('_', "")) {
-                Some(v) => ExprKind::Num(v),
-                None => ExprKind::Unsupported {
+            sast::Expr::Int { raw, .. } => match lt_hir::parse_integer_magnitude(raw) {
+                Ok(mag) => ExprKind::Num(IntLit { neg: false, mag }),
+                Err(_) => ExprKind::Unsupported {
                     what: unsupported_detail(self.src, expr.span(), "integer-literal"),
                 },
             },
@@ -737,6 +737,9 @@ impl<'a> LowerCtx<'a> {
                 what: unsupported_detail(self.src, expr.span(), "decimal"),
             },
             sast::Expr::Str { value, .. } => ExprKind::Str(value.clone()),
+            sast::Expr::Bytes { .. } => ExprKind::Unsupported {
+                what: unsupported_detail(self.src, expr.span(), "bytes-literal"),
+            },
             sast::Expr::Bool { value, .. } => ExprKind::Bool(*value),
             sast::Expr::NoneLit { .. } => ExprKind::Path(vec!["None".to_string()]),
             sast::Expr::Ident { name, .. } => ExprKind::Path(vec![name.clone()]),
@@ -988,12 +991,29 @@ impl<'a> LowerCtx<'a> {
                 mutable,
                 fields,
                 value,
+                span,
                 ..
-            } => Stmt::LetDestructure {
-                mutable: *mutable,
-                fields: fields.clone(),
-                e: self.convert_expr(value),
-            },
+            } => {
+                let mut flat = Vec::new();
+                let mut nested = false;
+                for field in fields {
+                    match field {
+                        sast::DestructureField::Binding { field, alias, .. } => {
+                            flat.push((field.clone(), alias.clone()));
+                        }
+                        sast::DestructureField::Nested { .. } => nested = true,
+                    }
+                }
+                if nested {
+                    unsupported_stmt(self.src, *span, "nested-destructuring")
+                } else {
+                    Stmt::LetDestructure {
+                        mutable: *mutable,
+                        fields: flat,
+                        e: self.convert_expr(value),
+                    }
+                }
+            }
             sast::Stmt::Assign { name, value, .. } => Stmt::Assign {
                 name: name.clone(),
                 e: self.convert_expr(value),
@@ -1056,7 +1076,10 @@ fn extract_limits(expr: &sast::Expr) -> (Option<i64>, Option<i64>) {
             let Some(raw) = int_raw(&item.value) else {
                 continue;
             };
-            if let Ok(v) = raw.replace('_', "").parse::<i64>() {
+            if let Some(v) = lt_hir::parse_integer_magnitude(raw)
+                .ok()
+                .and_then(|magnitude| i64::try_from(magnitude).ok())
+            {
                 if item.name == "max_states" {
                     max_states = Some(v);
                 } else if item.name == "max_depth" {
@@ -1164,6 +1187,7 @@ fn simple_ast_type(name: &str, span: lt_syntax::Span) -> sast::Type {
         is_fn: false,
         decimal_args: Vec::new(),
         array_dims: Vec::new(),
+        array_dim_spellings: Vec::new(),
         optional: false,
         ret: None,
         span,
@@ -1177,6 +1201,7 @@ fn generic_ast_type(name: &str, args: Vec<sast::Type>, span: lt_syntax::Span) ->
         is_fn: false,
         decimal_args: Vec::new(),
         array_dims: Vec::new(),
+        array_dim_spellings: Vec::new(),
         optional: false,
         ret: None,
         span,
@@ -1190,6 +1215,7 @@ fn fn_ast_type(params: Vec<sast::Type>, ret: sast::Type, span: lt_syntax::Span) 
         is_fn: true,
         decimal_args: Vec::new(),
         array_dims: Vec::new(),
+        array_dim_spellings: Vec::new(),
         optional: false,
         ret: Some(Box::new(ret)),
         span,

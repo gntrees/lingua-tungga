@@ -93,7 +93,7 @@ Built-in ABI-safe types:
 - fixed-size arrays `T[N]`;
 - thin function pointers `(A, ...) -> R`;
 - `NumError`;
-- `Unit` and procedures with no result;
+- procedures with no result (internally a no-result type, never a source-level `Unit`);
 - handles declared `Name :: api abi handle`.
 
 Allowed composites are fixed arrays, `Option<T>`, `Result<T, E>`, `struct`s,
@@ -137,8 +137,8 @@ metadata.
 - **No NULL/pointer niche optimization.** `Option<handle>` and
   `Option<(A, ...) -> R>` are tagged values like every other `Option`; their
   tag, not a null pointer, carries `None`.
-- **Procedure returns.** Every ABI procedure returns `lt_status`. A non-`Unit`
-  result is written through a trailing out-parameter (`T *out`; for `Option<T>`
+- **Procedure returns.** Every ABI procedure returns `lt_status`. A procedure with a
+  result writes it through a trailing out-parameter (`T *out`; for `Option<T>`
   `T *out`; for `Result<T, E>` `T *out_ok` and `E *out_err`). Top-level
   `Option<T>`/`Result<T, E>` use the status to carry `Some`/`None` and
   `Ok`/`Err`; negative status is always a boundary error. `Option`/`Result`

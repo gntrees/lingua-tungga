@@ -4926,3 +4926,85 @@ fn migrate_member_file_uses_root_profile_dependency_without_folding_it_into_memb
         member_before
     );
 }
+
+#[test]
+fn config_overlay_rejects_unsupported_std_packages_before_evaluation() {
+    let dir = temp_project("config-unsupported-package");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(&dir, "app.lt", APP);
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  json :: use "std"
+  map { Map } :: use "std"
+
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    parsed :: json.parse("null")
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+
+  expose { config }
+}
+"#,
+    );
+
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("std.json") && err.contains("pure interpreter"),
+        "unexpected diagnostic:\n{err}"
+    );
+}
+
+#[test]
+fn config_overlay_rejects_parse_decimal_type_before_evaluation() {
+    let dir = temp_project("config-unsupported-decimal");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(&dir, "app.lt", APP);
+    write(
+        &dir,
+        "lt.config.lt",
+        r#"lt_config :: package {
+  map { Map } :: use "std"
+  utf8 :: use "std"
+
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    parsed: Option<Decimal<2>> :: utf8.parse_decimal("1.50")
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+
+  expose { config }
+}
+"#,
+    );
+
+    let output = run_in(&dir, &["build", "app.lt"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("Decimal") && err.contains("not supported in pure config overlays"),
+        "unexpected diagnostic:\n{err}"
+    );
+}

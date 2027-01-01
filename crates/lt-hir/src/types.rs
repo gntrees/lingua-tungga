@@ -321,6 +321,8 @@ pub enum FixedInt {
     U128,
 }
 
+pub use lt_syntax::{parse_integer_magnitude, IntegerLiteralError};
+
 impl FixedInt {
     pub const ALL: [FixedInt; 10] = [
         FixedInt::U8,
@@ -393,17 +395,17 @@ impl FixedInt {
 
     /// Validate and encode a source integer literal as its width-bit pattern.
     pub fn parse_literal(self, raw: &str, negative: bool) -> Result<u128, String> {
-        let clean = raw.replace('_', "");
-        if clean.is_empty() {
-            return Err(format!("invalid integer literal for `{}`", self.name()));
-        }
-        let magnitude = clean.parse::<u128>().map_err(|_| {
-            format!(
-                "integer literal does not fit in `{}` ({} bits)",
-                self.name(),
-                self.bits()
-            )
-        })?;
+        let magnitude = match parse_integer_magnitude(raw) {
+            Ok(value) => value,
+            Err(IntegerLiteralError::Overflow) => {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+            Err(error) => return Err(error.message()),
+        };
         if negative {
             if !self.signed() {
                 return Err(format!(

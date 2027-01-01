@@ -1280,3 +1280,285 @@ fn recursive_helper_in_method_lambda_argument_is_bounded() {
         );
     }
 }
+
+#[test]
+fn wave1_helpers_are_explicitly_unsupported_in_verification() {
+    let src = r#"wave1_verify_status :: package {
+  dict { Dict }, int, list { List }, set { Set }, utf8 :: use "std"
+  empty_dict :: () -> Dict<I64> { dict.empty() }
+
+  abs_contract :: api (x: I64) -> I64
+    requires true
+    ensures int.abs(x) == int.abs(x)
+  { x }
+
+  utf8_contract :: api (s: Utf8) -> Bool
+    requires true
+    ensures utf8.byte_len(s) == 0
+    ensures utf8.utf16_len(s) == 0
+    ensures utf8.find(s, "a") == None
+    ensures utf8.lines(s).len() == 0
+    ensures utf8.repeat(s, 0) == ""
+  { true }
+
+  utf8_method_contract :: api (s: Utf8) -> Bool
+    requires true
+    ensures s.byte_len() == 0
+  { true }
+
+  set_method_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
+    requires true
+    ensures a.is_subset(b)
+    ensures a.is_superset(b)
+    ensures a.symmetric_difference(b).len() == 0
+  { true }
+
+  set_module_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
+    requires true
+    ensures set.is_subset(a, b)
+    ensures set.is_superset(a, b)
+    ensures set.symmetric_difference(a, b).len() == 0
+  { true }
+
+  dict_contract :: api () -> Bool
+    requires true
+    ensures empty_dict().len() == 0
+  { true }
+
+  expose {
+    abs_contract,
+    dict_contract,
+    set_method_contract,
+    set_module_contract,
+    utf8_contract,
+    utf8_method_contract,
+  }
+}"#;
+    let pkg = parse_program(src).expect("strict wave1 verifier status package");
+
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(20), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "wave1_status.lt", &opts);
+    for ob in &outcome.obligations {
+        assert_eq!(
+            ob.status,
+            Status::Unknown,
+            "{}: expected explicit unsupported status, got {:?} ({:?})",
+            ob.id,
+            ob.status,
+            ob.reason
+        );
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+    assert_eq!(
+        outcome
+            .obligations
+            .iter()
+            .filter(|o| o.id.contains("#ensures"))
+            .count(),
+        14,
+        "unexpected obligations: {:#?}",
+        outcome.obligations
+    );
+
+    let smt = Verifier::new(&pkg, "wave1_status.lt").verify_all_smts();
+    for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
+        assert_eq!(
+            ob.status,
+            Status::Unknown,
+            "{}: solver must classify Wave 1 helpers as unsupported, got {:?}",
+            ob.id,
+            ob.reason
+        );
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+}
+
+#[test]
+fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
+    let src = r#"wave1_alias_status :: package {
+  dict { Dict, empty as empty_dict }, int { abs }, set as ss { Set, is_subset as subset }, utf8 as text { byte_len as byte_size } :: use "std"
+  dict_value :: () -> Dict<I64> { empty_dict() }
+
+  alias_module_utf8 :: api (s: Utf8) -> Bool
+    requires true
+    ensures text.byte_len(s) == 0
+  { true }
+
+  alias_item_utf8 :: api (s: Utf8) -> Bool
+    requires true
+    ensures byte_size(s) == 0
+  { true }
+
+  alias_item_int :: api (x: I64) -> Bool
+    requires true
+    ensures abs(x) == Ok(x)
+  { true }
+
+  alias_item_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
+    requires true
+    ensures subset(a, b)
+  { true }
+
+  alias_module_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
+    requires true
+    ensures ss.is_subset(a, b)
+  { true }
+
+  alias_item_dict :: api () -> Bool
+    requires true
+    ensures dict_value().len() == 0
+  { true }
+
+  expose {
+    alias_item_dict,
+    alias_item_int,
+    alias_item_set,
+    alias_item_utf8,
+    alias_module_set,
+    alias_module_utf8,
+  }
+}"#;
+    let pkg = parse_program(src).expect("strict wave1 alias package");
+
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(20), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "wave1_alias.lt", &opts);
+    for ob in outcome
+        .obligations
+        .iter()
+        .filter(|o| o.id.contains("#ensures"))
+    {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+    assert_eq!(
+        outcome
+            .obligations
+            .iter()
+            .filter(|o| o.id.contains("#ensures"))
+            .count(),
+        6
+    );
+
+    let smt = Verifier::new(&pkg, "wave1_alias.lt").verify_all_smts();
+    for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+}
+
+#[test]
+fn solver_method_forms_report_unsupported_construct_before_strings() {
+    let src = r#"wave1_method_symbolic :: package {
+  utf8 :: use "std"
+
+  method_arg :: api (s: Utf8) -> Bool
+    requires true
+    ensures s.find("a") == None
+  { true }
+
+  literal_receiver :: api () -> Bool
+    requires true
+    ensures "abc".find("a") == None
+  { true }
+
+  expose { literal_receiver, method_arg }
+}"#;
+    let pkg = parse_program(src).expect("strict wave1 method symbolic package");
+    let smt = Verifier::new(&pkg, "wave1_method.lt").verify_all_smts();
+    for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+}
+
+#[test]
+fn wave1_helper_reexports_are_classified_unsupported() {
+    let dir = temp_dir("wave1-reexport");
+    let facade = write(
+        &dir,
+        "facade_pkg.lt",
+        r#"facade_pkg :: package {
+  utf8 { byte_len as byte_size } :: use "std"
+
+  expose { byte_size }
+}
+"#,
+    );
+    let app = write(
+        &dir,
+        "app_pkg.lt",
+        r#"app_pkg :: package {
+  facade_pkg { byte_size as bs } :: use
+
+  item_call :: api (s: Utf8) -> Bool
+    requires true
+    ensures bs(s) == 0
+  { true }
+
+  expose { item_call }
+}
+"#,
+    );
+    let files = parse_files(&[facade, app]).expect("strict wave1 re-export parse");
+    let app_pkg = files
+        .iter()
+        .find(|file| file.pkg.name == "app_pkg")
+        .expect("app package");
+
+    let mut rt = Runtime::new(&app_pkg.pkg);
+    let opts = tier1_options(Some(20), false, "ts");
+    let outcome = verify_contracts(&app_pkg.pkg, &mut rt, "app_pkg.lt", &opts);
+    let ensures: Vec<_> = outcome
+        .obligations
+        .iter()
+        .filter(|o| o.id.contains("#ensures"))
+        .collect();
+    assert_eq!(ensures.len(), 1);
+    for ob in ensures {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+
+    let smt = Verifier::new(&app_pkg.pkg, "app_pkg.lt").verify_all_smts();
+    for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+}

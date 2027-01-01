@@ -78,7 +78,8 @@ NativeItem     = StructDecl | EnumDecl | HandleDecl | NativeProcDecl | NativeBin
        json { Value as JSONValue, parse }, utf8 { len as text_len } :: use "std"
    - No wildcard: `*` is not a valid source package. An empty item list is a
      compile error, and a use item alias is `source as alias` (never
-     `alias :: source`). Use item lists have no trailing comma. Use item
+     `alias :: source`). Use item lists accept a trailing comma (audience
+     lists do not). Use item
      names include the keyword-named `true`/`false` functions exported by
      the standard `expect` package.
    - Item alias casing follows the bound declaration kind (types PascalCase,
@@ -91,7 +92,7 @@ UseDecl        = UseSpec , { "," , UseSpec } ,
 UseSpec        = Identifier , [ "as" , Identifier ] ,
                  [ "{" , UseList , "}" ] ;
 
-UseList        = UseItem , { "," , UseItem } ;
+UseList        = UseItem , { "," , UseItem } , [ "," ] ;
 
 UseItem        = ( SoftName | "true" | "false" ) ,
                  [ "as" , Identifier ] ;
@@ -187,7 +188,7 @@ NativeBindingDecl = Identifier , ":" , Type ;
      format_price :: (p: Price) -> Utf8 { ... }
      map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
      parse :: api(convert) (s: Utf8) -> Option<I64> { ... }
-   `-> Ret` is optional for Unit/no result.
+   `-> Ret` is optional; omitting it declares a no-result procedure.
    Receiver functions are ordinary procedures whose first parameter is of
    struct/enum type, and they must live in the same package as that type.
    Ghost verification clauses (`requires`/`ensures`/`assume`/`decreases`) are
@@ -226,9 +227,15 @@ TestDecl       = Identifier , "::" , "test" , Block ;
 (* ---------- Types ---------- *)
 
 (* Dimensions are written outermost first: `I64[2][4]` is two rows of four.
-   Function types use `(A) -> B`, with no `fn` keyword. *)
+   Function types use `(A) -> B`, with no `fn` keyword. A function type may be
+   grouped to carry an array or optional suffix (`((A) -> B)[2]`,
+   `((A) -> B)?`); those suffixes are valid only in `api` positions. *)
 Type           = BaseType , { "[" , IntLit , "]" } , [ "?" ]
-               | "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
+               | FnType
+               | "(" , FnType , ")" ,
+                 ( "[" , IntLit , "]" , { "[" , IntLit , "]" } , [ "?" ]
+                 | "?" ) ;
+FnType         = "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* `Decimal<S, W>` is a built-in special form, not a general const generic:
    S is an IntLit in 0..=28; optional W is I64 or I128 (default I128).
@@ -281,10 +288,13 @@ LocalDecl      = Identifier , [ ":" , Type ] , ( "::" | ":=" ) , Expr ;
      Point { x as horizontal, y } := p
    The second form makes the local bindings mutable. `match` struct patterns
    are unchanged and keep `field: pattern` (see StructFieldPattern). *)
-DestructureDecl = TypePath , "{" , [ FieldBind , { "," , FieldBind } ] , "}" ,
+DestructureDecl = TypePath , "{" , [ DestructureField , { "," , DestructureField } ] , "}" ,
                   ( "::" | ":=" ) , Expr ;
 
-FieldBind      = Identifier , [ "as" , Identifier ] ;
+(* A nested field uses an explicit type path and mirrors match struct patterns;
+   `as` aliases apply only to leaf bindings. *)
+DestructureField = Identifier , [ "as" , Identifier ]
+                 | Identifier , ":" , TypePath , "{" , [ DestructureField , { "," , DestructureField } ] , "}" ;
 
 AssignStmt     = Identifier , "=" , Expr ;
 
@@ -325,19 +335,21 @@ LambdaParam    = Identifier , [ ":" , Type ] ;   (* the type may be inferred fro
 
 OrExpr         = AndExpr , { "||" , AndExpr } ;
 
-AndExpr        = BitOrExpr , { "&&" , BitOrExpr } ;
+AndExpr        = EqExpr , { "&&" , EqExpr } ;
 
-(* Bitwise precedence (lowest to highest): | , ^ , & . `|` also separates
-   match-arm alternatives; the parser disambiguates by position. *)
+RelExpr        = BitOrExpr , [ ( "<" | "<=" | ">" | ">=" ) , BitOrExpr ] ;
+
+(* Bitwise binds above comparisons and below shifts (Rust/Go placement).
+   `|` also separates match-arm alternatives; the parser disambiguates by
+   position. *)
 BitOrExpr      = BitXorExpr , { "|" , BitXorExpr } ;
 
 BitXorExpr     = BitAndExpr , { "^" , BitAndExpr } ;
 
-BitAndExpr     = EqExpr , { "&" , EqExpr } ;
+BitAndExpr     = ShiftExpr , { "&" , ShiftExpr } ;
 
 EqExpr         = RelExpr , [ ( "==" | "!=" ) , RelExpr ] ;
 
-RelExpr        = ShiftExpr , [ ( "<" | "<=" | ">" | ">=" ) , ShiftExpr ] ;
 
 (* Shift counts are U64 values; effective count is n % width. *)
 ShiftExpr      = AddExpr , { ( "<<" | ">>" ) , AddExpr } ;
@@ -362,7 +374,7 @@ ArgList        = NamedArg , { "," , NamedArg }
 
 NamedArg       = Identifier , ":" , Expr ;    (* only valid in struct construction / JSX *)
 
-Primary        = IntLit | DecimalLit | StringLit | BoolLit
+Primary        = IntLit | DecimalLit | StringLit | BytesLit | BoolLit
                | "None"
                | Identifier , [ Generics ]      (* variable / type reference *)
                | ListLit
@@ -417,7 +429,11 @@ JsxText        = { Character - ( "<" | "{" ) } ;
 
 Identifier     = letter , { letter | digit | "_" } ;
 
-IntLit         = digit , { digit | "_" } ;   (* decimal integers; `_` only inside digit runs *)
+IntLit         = decimal_int
+               | "0x" , hex_digit , { [ "_" ] , hex_digit }
+               | "0b" , bin_digit , { [ "_" ] , bin_digit }
+               | "0o" , oct_digit , { [ "_" ] , oct_digit } ;
+   (* decimal integers, or lowercase 0x/0b/0o prefixes; `_` only between digits *)
 
 (* Decimal literal: digits.digits, no exponent literal. `1.` is field access,
    not a decimal literal, and `.5` is invalid. Literals are contextually typed
@@ -426,9 +442,21 @@ IntLit         = digit , { digit | "_" } ;   (* decimal integers; `_` only insid
    A non-zero digit beyond S is a compile error, never rounded. *)
 DecimalLit     = digit , { digit | "_" } , "." , digit , { digit | "_" } ;
 
+decimal_int    = digit , { [ "_" ] , digit } ;
+hex_digit      = digit | "a" | "b" | "c" | "d" | "e" | "f"
+               | "A" | "B" | "C" | "D" | "E" | "F" ;
+bin_digit      = "0" | "1" ;
+oct_digit      = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" ;
+
 BoolLit        = "true" | "false" ;
 
 StringLit      = '"' , { StringChar } , '"' ;   (* produces Utf8; \u{0} allowed *)
+
+(* Bytes literals accept printable ASCII and \\, \", \n, \r, \t, \xHH escapes;
+   raw non-ASCII and \u{...} are rejected. *)
+BytesLit       = "b" , '"' , { ByteChar | ByteEscape } , '"' ;
+ByteChar       = printable_ascii - ('"' | "\\") ;
+ByteEscape     = "\\" , ( "\\" | '"' | "n" | "r" | "t" | "x" , hex_digit , hex_digit ) ;
 
 StringChar     = ordinary_char | Escape ;
 

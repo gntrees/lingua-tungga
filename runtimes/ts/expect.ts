@@ -21,3 +21,9 @@ export function expectTrue(value: boolean): void {
 export function expectFalse(value: boolean): void {
   if (value) throw new Error("assertion failed: expected false");
 }
+
+export function expectContains(ok: boolean, needle: unknown): void {
+  if (!ok) {
+    throw new Error(`assertion failed: expected container to contain ${disp(needle)}`);
+  }
+}

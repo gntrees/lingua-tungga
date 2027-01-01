@@ -65,7 +65,18 @@ Rules:
   `license` are required. The package name matches `[a-z][a-z0-9_]*`.
 - `[workspace] members` lists relative paths inside the workspace root. Each
   member must contain `lt.toml`; absolute paths and `..` escapes are rejected.
-- `[build] out` and `[api] boundary` keep their current semantics.
+- `[build] out` is the default output root for `lt build`/`lt test`; `--out` overrides it.
+- `[build] target` is the default Target (`ts`, `py`, `go`, `c`, or `rs`) for
+  `lt build`, `lt test`, `lt api`, and `lt verify` when no explicit `-t` is passed.
+- `[build.packages]` maps a **Build entry** identity `<package>` or
+  `<dependency>/<package>` to a Target. Dependencies must be direct and `std` and
+  native packages are rejected. With no entry argument, `lt build` builds every
+  configured entry grouped by target; an explicit entry uses its configured
+  target, then `[build] target`, then `ts`, and an explicit `-t` wins. Manifest
+  loading validates target names and key shape; `lt build` resolves package
+  existence and direct-dependency membership. `lt test`, `lt api`, and `lt verify`
+  use only `[build] target`.
+- `[api] boundary` sets the default **Boundary mode**.
 - `[scripts]` declares local project workflow commands run by `lt run`. Script
   names match `[a-z][a-z0-9:_-]*`; an entry is either an argv array (shorthand for
   `{ argv = [...] }`) or a table with required non-empty `argv` of non-empty

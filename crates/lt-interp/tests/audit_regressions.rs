@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use lt_hir::{check_entries, MapLoader, Ty};
 use lt_interp::{
-    canonicalize_json, err, fixed, invoke_fn, new_ctx, ok, parse_json, pretty, some, val_eq,
+    canonicalize_json, err, fixed, invoke_fn, new_ctx, none, ok, parse_json, pretty, some, val_eq,
     IntType, IntValue, Val,
 };
 use lt_ir::{lower_program, IrProgram};
@@ -194,4 +194,139 @@ fn json_number_set_ordering_uses_exact_lexemes() {
     let input = parse_json("[\"1.0\", \"1\"]").expect("valid JSON");
     let canonical = canonicalize_json(&ty, &input, &ir).expect("canonical set");
     assert_eq!(canonical.to_string(), "[1,1.0]");
+}
+
+#[test]
+fn expect_contains_failure_message_is_deterministic() {
+    let error = lt_interp::ir_interp::eval_expect(
+        "contains",
+        &[Val::List(vec![Val::Int(1), Val::Int(2)]), Val::Int(3)],
+    )
+    .expect_err("missing needle must fail");
+    assert_eq!(error, "expectation failed: container does not contain 3");
+
+    let error = lt_interp::ir_interp::eval_expect(
+        "contains",
+        &[Val::Str("hello".into()), Val::Str("ell".into())],
+    )
+    .expect("substring present");
+    assert_eq!(pretty(&error), "()");
+}
+
+#[test]
+fn wave1_helpers_in_interpreter_and_parse_decimal_unsupported() {
+    let ir = lower(
+        &[(
+            "wave1.lt",
+            r#"wave1 :: package {
+  dict { Dict }, int, list { List }, set { Set }, utf8 :: use "std"
+
+  byte_len :: () -> U64 { utf8.byte_len("é") }
+  utf16_len :: () -> U64 { utf8.utf16_len("😀") }
+  find_idx :: () -> Option<U64> { utf8.find("héllo", "é") }
+  line_count :: () -> U64 { list.len(utf8.lines("a\r\nb\n")) }
+  repeated :: () -> Utf8 { utf8.repeat("x", 3) }
+  empty_dict :: () -> Dict<I64> { dict.empty() }
+  subset :: () -> Bool {
+    set.empty().insert(1).is_subset(set.empty().insert(1).insert(2))
+  }
+  symmetric :: () -> Set<I64> {
+    set.empty().insert(1).insert(2).symmetric_difference(set.empty().insert(2).insert(3))
+  }
+  abs_val :: () -> Result<I64, NumError> { int.abs(-5) }
+  parsed_decimal :: () -> Option<Decimal<2>> { "1.25".parse_decimal() }
+  overflow_repeat :: () -> Utf8 { utf8.repeat("ab", 18446744073709551615) }
+
+  expose { abs_val, byte_len, empty_dict, find_idx, line_count, overflow_repeat, parsed_decimal, repeated, subset, symmetric, utf16_len }
+}"#,
+        )],
+        "wave1.lt",
+    );
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "byte_len", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "utf16_len", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "find_idx", vec![]),
+        &some(u64_val(1))
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "line_count", vec![]),
+        &u64_val(2)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "repeated", vec![]),
+        &Val::Str("xxx".into())
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "empty_dict", vec![]),
+        &Val::Dict(vec![])
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "subset", vec![]),
+        &Val::Bool(true)
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "symmetric", vec![]),
+        &Val::Set(vec![Val::Int(1), Val::Int(3)])
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "wave1", "abs_val", vec![]),
+        &ok(Val::Int(5))
+    ));
+
+    let module = ir
+        .modules
+        .iter()
+        .position(|module| module.name == "wave1")
+        .expect("root module");
+    let mut ctx = new_ctx(100_000);
+    let error = invoke_fn(&ir, module, "parsed_decimal", vec![], &mut ctx)
+        .expect_err("parse_decimal is intentionally unsupported in the interpreter");
+    assert!(
+        error.message.contains("parse_decimal") && error.message.contains("not implemented"),
+        "{error:?}"
+    );
+    let mut ctx = new_ctx(100_000);
+    let error = invoke_fn(&ir, module, "overflow_repeat", vec![], &mut ctx)
+        .expect_err("huge repeat must fail deterministically");
+    assert!(
+        error.message.contains("utf8.repeat length overflow"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn radix_predicates_and_invariants_evaluate_in_interpreter() {
+    let ir = lower(
+        &[(
+            "radix_pred.lt",
+            r#"radix_pred :: package {
+  Count :: refine U16 where self >= 0x10 && self <= 0x20
+  Box :: api struct {
+    n: U16
+  } invariant n <= 0xFF
+
+  expose { Box, Count }
+}"#,
+        )],
+        "radix_pred.lt",
+    );
+    assert!(val_eq(
+        &invoke(&ir, "radix_pred", "check_count", vec![u16_val(16)]),
+        &some(u16_val(16))
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "radix_pred", "check_count", vec![u16_val(15)]),
+        &none()
+    ));
+    let tagged = invoke(&ir, "radix_pred", "check_box", vec![u16_val(0xFF)]);
+    assert!(
+        matches!(tagged, Val::Variant { ref variant, .. } if variant == "Some"),
+        "expected accepted invariant box, got {tagged:?}"
+    );
 }

@@ -274,21 +274,71 @@ export function utf8Chars(value: string): readonly string[] {
   return list(scalarList(value));
 }
 
+const ASCII_WS = " \t\n\r";
+
+function trimAscii(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && ASCII_WS.includes(value[start])) start += 1;
+  while (end > start && ASCII_WS.includes(value[end - 1])) end -= 1;
+  return value.slice(start, end);
+}
+
+function isUnicodeWhitespaceChar(ch: string): boolean {
+  const cp = ch.codePointAt(0) ?? 0;
+  return (
+    (cp >= 0x0009 && cp <= 0x000d) ||
+    cp === 0x0020 ||
+    cp === 0x0085 ||
+    cp === 0x00a0 ||
+    cp === 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200a) ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    cp === 0x202f ||
+    cp === 0x205f ||
+    cp === 0x3000
+  );
+}
+
+function isBlankLine(line: string): boolean {
+  for (const ch of line) {
+    if (!isUnicodeWhitespaceChar(ch)) return false;
+  }
+  return true;
+}
+
+function leadingWhitespaceCount(line: string): number {
+  let count = 0;
+  for (const ch of line) {
+    if (!isUnicodeWhitespaceChar(ch)) break;
+    count += 1;
+  }
+  return count;
+}
+
 export function utf8Trim(value: string): string {
-  return value.trim();
+  return trimAscii(value);
 }
 
 export function utf8TrimIndent(value: string): string {
-  const lines = value.replace(/^\n/, "").replace(/\n[ \t]*$/, "").split("\n");
-  const indents = lines
-    .filter((line) => line.trim().length > 0)
-    .map((line) => line.match(/^[ \t]*/)?.[0].length ?? 0);
-  const common = indents.length === 0 ? 0 : Math.min(...indents);
-  return lines.map((line) => line.slice(common)).join("\n");
+  const lines = value.split("\n");
+  if (lines.length > 0 && lines[0] === "") lines.shift();
+  while (lines.length > 0 && isBlankLine(lines[lines.length - 1])) lines.pop();
+  const nonBlank = lines.filter((line) => !isBlankLine(line));
+  const common =
+    nonBlank.length === 0
+      ? 0
+      : Math.min(...nonBlank.map((line) => leadingWhitespaceCount(line)));
+  return lines
+    .map((line) => Array.from(line).slice(common).join(""))
+    .join("\n");
 }
 
-export const utf8Lower = (value: string): string => value.toLowerCase();
-export const utf8Upper = (value: string): string => value.toUpperCase();
+export const utf8Lower = (value: string): string =>
+  value.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+export const utf8Upper = (value: string): string =>
+  value.replace(/[a-z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 32));
 
 export const utf8Split = (value: string, separator: string): readonly string[] =>
   list(separator === "" ? [...value] : value.split(separator));
@@ -306,8 +356,8 @@ export const utf8Replace = (value: string, from: string, to: string): string =>
   from === "" ? value : value.split(from).join(to);
 
 export function utf8ParseInt(value: string): Opt<bigint> {
-  const trimmed = value.trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) return None<bigint>();
+  const trimmed = trimAscii(value);
+  if (!/^[+-]?[0-9]+$/.test(trimmed)) return None<bigint>();
   const parsed = BigInt(trimmed);
   if (parsed < -(1n << 63n) || parsed > (1n << 63n) - 1n) return None<bigint>();
   return Some(parsed);
@@ -325,6 +375,44 @@ export function strSlice(value: string, start: bigint, end: bigint): string {
 }
 
 export const strChars = (value: string): readonly string[] => utf8Chars(value);
+
+export function utf8ByteLen(value: string): bigint {
+  return BigInt(new TextEncoder().encode(value).length);
+}
+export function utf8Utf16Len(value: string): bigint {
+  return BigInt(value.length);
+}
+export function utf8Find(value: string, needle: string): Opt<bigint> {
+  if (needle.length === 0) return Some(0n);
+  const hay = [...value];
+  const target = [...needle];
+  for (let index = 0; index + target.length <= hay.length; index += 1) {
+    let match = true;
+    for (let offset = 0; offset < target.length; offset += 1) {
+      if (hay[index + offset] !== target[offset]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return Some(BigInt(index));
+  }
+  return None<bigint>();
+}
+export function utf8Lines(value: string): readonly string[] {
+  if (value.length === 0) return list([]);
+  const parts = value.split("\n");
+  if (value.endsWith("\n")) parts.pop();
+  return list(parts.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line)));
+}
+export function utf8Repeat(value: string, count: bigint): string {
+  const length = utf8ByteLen(value);
+  if (length === 0n || count === 0n) return "";
+  const maxRepeatBytes = (1n << 53n) - 1n;
+  if (count > maxRepeatBytes / length) {
+    throw new RangeError("utf8.repeat length overflow");
+  }
+  return value.repeat(Number(count));
+}
 
 export const strTrimIndent = (value: string): string => utf8TrimIndent(value);
 

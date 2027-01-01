@@ -78,6 +78,7 @@ module.exports = grammar({
         "{",
         $.use_item,
         repeat(seq(",", $.use_item)),
+        optional(","),
         "}",
       ),
 
@@ -318,10 +319,10 @@ module.exports = grammar({
       prec(1, seq($.type_path, "<", commaSep1($._type), ">")),
 
     array_type: ($) =>
-      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "[", $.integer, "]")),
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type, $.function_type), "[", $.integer, "]")),
 
     optional_type: ($) =>
-      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "?")),
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type, $.function_type), "?")),
 
     function_type: ($) =>
       prec(3, seq("(", commaSep($._type), ")", optional(seq("->", field("return_type", $._type))))),
@@ -363,9 +364,19 @@ module.exports = grammar({
       ),
 
     destructure_item: ($) =>
-      seq(
-        field("source", $.identifier),
-        optional(seq("as", field("local", $.identifier))),
+      choice(
+        seq(
+          field("source", $.identifier),
+          ":",
+          field("type", $.type_path),
+          "{",
+          commaSep($.destructure_item),
+          "}",
+        ),
+        seq(
+          field("source", $.identifier),
+          optional(seq("as", field("local", $.identifier))),
+        ),
       ),
 
     assignment: ($) => prec(-1, seq(field("target", $.identifier), "=", field("value", $._expression))),
@@ -403,6 +414,7 @@ module.exports = grammar({
       choice(
         $.decimal,
         $.integer,
+        $.bytes,
         $.string,
         $.boolean,
         $.none,
@@ -416,11 +428,19 @@ module.exports = grammar({
 
     decimal: ($) => token(prec(1, /[0-9][0-9_]*\.[0-9][0-9_]*/)),
 
-    integer: ($) => token(/[0-9][0-9_]*/),
+    integer: ($) =>
+      choice(
+        token(prec(1, /0x[0-9a-fA-F][0-9a-fA-F_]*/)),
+        token(prec(1, /0b[01][01_]*/)),
+        token(prec(1, /0o[0-7][0-7_]*/)),
+        token(/[0-9][0-9_]*/),
+      ),
 
     boolean: ($) => choice("true", "false"),
 
     none: ($) => "None",
+
+    bytes: ($) => token(prec(1, seq('b', '"', repeat(choice(/[^"\\]/, /\\./)), '"'))),
 
     string: ($) => token(seq('"', repeat(choice(/[^"\\]/, /\\./)), '"')),
 
@@ -481,21 +501,21 @@ module.exports = grammar({
 
     try_expression: ($) => prec.left(13, seq($._expression, "?")),
 
-    // Precedence low to high: ||, &&, |, ^, &, == !=, < <= > >=, << >>,
+    // Precedence low to high: ||, &&, == !=, < <= > >=, |, ^, &, << >>,
     // + -, * / %, unary ! - ~, postfix.
     _binary: ($) =>
       choice(
         ...binary($, "||", 1),
         ...binary($, "&&", 2),
-        ...binary($, "|", 3),
-        ...binary($, "^", 4),
-        ...binary($, "&", 5),
-        ...binary($, "==", 6),
-        ...binary($, "!=", 6),
-        ...binary($, "<", 7),
-        ...binary($, "<=", 7),
-        ...binary($, ">", 7),
-        ...binary($, ">=", 7),
+        ...binary($, "==", 3),
+        ...binary($, "!=", 3),
+        ...binary($, "<", 4),
+        ...binary($, "<=", 4),
+        ...binary($, ">", 4),
+        ...binary($, ">=", 4),
+        ...binary($, "|", 5),
+        ...binary($, "^", 6),
+        ...binary($, "&", 7),
         ...binary($, "<<", 8),
         ...binary($, ">>", 8),
         ...binary($, "+", 9),

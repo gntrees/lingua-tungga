@@ -2637,6 +2637,8 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
 
 #[test]
 fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets() {
+    let long_digits = "9".repeat(5000);
+    let leading_zero_digits = format!("{}1", "0".repeat(5000));
     let src = r#"wave13_std :: package {
   utf8 :: use "std"
   trim_tab :: api () -> Bool
@@ -2676,11 +2678,15 @@ fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets(
     ensures "-2\u{0}3".parse_int() == None
     ensures " 42 ".parse_int() == Some(42)
     ensures "9223372036854775808".parse_int() == None
+    ensures "__LONG_DIGITS__".parse_int() == None
+    ensures "__LEADING_ZERO_DIGITS__".parse_int() == Some(1)
   { true }
 
   expose { parse_int_nul, trim_drops_blank_edges, trim_keeps_final_trailing_spaces, trim_keeps_whitespace_remainder, trim_spaces_leading_line, trim_tab, trim_unicode_indent }
-}"#;
-    let dir = emit_inline_all_targets("wave13-stdio", src, "20");
+}"#
+    .replace("__LONG_DIGITS__", &long_digits)
+    .replace("__LEADING_ZERO_DIGITS__", &leading_zero_digits);
+    let dir = emit_inline_all_targets("wave13-stdio", &src, "20");
     assert_obligations_tested_across_targets(
         &dir,
         "wave13 trim_indent/parse_int contracts",
@@ -2696,6 +2702,8 @@ fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets(
             "wave13_std.parse_int_nul#ensures[2]",
             "wave13_std.parse_int_nul#ensures[3]",
             "wave13_std.parse_int_nul#ensures[4]",
+            "wave13_std.parse_int_nul#ensures[5]",
+            "wave13_std.parse_int_nul#ensures[6]",
         ],
     );
 }

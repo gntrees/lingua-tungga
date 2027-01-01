@@ -339,6 +339,9 @@ pub struct Type {
     /// `T[3]`: an array of three elements. Dimensions are written outermost
     /// first, so `T[3][4]` is three rows of four.
     pub array_dims: Vec<u64>,
+    /// Written spelling for each array dimension (for example `0x4`), so the
+    /// formatter can preserve radix literals; empty for synthetic types.
+    pub array_dim_spellings: Vec<String>,
     /// `T?` sugar for `Option<T>`.
     pub optional: bool,
     /// Return type of `(A, B) -> R`; `None` for every other type.
@@ -368,11 +371,11 @@ pub enum Stmt {
         span: Span,
     },
     /// `Point { y, x as horizontal } :: p` (immutable) or `:= p` (mutable).
-    /// Each field is `(source_field_name, optional_local_alias)`.
+    /// Fields may nest using `field: Type { ... }`.
     LetDestructure {
         mutable: bool,
         path: Vec<String>,
-        fields: Vec<(String, Option<String>)>,
+        fields: Vec<DestructureField>,
         value: Expr,
         span: Span,
     },
@@ -407,6 +410,29 @@ pub enum Stmt {
         span: Span,
     },
     Expr(Expr),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DestructureField {
+    Binding {
+        field: String,
+        alias: Option<String>,
+        span: Span,
+    },
+    Nested {
+        field: String,
+        path: Vec<String>,
+        fields: Vec<DestructureField>,
+        span: Span,
+    },
+}
+
+impl DestructureField {
+    pub fn span(&self) -> Span {
+        match self {
+            DestructureField::Binding { span, .. } | DestructureField::Nested { span, .. } => *span,
+        }
+    }
 }
 
 impl Stmt {
@@ -466,6 +492,10 @@ pub enum Expr {
     },
     Str {
         value: String,
+        span: Span,
+    },
+    Bytes {
+        value: Vec<u8>,
         span: Span,
     },
     Bool {
@@ -556,6 +586,7 @@ impl Expr {
             Expr::Int { span, .. }
             | Expr::Decimal { span, .. }
             | Expr::Str { span, .. }
+            | Expr::Bytes { span, .. }
             | Expr::Bool { span, .. }
             | Expr::NoneLit { span }
             | Expr::Ident { span, .. }

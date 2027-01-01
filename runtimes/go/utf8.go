@@ -431,37 +431,86 @@ func Utf8Index(value Utf8, index uint64) Variant {
 	return Some(Utf8(string(runes[index])))
 }
 
-func Utf8Trim(value Utf8) Utf8  { return Utf8(strings.TrimSpace(string(value))) }
-func Utf8Lower(value Utf8) Utf8 { return Utf8(strings.ToLower(string(value))) }
-func Utf8Upper(value Utf8) Utf8 { return Utf8(strings.ToUpper(string(value))) }
+func TrimAsciiWhitespace(value string) string {
+	return strings.Trim(value, " \t\n\r")
+}
+
+func isUnicodeWhitespace(r rune) bool {
+	return (r >= 0x0009 && r <= 0x000D) ||
+		r == 0x0020 || r == 0x0085 || r == 0x00A0 || r == 0x1680 ||
+		(r >= 0x2000 && r <= 0x200A) ||
+		r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000
+}
+
+func isBlankLine(line string) bool {
+	for _, r := range line {
+		if !isUnicodeWhitespace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func leadingWhitespaceCount(line string) int {
+	count := 0
+	for _, r := range line {
+		if !isUnicodeWhitespace(r) {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+func Utf8Trim(value Utf8) Utf8 { return Utf8(TrimAsciiWhitespace(string(value))) }
+func Utf8Lower(value Utf8) Utf8 {
+	return Utf8(strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 32
+		}
+		return r
+	}, string(value)))
+}
+func Utf8Upper(value Utf8) Utf8 {
+	return Utf8(strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' {
+			return r - 32
+		}
+		return r
+	}, string(value)))
+}
 
 func Utf8TrimIndent(value Utf8) Utf8 {
 	lines := strings.Split(string(value), "\n")
-	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+	if len(lines) > 0 && lines[0] == "" {
 		lines = lines[1:]
 	}
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+	for len(lines) > 0 && isBlankLine(lines[len(lines)-1]) {
 		lines = lines[:len(lines)-1]
 	}
 	common := -1
 	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
+		if isBlankLine(line) {
 			continue
 		}
-		width := len(line) - len(strings.TrimLeft(line, " \t"))
+		width := leadingWhitespaceCount(line)
 		if common < 0 || width < common {
 			common = width
 		}
 	}
-	if common <= 0 {
-		return Utf8(strings.Join(lines, "\n"))
+	if common < 0 {
+		common = 0
 	}
-	for index, line := range lines {
-		if len(line) >= common {
-			lines[index] = line[common:]
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		runes := []rune(line)
+		if common < len(runes) {
+			out = append(out, string(runes[common:]))
+		} else {
+			out = append(out, "")
 		}
 	}
-	return Utf8(strings.Join(lines, "\n"))
+	return Utf8(strings.Join(out, "\n"))
 }
 
 func Utf8Split(value Utf8, separator Utf8) []Utf8 {
@@ -489,8 +538,53 @@ func Utf8Replace(value Utf8, old Utf8, replacement Utf8) Utf8 {
 	return Utf8(strings.ReplaceAll(string(value), string(old), string(replacement)))
 }
 
+func Utf8ByteLen(value Utf8) uint64 { return uint64(len(string(value))) }
+
+func Utf8Utf16Len(value Utf8) uint64 {
+	var count uint64
+	for _, r := range string(value) {
+		if r > 0xFFFF { count += 2 } else { count += 1 }
+	}
+	return count
+}
+
+func Utf8Find(value Utf8, needle Utf8) Variant {
+	if len(needle) == 0 { return Some(uint64(0)) }
+	index := strings.Index(string(value), string(needle))
+	if index < 0 { return None() }
+	return Some(uint64(len([]rune(string(value)[:index]))))
+}
+
+func Utf8Lines(value Utf8) []Utf8 {
+	if len(value) == 0 { return []Utf8{} }
+	text := string(value)
+	parts := strings.Split(text, "\n")
+	if strings.HasSuffix(text, "\n") { parts = parts[:len(parts)-1] }
+	out := make([]Utf8, len(parts))
+	for index, line := range parts {
+		out[index] = Utf8(strings.TrimSuffix(line, "\r"))
+	}
+	return out
+}
+
+func Utf8Repeat(value Utf8, count uint64) Utf8 {
+	if count == 0 || len(value) == 0 {
+		return Utf8("")
+	}
+	const maxRepeatBytes = (uint64(1) << 53) - 1
+	length := uint64(len(value))
+	if count > maxRepeatBytes/length {
+		panic("utf8.repeat length overflow")
+	}
+	total := count * length
+	if total > uint64(^uint(0)>>1) {
+		panic("utf8.repeat length overflow")
+	}
+	return Utf8(strings.Repeat(string(value), int(count)))
+}
+
 func Utf8ParseInt(value Utf8) Variant {
-	text := strings.TrimSpace(string(value))
+	text := TrimAsciiWhitespace(string(value))
 	if text == "" {
 		return None()
 	}

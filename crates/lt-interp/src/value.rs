@@ -651,7 +651,16 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
         ),
         Val::Set(_) => matches!(
             method,
-            "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
+            "len"
+                | "insert"
+                | "remove"
+                | "contains"
+                | "union"
+                | "intersect"
+                | "difference"
+                | "is_subset"
+                | "is_superset"
+                | "symmetric_difference"
         ),
         Val::Str(_) => matches!(
             method,
@@ -664,6 +673,11 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
                 | "chars"
                 | "parse_int"
                 | "parse_decimal"
+                | "byte_len"
+                | "utf16_len"
+                | "find"
+                | "lines"
+                | "repeat"
                 | "split"
                 | "starts_with"
                 | "ends_with"
@@ -730,7 +744,16 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
         ),
         Val::Set(_) => matches!(
             method,
-            "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
+            "len"
+                | "insert"
+                | "remove"
+                | "contains"
+                | "union"
+                | "intersect"
+                | "difference"
+                | "is_subset"
+                | "is_superset"
+                | "symmetric_difference"
         ),
         Val::Str(_) => matches!(
             method,
@@ -748,6 +771,11 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "replace"
                 | "slice"
                 | "parse_int"
+                | "byte_len"
+                | "utf16_len"
+                | "find"
+                | "lines"
+                | "repeat"
                 | "to_ascii"
                 | "to_utf8"
                 | "to_utf16"
@@ -777,22 +805,43 @@ fn pair_value(first: Val, second: Val) -> Val {
     }
 }
 
+fn is_unicode_whitespace(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0009..=0x000D).contains(&cp)
+        || cp == 0x0020
+        || cp == 0x0085
+        || cp == 0x00A0
+        || cp == 0x1680
+        || (0x2000..=0x200A).contains(&cp)
+        || matches!(cp, 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000)
+}
+
+fn is_blank_line(line: &str) -> bool {
+    line.chars().all(is_unicode_whitespace)
+}
+
+fn leading_whitespace_count(line: &str) -> usize {
+    line.chars()
+        .take_while(|ch| is_unicode_whitespace(*ch))
+        .count()
+}
+
+fn trim_ascii_whitespace(value: &str) -> &str {
+    value.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+}
+
 fn trim_indent_text(value: &str) -> String {
     let mut lines: Vec<&str> = value.split('\n').collect();
     if lines.first().is_some_and(|line| line.is_empty()) {
         lines.remove(0);
     }
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+    while lines.last().is_some_and(|line| is_blank_line(line)) {
         lines.pop();
     }
     let indent = lines
         .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.chars()
-                .count()
-                .saturating_sub(line.trim_start().chars().count())
-        })
+        .filter(|line| !is_blank_line(line))
+        .map(|line| leading_whitespace_count(line))
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
@@ -1021,6 +1070,39 @@ pub fn call_method(
                 _ => Err(format!("{}() expects Set", method)),
             }
         }
+        "is_subset" | "is_superset" | "symmetric_difference" => {
+            expect_arg(args, 1, method)?;
+            match (base, &args[0]) {
+                (Val::Set(left), Val::Set(right)) => match method {
+                    "is_subset" => Ok(bool_(
+                        left.iter()
+                            .all(|item| right.iter().any(|other| val_eq(item, other))),
+                    )),
+                    "is_superset" => Ok(bool_(
+                        right
+                            .iter()
+                            .all(|item| left.iter().any(|other| val_eq(item, other))),
+                    )),
+                    _ => {
+                        let mut out: Vec<Val> = left
+                            .iter()
+                            .filter(|item| !right.iter().any(|other| val_eq(item, other)))
+                            .cloned()
+                            .collect();
+                        out.extend(
+                            right
+                                .iter()
+                                .filter(|item| !left.iter().any(|other| val_eq(item, other)))
+                                .cloned(),
+                        );
+                        out.sort_by(|a, b| val_cmp_with_ir(a, b, ir));
+                        out.dedup_by(|a, b| val_eq(a, b));
+                        Ok(Val::Set(out))
+                    }
+                },
+                _ => Err(format!("{}() expects Set", method)),
+            }
+        }
         "reverse" => {
             expect_arg(args, 0, "reverse")?;
             match base {
@@ -1093,7 +1175,7 @@ pub fn call_method(
         "trim" => {
             expect_arg(args, 0, "trim")?;
             match base {
-                Val::Str(s) => Ok(str_(s.trim())),
+                Val::Str(s) => Ok(str_(trim_ascii_whitespace(&s))),
                 _ => Err("trim() expects Utf8".to_string()),
             }
         }
@@ -1107,14 +1189,34 @@ pub fn call_method(
         "lower" => {
             expect_arg(args, 0, "lower")?;
             match base {
-                Val::Str(s) => Ok(str_(&s.to_lowercase())),
+                Val::Str(s) => Ok(str_(
+                    &s.chars()
+                        .map(|ch| {
+                            if ch.is_ascii_uppercase() {
+                                ch.to_ascii_lowercase()
+                            } else {
+                                ch
+                            }
+                        })
+                        .collect::<String>(),
+                )),
                 _ => Err("lower() expects Utf8".to_string()),
             }
         }
         "upper" => {
             expect_arg(args, 0, "upper")?;
             match base {
-                Val::Str(s) => Ok(str_(&s.to_uppercase())),
+                Val::Str(s) => Ok(str_(
+                    &s.chars()
+                        .map(|ch| {
+                            if ch.is_ascii_lowercase() {
+                                ch.to_ascii_uppercase()
+                            } else {
+                                ch
+                            }
+                        })
+                        .collect::<String>(),
+                )),
                 _ => Err("upper() expects Utf8".to_string()),
             }
         }
@@ -1205,11 +1307,95 @@ pub fn call_method(
         "parse_int" => {
             expect_arg(args, 0, "parse_int")?;
             match base {
-                Val::Str(s) => match s.trim().parse::<i64>() {
+                Val::Str(s) => match trim_ascii_whitespace(&s).parse::<i64>() {
                     Ok(n) => Ok(some(fixed(IntType::I64, IntValue::Signed(n as i128)))),
                     Err(_) => Ok(none()),
                 },
                 _ => Err("parse_int() expects Utf8".to_string()),
+            }
+        }
+        "byte_len" => {
+            expect_arg(args, 0, "byte_len")?;
+            match base {
+                Val::Str(s) => Ok(int(s.len() as i64)),
+                _ => Err("byte_len() expects Utf8".to_string()),
+            }
+        }
+        "utf16_len" => {
+            expect_arg(args, 0, "utf16_len")?;
+            match base {
+                Val::Str(s) => Ok(int(s
+                    .chars()
+                    .map(|ch| if (ch as u32) > 0xffff { 2 } else { 1 })
+                    .sum::<i64>())),
+                _ => Err("utf16_len() expects Utf8".to_string()),
+            }
+        }
+        "find" => {
+            expect_arg(args, 1, "find")?;
+            let needle = match &args[0] {
+                Val::Str(s) => s.clone(),
+                _ => return Err("find() expects a Utf8 needle".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    if needle.is_empty() {
+                        return Ok(some(int(0)));
+                    }
+                    match s.find(&needle) {
+                        Some(byte_index) => Ok(some(int(s[..byte_index].chars().count() as i64))),
+                        None => Ok(none()),
+                    }
+                }
+                _ => Err("find() expects Utf8".to_string()),
+            }
+        }
+        "lines" => {
+            expect_arg(args, 0, "lines")?;
+            match base {
+                Val::Str(s) => {
+                    if s.is_empty() {
+                        return Ok(Val::List(Vec::new()));
+                    }
+                    let mut parts: Vec<&str> = s.split('\n').collect();
+                    if s.ends_with('\n') {
+                        parts.pop();
+                    }
+                    Ok(Val::List(
+                        parts
+                            .into_iter()
+                            .map(|line| str_(line.strip_suffix('\r').unwrap_or(line)))
+                            .collect(),
+                    ))
+                }
+                _ => Err("lines() expects Utf8".to_string()),
+            }
+        }
+        "repeat" => {
+            expect_arg(args, 1, "repeat")?;
+            let count = numeric_i128(&args[0])
+                .and_then(|n| u64::try_from(n).ok())
+                .ok_or_else(|| "repeat() expects a non-negative count".to_string())?;
+            match base {
+                Val::Str(s) => {
+                    let length = s.len() as u64;
+                    if count == 0 || length == 0 {
+                        return Ok(str_(""));
+                    }
+                    const MAX_REPEAT_BYTES: u64 = (1 << 53) - 1;
+                    if count > MAX_REPEAT_BYTES / length {
+                        return Err("utf8.repeat length overflow".to_string());
+                    }
+                    let count = usize::try_from(count)
+                        .map_err(|_| "utf8.repeat length overflow".to_string())?;
+                    let total = usize::try_from(length * count as u64)
+                        .map_err(|_| "utf8.repeat length overflow".to_string())?;
+                    if total > isize::MAX as usize {
+                        return Err("utf8.repeat length overflow".to_string());
+                    }
+                    Ok(str_(&s.repeat(count)))
+                }
+                _ => Err("repeat() expects Utf8".to_string()),
             }
         }
         "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => {

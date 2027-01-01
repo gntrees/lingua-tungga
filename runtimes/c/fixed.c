@@ -98,6 +98,15 @@ static lt_utf8 lt_fixed_copy_text(const char *text) {
         if (out) *out = (T)(-x); \
         return true; \
     } \
+    bool lt_fixed_##NAME##_abs(T a, T *out, lt_num_error *err) { \
+        int64_t x = (int64_t)a; \
+        if (x == (int64_t)(MINV)) { \
+            if (err) *err = LT_NUM_OVERFLOW; \
+            return false; \
+        } \
+        if (out) *out = (T)(x < 0 ? -x : x); \
+        return true; \
+    } \
     T lt_fixed_##NAME##_and(T a, T b) { return (T)((uint64_t)a & (uint64_t)b); } \
     T lt_fixed_##NAME##_or(T a, T b) { return (T)((uint64_t)a | (uint64_t)b); } \
     T lt_fixed_##NAME##_xor(T a, T b) { return (T)((uint64_t)a ^ (uint64_t)b); } \
@@ -186,6 +195,11 @@ LT_DEFINE_SIGNED(i64, int64_t, INT64_MIN, INT64_MAX, "%lld")
             return false; \
         } \
         if (out) *out = (T)0; \
+        return true; \
+    } \
+    bool lt_fixed_##NAME##_abs(T a, T *out, lt_num_error *err) { \
+        (void)err; \
+        if (out) *out = a; \
         return true; \
     } \
     T lt_fixed_##NAME##_and(T a, T b) { return (T)((uint64_t)a & (uint64_t)b); } \
@@ -483,6 +497,22 @@ bool lt_fixed_i128_neg(lt_i128 a, lt_i128 *out, lt_num_error *err) {
     return true;
 }
 
+bool lt_fixed_i128_abs(lt_i128 a, lt_i128 *out, lt_num_error *err) {
+    lt_i128 min = {0, UINT64_C(0x8000000000000000)};
+    if (lt_i128_cmp_raw(a, min) == 0) {
+        lt_fixed_set_overflow(err);
+        return false;
+    }
+    lt_i128 zero = {0, 0};
+    if (lt_i128_cmp_raw(a, zero) < 0) {
+        lt_u128 raw = {a.lo, a.hi};
+        if (out) *out = lt_i128_from_u128(lt_u128_negate(raw));
+    } else if (out) {
+        *out = a;
+    }
+    return true;
+}
+
 lt_i128 lt_fixed_i128_and(lt_i128 a, lt_i128 b) {
     lt_i128 out = {a.lo & b.lo, a.hi & b.hi};
     return out;
@@ -661,6 +691,12 @@ bool lt_fixed_u128_neg(lt_u128 a, lt_u128 *out, lt_num_error *err) {
         lt_fixed_set_overflow(err);
         return false;
     }
+    if (out) *out = a;
+    return true;
+}
+
+bool lt_fixed_u128_abs(lt_u128 a, lt_u128 *out, lt_num_error *err) {
+    (void)err;
     if (out) *out = a;
     return true;
 }

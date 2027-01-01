@@ -1,5 +1,5 @@
 use lt_syntax::ast::*;
-use lt_syntax::parse;
+use lt_syntax::{format_file, parse};
 
 fn parse_ok(src: &str) -> File {
     let out = parse(src);
@@ -1094,6 +1094,14 @@ fn array_lengths_accept_digit_separators() {
 }
 
 #[test]
+fn array_lengths_accept_radix_and_formatter_preserves_spelling() {
+    let file = parse_ok("a :: package {\n  S :: struct {\n    xs: I64[0x4][0b10][0o7]\n  }\n}\n");
+    assert_eq!(first_struct(&file).fields[0].ty.array_dims, vec![4, 2, 7]);
+    let formatted = format_file(&file);
+    assert!(formatted.contains("I64[0x4][0b10][0o7]"), "{formatted}");
+}
+
+#[test]
 fn jsx_braces_continue_expressions_across_lines() {
     let file = parse_ok(
         "a :: package {\n  f :: (a: Bool, b: Bool) -> Element {\n    <B value={a\n      && b}>{a\n      && b}</B>\n  }\n}\n",
@@ -1465,11 +1473,15 @@ fn locals_typed_mutable_assignment_and_destructuring() {
         panic!("expected immutable destructure, got {:?}", stmts[5]);
     };
     assert_eq!(path, &vec!["Point".to_string()]);
-    assert_eq!(
-        fields[0],
-        ("x2".to_string(), Some("horizontal".to_string()))
-    );
-    assert_eq!(fields[1], ("y2".to_string(), None));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x2" && alias == "horizontal"
+    ));
+    assert!(matches!(
+        &fields[1],
+        DestructureField::Binding { field, alias: None, .. } if field == "y2"
+    ));
     let Stmt::LetDestructure { mutable: true, .. } = &stmts[6] else {
         panic!("expected mutable destructure, got {:?}", stmts[6]);
     };
@@ -2124,8 +2136,8 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
 #[test]
 fn comments_inside_import_specs_and_items_are_rejected() {
     for src in [
-        "a :: package {\n  list, // src\n  map :: use\n}\n",
-        "a :: package {\n  list { A, // item\n  B } :: use\n}\n",
+        "a :: package {\n  list,\n  // src\n  map :: use\n}\n",
+        "a :: package {\n  list { A,\n  // item\n  B } :: use\n}\n",
     ] {
         let out = parse(src);
         assert!(
@@ -2136,6 +2148,46 @@ fn comments_inside_import_specs_and_items_are_rejected() {
             out.diagnostics
         );
     }
+    let inline = parse("a :: package {\n  list, // src\n  map :: use\n}\n");
+    assert_eq!(
+        inline
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("inline comments"))
+            .count(),
+        1,
+        "{:#?}",
+        inline.diagnostics
+    );
+    assert!(
+        !inline
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("inside an import")),
+        "{:#?}",
+        inline.diagnostics
+    );
+
+    let inline_exposure =
+        parse("a :: package {\n  A :: struct { x: I64 }\n  expose { A, // inline\n  }\n}\n");
+    assert_eq!(
+        inline_exposure
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("inline comments"))
+            .count(),
+        1,
+        "{:#?}",
+        inline_exposure.diagnostics
+    );
+    assert!(
+        !inline_exposure
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("inside an exposure")),
+        "{:#?}",
+        inline_exposure.diagnostics
+    );
 }
 
 #[test]
@@ -2151,8 +2203,15 @@ fn destructuring_uses_as_for_field_aliases_and_rejects_old_form() {
     else {
         panic!("expected immutable destructure, got {:?}", stmts[0]);
     };
-    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
-    assert_eq!(fields[1], ("y".to_string(), None));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x" && alias == "horizontal"
+    ));
+    assert!(matches!(
+        &fields[1],
+        DestructureField::Binding { field, alias: None, .. } if field == "y"
+    ));
     let Stmt::LetDestructure {
         mutable: true,
         fields,
@@ -2161,7 +2220,11 @@ fn destructuring_uses_as_for_field_aliases_and_rejects_old_form() {
     else {
         panic!("expected mutable destructure, got {:?}", stmts[1]);
     };
-    assert_eq!(fields[0], ("x".to_string(), Some("horizontal".to_string())));
+    assert!(matches!(
+        &fields[0],
+        DestructureField::Binding { field, alias: Some(alias), .. }
+            if field == "x" && alias == "horizontal"
+    ));
 
     for src in [
         "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x, y } :: p\n  }\n}\n",
@@ -2379,4 +2442,72 @@ fn export_api_ffi_safe_is_not_a_marker() {
             "expected `ffi_safe` marker to be rejected for {src:?}"
         );
     }
+}
+
+#[test]
+fn bitwise_binds_tighter_than_comparison() {
+    let bare = parse_ok(
+        r#"
+a :: package {
+  f :: (a: I64, b: I64, c: I64) -> Bool {
+    a & b == c
+  }
+}
+"#,
+    );
+    let grouped = parse_ok(
+        r#"
+a :: package {
+  f :: (a: I64, b: I64, c: I64) -> Bool {
+    (a & b) == c
+  }
+}
+"#,
+    );
+    assert_eq!(format_file(&bare), format_file(&grouped));
+    assert!(format_file(&bare).contains("a & b == c"));
+}
+
+#[test]
+fn radix_literals_preserve_source_spelling() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  f :: () -> I64 {
+    0xFF + 0b1010 + 0o17
+  }
+}
+"#,
+    );
+    let formatted = format_file(&file);
+    assert!(formatted.contains("0xFF + 0b1010 + 0o17"), "{formatted}");
+}
+
+#[test]
+fn trailing_comma_is_allowed_in_use_item_lists() {
+    let file = parse_ok("a :: package {\n  json { Value, parse, } :: use \"std\"\n}\n");
+    let formatted = format_file(&file);
+    assert!(
+        formatted.contains("json { Value, parse } :: use \"std\""),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn bytes_literal_parses_to_bytes_expression() {
+    let file = parse_ok("a :: package {\n  B :: b\"hi\\x00\"\n}\n");
+    let formatted = format_file(&file);
+    assert!(formatted.contains("b\"hi\\x00\""), "{formatted}");
+}
+
+#[test]
+fn nested_struct_destructuring_parses_recursively() {
+    let file = parse_ok(
+        "a :: package {\n  f :: (t: Tagged) {\n    Tagged { point: Point { x as px, y }, label } :: t\n  }\n}\n",
+    );
+    let formatted = format_file(&file);
+    assert!(
+        formatted.contains("Tagged { point: Point { x as px, y }, label } :: t"),
+        "{formatted}"
+    );
 }

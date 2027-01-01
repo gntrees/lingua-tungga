@@ -596,6 +596,26 @@ func ltvCmp(a, b LVal) int {
 		return ltvCmpSeq(a.Payload, b.Payload)
 	}
 }
+func ltvTrimAscii(value string) string {
+	return strings.Trim(value, " \t\n\r")
+}
+func ltvIsWs(r rune) bool {
+	return (r >= 0x0009 && r <= 0x000D) || r == 0x0020 || r == 0x0085 || r == 0x00A0 ||
+		r == 0x1680 || (r >= 0x2000 && r <= 0x200A) ||
+		r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000
+}
+func ltvBlankLine(line string) bool {
+	for _, r := range line { if !ltvIsWs(r) { return false } }
+	return true
+}
+func ltvWsCount(line string) int {
+	count := 0
+	for _, r := range line {
+		if !ltvIsWs(r) { break }
+		count++
+	}
+	return count
+}
 func ltvMethod(base LVal, name string, argList LVal) LVal {
 	if argList.K != ltvKList {
 		panic("expected method args")
@@ -874,17 +894,16 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 		text := base.S
 		switch name {
 		case "trim":
-			if len(args) == 0 { return ltvStr(strings.TrimSpace(text)) }
+			if len(args) == 0 { return ltvStr(ltvTrimAscii(text)) }
 		case "trim_indent":
 			if len(args) == 0 {
 				lines := strings.Split(text, "\n")
 				if len(lines) > 0 && lines[0] == "" { lines = lines[1:] }
-				for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" { lines = lines[:len(lines)-1] }
+				for len(lines) > 0 && ltvBlankLine(lines[len(lines)-1]) { lines = lines[:len(lines)-1] }
 				cut := -1
 				for _, line := range lines {
-					if strings.TrimSpace(line) == "" { continue }
-					left := []rune(strings.TrimLeftFunc(line, unicode.IsSpace))
-					n := len([]rune(line)) - len(left)
+					if ltvBlankLine(line) { continue }
+					n := ltvWsCount(line)
 					if cut < 0 || n < cut { cut = n }
 				}
 				if cut < 0 { cut = 0 }
@@ -896,9 +915,13 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 				return ltvStr(strings.Join(out, "\n"))
 			}
 		case "lower":
-			if len(args) == 0 { return ltvStr(strings.ToLower(text)) }
+			if len(args) == 0 {
+				return ltvStr(strings.Map(func(r rune) rune { if r >= 'A' && r <= 'Z' { return r + 32 }; return r }, text))
+			}
 		case "upper":
-			if len(args) == 0 { return ltvStr(strings.ToUpper(text)) }
+			if len(args) == 0 {
+				return ltvStr(strings.Map(func(r rune) rune { if r >= 'a' && r <= 'z' { return r - 32 }; return r }, text))
+			}
 		case "chars":
 			if len(args) == 0 {
 				runes := []rune(text)
@@ -944,7 +967,7 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			}
 		case "parse_int":
 			if len(args) == 0 {
-				n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+				n, err := strconv.ParseInt(ltvTrimAscii(text), 10, 64)
 				if err != nil { return ltvNone() }
 				return ltvSome(ltvInt64(n))
 			}
@@ -2279,7 +2302,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("package verifytests\n\n");
     body.push_str("import (\n");
     body.push_str(
-        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"unicode\"\n",
+        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
     );
     body.push_str("\tlt \"linguatungga/lt\"\n");
     body.push_str(&imports);

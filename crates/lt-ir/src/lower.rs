@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
-    parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
-    EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo, StructInfo, TextType, Ty, TypeName,
-    TypeTable,
+    parse_integer_magnitude, parse_signed_decimal_literal, types::substitute, BindingInfo,
+    BoundaryMode, DecimalWidth, EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo,
+    StructInfo, TextType, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -554,6 +554,7 @@ fn option_decimal_fixed_info(ty: &Ty) -> Option<(u8, DecimalWidth)> {
 fn predicate_construct_name(expr: &ast::Expr) -> &'static str {
     match expr {
         ast::Expr::Decimal { .. } => "decimal literal",
+        ast::Expr::Bytes { .. } => "bytes literal",
         ast::Expr::NoneLit { .. } => "None",
         ast::Expr::List { .. } => "list",
         ast::Expr::Dict { .. } => "dict",
@@ -1302,18 +1303,17 @@ impl<'a> Lowerer<'a> {
                 let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
                 self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Fixed(fixed))
             }
-            "neg" => {
+            "neg" | "abs" => {
                 let Some(item) = items.first() else {
                     return IrExpr::Var("undefined".to_string());
                 };
                 let operands = vec![lower_value(self, item)];
-                self.numeric_result_builtin(
-                    Builtin::FixedNeg(fixed),
-                    &operands,
-                    &[],
-                    ty,
-                    &Ty::Fixed(fixed),
-                )
+                let kind = if name == "neg" {
+                    Builtin::FixedNeg(fixed)
+                } else {
+                    Builtin::FixedAbs(fixed)
+                };
+                self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Fixed(fixed))
             }
             _ => self.unsupported(span, format!("unsupported builtin call `int.{name}`")),
         }
@@ -1682,7 +1682,8 @@ impl<'a> Lowerer<'a> {
             let text_ty = Ty::Text(*kind_text);
             return match kind {
                 StrSlice | TextSlice => vec![Some(u64_ty.clone()), Some(u64_ty)],
-                StrSplit | StrStartsWith | StrEndsWith | StrContains => one(text_ty),
+                StrSplit | StrStartsWith | StrEndsWith | StrContains | StrFind => one(text_ty),
+                StrRepeat => one(u64_ty),
                 StrReplace => vec![Some(text_ty.clone()), Some(text_ty)],
                 StrChar | TextGet | TextIndex => one(u64_ty),
                 _ => Vec::new(),
@@ -1711,9 +1712,10 @@ impl<'a> Lowerer<'a> {
                 _ => one(Ty::Text(TextType::Utf8)),
             },
             (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
-            (SetUnion | SetIntersect | SetDifference, Ty::Set(inner)) => {
+            (SetUnion | SetIntersect | SetDifference | SetSymmetricDifference, Ty::Set(inner)) => {
                 one(Ty::set((**inner).clone()))
             }
+            (SetIsSubset | SetIsSuperset, Ty::Set(inner)) => one(Ty::set((**inner).clone())),
             (MapGet | MapRemove | MapContainsKey, Ty::Map(key, _)) => one((**key).clone()),
             (MapInsert, Ty::Map(key, value)) => {
                 vec![Some((**key).clone()), Some((**value).clone())]
@@ -2619,24 +2621,60 @@ impl<'a> Lowerer<'a> {
                 mutable: false,
                 value: value_ir,
             }];
-            for (field, alias) in fields {
-                let binding = alias.clone().unwrap_or_else(|| field.clone());
-                let ty = self.field_type(&value_ty, field);
-                self.declare(&binding, ty.clone());
-                out.push(IrStmt::Let {
-                    name: binding,
-                    ty: ty.clone(),
-                    mutable: *mutable,
-                    value: IrExpr::Field {
-                        base: Box::new(IrExpr::Var(temp.clone())),
-                        name: field.clone(),
-                        ty,
-                    },
-                });
-            }
+            self.lower_destructure_fields(&temp, &value_ty, fields, *mutable, &mut out);
             return out;
         }
         vec![self.stmt(stmt)]
+    }
+
+    fn lower_destructure_fields(
+        &mut self,
+        base: &str,
+        base_ty: &Ty,
+        fields: &[ast::DestructureField],
+        mutable: bool,
+        out: &mut Vec<IrStmt>,
+    ) {
+        for field in fields {
+            match field {
+                ast::DestructureField::Binding {
+                    field: name, alias, ..
+                } => {
+                    let binding = alias.clone().unwrap_or_else(|| name.clone());
+                    let ty = self.field_type(base_ty, name);
+                    self.declare(&binding, ty.clone());
+                    out.push(IrStmt::Let {
+                        name: binding,
+                        ty: ty.clone(),
+                        mutable,
+                        value: IrExpr::Field {
+                            base: Box::new(IrExpr::Var(base.to_string())),
+                            name: name.clone(),
+                            ty,
+                        },
+                    });
+                }
+                ast::DestructureField::Nested {
+                    field: name,
+                    fields: nested,
+                    ..
+                } => {
+                    let nested_ty = self.field_type(base_ty, name);
+                    let nested_temp = self.temp("destructured_nested");
+                    out.push(IrStmt::Let {
+                        name: nested_temp.clone(),
+                        ty: nested_ty.clone(),
+                        mutable: false,
+                        value: IrExpr::Field {
+                            base: Box::new(IrExpr::Var(base.to_string())),
+                            name: name.clone(),
+                            ty: nested_ty.clone(),
+                        },
+                    });
+                    self.lower_destructure_fields(&nested_temp, &nested_ty, nested, mutable, out);
+                }
+            }
+        }
     }
 
     fn field_type(&self, ty: &Ty, field: &str) -> Ty {
@@ -2817,9 +2855,12 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 } else {
-                    match raw.replace('_', "").parse::<i64>() {
-                        Ok(value) => IrExpr::Int(value),
-                        Err(_) => {
+                    match parse_integer_magnitude(raw)
+                        .ok()
+                        .and_then(|magnitude| i64::try_from(magnitude).ok())
+                    {
+                        Some(value) => IrExpr::Int(value),
+                        None => {
                             self.diag(*span, "integer literal does not fit in `Int` (i64)");
                             IrExpr::Int(0)
                         }
@@ -2851,6 +2892,10 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ast::Expr::Str { value, .. } => IrExpr::Str {
+                value: value.clone(),
+                ty: self.ty_of(expr),
+            },
+            ast::Expr::Bytes { value, .. } => IrExpr::Bytes {
                 value: value.clone(),
                 ty: self.ty_of(expr),
             },
@@ -3294,22 +3339,25 @@ impl<'a> Lowerer<'a> {
                                     }
                                 };
                             }
-                            let clean = raw.replace('_', "");
-                            let value = if clean == "9223372036854775808" {
-                                i64::MIN
-                            } else {
-                                match clean.parse::<i64>() {
-                                    Ok(positive) => -positive,
-                                    Err(_) => {
-                                        self.diag(
-                                            *span,
-                                            "negated integer literal does not fit in `Int` (i64)",
-                                        );
-                                        0
-                                    }
+                            let value = parse_integer_magnitude(raw).ok().and_then(|magnitude| {
+                                if magnitude == (i64::MAX as u128) + 1 {
+                                    Some(i64::MIN)
+                                } else if magnitude <= i64::MAX as u128 {
+                                    Some(-(magnitude as i64))
+                                } else {
+                                    None
+                                }
+                            });
+                            return match value {
+                                Some(value) => IrExpr::Int(value),
+                                None => {
+                                    self.diag(
+                                        *span,
+                                        "negated integer literal does not fit in `Int` (i64)",
+                                    );
+                                    IrExpr::Int(0)
                                 }
                             };
-                            return IrExpr::Int(value);
                         }
                         ast::Expr::Decimal { raw, span } => {
                             let literal = match &ty {
@@ -3893,7 +3941,7 @@ impl<'a> Lowerer<'a> {
                 prelude,
             };
         }
-        if (pkg == "map" || pkg == "set" || pkg == "bytes") && name == "empty" {
+        if (pkg == "map" || pkg == "set" || pkg == "dict" || pkg == "bytes") && name == "empty" {
             let Some(items) = self.positional(args, span) else {
                 return IrExpr::Var("undefined".to_string());
             };

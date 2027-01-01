@@ -12,7 +12,7 @@
 | `Utf8` | Immutable valid UTF-8 text (Unicode scalar values); U+0000 is allowed. String literals, templates, `Display`, JSON strings, and `Dict` keys use `Utf8`. |
 | `Utf16` | Immutable sequence of 16-bit code units; unpaired surrogates are allowed. |
 | `Utf32` | Immutable sequence of Unicode scalar values; lone surrogates are rejected. |
-| `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant and no literal syntax. |
+| `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant; literal `b"..."` accepts printable ASCII and `\\`, `\"`, `\n`, `\r`, `\t`, `\xHH`. |
 
 `Int`, `Str`, and dynamic `Decimal` are gone; there are no compatibility aliases. `Float`
 and `math` remain removed: there is no binary floating-point primitive and no exponent
@@ -145,6 +145,12 @@ conversion from `JsonNumber` (from `json`) to `Decimal<S, W>` are exact-only. Th
 an optional sign, digits, a fraction, and an optional exponent (no underscores), trim
 excess trailing zeros minimally, never round, and return `None` on invalid syntax,
 overflow, or any non-zero digit beyond `S`.
+`utf8.parse_decimal` rejects surrounding whitespace. `utf8.parse_int(s) -> Option<I64>` trims
+ASCII whitespace only, accepts an optional sign and ASCII digits, rejects underscores, and
+maps malformed/out-of-range input to `None`. `utf8.lower`/`upper` are ASCII-only, and
+`utf8.trim` trims ASCII whitespace only. `Utf8` also exposes `byte_len`, `utf16_len`,
+`find`, `lines`, `repeat`, and canonical `trim_indent` (Unicode White_Space rules; see the
+specification and ADR-0010).
 
 `NumError` is a core enum with no payload and deterministic structural `Display`:
 
@@ -216,9 +222,11 @@ d["name"]  // Option<V>
 s[1]       // Option<Utf8>, one Unicode scalar value
 ```
 
-`Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps
-output identical across targets. `Dict` ignores order for equality but preserves it for
-display and iteration. `Entry<K, V> { key: K, value: V }` is exposed by `map`.
+`Map` requires its key type `K` to satisfy the built-in `Eq` and `Ord` traits (a
+checker-enforced requirement, not declaration bound syntax). Its iteration order is the
+sorted key order, which keeps output identical across targets. `Dict` ignores order for
+equality but preserves it for display and iteration. `Entry<K, V> { key: K, value: V }`
+is exposed by `map`.
 
 ## Fixed-size arrays
 
@@ -320,7 +328,9 @@ be inferred from context.
   `Option`, `Result`, or an `api` procedure signature. Only a top-level `api` procedure can be used as its
   value; a lambda is rejected.
 - `Option<(A, B) -> R>` is nullable: `None` is `NULL` and `Some` is the pointer
-  in both C and Rust. A bare function pointer is never null.
+  in both C and Rust. In `api` positions `((A, B) -> R)?` is the same optional type,
+  and `((A, B) -> R)[N]` is a fixed array of function pointers; those grouped suffixes
+  are rejected outside `api` positions. A bare function pointer is never null.
 - A struct or enum containing a function pointer has no `Eq`, `Ord`, or `Display`.
 - Functions cannot be compared or converted with `to_string`.
 - A lambda captures values; later mutations of an outer `:=` local are invisible inside it.
@@ -329,9 +339,12 @@ be inferred from context.
 ## Generics
 
 Generics are available on structs, enums, and procedures. Generic parameters attach to the
-name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Constraints are limited
-to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`.
-There are no higher-kinded types, associated types, or default type parameters.
+name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Declarations list parameter
+names only; there is no bound syntax such as `T: Eq`. Requirements are limited to the
+built-in traits `Eq`, `Ord`, and `Display`, which the checker enforces structurally where
+needed and propagates to generic callers; for example, `Map<K, V>` requires its key type
+`K` to satisfy `Eq` and `Ord`. There are no higher-kinded types, associated types, or
+default type parameters.
 
 ```lt
 identity<T> :: (value: T) -> T { value }

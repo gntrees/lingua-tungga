@@ -176,7 +176,7 @@ fn string_escapes() {
 #[test]
 fn comments_are_skipped() {
     assert_eq!(
-        kinds("// line\nx :: 1 /* inline */ + 2"),
+        kinds("// line\nx :: 1\n/* standalone */\n+ 2"),
         vec![
             TokenKind::Ident("x".into()),
             TokenKind::ColonColon,
@@ -184,6 +184,61 @@ fn comments_are_skipped() {
             TokenKind::Plus,
             TokenKind::Int,
         ]
+    );
+}
+
+#[test]
+fn inline_comments_are_rejected_and_standalone_comments_are_allowed() {
+    for src in [
+        "x :: 1 // trailing",
+        "x :: 1 /* inline */ + 2",
+        "a /*\n*/ <b",
+        "/*\n*/ x",
+        "a /* c1 */ /* c2 */ b",
+    ] {
+        let (_, errors) = tokenize(src);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.message.contains("inline comments are not allowed")),
+            "expected inline comment error for {src:?}, got {errors:#?}"
+        );
+    }
+    for src in [
+        "// line\nx :: 1",
+        "/* standalone */\nx :: 1",
+        "x :: 1\n/* c1 */ /* c2 */\n",
+        "x :: 1\n/*\nmulti\n*/\n",
+    ] {
+        let (_, errors) = tokenize(src);
+        assert!(errors.is_empty(), "{src:?}: {errors:#?}");
+    }
+    let many = (0..600).map(|_| "/* c */").collect::<Vec<_>>().join(" ");
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many);
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(
+        started.elapsed().as_secs_f64() < 2.0,
+        "many comments on one line took {:?}",
+        started.elapsed()
+    );
+    let many_lines = "x :: 1 // c\n".repeat(2000);
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many_lines);
+    assert_eq!(errors.len(), 2000);
+    assert!(
+        started.elapsed().as_secs_f64() < 1.0,
+        "many inline comments took {:?}",
+        started.elapsed()
+    );
+    let many_inline = format!("{}x", "a /* c */ + ".repeat(600));
+    let started = std::time::Instant::now();
+    let (_, errors) = tokenize(&many_inline);
+    assert_eq!(errors.len(), 600);
+    assert!(
+        started.elapsed().as_secs_f64() < 1.0,
+        "many inline block comments took {:?}",
+        started.elapsed()
     );
 }
 
@@ -522,7 +577,7 @@ fn line_wrapped_comparisons_stay_lt_tokens() {
         "(\n a\n <b\n)",
         "[\n a\n <b\n]",
         "`x ${a\n<b}`",
-        "a /*\n*/ <b",
+        "a\n/*\n*/\n<b",
     ] {
         let ks = kinds(src);
         assert!(
@@ -594,4 +649,86 @@ fn abi_is_an_active_keyword() {
     assert_eq!(TokenKind::Abi.spelling(), "abi");
     assert!(TokenKind::Abi.is_keyword());
     assert_eq!(TokenKind::Abi.describe(), "`abi`");
+}
+
+#[test]
+fn radix_integer_literals_lex_as_integers() {
+    assert_eq!(
+        kinds("0x1f 0b1010_0011 0o755 0xFF_FF"),
+        vec![TokenKind::Int; 4]
+    );
+    for src in ["0x", "0b", "0o"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains("missing digits"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+    for src in ["0xG", "0b102", "0o8"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains("invalid digit"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+    for src in ["0x_1", "0x1_", "0b1__0"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("may not start, end, or repeat `_`"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+    for (src, expected) in [
+        ("0X1", "lowercase `0x`"),
+        ("0B1", "lowercase `0b`"),
+        ("0O7", "lowercase `0o`"),
+    ] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains(expected),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+}
+
+#[test]
+fn bytes_literals_lex_printable_ascii_and_escapes() {
+    assert_eq!(
+        kinds(r#"b"A\n\\\"\t\r\x00\xff""#),
+        vec![TokenKind::Bytes(vec![
+            b'A', b'\n', b'\\', b'"', b'\t', b'\r', 0, 255
+        ])]
+    );
+    let (_, errors) = tokenize(r#"b"é""#);
+    assert!(
+        errors[0].message.contains("`\\xc3\\xa9`"),
+        "{:?}",
+        errors[0]
+    );
+    let (_, errors) = tokenize(r#"b"👍""#);
+    assert!(
+        errors[0].message.contains("`\\xf0\\x9f\\x91\\x8d`"),
+        "{:?}",
+        errors[0]
+    );
+    for src in [
+        r#"b"é""#,
+        r#"b"\u{41}""#,
+        r#"b"\q""#,
+        r#"b"\xG0""#,
+        r#"b"\x1""#,
+    ] {
+        let (_, errors) = tokenize(src);
+        assert!(!errors.is_empty(), "{src}: expected an error");
+    }
 }

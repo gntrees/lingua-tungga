@@ -1175,7 +1175,7 @@ impl<'a> Ctx<'a> {
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
             IrExpr::DecimalFixed { ty, .. } => ty.clone(),
-            IrExpr::Str { ty, .. } => ty.clone(),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
             IrExpr::Lambda { params, ret, .. } => Ty::Fn(

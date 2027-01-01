@@ -393,30 +393,71 @@ pub fn utf8_index(value: &Utf8, index: u64) -> Option<Utf8> {
 }
 
 pub fn utf8_trim(value: &Utf8) -> Utf8 {
-    Utf8(value.0.trim().to_string())
+    Utf8(
+        value
+            .0
+            .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+            .to_string(),
+    )
 }
 pub fn utf8_lower(value: &Utf8) -> Utf8 {
-    Utf8(value.0.to_lowercase())
+    Utf8(
+        value
+            .0
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_uppercase() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    ch
+                }
+            })
+            .collect(),
+    )
 }
 pub fn utf8_upper(value: &Utf8) -> Utf8 {
-    Utf8(value.0.to_uppercase())
+    Utf8(
+        value
+            .0
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_lowercase() {
+                    ch.to_ascii_uppercase()
+                } else {
+                    ch
+                }
+            })
+            .collect(),
+    )
+}
+fn is_unicode_whitespace(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0009..=0x000D).contains(&cp)
+        || cp == 0x0020
+        || cp == 0x0085
+        || cp == 0x00A0
+        || cp == 0x1680
+        || (0x2000..=0x200A).contains(&cp)
+        || matches!(cp, 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000)
+}
+fn is_blank_line(line: &str) -> bool {
+    line.chars().all(is_unicode_whitespace)
+}
+fn leading_whitespace_count(line: &str) -> usize {
+    line.chars().take_while(|ch| is_unicode_whitespace(*ch)).count()
 }
 pub fn utf8_trim_indent(value: &Utf8) -> Utf8 {
     let mut lines: Vec<&str> = value.0.split('\n').collect();
     if lines.first().is_some_and(|line| line.is_empty()) {
         lines.remove(0);
     }
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+    while lines.last().is_some_and(|line| is_blank_line(line)) {
         lines.pop();
     }
     let indent = lines
         .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.chars()
-                .count()
-                .saturating_sub(line.trim_start().chars().count())
-        })
+        .filter(|line| !is_blank_line(line))
+        .map(|line| leading_whitespace_count(line))
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
@@ -452,8 +493,61 @@ pub fn utf8_replace(value: &Utf8, from: &Utf8, to: &Utf8) -> Utf8 {
         Utf8(value.0.replace(&from.0, &to.0))
     }
 }
+pub fn utf8_byte_len(value: &Utf8) -> u64 {
+    value.0.len() as u64
+}
+pub fn utf8_utf16_len(value: &Utf8) -> u64 {
+    value.0.encode_utf16().count() as u64
+}
+pub fn utf8_find(value: &Utf8, needle: &Utf8) -> Option<u64> {
+    if needle.0.is_empty() {
+        return Some(0);
+    }
+    value
+        .0
+        .find(&needle.0)
+        .map(|byte_index| value.0[..byte_index].chars().count() as u64)
+}
+pub fn utf8_lines(value: &Utf8) -> Vec<Utf8> {
+    if value.0.is_empty() {
+        return Vec::new();
+    }
+    let mut parts: Vec<&str> = value.0.split('\n').collect();
+    if value.0.ends_with('\n') {
+        parts.pop();
+    }
+    parts
+        .into_iter()
+        .map(|line| Utf8(line.strip_suffix('\r').unwrap_or(line).to_string()))
+        .collect()
+}
+pub fn utf8_repeat(value: &Utf8, count: u64) -> Utf8 {
+    if count == 0 || value.0.is_empty() {
+        return Utf8(String::new());
+    }
+    const MAX_REPEAT_BYTES: u64 = (1u64 << 53) - 1;
+    let length = value.0.len() as u64;
+    if count > MAX_REPEAT_BYTES / length {
+        panic!("utf8.repeat length overflow");
+    }
+    let total = usize::try_from(count * length)
+        .ok()
+        .filter(|total| *total <= isize::MAX as usize)
+        .unwrap_or_else(|| panic!("utf8.repeat length overflow"));
+    let count = usize::try_from(count).unwrap_or_else(|_| panic!("utf8.repeat length overflow"));
+    let mut out = String::with_capacity(total);
+    for _ in 0..count {
+        out.push_str(&value.0);
+    }
+    Utf8(out)
+}
+
 pub fn utf8_parse_int(value: &Utf8) -> Option<i64> {
-    value.0.trim().parse::<i64>().ok()
+    value
+        .0
+        .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+        .parse::<i64>()
+        .ok()
 }
 
 pub fn utf8_join(items: &[Utf8], separator: &Utf8) -> Utf8 {

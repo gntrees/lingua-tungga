@@ -32,7 +32,7 @@ The package name, not the file name, determines the module. A file may declare o
 | `Utf32` | `string` native | `str` native | `type Utf32 []rune` | `lt_utf32 {ptr,len}` | `Utf32(Vec<char>)` |
 | `Bytes` | `Uint8Array` | `bytes` | `[]byte` | `lt_bytes {ptr,len}` | `Bytes(Vec<u8>)` |
 | `Bool` | `boolean` | `bool` | `bool` | `bool` | `bool` |
-| `Unit` | `void` | `None` | `struct{}` | `void` | `()` |
+| no result (internal `Unit`) | `void` | `None` | `struct{}` | `void` | `()` |
 | `List<T>` | `readonly T[]` | `list[T]` | `[]T` | `lt_list` | `Vec<T>` |
 | `Map<K,V>` | `Map<K,V>` (primitive keys) / `lt.LMap` fallback | `dict[K,V]` (primitive hashable keys) / `_lt.LMap` fallback | `map[K]V` (primitive comparable keys) / `lt.Map` fallback | `lt_map` | `BTreeMap<K,V>` |
 | `Dict<V>` | `Map<string,V>` (`Utf8` keys) | `dict[str,V]` (`Utf8` keys) | `lt.Dict[V]` | `lt_dict` | `lt::Dict<V>` |
@@ -69,7 +69,7 @@ declarations, or `native` packages are rejected. Visibility for LT imports comes
 `expose` block.
 It marks `struct`, `enum`, `handle`, and procedures with ABI-safe nominal types:
 fixed-width integers, `Bool`, `Decimal<S,W>`, text/`Bytes`/`JsonNumber`, fixed arrays,
-thin function pointers, `NumError`, `Unit`, and `api abi` handles. `List`/`Map`/`Dict`/`Set`,
+thin function pointers, `NumError`, no-result procedures (internal `Unit`), and `api abi` handles. `List`/`Map`/`Dict`/`Set`,
 closures, generic declarations, recursive by-value types, and non-`api abi` named user
 types are rejected in ABI positions.
 

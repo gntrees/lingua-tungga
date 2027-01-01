@@ -2,9 +2,9 @@
 
 ## Statements
 
-Statements are separated by newlines. A semicolon is rejected, and two statements on one line are a compile error. An expression may continue onto the next line inside `(`, `[`, `<`, `{`, or after a binary operator.
+Statements are separated by newlines. A semicolon is rejected, and two statements on one line are a compile error. Integer literals accept `0x`/`0b`/`0o` prefixes, and `b"..."` is a `Bytes` literal. An expression may continue onto the next line inside `(`, `[`, `<`, `{`, after a binary operator, or before a postfix `.` or `?`. A binding, destructuring, or assignment value must begin on the same line as its `::`, `:=`, or `=` operator.
 
-Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x := expr` or `x: T := expr`, destructuring with `::` or `:=`, assignment `=` to a mutable local, `return`, `if`, `for`, `while`, `break`, `continue`, and expressions.
+Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x := expr` or `x: T := expr`, destructuring with `::` or `:=` (flat or nested struct fields such as `Tagged { point: Point { x as px }, y }`), assignment `=` to a mutable local, `return`, `if`, `for`, `while`, `break`, `continue`, and expressions.
 
 ```lt
 point :: Point(x: 1, y: 2)
@@ -26,7 +26,7 @@ Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, N
 the first `Err` operand directly before computing. This auto-propagation is expression-level
 only; user functions and other error types do not auto-propagate.
 
-Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
+Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. Braces appear only as declaration, control-flow, branch, loop, test, or lambda bodies; there is no standalone block statement and `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
 
 ## `match`
 

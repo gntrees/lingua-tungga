@@ -12,8 +12,9 @@ use crate::program::{
 };
 use crate::types::{
     contains_fnptr, contains_function, fixed_int_for, mentions_any_generic,
-    parse_decimal_literal_for, parse_endian_helper, parse_signed_decimal_literal, substitute,
-    DecimalWidth, FixedInt, Refs, Subst, TextType, Ty, TypeName, TypeTable,
+    parse_decimal_literal_for, parse_endian_helper, parse_integer_magnitude,
+    parse_signed_decimal_literal, substitute, DecimalWidth, FixedInt, Refs, Subst, TextType, Ty,
+    TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -2586,12 +2587,20 @@ fn resolve_type(
                 "a function type cannot take or return another function type".to_string(),
             );
         }
+        if !ty.array_dims.is_empty() {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function type cannot be an array outside an `api` position".to_string(),
+            );
+        }
         if ty.optional {
             diag(
                 diagnostics,
                 source,
                 ty.span,
-                "a function type cannot be optional; use a plain `(A) -> B`".to_string(),
+                "a function type cannot be optional outside an `api` position; use a plain `(A) -> B`".to_string(),
             );
         }
         return Ty::function(params, ret);
@@ -2648,10 +2657,11 @@ fn resolve_type(
             );
             ok = false;
         }
-        let scale = ty
-            .decimal_args
-            .first()
-            .and_then(|raw| raw.parse::<u32>().ok());
+        let scale = ty.decimal_args.first().and_then(|raw| {
+            parse_integer_magnitude(raw)
+                .ok()
+                .and_then(|magnitude| u32::try_from(magnitude).ok())
+        });
         let scale = match scale {
             Some(value) if value <= 28 => value as u8,
             _ => {
@@ -4238,8 +4248,10 @@ impl IdentScan {
             }
             ast::Stmt::LetDestructure { fields, value, .. } => {
                 self.expr(value);
-                for (field, alias) in fields {
-                    self.declare(alias.as_deref().unwrap_or(field));
+                let mut names = Vec::new();
+                destructure_binding_names(fields, &mut names);
+                for name in names {
+                    self.declare(&name);
                 }
             }
             ast::Stmt::Assign { value, .. } => self.expr(value),
@@ -4408,6 +4420,7 @@ impl IdentScan {
             ast::Expr::Int { .. }
             | ast::Expr::Decimal { .. }
             | ast::Expr::Str { .. }
+            | ast::Expr::Bytes { .. }
             | ast::Expr::Bool { .. }
             | ast::Expr::NoneLit { .. } => {}
         }
@@ -5384,12 +5397,13 @@ impl<'a> Checker<'a> {
             return Ty::Fixed(kind);
         }
         // Legacy `Int` literal handling (including decimal widening).
-        let clean = raw.replace('_', "");
-        let ok = if negative {
-            clean == "9223372036854775808" || clean.parse::<i64>().is_ok()
-        } else {
-            clean.parse::<i64>().is_ok()
-        };
+        let ok = parse_integer_magnitude(raw).is_ok_and(|magnitude| {
+            if negative {
+                magnitude <= (i64::MAX as u128) + 1
+            } else {
+                magnitude <= i64::MAX as u128
+            }
+        });
         if !ok {
             self.diag(
                 span,
@@ -6064,40 +6078,18 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             let decl = decl.clone();
-                            self.check_struct_pattern_path(path, type_name, *span);
+                            let type_name = type_name.clone();
+                            let args = args.clone();
+                            self.check_struct_pattern_path(path, &type_name, *span);
                             let subst: Subst = decl
                                 .generics
                                 .iter()
                                 .cloned()
                                 .zip(args.iter().cloned())
                                 .collect();
-                            if path.len() > 1 {
-                                self.diag(
-                                    *span,
-                                    "destructuring paths are single names".to_string(),
-                                );
-                            }
-                            let mut seen = Vec::new();
-                            for (field, alias) in fields {
-                                let Some(declared) = decl.fields.iter().find(|f| f.name == *field)
-                                else {
-                                    self.diag(
-                                        *span,
-                                        format!("`{}` has no field `{field}`", type_name.name),
-                                    );
-                                    continue;
-                                };
-                                if seen.contains(field) {
-                                    self.diag(
-                                        *span,
-                                        format!("field `{field}` is destructured twice"),
-                                    );
-                                }
-                                seen.push(field.clone());
-                                let binding = alias.clone().unwrap_or_else(|| field.clone());
-                                let ty = substitute(&declared.ty, &subst);
-                                self.declare_local(&binding, ty, *mutable, *span);
-                            }
+                            self.check_destructure_fields(
+                                &type_name, &subst, fields, *mutable, *span,
+                            );
                         }
                         Ty::Error => {}
                         other => {
@@ -6346,6 +6338,7 @@ impl<'a> Checker<'a> {
                 self.check_decimal_literal(raw, false, *span, expected)
             }
             ast::Expr::Str { .. } => Ty::Text(TextType::Utf8),
+            ast::Expr::Bytes { .. } => Ty::Bytes,
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),
@@ -7697,6 +7690,155 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_destructure_fields(
+        &mut self,
+        type_name: &TypeName,
+        subst: &Subst,
+        fields: &[ast::DestructureField],
+        mutable: bool,
+        span: Span,
+    ) {
+        let Some(decl) = self.program.struct_of(type_name).cloned() else {
+            self.diag(span, format!("`{}` is not a struct", type_name.name));
+            return;
+        };
+        let mut seen: Vec<String> = Vec::new();
+        for field in fields {
+            let (field_name, field_span) = match field {
+                ast::DestructureField::Binding { field, span, .. } => (field.as_str(), *span),
+                ast::DestructureField::Nested { field, span, .. } => (field.as_str(), *span),
+            };
+            let Some(declared) = decl.fields.iter().find(|f| f.name == field_name) else {
+                self.diag(
+                    field_span,
+                    format!("`{}` has no field `{field_name}`", type_name.name),
+                );
+                continue;
+            };
+            if seen.iter().any(|name| name == field_name) {
+                self.diag(
+                    field_span,
+                    format!("field `{field_name}` is destructured twice"),
+                );
+            } else {
+                seen.push(field_name.to_string());
+            }
+            let field_ty = substitute(&declared.ty, subst);
+            match field {
+                ast::DestructureField::Binding { alias, .. } => {
+                    let binding = alias.clone().unwrap_or_else(|| field_name.to_string());
+                    self.declare_local(&binding, field_ty, mutable, field_span);
+                }
+                ast::DestructureField::Nested {
+                    path,
+                    fields: nested,
+                    span: nested_span,
+                    ..
+                } => {
+                    let resolved = self.resolve_deep(&field_ty);
+                    match resolved {
+                        Ty::Named(nested_name, nested_args) => {
+                            if self.program.struct_of(&nested_name).is_none() {
+                                self.diag(
+                                    *nested_span,
+                                    format!(
+                                        "nested destructuring field `{field_name}` is not a struct"
+                                    ),
+                                );
+                                continue;
+                            }
+                            self.check_nested_destructure_path(
+                                path,
+                                &nested_name,
+                                field_name,
+                                *nested_span,
+                            );
+                            let nested_decl = self.program.struct_of(&nested_name).cloned();
+                            let nested_subst: Subst = nested_decl
+                                .map(|decl| {
+                                    decl.generics
+                                        .iter()
+                                        .cloned()
+                                        .zip(nested_args.iter().cloned())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            self.check_destructure_fields(
+                                &nested_name,
+                                &nested_subst,
+                                nested,
+                                mutable,
+                                *nested_span,
+                            );
+                        }
+                        Ty::Error => {}
+                        other => {
+                            let shown = self.display_ty(&other);
+                            self.diag(
+                                *nested_span,
+                                format!(
+                                    "nested destructuring field `{field_name}` must be a struct, found `{shown}`"
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_nested_destructure_path(
+        &mut self,
+        path: &[String],
+        expected: &TypeName,
+        field_name: &str,
+        span: Span,
+    ) {
+        let written = path.join(".");
+        let Some((last, qualifier)) = path.split_last() else {
+            return;
+        };
+        if path.len() > 2 {
+            self.diag(
+                span,
+                format!(
+                    "nested destructuring path `{written}` has too many segments; write `Type` or `package.Type`"
+                ),
+            );
+            return;
+        }
+        if last != &expected.name {
+            self.diag(
+                span,
+                format!(
+                    "nested destructuring type `{written}` does not match field `{field_name}` of type `{}`",
+                    expected.name
+                ),
+            );
+            return;
+        }
+        if let Some(package) = qualifier.first() {
+            match self.package_ref(package) {
+                Some(module) if module == expected.module => {}
+                Some(_) => {
+                    let expected_name = self
+                        .program
+                        .modules
+                        .get(expected.module)
+                        .map(|module| format!("{}.{}", module.name, expected.name))
+                        .unwrap_or_else(|| expected.name.clone());
+                    self.diag(
+                        span,
+                        format!(
+                            "nested destructuring type `{written}` does not match field `{field_name}` of type `{expected_name}`"
+                        ),
+                    );
+                }
+                None => self.diag(span, format!("unknown package `{package}`")),
+            }
+        }
+    }
+
     fn check_pattern_prefix(&mut self, path: &[String], ty: &Ty, span: Span) {
         if path.len() < 2 {
             return;
@@ -8800,7 +8942,7 @@ impl<'a> Checker<'a> {
                 }
                 return Ty::Error;
             }
-            "map" | "set" if name == "empty" => {
+            "map" | "set" | "dict" if name == "empty" => {
                 let Some(items) = self.positional(args, span, name) else {
                     return Ty::Error;
                 };
@@ -8822,6 +8964,12 @@ impl<'a> Checker<'a> {
                         return Ty::map(*key, *value);
                     }
                     return Ty::map(self.fresh(), self.fresh());
+                }
+                if owner == "dict" {
+                    if let Some(Ty::Dict(value)) = expected {
+                        return Ty::dict(*value);
+                    }
+                    return Ty::dict(self.fresh());
                 }
                 if let Some(Ty::Set(inner)) = expected {
                     if self.type_contains_fnptr(&inner) {
@@ -9641,7 +9789,7 @@ impl<'a> Checker<'a> {
                 }
                 Ty::result(first, self.num_error_ty())
             }
-            "neg" => {
+            "neg" | "abs" => {
                 if !check_count(self, 1) {
                     return Ty::Error;
                 }
@@ -10188,6 +10336,47 @@ impl<'a> Checker<'a> {
                 self.expect(items[0].span(), &Ty::Bool, &ty, " in this assertion");
                 Ty::Unit
             }
+            "contains" => {
+                if items.len() != 2 {
+                    self.diag(span, "`expect.contains` expects 2 arguments");
+                    return Ty::Error;
+                }
+                let haystack = self.check_expr(items[0], None);
+                let haystack = self.resolve_deep(&haystack);
+                let needle_expected = match &haystack {
+                    Ty::Text(TextType::Utf8) => Ty::Text(TextType::Utf8),
+                    Ty::List(element) | Ty::Set(element) => *(*element).clone(),
+                    Ty::Map(key, _) => *(*key).clone(),
+                    Ty::Dict(_) => Ty::Text(TextType::Utf8),
+                    Ty::Error => return Ty::Error,
+                    other => {
+                        let shown = self.display_ty(other);
+                        self.diag(
+                            items[0].span(),
+                            format!(
+                                "`expect.contains` needs a List, Utf8, Map, Dict, or Set haystack, found `{shown}`"
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                };
+                if self.type_contains_fnptr(&needle_expected) {
+                    self.diag(
+                        items[1].span(),
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                let ty = self.check_expr(items[1], Some(&needle_expected));
+                self.expect(
+                    items[1].span(),
+                    &needle_expected,
+                    &ty,
+                    " as the `expect.contains` needle",
+                );
+                Ty::Unit
+            }
             _ => {
                 self.diag(span, format!("`expect` has no function `{name}`"));
                 Ty::Error
@@ -10258,6 +10447,8 @@ impl<'a> Checker<'a> {
             let arity = match name {
                 "len" | "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
                 "parse_int" | "parse_decimal" => 0,
+                "byte_len" | "utf16_len" | "lines" => 0,
+                "find" | "repeat" => 1,
                 "split" | "starts_with" | "ends_with" | "contains" => 1,
                 "replace" | "slice" => 2,
                 "get" => 1,
@@ -10277,6 +10468,17 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
             match name {
+                "find" => {
+                    let ty = self.check_expr(items[0], Some(&this));
+                    self.expect(items[0].span(), &this, &ty, " in `Utf8.find`");
+                    Ty::option(Ty::Fixed(FixedInt::U64))
+                }
+                "repeat" => {
+                    let count_ty = Ty::Fixed(FixedInt::U64);
+                    let ty = self.check_expr(items[0], Some(&count_ty));
+                    self.expect(items[0].span(), &count_ty, &ty, " in `Utf8.repeat`");
+                    this
+                }
                 "split" | "starts_with" | "ends_with" | "contains" => {
                     for item in &items {
                         let ty = self.check_expr(item, Some(&this));
@@ -10309,8 +10511,8 @@ impl<'a> Checker<'a> {
                     self.expect(items[0].span(), &index_ty, &ty, " in `Utf8.get`");
                     Ty::option(Ty::Fixed(FixedInt::U32))
                 }
-                "len" => Ty::Fixed(FixedInt::U64),
-                "chars" => Ty::list(this),
+                "len" | "byte_len" | "utf16_len" => Ty::Fixed(FixedInt::U64),
+                "chars" | "lines" => Ty::list(this),
                 "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
                 "parse_decimal" => {
                     if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {
@@ -10582,6 +10784,7 @@ impl<'a> Checker<'a> {
                     "len" => 0,
                     "insert" | "remove" | "contains" => 1,
                     "union" | "intersect" | "difference" => 1,
+                    "is_subset" | "is_superset" | "symmetric_difference" => 1,
                     _ => {
                         self.diag(span, format!("`Set` has no method `{name}`"));
                         return Ty::Error;
@@ -10612,7 +10815,15 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 }
                 let set_ty = Ty::set(*element.clone());
-                let expected = if matches!(name, "union" | "intersect" | "difference") {
+                let expected = if matches!(
+                    name,
+                    "union"
+                        | "intersect"
+                        | "difference"
+                        | "is_subset"
+                        | "is_superset"
+                        | "symmetric_difference"
+                ) {
                     set_ty.clone()
                 } else {
                     *element.clone()
@@ -10630,7 +10841,7 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Error;
                 }
-                if name == "contains" {
+                if matches!(name, "contains" | "is_subset" | "is_superset") {
                     Ty::Bool
                 } else {
                     set_ty
@@ -11365,5 +11576,18 @@ impl<'a> Checker<'a> {
         self.record_type(expr, &result);
         self.scopes.pop();
         Some(result)
+    }
+}
+
+fn destructure_binding_names(fields: &[ast::DestructureField], out: &mut Vec<String>) {
+    for field in fields {
+        match field {
+            ast::DestructureField::Binding { field, alias, .. } => {
+                out.push(alias.clone().unwrap_or_else(|| field.clone()));
+            }
+            ast::DestructureField::Nested { fields, .. } => {
+                destructure_binding_names(fields, out);
+            }
+        }
     }
 }
