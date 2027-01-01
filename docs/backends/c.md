@@ -164,7 +164,7 @@ and per-symbol symbol versioning are deferred beyond v1.
 ABI safety is nominal and opt-in. Allowed types are fixed-width integers
 (`I8`..`I128`, `U8`..`U128`), `Bool`, `Decimal<S,W>`, `Ascii`/`Utf8`/`Utf16`/
 `Utf32`/`Bytes`, `JsonNumber`, fixed arrays `T[N]`, thin function pointers
-`(A, ...) -> R`, `NumError`, `Unit`/empty result, handles declared `api abi`, and
+`(A, ...) -> R`, `NumError`, no-result procedures (internal `Unit`), handles declared `api abi`, and
 `Option`/`Result`/`struct`/`enum` built from those. Rejected in ABI positions:
 `List`/`Map`/`Dict`/`Set`, closures, generic declarations, recursive by-value
 types, and any named user type not itself `api abi`. Procedure bodies are
@@ -174,7 +174,7 @@ The C emitter owns layout. Enums, `Option`, `Result`, handles, and thin function
 pointers use explicit tag-plus-payload representations in fields, array elements,
 and payloads. There is no NULL/pointer niche optimization, including for
 `Option<handle>` and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`;
-a non-`Unit` result is written through out-parameter(s), and top-level
+a procedure with a result writes it through out-parameter(s), and top-level
 `Option<T>`/`Result<T,E>` use the status for `Some`/`None` and `Ok`/`Err`. Nested
 `Option`/`Result` stay tagged structs. The header and `lt_abi_layout.json` freeze
 sizes, alignments, field/payload offsets, and tag values. `lt_abi_layout.json`

@@ -187,7 +187,7 @@ NativeBindingDecl = Identifier , ":" , Type ;
      format_price :: (p: Price) -> Utf8 { ... }
      map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
      parse :: api(convert) (s: Utf8) -> Option<I64> { ... }
-   `-> Ret` is optional for Unit/no result.
+   `-> Ret` is optional; omitting it declares a no-result procedure.
    Receiver functions are ordinary procedures whose first parameter is of
    struct/enum type, and they must live in the same package as that type.
    Ghost verification clauses (`requires`/`ensures`/`assume`/`decreases`) are

@@ -196,7 +196,7 @@ C/Go/Rust use nominal types. Composite types keep nominal wrappers/brands.
 | LT | TypeScript | Python | Go | C | Rust |
 |---|---|---|---|---|---|
 | `Bool` | `boolean` | `bool` | `bool` | `bool` | `bool` |
-| `Unit` | `void` | `None` | `struct{}` | `void` | `()` |
+| no result (internal `Unit`) | `void` | `None` | `struct{}` | `void` | `()` |
 | `Decimal<S,W>` | `bigint` native | `int` native | named `int64`/128 type | named `int64`/128 struct | `Decimal<S,W>` newtype |
 | `JsonNumber` | branded `string` | `NewType(str)` | `type JsonNumber string` | `lt_json_number {ptr,len}` | newtype |
 | `struct` | readonly class | frozen dataclass | struct + constructor | struct | struct |

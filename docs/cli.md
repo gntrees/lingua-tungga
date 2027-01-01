@@ -75,7 +75,7 @@ targets; TypeScript harnesses use `node --experimental-strip-types --test`
 | Flag | Default | Meaning |
 |---|---|---|
 | `--level <levels>` | `contracts`, `model` | `contracts`, `model`, `smt`, a comma list, or `all` |
-| `-t <target>` | `ts` | Tier 1 target: `ts`, `py`, `go`, `c`, `rs` (repeatable), or `all` |
+| `-t <target>` | `[build] target`, else `ts` | Tier 1 target: `ts`, `py`, `go`, `c`, `rs` (repeatable), or `all` |
 | `--solver builtin\|z3\|PATH` | none | required for `--level smt`; `z3` looks up `z3` on `PATH`, other values are executable paths |
 | `--seeds N` | `1000` | Tier 1 attempt budget |
 | `--fuzz` | off | double the Tier 1 attempt budget |
@@ -215,7 +215,7 @@ integers/fixed-width values and decimals, `{"ok": ...}`/`{"err": ...}` for
 `Result`, `"[Variant]"` / `{"Variant": payload}` for enums, `[key, value]`
 arrays in typed order for maps, arrays for fixed-size arrays and sets, and
 `{"some": value}` for `Option` payloads whose inner type itself encodes `null`
-(nested `Option` or `Unit`). The host backend validates and canonicalizes
+(nested `Option` or a no-result representation). The host backend validates and canonicalizes
 arguments on the Rust side before creating any temporary directory, running
 providers, or invoking the toolchain, so argument errors exit `2` without side
 effects. Default output is the interpreter's `pretty(val)` when the return type
@@ -279,12 +279,14 @@ lt build -t rs src/money.lt --offline
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
+| `-t`, `--target` | entry's `[build.packages]` target, else `[build] target`, else `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--offline` | off | forbid network access |
 | `--no-ownership` | off | disable the ownership pass, so build-up loops copy |
 
 `build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`. With `--offline`, git and registry sources resolve only from `vendor/` or the cache.
+
+With no entry argument, `lt build` builds every entry configured in `[build.packages]`, grouped by target in first-appearance target order, and stops on the first failed target group. An explicit entry can be a file path or a package identity (`<package>` or `<dependency>/<package>`); its configured `[build.packages]` target beats `[build] target`, and an explicit `-t` beats both. `[build.packages]` keys must name root packages or packages from direct dependencies, never `std` or native packages; manifest loading validates target names and key shape, while `lt build` resolves package existence and direct-dependency membership.
 
 ## `lt api`
 
@@ -299,7 +301,7 @@ Prints the `api` contract manifest as deterministic JSON. Only `api` declaration
 | Flag | Default | Meaning |
 |---|---|---|
 | `--offline` | off | forbid network access |
-| `--target` | canonical | `ts`, `py`, `go`, `c`, or `rs`: map names and types to that target |
+| `--target` | `[build] target`, else canonical | `ts`, `py`, `go`, `c`, or `rs`: map names and types to that target |
 
 Without `--target`, the manifest uses canonical source-level names and types. With `--target`, types are always mapped to the selected target; names are mapped where that target requires it (function/field/parameter names as appropriate; `UPPER_SNAKE_CASE` bindings map to `MAX_AMOUNT` in TypeScript/Python/C/Rust and `MaxAmount`/`maxAmount` in Go; Rust keeps canonical names; variant names remap for Python and Go). For C, item names use `<package>_<name>`, parameters use `l_*`, fields are unchanged, and types use `lt_*`/`Lt_*` spellings.
 
@@ -311,7 +313,7 @@ lt test -t ts tests/*.lt --out out/conf --run
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
+| `-t`, `--target` | `[build] target`, else `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
 | `--usage` | off | emit a calling example per package (all five targets) |
@@ -319,6 +321,8 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `--no-ownership` | off | disable the ownership pass (`scripts/ownership-differential.sh` compares both forms) |
 
 Test declarations use a `snake_case` identifier name (`name :: test { ... }`, no string title) that shares the package namespace and collision rules; target test function names derive from that identifier, and TypeScript display labels humanise underscores to spaces.
+
+`lt test` reads `[build] target` as its default target and ignores `[build.packages]`; pass `-t` to override it.
 
 Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`; Python writes `usage/<module>.py` and runs from the output root as `python -m usage.<module>` (so the example needs no `sys.path` setup of its own).
 

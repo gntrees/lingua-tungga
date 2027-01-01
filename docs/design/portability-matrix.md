@@ -46,7 +46,7 @@ semantics are:
 ## Method and definitions
 
 The contract surface is the current `api` surface: fixed-width integers,
-`Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, `Unit`,
+`Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, no-result procedures (internal `Unit`),
 `Option`, `Result`, `T[N]`, thin `(A, B) -> R` function pointers, `api`-marked `struct`,
 `enum`, `handle`, and `api` types that satisfy the target-native closure
 rule ([api-surface.md](api-surface.md), [native-types.md](native-types.md)).

@@ -26,7 +26,7 @@ Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, N
 the first `Err` operand directly before computing. This auto-propagation is expression-level
 only; user functions and other error types do not auto-propagate.
 
-Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
+Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. Braces appear only as declaration, control-flow, branch, loop, test, or lambda bodies; there is no standalone block statement and `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
 
 ## `match`
 

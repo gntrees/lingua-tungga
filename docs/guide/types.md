@@ -329,9 +329,12 @@ be inferred from context.
 ## Generics
 
 Generics are available on structs, enums, and procedures. Generic parameters attach to the
-name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Constraints are limited
-to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`.
-There are no higher-kinded types, associated types, or default type parameters.
+name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Declarations list parameter
+names only; there is no bound syntax such as `T: Eq`. Requirements are limited to the
+built-in traits `Eq`, `Ord`, and `Display`, which the checker enforces structurally where
+needed and propagates to generic callers; for example, `Map<K, V>` requires its key type
+`K` to satisfy `Eq` and `Ord`. There are no higher-kinded types, associated types, or
+default type parameters.
 
 ```lt
 identity<T> :: (value: T) -> T { value }

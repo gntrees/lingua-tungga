@@ -85,7 +85,7 @@ ABI-safe types are nominal and opt-in:
 - Allowed: fixed-width integers (`I8`..`I128`, `U8`..`U128`), `Bool`,
   `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, `JsonNumber`,
   fixed arrays `T[N]`, thin function pointers `(A, ...) -> R`, `NumError`,
-  `Unit`/empty result, and handles declared `api abi`. `Option`, `Result`,
+  no-result procedures, and handles declared `api abi`. `Option`, `Result`,
   `struct`, and `enum` built from ABI-safe types are allowed.
 - Rejected in ABI positions: `List`/`Map`/`Dict`/`Set`, closures, generic
   declarations, recursive by-value types, and any named user type not itself
@@ -95,8 +95,8 @@ ABI-safe types are nominal and opt-in:
 Layout v1 uses explicit tag plus payload for `Option`, `Result`, handles, and
 thin function pointers in fields and array elements; there is no NULL/pointer
 niche optimization, including for `Option<handle>` and
-`Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a non-`Unit`
-result is written through out-parameter(s), and top-level `Option`/`Result` use
+`Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a procedure with a
+result writes it through out-parameter(s), and top-level `Option`/`Result` use
 the status for `Some`/`None` and `Ok`/`Err`. Nested values stay tagged structs.
 
 Procedures returning or emitting dynamically allocated data take a trailing
@@ -132,7 +132,8 @@ User :: struct {
 - Fields are immutable. There are no private fields; construction across packages must be able to fill every field.
 - Construction uses named arguments and requires every field: `User(name: "Ada", age: 36, address: None)`. Order is free.
 - There is no constructor, inheritance, `override`, or `abstract`.
-- An empty struct is valid and useful as a marker: `Unit :: struct {}`.
+- An empty struct is valid and useful as a marker: `Marker :: struct {}`. There is no
+  built-in `Unit` source type; a user struct named `Unit` is an ordinary nominal type.
 - Generics attach to the name: `Box<T> :: struct { value: T }`.
 - At most one field may be `embed`; see [Types](types.md#widening-with-embed).
 
@@ -235,7 +236,7 @@ Role :: enum {
 ## Procedures and receivers
 
 Named procedures use the same `(...) -> Ret { ... }` form as procedure types;
-there is no `fn` keyword. `-> Ret` is optional for `Unit`/no result.
+there is no `fn` keyword. `-> Ret` is optional; omitting it declares a no-result procedure.
 
 ```lt
 add :: (c: Catalog, b: Book) -> Catalog {

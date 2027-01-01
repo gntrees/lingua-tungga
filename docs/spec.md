@@ -250,7 +250,10 @@ Core types are `Bool`, `U8`–`U128`, `I8`–`I128`, `Decimal<S, W>`, `Ascii`, `
 `Utf16`, `Utf32`, `Bytes`, fixed-size arrays `T[N]`, `Option<T>`, `Result<T, E>`,
 `NumError`, and `Pair<A, B>`;
 `Some`, `None`, `Ok`, and `Err` are core expression/pattern syntax. They are always
-available and never imported.
+available and never imported. There is no source-level `Unit` type: a procedure or
+function type with an omitted result is a **no-result** declaration, and the
+checker/emitters use an empty result type internally. A user may still declare an
+ordinary nominal struct named `Unit`.
 
 Library types are **not** core: `List<T>` (package `list`),
 `Map<K, V>`/`Entry<K, V>` (`map`), `Dict<V>` (`dict`), `Set<T>` (`set`), `Ordering`
@@ -554,7 +557,7 @@ Procedure and function types are written `(A, B) -> R`, with no `fn` keyword. Th
 `(x: I64) => x + 1` (or `(x) => …` when the type can be inferred from context) produces a value
 of function type, and that value can be stored in a local (`::` or `:=`), parameter, procedure
 result, or package binding and called as `f(x)`. Named procedures use
-`name [<Generics>] :: (params) -> Ret { ... }`; `-> Ret` is optional for `Unit`/no result.
+`name [<Generics>] :: (params) -> Ret { ... }`; `-> Ret` is optional, and omitting it declares a no-result procedure.
 
 Restrictions that keep `Eq`/`Ord` total:
 
@@ -578,8 +581,12 @@ Restrictions that keep `Eq`/`Ord` total:
 
 - Only on `struct`s, `enum`s, and procedures.
 - Generic parameters attach to the name: `Box<T> :: struct`, `map<T, U> :: (...)`; type parameters are `PascalCase`. Jai `$T` syntax is not used.
-- Constraints are only built-in traits: `Eq`, `Ord`, `Display`. `Map<K, V>` requires
-  `K: Eq + Ord`.
+- Generic declarations list type parameter names only (`<K, V>`); there is no
+  user-written bound syntax.
+- Requirements are limited to the built-in traits `Eq`, `Ord`, and `Display`. The
+  checker requires these structurally where an operation needs them and propagates
+  the requirement to generic callers; for example, `Map<K, V>` requires its key type
+  `K` to satisfy `Eq` and `Ord`.
 - No higher-kinded types, no associated types, no default type parameters.
 
 ---
@@ -694,7 +701,7 @@ User :: struct {
 - No constructor, no inheritance, no `override`, no `abstract`.
 - One field may be marked `embed` (see §5.4a). That is not inheritance: the field remains an
   ordinary member and widening is only one step to that field's type.
-- An empty `struct` is valid (`Unit :: struct {}`), useful as a marker.
+- An empty `struct` is valid, useful as a marker: `Marker :: struct {}`.
 - Generics attach to the name (`Box<T> :: struct`): `Box<T> :: struct { value: T }`.
 - Struct names are `PascalCase`; fields are `snake_case`.
 
@@ -718,7 +725,7 @@ catalog :: package {
 }
 ```
 
-`c.add(b)` ≡ `add(c, b)`; `c.size()` ≡ `size(c)`. `-> Ret` is optional for `Unit`/no result.
+`c.add(b)` ≡ `add(c, b)`; `c.size()` ≡ `size(c)`. `-> Ret` is optional; omitting it declares a no-result procedure.
 Anonymous procedure values use `(x) => expr` or `(x) => { ... }`; `(I64) -> Utf8` is a
 function type. `=>` also remains the match-arm arrow and is disambiguated by position.
 
@@ -955,7 +962,7 @@ export.
 **ABI-safe types.** ABI safety is nominal and opt-in. Allowed built-ins are fixed-width
 integers (`I8`..`I128`, `U8`..`U128`), `Bool`, `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/
 `Utf32`/`Bytes`, `JsonNumber`, fixed arrays `T[N]`, thin function pointers `(A, ...) -> R`,
-`NumError`, `Unit`/empty result, and handles declared `api abi`. `Option`, `Result`,
+`NumError`, no-result procedures, and handles declared `api abi`. `Option`, `Result`,
 `struct`, and `enum` composed from ABI-safe types are allowed. Rejected in ABI positions:
 `List`/`Map`/`Dict`/`Set`, closures, generic declarations, recursive by-value types, and
 any named user type not itself declared `api abi` (explicit nominal closure). Procedure
@@ -964,8 +971,8 @@ bodies remain unrestricted.
 **Layout v1.** The C emitter owns layout. Enums, `Option`, `Result`, handles, and thin
 function pointers use explicit tag-plus-payload representations in fields, array elements,
 and payloads; there is no NULL/pointer niche optimization, including for `Option<handle>`
-and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a non-`Unit` result
-is written through out-parameter(s), and top-level `Option`/`Result` use the status to
+and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a procedure with a
+result writes it through out-parameter(s), and top-level `Option`/`Result` use the status to
 carry `Some`/`None` and `Ok`/`Err`. Nested `Option`/`Result` stay tagged structs. Sizes,
 alignments, offsets, and tags are recorded in `lt_abi_layout.json`.
 
@@ -1092,8 +1099,10 @@ declarations. `=` remains assignment only.
 `[]` list literal, `[:]`/`["k": v]` dict literal, `match`, `if` expression, lambda,
 template, tagged template, JSX, `?`, and bitwise/shift expressions (§8).
 
-**Blocks:** only the body of a procedure, `if` branches, and `match` branches evaluate to their
-last expression. Standalone blocks are statement-only; `x :: { … }` is illegal.
+**Blocks:** braces occur only as the body of a package/native declaration, a
+`struct`/`enum`/`handle`, procedure/lambda/`if`/`match` branch/loop/test body, or a nested
+struct construction. There is no standalone block statement; `x :: { … }` is illegal.
+Only procedure, `if`, and `match` bodies evaluate to their last expression.
 
 **Lambda:** `(x) => expr` or `(x) => { ... }` (no `fn` keyword). A lambda captures values
 only (no mutable closures). `?` and `return` inside a lambda apply to the lambda; its
@@ -1234,7 +1243,7 @@ q :: query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ```
 
 - In a **plain template**, `${expr}` must have a type that has `Display`, and the result is always
-  `Utf8`. `Unit` may not be interpolated. Interpolation uses the core `Display` protocol
+  `Utf8`. A no-result expression may not be interpolated. Interpolation uses the core `Display` protocol
   and requires no import. The `Display` used is the derived version or the user's
   `to_string` version if one exists.
 - Multiline is **verbatim**: newlines and indentation inside the backticks are preserved as-is.
@@ -1449,6 +1458,11 @@ with optional build/boundary, package, workspace, and native provider config:
 ```toml
 [build]
 out = "dist"
+target = "ts"
+
+[build.packages]
+app = "go"
+"utils/math" = "py"
 
 [dependencies]
 acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
@@ -1474,6 +1488,10 @@ ts = ["node", "native/fs-plugin.mjs"]
 - `[workspace] members` lists relative member directories inside the workspace root; member `[dependencies]` tables merge with the root table (conflicting specs for one key are an error), and one `lt.lock` lives at the workspace root.
 - `[native]` is root-only executable provider configuration for `name :: native { ... }` packages: `<package>` or `<dependency>/<package>` keys map `ts`/`py`/`go`/`c`/`rs` to argv arrays or tables with `argv` and optional `cwd`/`managed` (§13, [cli.md](cli.md), [design/native-packages.md](design/native-packages.md)).
 - `[build] out` is optional and relative to the project root; it sets the default output root for `lt build`/`lt test`, and `--out` overrides it. Absolute paths and `..` are rejected. `[api] boundary` sets the default boundary mode (§6.7).
+- `[build] target` is optional and names the default Target (`ts`, `py`, `go`, `c`, or `rs`) for `lt build`, `lt test`, `lt api`, and `lt verify` when no explicit `-t` is given. Explicit `-t` overrides it.
+- `[build.packages]` maps a **Build entry** identity `<package>` or `<dependency>/<package>` to one Target. Keys follow package naming (`[a-z][a-z0-9_]*`); `std` is forbidden, dependency entries must name direct dependencies, and native packages cannot be build entries. Manifest loading validates target names and key shape; `lt build` resolves package existence and direct-dependency membership.
+- With no entry argument, `lt build` builds every configured `[build.packages]` entry, grouped by target in first-appearance target order, and stops at the first failed target group. An explicit entry file or package identity uses its configured `[build.packages]` target when available, then `[build] target`, then `ts`; an explicit `-t` overrides all configured targets. `lt test`, `lt api`, and `lt verify` use `[build] target` only and ignore `[build.packages]`.
+- Profiles may override, extend, or remove `[build]` fields, including `target` and `packages`; Config overlays expose the same fields through `ConfigBuild`.
 - The project root is the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only local use declarations are allowed.
 
 ### Project profiles and config overlays

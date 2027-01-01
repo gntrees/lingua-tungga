@@ -17,6 +17,9 @@ manifest.
 out = "dist"
 target = "ts"
 
+[build.packages]
+app = "go"
+
 [package]
 name = "app"
 version = "1.0.0"
@@ -49,7 +52,11 @@ target = "go"
 
 Profiles may override `[build]`, `[dependencies]`, `[native]`, `[scripts]`, and
 `[api]`. `[package]` and `[workspace]` are identity sections and cannot be
-overridden or removed by a profile. Unknown fields are rejected.
+overridden or removed by a profile. Unknown fields are rejected. `[build]`
+includes `out`, `target`, and the `[build.packages]` Build-entry map; profiles
+deep-merge `[build.packages]` and may remove `build.packages` or `build.target`.
+`lt test`, `lt api`, and `lt verify` read `[build] target` but ignore
+`[build.packages]`.
 
 ### Composition and merge
 
