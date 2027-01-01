@@ -92,6 +92,35 @@ pub fn fixed_type_of(ty: &TypeExpr, pkg: &Package) -> Option<IntType> {
 }
 
 pub fn coerce_value_to_type(v: Val, ty: &TypeExpr, pkg: &Package) -> EvalResult<Val> {
+    if ty.name == "Decimal" {
+        if let (
+            Val::Decimal {
+                coef,
+                scale,
+                width: _,
+            },
+            Some((target_scale, target_width)),
+        ) = (&v, ty.decimal)
+        {
+            if let Some(aligned) = lt_interp::host::dec_align(*coef, *scale, target_scale) {
+                if lt_interp::host::dec_fits(aligned, target_width) {
+                    return Ok(Val::Decimal {
+                        coef: aligned,
+                        scale: target_scale,
+                        width: target_width,
+                    });
+                }
+                return Err(format!(
+                    "decimal value out of range for Decimal<{target_scale}, {}>",
+                    target_width.name()
+                ));
+            }
+            return Err(format!(
+                "decimal value cannot be represented at scale {target_scale}"
+            ));
+        }
+        return Ok(v);
+    }
     let ft = match fixed_type_of(ty, pkg) {
         Some(t) => t,
         None => return Ok(v),
@@ -193,7 +222,7 @@ fn eval_int_builtin(op: &str, args: &[Val]) -> EvalResult<Val> {
             other => vals.push(other.clone()),
         }
     }
-    let expected = if op == "neg" { 1 } else { 2 };
+    let expected = if op == "neg" || op == "abs" { 1 } else { 2 };
     if vals.len() != expected {
         return Err(format!("int.{} expects {} arg(s)", op, expected));
     }
@@ -201,6 +230,16 @@ fn eval_int_builtin(op: &str, args: &[Val]) -> EvalResult<Val> {
     let a = operand_to_fixed(&vals[0], ty)?;
     let res = match op {
         "neg" => checked_neg(ty, a),
+        "abs" => match a {
+            IntValue::Signed(n) => {
+                if n == ty.min_i128() {
+                    Err(NumError::Overflow)
+                } else {
+                    Ok(IntValue::Signed(n.abs()))
+                }
+            }
+            IntValue::Unsigned(u) => Ok(IntValue::Unsigned(u)),
+        },
         "add" | "sub" | "mul" | "div" | "rem" => {
             let b = operand_to_fixed(&vals[1], ty)?;
             match op {
@@ -468,6 +507,20 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                 Err("integer literal out of range".to_string())
             }
         }
+        ExprKind::Decimal { raw } => {
+            let (negative, body) = match raw.strip_prefix('-') {
+                Some(rest) => (true, rest),
+                None => (false, raw.as_str()),
+            };
+            let lit = lt_hir::parse_signed_decimal_literal(body, negative)
+                .map_err(|e| format!("invalid decimal literal `{raw}`: {e}"))?;
+            Ok(Val::Decimal {
+                coef: lit.coef,
+                scale: lit.scale,
+                width: lt_hir::DecimalWidth::I128,
+            })
+        }
+        ExprKind::Bytes(bytes) => Ok(Val::Bytes(bytes.clone())),
         ExprKind::Bool(b) => Ok(bool_(*b)),
         ExprKind::Str(s) => Ok(str_(s)),
         ExprKind::List(items) => {
@@ -670,6 +723,14 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                             }
                         }
                     }
+                    Val::Decimal { coef, scale, width } => match coef.checked_neg() {
+                        Some(c) => Ok(ok(Val::Decimal {
+                            coef: c,
+                            scale,
+                            width,
+                        })),
+                        None => Ok(err(num_error(NumError::Overflow))),
+                    },
                     _ => Err("unary - expects Int".to_string()),
                 }
             }
@@ -732,6 +793,24 @@ fn match_pattern(
         Pattern::Literal(literal) => match &literal.kind {
             ExprKind::Bool(expected) => matches!(value, Val::Bool(actual) if actual == expected),
             ExprKind::Str(expected) => matches!(value, Val::Str(actual) if actual == expected),
+            ExprKind::Decimal { raw } => {
+                let (negative, body) = match raw.strip_prefix('-') {
+                    Some(rest) => (true, rest),
+                    None => (false, raw.as_str()),
+                };
+                match lt_hir::parse_signed_decimal_literal(body, negative) {
+                    Ok(lit) => val_eq(
+                        value,
+                        &Val::Decimal {
+                            coef: lit.coef,
+                            scale: lit.scale,
+                            width: lt_hir::DecimalWidth::I128,
+                        },
+                    ),
+                    Err(_) => false,
+                }
+            }
+            ExprKind::Bytes(expected) => matches!(value, Val::Bytes(actual) if actual == expected),
             ExprKind::Num(expected) => {
                 if let Some(n) = expected.to_i128() {
                     val_eq(value, &int128(n))
@@ -865,15 +944,48 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
         }
     }
     if parts.len() == 2 {
-        let ty = rt
+        let mut ty = rt
             .pkg
             .enum_tag(&parts[0])
             .unwrap_or_else(|| parts[0].clone());
+        if ty == "json"
+            && matches!(
+                parts[1].as_str(),
+                "Null" | "Bool" | "Int" | "Number" | "Str" | "Array" | "Object"
+            )
+        {
+            ty = "Value".to_string();
+        }
         return Ok(Val::Variant {
             ty,
             variant: parts[1].clone(),
             payload: Vec::new(),
         });
+    }
+    if parts.len() == 3 {
+        let (pkg_name, enum_name, variant) =
+            (parts[0].as_str(), parts[1].as_str(), parts[2].as_str());
+        if pkg_name == "decimal" && enum_name == "Rounding" {
+            return Ok(Val::Variant {
+                ty: "Rounding".to_string(),
+                variant: variant.to_string(),
+                payload: Vec::new(),
+            });
+        }
+        if pkg_name == "json" && enum_name == "Value" {
+            return Ok(Val::Variant {
+                ty: "Value".to_string(),
+                variant: variant.to_string(),
+                payload: Vec::new(),
+            });
+        }
+        if pkg_name == "ord" && enum_name == "Ordering" {
+            return Ok(Val::Variant {
+                ty: "Ordering".to_string(),
+                variant: variant.to_string(),
+                payload: Vec::new(),
+            });
+        }
     }
     if parts.len() >= 3 {
         let ty = parts[..parts.len() - 1].join(".");
@@ -965,6 +1077,18 @@ fn eval_call(
             } else {
                 err(a)
             });
+        }
+        if let Some(helper) = crate::support::resolve_std_helper(rt.pkg, parts) {
+            if helper.std_package == "int" {
+                return eval_int_builtin(&helper.item, &args);
+            }
+            if helper.std_package == "expect" {
+                return lt_interp::ir_interp::eval_expect(&helper.item, &args);
+            }
+            if let Some(v) = builtin_module_call(&helper.std_package, &helper.item, &args, rt, ctx)?
+            {
+                return Ok(v);
+            }
         }
         if let Some(op) = name.strip_prefix("int.") {
             return eval_int_builtin(op, &args);
@@ -1180,88 +1304,12 @@ fn eval_call(
         _ => Err("callee is not callable".to_string()),
     }
 }
-fn is_wave1_helper_pair(pkg: &str, name: &str) -> bool {
-    matches!(
-        (pkg, name),
-        ("utf8", "byte_len")
-            | ("utf8", "utf16_len")
-            | ("utf8", "find")
-            | ("utf8", "lines")
-            | ("utf8", "repeat")
-            | ("dict", "empty")
-            | ("set", "is_subset")
-            | ("set", "is_superset")
-            | ("set", "symmetric_difference")
-            | ("int", "abs")
-            | ("expect", "contains")
-    )
-}
-
-fn resolves_import_item_to_wave1(
-    pkg: &Package,
-    item: &str,
-    seen: &mut Vec<*const Package>,
-) -> bool {
-    let ptr = pkg as *const Package;
-    if seen.contains(&ptr) {
-        return false;
-    }
-    seen.push(ptr);
-    if pkg.functions.iter().any(|function| function.name == item)
-        || pkg.bindings.iter().any(|binding| binding.name == item)
-    {
-        return false;
-    }
-    let Some((_, dep, original)) = pkg
-        .imported_bindings
-        .iter()
-        .find(|(local, _, _)| local == item)
-    else {
-        return false;
-    };
-    if is_wave1_helper_pair(dep.name.as_str(), original) {
-        return true;
-    }
-    resolves_import_item_to_wave1(dep, original, seen)
-}
-
-/// Wave 1 helper additions are explicitly unsupported in the verifier's
-/// contract/spec evaluator. They must surface as `unknown: unsupported-construct`
-/// instead of being evaluated through the shared interpreter dispatcher or
-/// failing with a misleading arity/runtime error. Resolve package aliases,
-/// selective imports, and re-export facades before classifying.
 pub(crate) fn is_unsupported_wave1_module_call(pkg: &Package, parts: &[String]) -> bool {
-    match parts {
-        [binding, item] => {
-            let Some((_, dep)) = pkg.imports.iter().find(|(local, _)| local == binding) else {
-                return false;
-            };
-            if is_wave1_helper_pair(dep.name.as_str(), item) {
-                return true;
-            }
-            let mut seen = Vec::new();
-            resolves_import_item_to_wave1(dep, item, &mut seen)
-        }
-        [local] => {
-            let mut seen = Vec::new();
-            resolves_import_item_to_wave1(pkg, local, &mut seen)
-        }
-        _ => false,
-    }
+    crate::support::unsupported_wave1_module_call(pkg, parts)
 }
 
 pub(crate) fn is_unsupported_wave1_method(method: &str) -> bool {
-    matches!(
-        method,
-        "byte_len"
-            | "utf16_len"
-            | "find"
-            | "lines"
-            | "repeat"
-            | "is_subset"
-            | "is_superset"
-            | "symmetric_difference"
-    )
+    crate::support::unsupported_wave1_method(method)
 }
 
 fn unsupported_wave1_error(label: &str) -> String {
@@ -1286,6 +1334,10 @@ fn builtin_module_call(
         ("set", "empty") => {
             expect_arg(args, 0, "set.empty")?;
             Val::Set(Vec::new())
+        }
+        ("dict", "empty") => {
+            expect_arg(args, 0, "dict.empty")?;
+            Val::Dict(Vec::new())
         }
         ("map", "from") => {
             expect_arg(args, 1, "map.from")?;
@@ -1315,14 +1367,206 @@ fn builtin_module_call(
             }
             Val::Map(out)
         }
-        ("bytes", _)
-        | ("decimal", _)
-        | ("json", _)
-        | ("ord", _)
-        | ("eq", _)
-        | ("expect", _)
-        | ("display", _)
-        | ("array", _) => {
+        ("expect", _) => {
+            return lt_interp::ir_interp::eval_expect(method, args).map(Some);
+        }
+        ("display", "to_string") => {
+            expect_arg(args, 1, "display.to_string")?;
+            return Ok(Some(str_(&pretty(&args[0]))));
+        }
+        ("hex", "encode") => {
+            expect_arg(args, 1, "hex.encode")?;
+            let Val::Bytes(bytes) = &args[0] else {
+                return Err("hex.encode expects Bytes".to_string());
+            };
+            return Ok(Some(str_(&lt_interp::host::hex_encode(bytes))));
+        }
+        ("hex", "decode") => {
+            expect_arg(args, 1, "hex.decode")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("hex.decode expects Utf8".to_string());
+            };
+            return Ok(Some(match lt_interp::host::hex_decode(text) {
+                Some(bytes) => some(Val::Bytes(bytes)),
+                None => none(),
+            }));
+        }
+        ("base64", "encode") => {
+            expect_arg(args, 1, "base64.encode")?;
+            let Val::Bytes(bytes) = &args[0] else {
+                return Err("base64.encode expects Bytes".to_string());
+            };
+            return Ok(Some(str_(&lt_interp::host::base64_encode(bytes))));
+        }
+        ("base64", "decode") => {
+            expect_arg(args, 1, "base64.decode")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("base64.decode expects Utf8".to_string());
+            };
+            return Ok(Some(match lt_interp::host::base64_decode(text) {
+                Some(bytes) => some(Val::Bytes(bytes)),
+                None => none(),
+            }));
+        }
+        ("bytes", "empty") => {
+            expect_arg(args, 0, "bytes.empty")?;
+            return Ok(Some(Val::Bytes(Vec::new())));
+        }
+        ("bytes", "from_utf8" | "from_ascii") => {
+            expect_arg(args, 1, "bytes.from_*")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("bytes.from_utf8 expects Utf8".to_string());
+            };
+            if method == "from_ascii" && text.chars().any(|ch| (ch as u32) > 0x7F) {
+                return Err("bytes.from_ascii expects ASCII".to_string());
+            }
+            return Ok(Some(Val::Bytes(text.as_bytes().to_vec())));
+        }
+        ("bytes", "from_utf16_le" | "from_utf16_be" | "from_utf32_le" | "from_utf32_be") => {
+            expect_arg(args, 1, &format!("bytes.{method}"))?;
+            let Val::Str(text) = &args[0] else {
+                return Err(format!("bytes.{method} expects Utf8"));
+            };
+            let (kind, little) = match method {
+                "from_utf16_le" => (lt_hir::TextType::Utf16, true),
+                "from_utf16_be" => (lt_hir::TextType::Utf16, false),
+                "from_utf32_le" => (lt_hir::TextType::Utf32, true),
+                _ => (lt_hir::TextType::Utf32, false),
+            };
+            let bytes = lt_interp::host::text_to_bytes(kind, text, little)
+                .ok_or_else(|| format!("bytes.{method} invalid text"))?;
+            return Ok(Some(Val::Bytes(bytes)));
+        }
+        ("bytes", method) => {
+            if let Some((is_get, bits, signed, little)) = lt_hir::parse_endian_helper(method) {
+                if is_get {
+                    expect_arg(args, 2, &format!("bytes.{method}"))?;
+                    let Val::Bytes(bytes) = &args[0] else {
+                        return Err(format!("bytes.{method} expects Bytes"));
+                    };
+                    let offset = numeric_i128(&args[1]).unwrap_or(-1);
+                    let width = (bits / 8) as usize;
+                    if offset < 0 || offset as usize + width > bytes.len() {
+                        return Ok(Some(none()));
+                    }
+                    let start = offset as usize;
+                    let mut raw: u128 = 0;
+                    if little {
+                        for i in 0..width {
+                            raw |= (bytes[start + i] as u128) << (8 * i);
+                        }
+                    } else {
+                        for i in 0..width {
+                            raw = (raw << 8) | bytes[start + i] as u128;
+                        }
+                    }
+                    let ft = lt_hir::fixed_int_for(bits, signed).unwrap_or(lt_hir::FixedInt::U64);
+                    let val = fixed_from_bits(ft, raw);
+                    return Ok(Some(some(val)));
+                } else {
+                    expect_arg(args, 3, &format!("bytes.{method}"))?;
+                    let Val::Bytes(bytes) = &args[0] else {
+                        return Err(format!("bytes.{method} expects Bytes"));
+                    };
+                    let offset = numeric_i128(&args[1]).unwrap_or(-1);
+                    let width = (bits / 8) as usize;
+                    if offset < 0 || offset as usize + width > bytes.len() {
+                        return Ok(Some(none()));
+                    }
+                    let ft = lt_hir::fixed_int_for(bits, false).unwrap_or(lt_hir::FixedInt::U64);
+                    let raw_u: u128 = match &args[2] {
+                        Val::Fixed { value, .. } => match value {
+                            IntValue::Signed(n) => (*n as u128) & ft.mask(),
+                            IntValue::Unsigned(u) => *u & ft.mask(),
+                        },
+                        Val::Int(n) => (*n as u128) & ft.mask(),
+                        _ => return Err(format!("bytes.{method} expects an integer value")),
+                    };
+                    let mut out = bytes.clone();
+                    let start = offset as usize;
+                    for i in 0..width {
+                        let byte = ((raw_u >> (8 * i)) & 0xff) as u8;
+                        let pos = if little {
+                            start + i
+                        } else {
+                            start + width - 1 - i
+                        };
+                        out[pos] = byte;
+                    }
+                    return Ok(Some(some(Val::Bytes(out))));
+                }
+            }
+            if args.is_empty() {
+                return Err(format!("bytes.{method} expects a receiver argument"));
+            }
+            return call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx).map(Some);
+        }
+        ("decimal", "add" | "sub" | "mul" | "div" | "rem") => {
+            expect_arg(args, 2, &format!("decimal.{method}"))?;
+            let result = call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx)?;
+            return Ok(Some(result));
+        }
+        ("decimal", "neg" | "abs" | "round") => {
+            expect_arg(args, 1, &format!("decimal.{method}"))?;
+            let result = call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx)?;
+            return Ok(Some(result));
+        }
+        ("decimal", method) if method.starts_with("from_") => {
+            expect_arg(args, 1, &format!("decimal.{method}"))?;
+            let Some(value) = numeric_i128(&args[0]) else {
+                return Err(format!("decimal.{method} expects an integer argument"));
+            };
+            let (scale, width) = (0u8, lt_hir::DecimalWidth::I128);
+            let val = if lt_interp::host::dec_fits(value, width) {
+                Val::Decimal {
+                    coef: value,
+                    scale,
+                    width,
+                }
+            } else {
+                return Ok(Some(err(num_error(NumError::Overflow))));
+            };
+            return Ok(Some(ok(val)));
+        }
+        ("json", "number") => {
+            expect_arg(args, 1, "json.number")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("json.number expects Utf8".to_string());
+            };
+            return Ok(Some(lt_interp::host::json_number_result(text)));
+        }
+        ("json", "parse") => {
+            expect_arg(args, 1, "json.parse")?;
+            let Val::Str(text) = &args[0] else {
+                return Err("json.parse expects Utf8".to_string());
+            };
+            let Some(ir) = rt.ir else {
+                return Err(format!(
+                    "{}: json.parse needs compiler IR",
+                    UNSUPPORTED_CONSTRUCT
+                ));
+            };
+            let prelude = ir
+                .modules
+                .iter()
+                .position(|m| m.name == "__core__")
+                .unwrap_or(0);
+            return Ok(Some(lt_interp::host::json_parse_result(ir, prelude, text)));
+        }
+        ("json", "stringify") => {
+            expect_arg(args, 1, "json.stringify")?;
+            let text = lt_interp::host::stringify_value(&args[0], false, 0)
+                .map_err(|e| format!("json.stringify: {e}"))?;
+            return Ok(Some(str_(&text)));
+        }
+        ("json", "pretty") => {
+            expect_arg(args, 2, "json.pretty")?;
+            let indent = numeric_i128(&args[1]).unwrap_or(2).max(0) as usize;
+            let text = lt_interp::host::stringify_value(&args[0], true, indent)
+                .map_err(|e| format!("json.pretty: {e}"))?;
+            return Ok(Some(str_(&text)));
+        }
+        ("ord", _) | ("eq", _) | ("array", _) => {
             return Err(format!(
                 "{}: builtin `{}.{}` is not implemented",
                 UNSUPPORTED_CONSTRUCT, owner, method
@@ -1340,6 +1584,29 @@ fn builtin_module_call(
         | ("utf32", _) => {
             if args.is_empty() {
                 return Err(format!("{}.{} expects a receiver argument", owner, method));
+            }
+            // `utf8.parse` is contextual at the language level; in the AST
+            // evaluator parse as an integer and let equality compare values.
+            if owner == "utf8" && method == "parse" {
+                if args.len() != 1 {
+                    return Err("utf8.parse expects 1 argument".to_string());
+                }
+                let Val::Str(text) = &args[0] else {
+                    return Err("utf8.parse expects Utf8".to_string());
+                };
+                let trimmed = text.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+                let (neg, body) = if let Some(rest) = trimmed.strip_prefix('-') {
+                    (true, rest)
+                } else {
+                    (false, trimmed.strip_prefix('+').unwrap_or(trimmed))
+                };
+                if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+                    return Ok(Some(none()));
+                }
+                return Ok(Some(match body.parse::<i128>() {
+                    Ok(n) => some(int128(if neg { -n } else { n })),
+                    Err(_) => none(),
+                }));
             }
             return call_method(args[0].clone(), method, &args[1..], rt.ir, rt, ctx).map(Some);
         }
@@ -1500,6 +1767,18 @@ fn eval_bin(
                         _ => false,
                     }))
                 }
+                (Val::Decimal { .. }, Val::Decimal { .. })
+                | (Val::Bytes(_), Val::Bytes(_))
+                | (Val::JsonNumber(_), Val::JsonNumber(_)) => {
+                    let ord = val_cmp_with_ir(&lv, &rv, rt.ir);
+                    Ok(bool_(match op {
+                        "<" => ord.is_lt(),
+                        "<=" => ord.is_le(),
+                        ">" => ord.is_gt(),
+                        ">=" => ord.is_ge(),
+                        _ => false,
+                    }))
+                }
                 _ => Err("comparison expects Int".to_string()),
             },
         },
@@ -1517,6 +1796,31 @@ fn eval_bin(
             };
             if let (Val::Int(a), Val::Int(b)) = (&lv, &rv) {
                 return Ok(int128(int_bin_legacy(op, *a, *b)?));
+            }
+            if let (
+                Val::Decimal {
+                    coef: a,
+                    scale: sa,
+                    width,
+                },
+                Val::Decimal {
+                    coef: b, scale: sb, ..
+                },
+            ) = (&lv, &rv)
+            {
+                let width = *width;
+                let result = match op {
+                    "+" => crate::runtime::host_dec_add(*a, *sa, *b, *sb),
+                    "-" => crate::runtime::host_dec_add(*a, *sa, -(*b), *sb),
+                    "*" => lt_interp::host::dec_mul((*a, *sa), (*b, *sb)),
+                    "/" => lt_interp::host::dec_div((*a, *sa), (*b, *sb)),
+                    "%" => lt_interp::host::dec_rem((*a, *sa), (*b, *sb)),
+                    _ => unreachable!(),
+                };
+                return match result {
+                    Ok((coef, scale)) => Ok(ok(Val::Decimal { coef, scale, width })),
+                    Err(e) => Ok(err(num_error(e))),
+                };
             }
             let ty = match common_operand(&lv).or_else(|| common_operand(&rv)) {
                 Some(t) => t,
@@ -1766,6 +2070,8 @@ pub fn eval_block_value(
 fn contract_control_flow_in_expr(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Num(_)
+        | ExprKind::Decimal { .. }
+        | ExprKind::Bytes(_)
         | ExprKind::Bool(_)
         | ExprKind::Str(_)
         | ExprKind::Path(_)
@@ -1911,6 +2217,19 @@ pub fn eval_contract(
     match r {
         Val::Bool(b) => Ok(b),
         _ => Err("contract clause is not Bool".to_string()),
+    }
+}
+
+fn host_dec_add(a: i128, sa: u8, b: i128, sb: u8) -> Result<(i128, u8), NumError> {
+    lt_interp::host::dec_add((a, sa), (b, sb))
+}
+
+fn fixed_from_bits(kind: lt_hir::FixedInt, bits: u128) -> Val {
+    let ty = IntType::from_name(kind.name()).unwrap_or(IntType::U64);
+    if kind.signed() {
+        fixed(ty, IntValue::Signed(kind.to_i128(bits)))
+    } else {
+        fixed(ty, IntValue::Unsigned(bits & kind.mask()))
     }
 }
 

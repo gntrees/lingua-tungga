@@ -649,6 +649,71 @@ def ltvMethod(base, name, arg_list):
             if name == "to_ascii" and any(ord(ch) > 0x7F for ch in text):
                 return ltvNone()
             return ltvSome(ltvStr(text))
+    if name == "abs" and len(args) == 0 and base[0] == "int":
+        return ("int", abs(base[1]))
+    if name == "ok_or" and len(args) == 1 and base[0] == "variant" and base[1] == "Option":
+        return ltvOk(base[3][0]) if base[2] == "Some" else ltvErr(args[0])
+    if name == "filter" and len(args) == 1 and base[0] == "variant" and base[1] == "Option":
+        if base[2] == "None":
+            return ltvNone()
+        return base if ltvTruth(ltvCall(args[0], [base[3][0]])) else ltvNone()
+    if name == "or_else" and len(args) == 1 and base[0] == "variant":
+        if base[1] == "Option":
+            return base if base[2] == "Some" else ltvCall(args[0], [])
+        if base[1] == "Result":
+            return base if base[2] == "Ok" else ltvCall(args[0], [base[3][0]])
+    if name == "unwrap_or_else" and len(args) == 1 and base[0] == "variant" and base[1] == "Result":
+        return base[3][0] if base[2] == "Ok" else ltvCall(args[0], [base[3][0]])
+    if name in ("expect_some", "expect_none", "expect_ok", "expect_err") and len(args) == 0 and base[0] == "variant":
+        want_name = "Option" if name in ("expect_some", "expect_none") else "Result"
+        want_tag = "Some" if name == "expect_some" else "None" if name == "expect_none" else "Ok" if name == "expect_ok" else "Err"
+        if base[1] != want_name or base[2] != want_tag:
+            raise AssertionError("expectation failed: expected " + want_name + "." + want_tag)
+        return ltvUnit()
+    if base[0] == "set" and len(args) == 1 and args[0][0] == "set":
+        left = base[1]; right = args[0][1]
+        if name == "is_subset":
+            return ltvBool(all(any(ltvEqRaw(item, o) for o in right) for item in left))
+        if name == "is_superset":
+            return ltvBool(all(any(ltvEqRaw(item, o) for o in left) for item in right))
+        if name == "symmetric_difference":
+            return ltvSetOf([item for item in left if not any(ltvEqRaw(item, o) for o in right)] + [item for item in right if not any(ltvEqRaw(item, o) for o in left)])
+    if base[0] == "str":
+        text = base[1]
+        if name == "byte_len" and len(args) == 0:
+            return ltvIntS(str(len(text.encode("utf-8"))))
+        if name == "utf16_len" and len(args) == 0:
+            return ltvIntS(str(len(text)))
+        if name == "find" and len(args) == 1 and args[0][0] == "str":
+            idx = text.find(args[0][1])
+            return ltvNone() if idx < 0 else ltvSome(ltvIntS(str(idx)))
+        if name == "lines" and len(args) == 0:
+            if text == "":
+                return ltvList([])
+            parts = text.split("\n")
+            if text.endswith("\n"):
+                parts.pop()
+            return ltvList([ltvStr(p[:-1] if p.endswith("\r") else p) for p in parts])
+        if name == "repeat" and len(args) == 1:
+            n = ltvNum(args[0])
+            return ltvStr("" if n <= 0 else text * n)
+        if name == "parse_bool" and len(args) == 0:
+            t = _ltv_trim_ascii(text)
+            if t == "true":
+                return ltvSome(ltvBool(True))
+            if t == "false":
+                return ltvSome(ltvBool(False))
+            return ltvNone()
+        if name == "parse" and len(args) == 0:
+            t = _ltv_trim_ascii(text)
+            body = t
+            neg = False
+            if body[:1] in ("+", "-"):
+                neg = body[0] == "-"; body = body[1:]
+            if not body or not all("0" <= ch <= "9" for ch in body):
+                return ltvNone()
+            n = int(body)
+            return ltvSome(("int", -n if neg else n))
     raise ValueError("unsupported method " + name)
 
 class LtvRng:

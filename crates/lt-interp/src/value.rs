@@ -852,7 +852,9 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "replace"
                 | "slice"
                 | "parse_int"
+                | "parse_decimal"
                 | "parse_bool"
+                | "parse"
                 | "byte_len"
                 | "utf16_len"
                 | "find"
@@ -947,6 +949,153 @@ fn trim_indent_text(value: &str) -> String {
     out.join("\n")
 }
 
+fn call_host_method(base: Val, method: &str, args: &[Val]) -> EvalResult<Val> {
+    let dec_result = |res: Result<(i128, u8, lt_hir::DecimalWidth), NumError>| match res {
+        Ok((coef, scale, width)) => Ok(ok(Val::Decimal { coef, scale, width })),
+        Err(e) => Ok(err(num_error(e))),
+    };
+    match base {
+        Val::Decimal { coef, scale, width } => {
+            let a = (coef, scale);
+            match method {
+                "add" | "sub" | "mul" | "div" | "rem" => {
+                    let b = match args.first() {
+                        Some(Val::Decimal { coef, scale, .. }) => (*coef, *scale),
+                        Some(Val::Int(n)) => (*n, 0),
+                        _ => return Err(format!("decimal.{method} expects Decimal")),
+                    };
+                    let r = match method {
+                        "add" => crate::host::dec_add(a, b),
+                        "sub" => crate::host::dec_sub(a, b),
+                        "mul" => crate::host::dec_mul(a, b),
+                        "div" => crate::host::dec_div(a, b),
+                        _ => crate::host::dec_rem(a, b),
+                    };
+                    dec_result(r.map(|(c, s)| (c, s, width)))
+                }
+                "neg" | "abs" => {
+                    let r = if method == "neg" {
+                        coef.checked_neg()
+                    } else {
+                        coef.checked_abs()
+                    };
+                    dec_result(match r {
+                        Some(c) if crate::host::dec_fits(c, width) => Ok((c, scale, width)),
+                        Some(_) | None => Err(NumError::Overflow),
+                    })
+                }
+                "round" => {
+                    let mode = args
+                        .first()
+                        .and_then(|v| match v {
+                            Val::Variant { variant, .. } => Some(variant.as_str()),
+                            _ => None,
+                        })
+                        .unwrap_or("Trunc");
+                    let target = args
+                        .get(1)
+                        .and_then(numeric_i128)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .unwrap_or(scale);
+                    match crate::host::dec_round_to_scale(coef, scale, target, mode) {
+                        Some(c) if crate::host::dec_fits(c, width) => {
+                            dec_result(Ok((c, target, width)))
+                        }
+                        _ => dec_result(Err(NumError::Overflow)),
+                    }
+                }
+                "to_int" => {
+                    let factor = crate::host::pow10_i128(scale as u32).unwrap_or(1);
+                    let v = coef / factor;
+                    if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                        Ok(some(fixed(IntType::I64, IntValue::Signed(v))))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                "scale" => Ok(int128(scale as i128)),
+                "to_string" => Ok(str_(&crate::host::dec_format(coef, scale))),
+                _ => Err(format!("unsupported decimal method `{method}`")),
+            }
+        }
+        Val::Bytes(bytes) => match method {
+            "len" => Ok(fixed(IntType::U64, IntValue::Unsigned(bytes.len() as u128))),
+            "get" => {
+                let idx = args.first().and_then(numeric_i128).unwrap_or(-1);
+                if idx < 0 || idx as usize >= bytes.len() {
+                    Ok(none())
+                } else {
+                    Ok(some(fixed(
+                        IntType::U8,
+                        IntValue::Unsigned(bytes[idx as usize] as u128),
+                    )))
+                }
+            }
+            "slice" => {
+                let len = bytes.len() as i128;
+                let mut start = args.first().and_then(numeric_i128).unwrap_or(0);
+                let mut end = args.get(1).and_then(numeric_i128).unwrap_or(len);
+                if start < 0 {
+                    start += len;
+                }
+                if end < 0 {
+                    end += len;
+                }
+                start = start.clamp(0, len);
+                end = end.clamp(0, len);
+                if start > end {
+                    start = end;
+                }
+                Ok(Val::Bytes(bytes[start as usize..end as usize].to_vec()))
+            }
+            "concat" => match args.first() {
+                Some(Val::Bytes(right)) => {
+                    let mut out = bytes;
+                    out.extend_from_slice(right);
+                    Ok(Val::Bytes(out))
+                }
+                _ => Err("bytes.concat expects Bytes".to_string()),
+            },
+            "to_utf8" | "to_ascii" | "to_utf16" | "to_utf32" | "to_utf16_le" | "to_utf16_be"
+            | "to_utf32_le" | "to_utf32_be" => {
+                let (kind, little) = match method {
+                    "to_utf8" => (lt_hir::TextType::Utf8, true),
+                    "to_ascii" => (lt_hir::TextType::Ascii, true),
+                    "to_utf16" | "to_utf16_le" => (lt_hir::TextType::Utf16, true),
+                    "to_utf16_be" => (lt_hir::TextType::Utf16, false),
+                    "to_utf32" | "to_utf32_le" => (lt_hir::TextType::Utf32, true),
+                    _ => (lt_hir::TextType::Utf32, false),
+                };
+                Ok(crate::host::bytes_to_str(kind, &bytes, little)
+                    .map(|s| some(str_(&s)))
+                    .unwrap_or_else(none))
+            }
+            "encode" => Ok(str_(&crate::host::hex_encode(&bytes))),
+            "decode" => match args.first() {
+                Some(Val::Str(s)) => Ok(crate::host::hex_decode(s)
+                    .map(|b| some(Val::Bytes(b)))
+                    .unwrap_or_else(none)),
+                _ => Err("bytes.decode expects Utf8".to_string()),
+            },
+            "to_string" => Ok(str_(&pretty(&Val::Bytes(bytes)))),
+            _ => Err(format!("unsupported bytes method `{method}`")),
+        },
+        Val::JsonNumber(raw) => match method {
+            "to_decimal" | "parse_decimal" => match crate::host::dec_parse_dynamic(&raw) {
+                Some((coef, scale)) => Ok(some(Val::Decimal {
+                    coef,
+                    scale,
+                    width: lt_hir::DecimalWidth::I128,
+                })),
+                None => Ok(none()),
+            },
+            "to_string" => Ok(str_(&raw)),
+            _ => Err(format!("unsupported JsonNumber method `{method}`")),
+        },
+        _ => unreachable!(),
+    }
+}
+
 pub fn call_method(
     base: Val,
     method: &str,
@@ -955,6 +1104,12 @@ pub fn call_method(
     rt: &mut dyn InterpRuntime,
     ctx: &mut CallCtx,
 ) -> EvalResult<Val> {
+    if matches!(
+        &base,
+        Val::Decimal { .. } | Val::Bytes(_) | Val::JsonNumber(_)
+    ) {
+        return call_host_method(base, method, args);
+    }
     if is_valid_builtin_method(&base, method) && !is_implemented_builtin_method(&base, method) {
         return Err(format!(
             "{}: builtin `{}` is not implemented",
@@ -1866,6 +2021,28 @@ pub fn call_method(
                     call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)
                 }
                 _ => Err("unwrap_or_else() expects Result".to_string()),
+            }
+        }
+        "parse" => {
+            expect_arg(args, 0, "parse")?;
+            match base {
+                Val::Str(s) => {
+                    let trimmed = trim_ascii_whitespace(&s);
+                    let (neg, body) = if let Some(rest) = trimmed.strip_prefix('-') {
+                        (true, rest)
+                    } else {
+                        (false, trimmed.strip_prefix('+').unwrap_or(trimmed))
+                    };
+                    if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+                        Ok(none())
+                    } else {
+                        match body.parse::<i128>() {
+                            Ok(n) => Ok(some(int128(if neg { -n } else { n }))),
+                            Err(_) => Ok(none()),
+                        }
+                    }
+                }
+                _ => Err("parse() expects Utf8".to_string()),
             }
         }
         "parse_bool" => {

@@ -1118,7 +1118,8 @@ fn eval_method_sym(
             }
             _ => Err(Unknown::new("unsupported-construct")),
         },
-        _ => Err(Unknown::owned(format!("unknown_fn:{}", method))),
+        "len" => Err(Unknown::new("solver-incomplete")),
+        _ => Err(Unknown::new("unsupported-construct")),
     }
 }
 
@@ -1133,6 +1134,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             Some(n) => Ok(sv_num(lin_num_i128(n))),
             None => Err(Unknown::new("literal_out_of_range")),
         },
+        ExprKind::Decimal { .. } | ExprKind::Bytes(_) => Err(Unknown::new("unsupported-construct")),
         ExprKind::Bool(v) => Ok(sv_bool(f_const(*v))),
         ExprKind::Str(_) => Err(Unknown::new("unsupported: string")),
         ExprKind::Path(parts) => {

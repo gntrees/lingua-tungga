@@ -1330,6 +1330,142 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
             return ltvSome(ltvStrLen(text, text_len));
         }
     }
+    if (strcmp(name, "abs") == 0 && nargs == 0 && base.k == LTV_K_INT) {
+        LtvInt n = ltvNum(base);
+        if (n.neg) n = ltvIntNeg(n);
+        return ltvIntV(n);
+    }
+    if (strcmp(name, "ok_or") == 0 && nargs == 1 && base.k == LTV_K_VARIANT && strcmp(base.name, "Option") == 0) {
+        if (strcmp(base.tag, "Some") == 0) return ltvOk(base.payload.items[0]);
+        return ltvErr(args[0]);
+    }
+    if (strcmp(name, "filter") == 0 && nargs == 1 && base.k == LTV_K_VARIANT && strcmp(base.name, "Option") == 0) {
+        if (strcmp(base.tag, "None") == 0) return ltvNone();
+        LVal single[1] = { base.payload.items[0] };
+        if (ltvTruth(ltvCall(args[0], ltvListN(single, 1)))) return base;
+        return ltvNone();
+    }
+    if (strcmp(name, "or_else") == 0 && nargs == 1 && base.k == LTV_K_VARIANT) {
+        if (strcmp(base.name, "Option") == 0 || strcmp(base.name, "Result") == 0) {
+            if (strcmp(base.tag, "Some") == 0 || strcmp(base.tag, "Ok") == 0) return base;
+            if (strcmp(base.name, "Result") == 0) {
+                LVal single[1] = { base.payload.items[0] };
+                return ltvCall(args[0], ltvListN(single, 1));
+            }
+            return ltvCall(args[0], ltvListN(NULL, 0));
+        }
+    }
+    if (strcmp(name, "unwrap_or_else") == 0 && nargs == 1 && base.k == LTV_K_VARIANT && strcmp(base.name, "Result") == 0) {
+        if (strcmp(base.tag, "Ok") == 0) return base.payload.items[0];
+        LVal single[1] = { base.payload.items[0] };
+        return ltvCall(args[0], ltvListN(single, 1));
+    }
+    if ((strcmp(name, "expect_some") == 0 || strcmp(name, "expect_none") == 0 || strcmp(name, "expect_ok") == 0 || strcmp(name, "expect_err") == 0)
+        && nargs == 0 && base.k == LTV_K_VARIANT) {
+        const char *want_name = strncmp(name, "expect_none", 11) == 0 || strncmp(name, "expect_some", 11) == 0 ? "Option" : "Result";
+        const char *want_tag = strcmp(name, "expect_some") == 0 ? "Some" : strcmp(name, "expect_none") == 0 ? "None" : strcmp(name, "expect_ok") == 0 ? "Ok" : "Err";
+        if (strcmp(base.name, want_name) != 0 || strcmp(base.tag, want_tag) != 0) {
+            fprintf(stderr, "assertion failed: expected %s.%s\n", want_name, want_tag); exit(2);
+        }
+        return ltvUnit();
+    }
+    if ((strcmp(name, "is_subset") == 0 || strcmp(name, "is_superset") == 0 || strcmp(name, "symmetric_difference") == 0)
+        && nargs == 1 && base.k == LTV_K_SET && args[0].k == LTV_K_SET) {
+        LVal out = ltvSetNew();
+        bool subset = true, superset = true;
+        for (int i = 0; i < base.items.len; i++) {
+            bool found = false;
+            for (int j = 0; j < args[0].items.len; j++) if (ltvEqRaw(&base.items.items[i], &args[0].items.items[j])) { found = true; break; }
+            if (!found) { subset = false; ltvSetAdd(&out, base.items.items[i]); }
+        }
+        for (int j = 0; j < args[0].items.len; j++) {
+            bool found = false;
+            for (int i = 0; i < base.items.len; i++) if (ltvEqRaw(&args[0].items.items[j], &base.items.items[i])) { found = true; break; }
+            if (!found) { superset = false; ltvSetAdd(&out, args[0].items.items[j]); }
+        }
+        if (strcmp(name, "is_subset") == 0) return ltvBool(subset);
+        if (strcmp(name, "is_superset") == 0) return ltvBool(superset);
+        return out;
+    }
+    if (base.k == LTV_K_STR) {
+        const char *text = base.s;
+        size_t text_len = base.slen;
+        if (strcmp(name, "byte_len") == 0 && nargs == 0) return ltvIntN((ltv_i128)text_len);
+        if (strcmp(name, "utf16_len") == 0 && nargs == 0) {
+            size_t pos = 0, units = 0;
+            while (pos < text_len) {
+                uint32_t cp = 0;
+                size_t step = ltvUtf8CharAt(text, text_len, pos, &cp);
+                units += cp > 0xFFFF ? 2 : 1;
+                pos += step;
+            }
+            return ltvIntN((ltv_i128)units);
+        }
+        if (strcmp(name, "find") == 0 && nargs == 1 && args[0].k == LTV_K_STR) {
+            const char *needle = args[0].s;
+            size_t nlen = args[0].slen;
+            if (nlen == 0) return ltvSome(ltvIntN(0));
+            if (nlen > text_len) return ltvNone();
+            for (size_t i = 0; i + nlen <= text_len; i++) {
+                if (memcmp(text + i, needle, nlen) == 0) {
+                    size_t chars = 0, pos = 0;
+                    while (pos < i) { uint32_t cp = 0; pos += ltvUtf8CharAt(text, text_len, pos, &cp); chars++; }
+                    return ltvSome(ltvIntN((ltv_i128)chars));
+                }
+            }
+            return ltvNone();
+        }
+        if (strcmp(name, "lines") == 0 && nargs == 0) {
+            LVal out = ltvList();
+            if (text_len == 0) return out;
+            size_t start = 0;
+            for (size_t i = 0; i <= text_len; i++) {
+                if (i == text_len || text[i] == '\n') {
+                    if (i == text_len && start == text_len) break;
+                    size_t end = i;
+                    if (end > start && text[end - 1] == '\r') end--;
+                    ltvListAdd(&out.items, ltvStrLen(text + start, end - start));
+                    start = i + 1;
+                }
+            }
+            return out;
+        }
+        if (strcmp(name, "repeat") == 0 && nargs == 1) {
+            LtvInt n = ltvNum(args[0]);
+            if (n.neg || n.mag == 0 || text_len == 0) return ltvStr("");
+            size_t count = (size_t)n.mag;
+            size_t total = text_len * count;
+            char *buf = (char *)malloc(total + 1);
+            for (size_t i = 0; i < count; i++) memcpy(buf + i * text_len, text, text_len);
+            buf[total] = '\0';
+            LVal out = ltvStrLen(buf, total);
+            free(buf);
+            return out;
+        }
+        if (strcmp(name, "parse_bool") == 0 && nargs == 0) {
+            size_t a = 0, b = text_len;
+            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
+            if (b - a == 4 && memcmp(text + a, "true", 4) == 0) return ltvSome(ltvBool(true));
+            if (b - a == 5 && memcmp(text + a, "false", 5) == 0) return ltvSome(ltvBool(false));
+            return ltvNone();
+        }
+        if (strcmp(name, "parse") == 0 && nargs == 0) {
+            size_t a = 0, b = text_len;
+            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
+            bool neg = false;
+            size_t i = a;
+            if (i < b && (text[i] == '+' || text[i] == '-')) { neg = text[i] == '-'; i++; }
+            if (i >= b) return ltvNone();
+            ltv_u128 acc = 0;
+            for (; i < b; i++) {
+                if (text[i] < '0' || text[i] > '9') return ltvNone();
+                acc = acc * 10 + (ltv_u128)(text[i] - '0');
+            }
+            return ltvSome(ltvIntV(ltvIntFromMag(neg, acc)));
+        }
+    }
     fprintf(stderr, "unsupported method %s\n", name); exit(2);
 }
 static bool ltvPatNullary(LVal v, const char *name) {

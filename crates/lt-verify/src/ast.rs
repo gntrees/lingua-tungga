@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 pub struct TypeExpr {
     pub name: String,
     pub args: Vec<TypeExpr>,
+    pub decimal: Option<(u8, lt_hir::DecimalWidth)>,
 }
 
 impl TypeExpr {
@@ -14,6 +15,7 @@ impl TypeExpr {
         TypeExpr {
             name: name.to_string(),
             args: Vec::new(),
+            decimal: None,
         }
     }
 }
@@ -39,6 +41,10 @@ pub struct Expr {
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Num(IntLit),
+    Decimal {
+        raw: String,
+    },
+    Bytes(Vec<u8>),
     Bool(bool),
     Str(String),
     Path(Vec<String>),
@@ -553,6 +559,8 @@ impl Package {
         }
         match &e.kind {
             ExprKind::Num(_)
+            | ExprKind::Decimal { .. }
+            | ExprKind::Bytes(_)
             | ExprKind::Bool(_)
             | ExprKind::Str(_)
             | ExprKind::Path(_)

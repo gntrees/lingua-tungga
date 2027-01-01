@@ -576,23 +576,9 @@ fn desc_from_ty(
     })
 }
 
-// Wave 1 method/function additions are intentionally absent here; see the
-// unsupported list in `crates/lt-verify/README.md` so verification reports an
-// explicit unsupported construct instead of drifting from the runtimes.
+// Method arities and helper support come from the shared verifier catalog.
 fn collection_method_arity(method: &str) -> Option<&'static [usize]> {
-    match method {
-        "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err"
-        | "trim" | "trim_indent" | "lower" | "upper" | "chars" | "sort" | "reverse" | "pop"
-        | "parse_int" | "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => Some(&[0]),
-        "get" | "contains" | "contains_key" | "remove" | "union" | "intersect" | "difference"
-        | "unwrap_or" | "push" | "starts_with" | "ends_with" | "split" | "join" | "concat"
-        | "index_of" | "map" | "filter" | "any" | "all" | "sort_by" | "map_err" | "and_then" => {
-            Some(&[1])
-        }
-        "insert" => Some(&[1, 2]),
-        "fold" | "slice" | "replace" => Some(&[2]),
-        _ => None,
-    }
+    crate::support::method_arity(method)
 }
 
 fn coll_method_args_supported(
@@ -963,6 +949,16 @@ fn expr_supported_depth(
                 }
                 if parts.len() == 2 && parts[0] == "map" && parts[1] == "from" && args.len() == 1 {
                     return expr_supported_depth(&args[0].e, names, pkg, call_depth);
+                }
+                if let Some(helper) = crate::support::resolve_std_helper(pkg, parts) {
+                    if helper.arity == args.len()
+                        && !helper.host_only
+                        && args
+                            .iter()
+                            .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth))
+                    {
+                        return true;
+                    }
                 }
                 if parts.len() >= 2
                     && (names.contains(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
@@ -2265,6 +2261,31 @@ fn render_expr_inner(
                     }
                     let entries = render_expr_inner(syntax, &args[0].e, bindings, pkg, fresh)?;
                     return Ok(format!("ltvMapFrom({})", entries));
+                }
+                if let Some(helper) = crate::support::resolve_std_helper(pkg, parts) {
+                    if helper.arity == args.len() && !helper.host_only {
+                        let rendered: Vec<String> = args
+                            .iter()
+                            .map(|arg| render_expr_inner(syntax, &arg.e, bindings, pkg, fresh))
+                            .collect::<Result<_, _>>()?;
+                        if helper.method == "empty" && helper.arity == 0 {
+                            return Ok(match helper.std_package.as_str() {
+                                "map" => format!("ltvMap({})", syntax.list_lit(&[])),
+                                "set" => format!("ltvSet({})", syntax.list_lit(&[])),
+                                "dict" => format!("ltvDict({})", syntax.list_lit(&[])),
+                                _ => syntax.list_lit(&[]),
+                            });
+                        }
+                        if rendered.is_empty() {
+                            return Err("helper call needs a receiver".to_string());
+                        }
+                        return Ok(format!(
+                            "ltvMethod({}, {}, {})",
+                            rendered[0],
+                            syntax.quote(&helper.method),
+                            syntax.list_lit(&rendered[1..])
+                        ));
+                    }
                 }
                 if parts.len() >= 2
                     && (bindings.contains_key(&parts[0]) || pkg.find_binding(&parts[0]).is_some())

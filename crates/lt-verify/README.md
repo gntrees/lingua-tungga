@@ -102,16 +102,20 @@ The interpreter implements the verifier-fragment stdlib core over `Val`:
 `ord.cmp` and derived container/`sort` ordering use declaration order for
 enum variants and struct fields from the attached IR metadata (`Grade { Low
 Mid High }` compares `Low < Mid < High`, struct fields compare in source
-declaration order). Remaining stdlib gaps are explicit
-`unknown: unsupported-construct` errors: Decimal arithmetic and
-`utf8.parse_decimal` (`Decimal` is outside the verifier value model), Bytes
-endian helpers and text/bytes conversions, JSON, and array builtins. The Wave 1
-additions `utf8.byte_len`, `utf8.utf16_len`, `utf8.find`, `utf8.lines`,
-`utf8.repeat`, `dict.empty`, `set.is_subset`, `set.is_superset`,
-`set.symmetric_difference`, `int.abs`, and `expect.contains` are intentionally
-unsupported in the verification harness (`collection_method_arity` does not
-whitelist them), so verifying a program that uses them reports
-`unknown: unsupported-construct` rather than duplicating divergent semantics.
+declaration order). The shared support catalog (`src/support.rs`) is one source
+of truth for helper method arity, std module resolution (including selective
+imports, aliases, and re-exports), and host-only classification. The verifier IR
+interpreter implements all portable Wave 1 helpers (`utf8.byte_len`,
+`utf8.utf16_len`, `utf8.find`, `utf8.lines`, `utf8.repeat`, `dict.empty`,
+`set.is_subset`, `set.is_superset`, `set.symmetric_difference`, `int.abs`,
+`expect.contains`) and Wave 2 helpers (the five Option/Result combinators,
+contextual `utf8.parse`, `utf8.parse_bool`, and `expect.some`/`none`/`ok`/`err`),
+plus host-only `Decimal`, `Bytes`, and `JsonNumber` values through the shared
+interpreter value model (`hex`/`base64`, decimal arithmetic/rounding/parsing,
+bytes endian helpers and text conversions, JSON). Constructs outside the
+supported subset (native calls, function values/handles, and unsupported
+predicate forms) still return explicit `unknown: unsupported-construct`
+errors instead of diverging.
 
 ## CLI
 
@@ -255,23 +259,30 @@ composite subset used by the conformance fixtures:
 - collection methods `.get`, `.contains`/`.contains_key`, `.keys`, `.values`,
   `.entries`, `.insert`, `.remove`, `.push`, `.pop`, `.reverse`, `.concat`,
   `.index_of`, `.join`, `.map`, `.filter`, `.fold`, `.any`, `.all`, `.sort`,
-  `.sort_by`, `.enumerate`, `.zip`, set `union`/`intersect`/`difference`,
-  Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`/`map`/
-  `map_err`/`and_then`, and text methods `.trim`/`.trim_indent`/`.lower`/
-  `.upper`/`.chars`/`.slice`/`.split`/`.starts_with`/`.ends_with`/`.replace`/
-  `.parse_int`/`.to_ascii`/`.to_utf8`/`.to_utf16`/`.to_utf32`. Methods not
-  listed here — including every Wave 1 addition listed above — are unsupported
-  in the native harness and produce `unknown: unsupported-construct`.
+  `.sort_by`, `.enumerate`, `.zip`, set `union`/`intersect`/`difference` and
+  `is_subset`/`is_superset`/`symmetric_difference`, Option/Result
+  `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`/`map`/`map_err`/`and_then`/
+  `ok_or`/`filter`/`or_else`/`unwrap_or_else`, text methods `.trim`/
+  `.trim_indent`/`.lower`/`.upper`/`.chars`/`.slice`/`.split`/`.starts_with`/
+  `.ends_with`/`.replace`/`.parse_int`/`.byte_len`/`.utf16_len`/`.find`/
+  `.lines`/`.repeat`/`.parse_bool`/`.parse`/`.to_ascii`/`.to_utf8`/`.to_utf16`/
+  `.to_utf32`, `int.abs`, std module helpers resolved through the shared
+  catalog (aliases and re-exports included), `dict.empty`, and `expect.*`
+  assertions including `some`/`none`/`ok`/`err`. Host-only helpers (`Decimal`,
+  `Bytes`, `JsonNumber`, `utf8.parse_decimal`, and `hex`/`base64`) remain
+  explicit `unknown: unsupported-construct` in target-generated harnesses
+  rather than diverging; the shared verifier IR interpreter evaluates them.
 
 Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned
 from the Rust result rather than turned into a spurious runner error): generic
-procedures themselves (`unknown: generic` per D11), other unsupported
-non-contract types (`Decimal`, `JsonNumber`, `Bytes`, `Utf16`/`Utf32`, arrays,
-functions/handles), and contract expression forms outside the subset above
-(explicit `return`/`break`/`continue` inside contract blocks, loops, and
-unsupported helpers/lambdas). `--emit-tests` still emits the harness with only
-the supported procedures' obligations.
+procedures themselves (`unknown: generic` per D11), host-only non-contract types
+(`Decimal`, `JsonNumber`, `Bytes`, `hex`/`base64`, `utf8.parse_decimal`) and
+other unsupported types (`Utf16`/`Utf32`, arrays, functions/handles), and
+contract expression forms outside the subset above (explicit `return`/`break`/
+`continue` inside contract blocks, loops, and unsupported helpers/lambdas).
+`--emit-tests` still emits the harness with only the supported procedures'
+obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 

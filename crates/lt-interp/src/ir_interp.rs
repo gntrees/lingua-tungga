@@ -2172,11 +2172,11 @@ fn fixed_div_exact(a: i128, b: i128, scale: u8) -> Result<i128, NumError> {
     let mut rest = den.unsigned_abs();
     let mut twos = 0u32;
     let mut fives = 0u32;
-    while rest % 2 == 0 {
+    while rest.is_multiple_of(2) {
         rest /= 2;
         twos += 1;
     }
-    while rest % 5 == 0 {
+    while rest.is_multiple_of(5) {
         rest /= 5;
         fives += 1;
     }
@@ -2412,6 +2412,7 @@ fn text_units_string(kind: lt_hir::TextType, units: &[u32]) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_builtin_method(
     ir: Option<&IrProgram>,
     rt: &mut dyn InterpRuntime,

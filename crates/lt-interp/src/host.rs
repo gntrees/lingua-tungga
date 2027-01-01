@@ -354,8 +354,8 @@ pub fn dec_div(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
     if a.0 == 0 {
         return Ok((0, base_scale));
     }
-    let mut numerator = dec_align(a.0, a.1, base_scale).ok_or(NumError::Overflow)? as i128;
-    let mut denominator = dec_align(b.0, b.1, base_scale).ok_or(NumError::Overflow)? as i128;
+    let mut numerator = dec_align(a.0, a.1, base_scale).ok_or(NumError::Overflow)?;
+    let mut denominator = dec_align(b.0, b.1, base_scale).ok_or(NumError::Overflow)?;
     if denominator < 0 {
         numerator = numerator.checked_neg().ok_or(NumError::Overflow)?;
         denominator = denominator.checked_neg().ok_or(NumError::Overflow)?;
@@ -366,11 +366,11 @@ pub fn dec_div(a: (i128, u8), b: (i128, u8)) -> Result<(i128, u8), NumError> {
     let mut rest = denominator.unsigned_abs();
     let mut twos = 0u32;
     let mut fives = 0u32;
-    while rest % 2 == 0 {
+    while rest.is_multiple_of(2) {
         rest /= 2;
         twos += 1;
     }
-    while rest % 5 == 0 {
+    while rest.is_multiple_of(5) {
         rest /= 5;
         fives += 1;
     }
@@ -418,13 +418,10 @@ pub fn bytes_to_str(kind: lt_hir::TextType, bytes: &[u8], little: bool) -> Optio
             if kind == lt_hir::TextType::Ascii && bytes.iter().any(|b| *b > 0x7F) {
                 return None;
             }
-            if kind == lt_hir::TextType::Utf8 && bytes.contains(&0) {
-                return None;
-            }
             std::str::from_utf8(bytes).ok().map(str::to_string)
         }
         lt_hir::TextType::Utf16 => {
-            if bytes.len() % 2 != 0 {
+            if !bytes.len().is_multiple_of(2) {
                 return None;
             }
             let units: Vec<u16> = bytes
@@ -447,7 +444,7 @@ pub fn bytes_to_str(kind: lt_hir::TextType, bytes: &[u8], little: bool) -> Optio
             Some(out)
         }
         lt_hir::TextType::Utf32 => {
-            if bytes.len() % 4 != 0 {
+            if !bytes.len().is_multiple_of(4) {
                 return None;
             }
             let mut out = String::new();
@@ -523,7 +520,7 @@ fn hex_val(c: u8) -> Option<u8> {
 
 pub fn hex_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
@@ -570,7 +567,7 @@ fn b64_val(c: u8) -> Option<u8> {
 
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::new();

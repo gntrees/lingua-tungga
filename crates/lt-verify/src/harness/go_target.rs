@@ -980,6 +980,112 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			}
 		}
 	}
+	if name == "abs" && len(args) == 0 && base.K == ltvKInt {
+		n := ltvNum(base)
+		return ltvIntN(new(big.Int).Abs(n))
+	}
+	if name == "ok_or" && len(args) == 1 && base.K == ltvKVariant && base.Name == "Option" {
+		if base.Tag == "Some" { return ltvOk(base.Payload[0]) }
+		return ltvErr(args[0])
+	}
+	if name == "filter" && len(args) == 1 && base.K == ltvKVariant && base.Name == "Option" {
+		if base.Tag == "None" { return ltvNone() }
+		if ltvTruth(ltvCall(args[0], []LVal{base.Payload[0]})) { return base }
+		return ltvNone()
+	}
+	if name == "or_else" && len(args) == 1 && base.K == ltvKVariant {
+		if base.Name == "Option" {
+			if base.Tag == "Some" { return base }
+			return ltvCall(args[0], []LVal{})
+		}
+		if base.Name == "Result" {
+			if base.Tag == "Ok" { return base }
+			return ltvCall(args[0], []LVal{base.Payload[0]})
+		}
+	}
+	if name == "unwrap_or_else" && len(args) == 1 && base.K == ltvKVariant && base.Name == "Result" {
+		if base.Tag == "Ok" { return base.Payload[0] }
+		return ltvCall(args[0], []LVal{base.Payload[0]})
+	}
+	if (name == "expect_some" || name == "expect_none" || name == "expect_ok" || name == "expect_err") && len(args) == 0 && base.K == ltvKVariant {
+		wantName := "Option"
+		wantTag := "Some"
+		if name == "expect_none" { wantTag = "None" }
+		if name == "expect_ok" || name == "expect_err" { wantName = "Result"; wantTag = "Ok" }
+		if name == "expect_err" { wantTag = "Err" }
+		if base.Name != wantName || base.Tag != wantTag { panic("expectation failed: expected " + wantName + "." + wantTag) }
+		return ltvVariant("Unit", "Unit", nil)
+	}
+	if base.K == ltvKSet && len(args) == 1 && args[0].K == ltvKSet {
+		right := args[0].Items
+		has := func(items []LVal, item LVal) bool {
+			for _, o := range items { if ltvEqRaw(item, o) { return true } }
+			return false
+		}
+		if name == "is_subset" {
+			for _, item := range base.Items { if !has(right, item) { return ltvBool(false) } }
+			return ltvBool(true)
+		}
+		if name == "is_superset" {
+			for _, item := range right { if !has(base.Items, item) { return ltvBool(false) } }
+			return ltvBool(true)
+		}
+		if name == "symmetric_difference" {
+			out := []LVal{}
+			for _, item := range base.Items { if !has(right, item) { out = append(out, item) } }
+			for _, item := range right { if !has(base.Items, item) { out = append(out, item) } }
+			return ltvSetOf(out)
+		}
+	}
+	if base.K == ltvKStr {
+		text := base.S
+		if name == "byte_len" && len(args) == 0 {
+			return ltvIntN(big.NewInt(int64(len(text))))
+		}
+		if name == "utf16_len" && len(args) == 0 {
+			units := 0
+			for _, r := range text { if r > 0xFFFF { units += 2 } else { units++ } }
+			return ltvIntN(big.NewInt(int64(units)))
+		}
+		if name == "find" && len(args) == 1 && args[0].K == ltvKStr {
+			idx := strings.Index(text, args[0].S)
+			if idx < 0 { return ltvNone() }
+			return ltvSome(ltvIntN(big.NewInt(int64(len([]rune(text[:idx]))))))
+		}
+		if name == "lines" && len(args) == 0 {
+			if text == "" { return ltvList([]LVal{}) }
+			parts := strings.Split(text, "\n")
+			if strings.HasSuffix(text, "\n") { parts = parts[:len(parts)-1] }
+			out := make([]LVal, 0, len(parts))
+			for _, part := range parts { out = append(out, ltvStr(strings.TrimSuffix(part, "\r"))) }
+			return ltvList(out)
+		}
+		if name == "repeat" && len(args) == 1 {
+			n := ltvNum(args[0])
+			if !n.IsInt64() { panic("repeat count out of range") }
+			count := n.Int64()
+			if count <= 0 || text == "" { return ltvStr("") }
+			return ltvStr(strings.Repeat(text, int(count)))
+		}
+		if name == "parse_bool" && len(args) == 0 {
+			t := ltvTrimAscii(text)
+			if t == "true" { return ltvSome(ltvBool(true)) }
+			if t == "false" { return ltvSome(ltvBool(false)) }
+			return ltvNone()
+		}
+		if name == "parse" && len(args) == 0 {
+			t := ltvTrimAscii(text)
+			neg := false
+			body := t
+			if strings.HasPrefix(body, "+") || strings.HasPrefix(body, "-") { neg = body[0] == '-'; body = body[1:] }
+			if body == "" { return ltvNone() }
+			for _, ch := range body { if ch < '0' || ch > '9' { return ltvNone() } }
+			n := new(big.Int)
+			if _, ok := n.SetString(body, 10); !ok { return ltvNone() }
+			if neg { n.Neg(n) }
+			return ltvSome(ltvIntN(n))
+		}
+	}
 	panic("unsupported method " + name)
 }
 func ltvLt(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) < 0) }
