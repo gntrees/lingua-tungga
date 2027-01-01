@@ -1288,6 +1288,7 @@ fn eval_ir_expr(
         IrExpr::FixedInt { ty, bits } => Ok(fixed_value(*ty, *bits)),
         IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => Err(unsupported("decimal")),
         IrExpr::Str { value, .. } => Ok(str_(value)),
+        IrExpr::Bytes { .. } => Err(unsupported("bytes")),
         IrExpr::Bool(b) => Ok(bool_(*b)),
         IrExpr::List { items, .. } => {
             let mut out = Vec::with_capacity(items.len());

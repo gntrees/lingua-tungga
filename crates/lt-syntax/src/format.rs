@@ -574,6 +574,7 @@ impl<'a> Collector<'a> {
             Expr::Int { .. }
             | Expr::Decimal { .. }
             | Expr::Str { .. }
+            | Expr::Bytes { .. }
             | Expr::Bool { .. }
             | Expr::NoneLit { .. }
             | Expr::Ident { .. } => {}
@@ -1400,6 +1401,7 @@ impl Formatter<'_> {
         match value {
             Expr::Int { raw, .. } | Expr::Decimal { raw, .. } => raw.clone(),
             Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
+            Expr::Bytes { value, .. } => format!("b\"{}\"", escape_bytes(value)),
             Expr::Bool { value, .. } => value.to_string(),
             Expr::NoneLit { .. } => "None".to_string(),
             Expr::Ident { name, .. } => name.clone(),
@@ -1886,6 +1888,22 @@ fn pattern_text(pattern: &Pattern) -> String {
             out
         }
     }
+}
+
+fn escape_bytes(value: &[u8]) -> String {
+    let mut out = String::new();
+    for &byte in value {
+        match byte {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            b'\n' => out.push_str("\\n"),
+            b'\t' => out.push_str("\\t"),
+            b'\r' => out.push_str("\\r"),
+            0x20..=0x7e => out.push(byte as char),
+            other => out.push_str(&format!("\\x{other:02x}")),
+        }
+    }
+    out
 }
 
 fn escape_string(input: &str) -> String {

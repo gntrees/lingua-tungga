@@ -325,6 +325,10 @@ impl<'a> Lexer<'a> {
             let c = self.peek().expect("checked above");
 
             match c {
+                'b' if self.peek_at(1) == Some('"') => {
+                    self.bump();
+                    return self.lex_bytes(mark);
+                }
                 '"' => return self.lex_string(mark),
                 '`' => {
                     self.bump();
@@ -913,6 +917,104 @@ impl<'a> Lexer<'a> {
             _ => TokenKind::Ident(text.to_string()),
         };
         self.emit(kind, mark)
+    }
+
+    fn lex_bytes(&mut self, mark: Mark) -> Token {
+        self.bump(); // opening quote
+        let mut out = Vec::new();
+        loop {
+            match self.peek() {
+                None => {
+                    self.error_at(mark, "unterminated bytes literal");
+                    return self.emit_eof();
+                }
+                Some('"') => {
+                    self.bump();
+                    return self.emit(TokenKind::Bytes(out), mark);
+                }
+                Some('\n') => {
+                    self.error_at(mark, "bytes literal may not contain a raw newline");
+                    return self.emit(TokenKind::Bytes(out), mark);
+                }
+                Some('\\') => {
+                    self.bump();
+                    self.lex_byte_escape(&mut out, mark);
+                }
+                Some(c) if c.is_ascii() && (0x20..=0x7e).contains(&(c as u32)) => {
+                    out.push(c as u8);
+                    self.bump();
+                }
+                Some(c) => {
+                    let at = self.mark();
+                    self.bump();
+                    self.error_at(
+                        at,
+                        format!(
+                            "bytes literal may only contain printable ASCII or escapes; use `\\x{:02x}` for byte {:#04x}",
+                            c as u32 & 0xff,
+                            c as u32
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    fn lex_byte_escape(&mut self, out: &mut Vec<u8>, mark: Mark) {
+        let Some(c) = self.peek() else {
+            self.error_at(mark, "unterminated escape sequence");
+            return;
+        };
+        match c {
+            'n' => {
+                out.push(b'\n');
+                self.bump();
+            }
+            't' => {
+                out.push(b'\t');
+                self.bump();
+            }
+            'r' => {
+                out.push(b'\r');
+                self.bump();
+            }
+            '\\' => {
+                out.push(b'\\');
+                self.bump();
+            }
+            '"' => {
+                out.push(b'"');
+                self.bump();
+            }
+            'x' => {
+                let esc = self.mark();
+                self.bump();
+                let hi = self.peek();
+                let lo = self.peek_at(1);
+                let parse = |c: Option<char>| c.and_then(|ch| ch.to_digit(16));
+                if let (Some(hi_v), Some(lo_v)) = (parse(hi), parse(lo)) {
+                    if hi.is_some_and(|ch| ch.is_ascii_hexdigit())
+                        && lo.is_some_and(|ch| ch.is_ascii_hexdigit())
+                    {
+                        self.bump_n(2);
+                        out.push((hi_v * 16 + lo_v) as u8);
+                        return;
+                    }
+                }
+                self.error_at(esc, "invalid `\\xHH` byte escape");
+                while let Some(ch) = self.peek() {
+                    if ch == '"' || ch == '\n' {
+                        break;
+                    }
+                    self.bump();
+                }
+            }
+            other => {
+                let esc = self.mark();
+                self.error_at(esc, format!("invalid escape `\\{other}` in bytes literal"));
+                self.bump();
+            }
+        }
     }
 
     fn lex_string(&mut self, mark: Mark) -> Token {

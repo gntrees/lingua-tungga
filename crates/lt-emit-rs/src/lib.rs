@@ -2716,7 +2716,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Ty::Int,
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
-            IrExpr::Str { ty, .. } => ty.clone(),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
             IrExpr::Template { ty, .. } => ty.clone(),
@@ -2779,6 +2779,20 @@ impl<'a> Emitter<'a> {
                 Ty::Text(TextType::Utf16) => "crate::lt::Utf16(std::vec::Vec::new())".to_string(),
                 Ty::Text(TextType::Utf32) => "crate::lt::Utf32(std::vec::Vec::new())".to_string(),
                 _ => format!("std::string::String::from({})", rust_string(value)),
+            },
+            IrExpr::Bytes { value, .. } => {
+                if value.is_empty() {
+                    "crate::lt::Bytes(std::vec::Vec::new())".to_string()
+                } else {
+                    format!(
+                        "crate::lt::Bytes(std::vec![{}])",
+                        value
+                            .iter()
+                            .map(|byte| format!("0x{byte:02x}u8"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
             },
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
@@ -4657,6 +4671,7 @@ fn walk_expr(
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::BindingRef { .. }
@@ -4796,7 +4811,7 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::Decimal(_) => Ty::Decimal,
         IrExpr::DecimalFixed { ty, .. } => ty.clone(),
-        IrExpr::Str { ty, .. } => ty.clone(),
+        IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => ty.clone(),
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,
         IrExpr::ToStr { out, .. } => out.clone(),

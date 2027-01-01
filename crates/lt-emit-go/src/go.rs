@@ -2002,7 +2002,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
-            IrExpr::Str { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
             IrExpr::FnCall { ty, .. }
@@ -3341,6 +3341,21 @@ impl<'a> Emitter<'a> {
                     Ty::Text(TextType::Utf16) => "lt.Utf16(nil)".to_string(),
                     Ty::Text(TextType::Utf32) => "lt.Utf32(nil)".to_string(),
                     _ => quote(value),
+                },
+            },
+            IrExpr::Bytes { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: if value.is_empty() {
+                    "[]byte{}".to_string()
+                } else {
+                    format!(
+                        "[]byte{{{}}}",
+                        value
+                            .iter()
+                            .map(|byte| format!("0x{byte:02x}"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
                 },
             },
             IrExpr::Bool(value) => Frag {
@@ -4964,6 +4979,7 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. } => false,
     }

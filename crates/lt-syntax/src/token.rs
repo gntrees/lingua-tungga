@@ -8,6 +8,7 @@ pub enum TokenKind {
     Int,
     Decimal,
     Str(String),
+    Bytes(Vec<u8>),
     Ident(String),
 
     // Keywords
@@ -95,6 +96,7 @@ impl TokenKind {
             TokenKind::Int => "an integer literal".into(),
             TokenKind::Decimal => "a decimal literal".into(),
             TokenKind::Str(_) => "a string literal".into(),
+            TokenKind::Bytes(_) => "a bytes literal".into(),
             TokenKind::Ident(name) => format!("identifier `{name}`"),
             TokenKind::TemplateStart => "` (template start)".into(),
             TokenKind::TemplateText(_) => "template text".into(),

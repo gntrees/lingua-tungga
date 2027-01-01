@@ -554,6 +554,7 @@ fn option_decimal_fixed_info(ty: &Ty) -> Option<(u8, DecimalWidth)> {
 fn predicate_construct_name(expr: &ast::Expr) -> &'static str {
     match expr {
         ast::Expr::Decimal { .. } => "decimal literal",
+        ast::Expr::Bytes { .. } => "bytes literal",
         ast::Expr::NoneLit { .. } => "None",
         ast::Expr::List { .. } => "list",
         ast::Expr::Dict { .. } => "dict",
@@ -2854,6 +2855,10 @@ impl<'a> Lowerer<'a> {
                 }
             }
             ast::Expr::Str { value, .. } => IrExpr::Str {
+                value: value.clone(),
+                ty: self.ty_of(expr),
+            },
+            ast::Expr::Bytes { value, .. } => IrExpr::Bytes {
                 value: value.clone(),
                 ty: self.ty_of(expr),
             },

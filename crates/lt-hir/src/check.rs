@@ -4416,6 +4416,7 @@ impl IdentScan {
             ast::Expr::Int { .. }
             | ast::Expr::Decimal { .. }
             | ast::Expr::Str { .. }
+            | ast::Expr::Bytes { .. }
             | ast::Expr::Bool { .. }
             | ast::Expr::NoneLit { .. } => {}
         }
@@ -6355,6 +6356,7 @@ impl<'a> Checker<'a> {
                 self.check_decimal_literal(raw, false, *span, expected)
             }
             ast::Expr::Str { .. } => Ty::Text(TextType::Utf8),
+            ast::Expr::Bytes { .. } => Ty::Bytes,
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),

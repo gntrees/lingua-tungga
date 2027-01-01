@@ -1214,6 +1214,7 @@ impl<'a> Ctx<'a> {
                 Ty::Text(kind) => self.text_literal(value, *kind),
                 _ => Frag::plain(c_string(value)),
             },
+            IrExpr::Bytes { value, .. } => self.bytes_literal(value),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -5697,6 +5698,22 @@ impl<'a> Ctx<'a> {
         matches!(self.resolve(ty), Ty::Unit)
     }
 
+    fn bytes_literal(&mut self, value: &[u8]) -> Frag {
+        if value.is_empty() {
+            return Frag::plain("(lt_bytes){ .data = NULL, .len = 0 }".to_string());
+        }
+        let data = self.temp("bytes");
+        let items = value
+            .iter()
+            .map(|byte| format!("0x{byte:02x}u"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        Frag {
+            prelude: vec![format!("static const uint8_t {data}[] = {{ {items} }};")],
+            code: format!("(lt_bytes){{ .data = {data}, .len = {} }}", value.len()),
+        }
+    }
+
     /// Render an encoded text literal. UTF-16/UTF-32 data is stored in a
     /// function-local `static const` array so returning the value cannot leave
     /// a dangling compound-literal pointer; the value itself is still built
@@ -5888,6 +5905,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {

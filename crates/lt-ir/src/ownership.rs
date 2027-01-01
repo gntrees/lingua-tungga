@@ -530,6 +530,7 @@ fn visit_expr<F: FnMut(&IrExpr)>(expr: &IrExpr, f: &mut F) {
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::Var(_)
@@ -713,6 +714,7 @@ fn each_child_expr(expr: &IrExpr, f: &mut dyn FnMut(&IrExpr)) {
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::Var(_)
@@ -795,6 +797,7 @@ fn each_child_expr_mut(expr: &mut IrExpr, f: &mut dyn FnMut(&mut IrExpr)) {
         | IrExpr::Decimal(_)
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
+        | IrExpr::Bytes { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::Var(_)

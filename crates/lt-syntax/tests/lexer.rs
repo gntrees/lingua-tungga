@@ -673,3 +673,15 @@ fn radix_integer_literals_lex_as_integers() {
     assert_eq!(errors.len(), 1, "{errors:#?}");
     assert!(errors[0].message.contains("lowercase `0X`"), "{:?}", errors[0]);
 }
+
+#[test]
+fn bytes_literals_lex_printable_ascii_and_escapes() {
+    assert_eq!(
+        kinds(r#"b"A\n\\\"\t\r\x00\xff""#),
+        vec![TokenKind::Bytes(vec![b'A', b'\n', b'\\', b'"', b'\t', b'\r', 0, 255])]
+    );
+    for src in [r#"b"é""#, r#"b"\u{41}""#, r#"b"\q""#, r#"b"\xG0""#, r#"b"\x1""#] {
+        let (_, errors) = tokenize(src);
+        assert!(!errors.is_empty(), "{src}: expected an error");
+    }
+}

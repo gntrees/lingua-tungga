@@ -918,7 +918,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
-            IrExpr::Str { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
             IrExpr::Template { ty, .. } => Some(ty.clone()),
@@ -3113,6 +3113,21 @@ impl<'a> Emitter<'a> {
             IrExpr::Str { value, .. } => Frag {
                 prelude: Vec::new(),
                 code: quote(value),
+            },
+            IrExpr::Bytes { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: if value.is_empty() {
+                    "new Uint8Array()".to_string()
+                } else {
+                    format!(
+                        "new Uint8Array([{}])",
+                        value
+                            .iter()
+                            .map(|byte| byte.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
             },
             IrExpr::Bool(value) => Frag {
                 prelude: Vec::new(),

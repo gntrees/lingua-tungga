@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `b"..."` is accepted wherever an expression is allowed and has type `Bytes` without importing `bytes`.
-- [ ] Raw non-ASCII, `\u{...}`, unknown escapes, and invalid `\xHH` forms are rejected with clear diagnostics.
-- [ ] Formatter canonicalizes bytes idempotently: printable ASCII preserved, standard escapes for control characters, lowercase `\xhh` for other bytes.
-- [ ] Lowering/emission use the existing `Bytes` runtime on TypeScript, Python, Go, C, and Rust; equality, ordering, and Display stay unchanged.
-- [ ] Interpreter/verification status for `Bytes` literals is explicit and consistent with the deferred host-only value-model decision.
-- [ ] Conformance and formatter tests prove five-target behavior and canonical round-tripping.
+- [x] `b"..."` is accepted wherever an expression is allowed and has type `Bytes` without importing `bytes`.
+- [x] Raw non-ASCII, `\u{...}`, unknown escapes, and invalid `\xHH` forms are rejected with clear diagnostics.
+- [x] Formatter canonicalizes bytes idempotently: printable ASCII preserved, standard escapes for control characters, lowercase `\xhh` for other bytes.
+- [x] Lowering/emission use the existing `Bytes` runtime on TypeScript, Python, Go, C, and Rust; equality, ordering, and Display stay unchanged.
+- [x] Interpreter/verification status for `Bytes` literals is explicit and consistent with the deferred host-only value-model decision.
+- [x] Conformance and formatter tests prove five-target behavior and canonical round-tripping.

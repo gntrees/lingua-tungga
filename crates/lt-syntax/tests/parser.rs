@@ -2464,3 +2464,14 @@ fn trailing_comma_is_allowed_in_use_item_lists() {
     let package = first_package(&file);
     assert_eq!(package.imports[0].items.len(), 2);
 }
+
+#[test]
+fn bytes_literal_parses_to_bytes_expression() {
+    let file = parse_ok("a :: package {\n  B :: b\"hi\\x00\"\n}\n");
+    let PackageItem::Binding(binding) = &first_package(&file).items[0] else {
+        panic!("expected binding");
+    };
+    assert!(
+        matches!(binding.value.as_ref(), Some(Expr::Bytes { value, .. }) if value == &vec![b'h', b'i', 0])
+    );
+}

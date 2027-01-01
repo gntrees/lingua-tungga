@@ -164,7 +164,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
         IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => d.decimal = true,
         IrExpr::FixedInt { .. } => d.fixed = true,
         IrExpr::Int(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
-        IrExpr::Str { ty, .. } => visit_ty(ty, d),
+        IrExpr::Str { ty, .. } | IrExpr::Bytes { ty, .. } => visit_ty(ty, d),
         IrExpr::List { items, ty } => {
             visit_ty(ty, d);
             for item in items {

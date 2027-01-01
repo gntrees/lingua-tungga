@@ -1,0 +1,18 @@
+wave1_bytes :: package {
+  bytes, display, expect :: use "std"
+
+  bytes_literal_behavior :: test {
+    raw :: b"AB\x00\xff\n"
+    expect.eq(bytes.len(raw), 5)
+    expect.eq(bytes.get(raw, 0), Some(65))
+    expect.eq(bytes.get(raw, 2), Some(0))
+    expect.eq(bytes.get(raw, 3), Some(255))
+    expect.eq(bytes.to_utf8(b"ok"), Some("ok"))
+    expect.eq(display.to_string(b"hi"), "Bytes(104, 105)")
+    expect.eq(display.to_string(b""), "Bytes()")
+    expect.true(b"a" < b"b")
+    expect.true(b"\x00" == b"\x00")
+    expect.true(b"\x00" != b"\x01")
+  }
+
+}

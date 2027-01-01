@@ -468,6 +468,10 @@ pub enum Expr {
         value: String,
         span: Span,
     },
+    Bytes {
+        value: Vec<u8>,
+        span: Span,
+    },
     Bool {
         value: bool,
         span: Span,
@@ -556,6 +560,7 @@ impl Expr {
             Expr::Int { span, .. }
             | Expr::Decimal { span, .. }
             | Expr::Str { span, .. }
+            | Expr::Bytes { span, .. }
             | Expr::Bool { span, .. }
             | Expr::NoneLit { span }
             | Expr::Ident { span, .. }

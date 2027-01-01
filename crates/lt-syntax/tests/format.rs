@@ -818,3 +818,17 @@ fn bitwise_precedence_parenthesizes_only_when_needed() {
     assert_eq!(fmt(src), src);
     assert_stable(src);
 }
+
+#[test]
+fn bytes_literals_format_canonically_and_idempotently() {
+    let src = r#"a :: package {
+  B :: b"\x41\n\xff"
+}
+"#;
+    let expected = r#"a :: package {
+  B :: b"A\n\xff"
+}
+"#;
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}

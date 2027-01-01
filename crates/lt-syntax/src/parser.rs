@@ -3451,6 +3451,13 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 })
             }
+            TokenKind::Bytes(value) => {
+                self.bump();
+                Some(Expr::Bytes {
+                    value,
+                    span: token.span,
+                })
+            }
             TokenKind::True => {
                 self.bump();
                 Some(Expr::Bool {

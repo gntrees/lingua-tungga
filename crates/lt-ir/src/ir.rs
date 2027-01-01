@@ -390,6 +390,10 @@ pub enum IrExpr {
         value: String,
         ty: Ty,
     },
+    Bytes {
+        value: Vec<u8>,
+        ty: Ty,
+    },
     Bool(bool),
     List {
         items: Vec<IrExpr>,

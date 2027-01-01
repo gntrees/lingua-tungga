@@ -737,6 +737,9 @@ impl<'a> LowerCtx<'a> {
                 what: unsupported_detail(self.src, expr.span(), "decimal"),
             },
             sast::Expr::Str { value, .. } => ExprKind::Str(value.clone()),
+            sast::Expr::Bytes { .. } => ExprKind::Unsupported {
+                what: unsupported_detail(self.src, expr.span(), "bytes-literal"),
+            },
             sast::Expr::Bool { value, .. } => ExprKind::Bool(*value),
             sast::Expr::NoneLit { .. } => ExprKind::Path(vec!["None".to_string()]),
             sast::Expr::Ident { name, .. } => ExprKind::Path(vec![name.clone()]),
