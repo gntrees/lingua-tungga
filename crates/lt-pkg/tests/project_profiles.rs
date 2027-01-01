@@ -910,6 +910,97 @@ target = "py"
 }
 
 #[test]
+fn config_overlay_reports_unavailable_std_packages_before_evaluation() {
+    let dir = temp_project("config-unsupported-std");
+    write(&dir.join("lt.toml"), "[dependencies]\n");
+    let vars = std::collections::BTreeMap::new();
+    for package in ["fs", "net", "env"] {
+        write(
+            &dir.join("lt.config.lt"),
+            &format!(
+                r#"lt_config :: package {{
+  {package} :: use "std"
+  map {{ Map }} :: use "std"
+
+  config :: (ctx: ConfigContext) -> ConfigOverlay {{
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    ConfigOverlay(
+      build: None,
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }}
+
+  expose {{ config }}
+}}
+"#
+            ),
+        );
+        let error =
+            Manifest::load_with_profile_config(&dir.join("lt.toml"), &[], None, "build", &vars)
+                .unwrap_err();
+        assert!(
+            error.contains(&format!("`std.{package}` is unavailable")),
+            "{package}: {error}"
+        );
+        assert!(error.contains("lt.config.lt:"), "{package}: {error}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn config_overlay_evaluates_host_only_decimal_bytes_and_json_number() {
+    let dir = temp_project("config-host-only-eval");
+    write(&dir.join("lt.toml"), "[dependencies]\n");
+    write(
+        &dir.join("lt.config.lt"),
+        r#"lt_config :: package {
+  bytes, hex, json, map { Map }, utf8 :: use "std"
+
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
+    deps: Map<Utf8, ConfigDependency> :: map.empty()
+    native: Map<Utf8, Map<Utf8, ConfigNativeCommand>> :: map.empty()
+    scripts: Map<Utf8, ConfigScript> :: map.empty()
+    parsed: Option<Decimal<2, I64>> :: utf8.parse_decimal("1.50")
+    encoded: Bytes :: bytes.from_utf8("ok")
+    number :: json.number("1.50")
+    out: Utf8 :: match parsed {
+      Some(d) => match number {
+        Some(n) => `${d}:${hex.encode(encoded)}:${n}`
+        None => "missing-number"
+      }
+      None => "missing-decimal"
+    }
+    ConfigOverlay(
+      build: Some(ConfigBuild(out: Some(out), target: None, packages: map.empty())),
+      dependencies: deps,
+      native: native,
+      scripts: scripts,
+      api: None,
+      remove: []
+    )
+  }
+
+  expose { config }
+}
+"#,
+    );
+    let vars = std::collections::BTreeMap::new();
+    let manifest =
+        Manifest::load_with_profile_config(&dir.join("lt.toml"), &[], None, "build", &vars)
+            .unwrap();
+    assert_eq!(manifest.build.out.as_deref(), Some("1.50:6f6b:1.50"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn workspace_manager_composes_same_name_profiles_from_root_and_member() {
     let dir = temp_project("workspace-manager");
     write(
