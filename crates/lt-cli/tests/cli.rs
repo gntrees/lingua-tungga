@@ -168,8 +168,16 @@ fn check_rejects_newline_before_binding_or_assignment_value() {
             "a :: package {\n  P :: struct { x: I64 }\n  f :: (p: P) -> I64 {\n    P { x } ::\n      p\n    x\n  }\n}\n",
         ),
         (
+            "local_typed.lt",
+            "a :: package {\n  f :: () -> I64 {\n    x: I64 ::\n      1\n    x\n  }\n}\n",
+        ),
+        (
             "package_binding.lt",
             "a :: package {\n  VALUE ::\n    1\n}\n",
+        ),
+        (
+            "package_typed.lt",
+            "a :: package {\n  VALUE: I64 ::\n    1\n}\n",
         ),
         (
             "assign.lt",

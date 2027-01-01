@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Newline continuation rules are explicit.** Postfix `.` and `?` expressions may continue
+  on a new line, while binding, destructuring, and assignment values must begin on the same
+  line as their `::`, `:=`, or `=` operator.
+
 ## 0.20.0 — 2027-01-01
 
 ### Breaking changes
