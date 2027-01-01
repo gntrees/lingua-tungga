@@ -779,6 +779,13 @@ impl<'a> Lowerer<'a> {
             .unwrap_or(Ty::Error)
     }
 
+    fn has_std_package(&self, package: &str) -> bool {
+        self.program.modules[self.module]
+            .imports
+            .iter()
+            .any(|import| self.program.std_package_name(import.module) == Some(package))
+    }
+
     fn declare(&mut self, name: &str, ty: Ty) {
         self.names.insert(name.to_string());
         if let Some(scope) = self.scopes.last_mut() {
@@ -3884,6 +3891,70 @@ impl<'a> Lowerer<'a> {
                 let Some(items) = self.positional(args, span) else {
                     return IrExpr::Var("undefined".to_string());
                 };
+
+                if let Some(candidates) =
+                    lt_hir::std_catalog::receiver_method_packages(&receiver_ty, name)
+                {
+                    let imported: Vec<&'static str> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|package| self.has_std_package(package))
+                        .collect();
+                    match imported.as_slice() {
+                        [] => {
+                            let choices = candidates
+                                .iter()
+                                .map(|package| format!("`{package} :: use \"std\"`"))
+                                .collect::<Vec<_>>()
+                                .join(" or ");
+                            self.diag(
+                                span,
+                                format!(
+                                    "`{receiver_ty}` has no method `{name}` in this package; `{name}` comes from std package `{}`; add {choices} to this package",
+                                    candidates.join("` or `")
+                                ),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                        [_single] => {
+                            if !items.is_empty() {
+                                self.diag(
+                                    span,
+                                    format!(
+                                        "`{receiver_ty}.{name}` expects 0 argument(s), found {}",
+                                        items.len()
+                                    ),
+                                );
+                            }
+                            let kind = match (name.as_str(), imported[0]) {
+                                ("encode", "hex") => Builtin::HexEncode,
+                                ("decode", "hex") => Builtin::HexDecode,
+                                ("encode", "base64") => Builtin::Base64Encode,
+                                ("decode", "base64") => Builtin::Base64Decode,
+                                _ => {
+                                    self.diag(span, format!("unsupported method call `{name}`"));
+                                    return IrExpr::Var("undefined".to_string());
+                                }
+                            };
+                            return IrExpr::Builtin {
+                                kind,
+                                receiver: Box::new(receiver),
+                                recv_ty: receiver_ty,
+                                args: Vec::new(),
+                                ty,
+                            };
+                        }
+                        _ => {
+                            self.diag(
+                                span,
+                                format!(
+                                    "`{receiver_ty}.{name}()` is ambiguous: both std packages `hex` and `base64` are imported; keep exactly one of them to use receiver sugar"
+                                ),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                    }
+                }
 
                 // A function-typed field is called as a value.
                 let field_is_fn = match &receiver_ty {

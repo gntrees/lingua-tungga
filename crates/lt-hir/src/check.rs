@@ -4335,6 +4335,16 @@ fn used_import_bindings(
             }
             segment = segment.trim_start();
         }
+        if let Some(candidates) = crate::std_catalog::receiver_method_packages(ty, &method) {
+            for (index, import) in imports.iter().enumerate() {
+                if let Some(pkg) = program.std_package_name(import.module) {
+                    if candidates.contains(&pkg) {
+                        used.insert(index);
+                    }
+                }
+            }
+            continue;
+        }
         let home = crate::std_catalog::home_package(ty);
         let is_conversion = method.starts_with("to_")
             && matches!(
@@ -9622,6 +9632,60 @@ impl<'a> Checker<'a> {
         expected: Option<&Ty>,
     ) -> Ty {
         let receiver_ty = self.resolve_deep(receiver);
+        if let Some(candidates) = crate::std_catalog::receiver_method_packages(&receiver_ty, name) {
+            let shown = self.display_ty(&receiver_ty);
+            let imported: Vec<&'static str> = candidates
+                .iter()
+                .copied()
+                .filter(|package| self.has_std_package(package))
+                .collect();
+            match imported.as_slice() {
+                [] => {
+                    let choices = candidates
+                        .iter()
+                        .map(|package| format!("`{package} :: use \"std\"`"))
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    self.diag(
+                        span,
+                        format!(
+                            "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{}`; add {choices} to this package",
+                            candidates.join("` or `")
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                [_single] => {
+                    let Some(items) = self.positional(args, span, name) else {
+                        return Ty::Error;
+                    };
+                    if !items.is_empty() {
+                        self.diag(
+                            span,
+                            format!(
+                                "`{shown}.{name}` expects 0 argument(s), found {}",
+                                items.len()
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                    return if name == "encode" {
+                        Ty::Text(TextType::Utf8)
+                    } else {
+                        Ty::option(Ty::Bytes)
+                    };
+                }
+                _ => {
+                    self.diag(
+                        span,
+                        format!(
+                            "`{shown}.{name}()` is ambiguous: both std packages `hex` and `base64` are imported; keep exactly one of them to use receiver sugar"
+                        ),
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
         if let Some(home) = crate::std_catalog::home_package(&receiver_ty) {
             let is_core_conversion = match &receiver_ty {
                 Ty::Fixed(_) | Ty::Int => name

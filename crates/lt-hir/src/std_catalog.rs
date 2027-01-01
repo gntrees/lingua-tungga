@@ -287,6 +287,21 @@ pub fn has_function(pkg: &str, name: &str) -> bool {
     }
 }
 
+/// Std packages that can satisfy a receiver method through a shared
+/// receiver-sugar surface. `Bytes.encode` and `Utf8.decode` are provided by
+/// both `hex` and `base64`, so callers resolve them by which packages the
+/// current module imports rather than by the receiver's home package.
+pub fn receiver_method_packages(
+    ty: &crate::types::Ty,
+    method: &str,
+) -> Option<&'static [&'static str]> {
+    use crate::types::{TextType, Ty};
+    match (ty, method) {
+        (Ty::Bytes, "encode") | (Ty::Text(TextType::Utf8), "decode") => Some(&["hex", "base64"]),
+        _ => None,
+    }
+}
+
 /// The std package that owns the receiver functions for a built-in type.
 pub fn home_package(ty: &crate::types::Ty) -> Option<&'static str> {
     use crate::types::{TextType, Ty};
