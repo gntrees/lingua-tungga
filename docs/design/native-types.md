@@ -11,7 +11,7 @@ C-ABI-driven parts of `api-surface.md` for the default build. The deferred
 C-compatible FFI profile is specified separately in
 [c-abi.md](c-abi.md) as the opt-in `api abi` C ABI v1 refinement.
 
-> **Historical scope note (current state: 0.19.x).** This document records the
+> **Historical scope note (current state: 0.20.x).** This document records the
 > original M1–M5 native-types design. Its `Int`, `Str`, dynamic `Decimal`
 > mapping tables, ambient lowercase pseudo-package calls, and `Str` NUL-free
 > invariant are historical: 0.17.0 replaced those types with fixed-width

@@ -45,7 +45,7 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.19.x — v6 Exposure/Use syntax, explicit `std` packages, native packages, verification, and `api abi` C ABI v1 |
+| Phase | 0.20.x — v6 Exposure/Use syntax, Project profiles, explicit `std` packages, native packages, verification, `lt run`/`lt call`, and `api abi` C ABI v1 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |

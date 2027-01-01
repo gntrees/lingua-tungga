@@ -155,6 +155,12 @@ test paths/names and per-unit counts), continuing to report the requested vs act
 reviewer model on every delegated review, and keeping heavy `--full` gates serialized
 on the 2-vCPU host.
 
+Project profiles and v6 Exposure/Use landed after this pass and changed
+`lt-syntax`, `lt-hir`, `lt-ir`, `lt-pkg`, `lt-cli`, all five emitters,
+`lt-playground`, `lt-wasm`, and `lt-verify`. Those units are due for another audit
+pass under the rerun policy above; treat the 2026-12-31 reports as the last
+complete baseline.
+
 ## Severity
 
 | Label | Meaning |

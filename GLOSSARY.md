@@ -82,7 +82,7 @@ The source-first package-binding declaration introduced by keyword `use`; it nam
 _Avoid_: import, Import v5, file import, path import
 
 **Lockfile**:
-`lt.lock` version 2, written only by `lt add`, `lt remove`, and `lt update`, pinning sources, commits, and checksums for deterministic builds.
+`lt.lock` version 3, written only by `lt add`, `lt remove`, and `lt update`, storing a resolved dependency graph per effective **Project profile** stack and pinning sources, commits, and checksums for deterministic builds.
 _Avoid_: dependency file, manifest lock
 
 **Vendor**:
@@ -96,6 +96,10 @@ _Avoid_: backend, output language
 **Project profile**:
 A named configuration layer that overrides a project's manifest settings when selected for a run of the toolchain.
 _Avoid_: build profile, config profile, target profile, profile
+
+**Config overlay**:
+A pure, `std`-only Lingua Tungga function (`lt.config.lt` project overlay or `lt.profiles/<name>.lt` profile overlay) that receives a `ConfigContext` and returns a `ConfigOverlay` merged above the static manifest layers.
+_Avoid_: executable config, dynamic config, `.lt` manifest
 
 **Conformance**:
 One `.lt` test suite run with identical expected values on every **Target**, defining the five-target parity guarantee.

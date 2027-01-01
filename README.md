@@ -67,7 +67,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 | | |
 |---|---|
-| Phase | 0.19.x — v6 Exposure/Use syntax, explicit `std` packages, native packages, verification, and `api abi` C ABI v1 |
+| Phase | 0.20.x — v6 Exposure/Use syntax, Project profiles, explicit `std` packages, native packages, verification, `lt run`/`lt call`, and `api abi` C ABI v1 |
 | Status | **experimental** — no compatibility promise before 1.0 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |

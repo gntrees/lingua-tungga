@@ -4,14 +4,14 @@ Current state and work order for Lingua Tungga. Historical plans and decision
 ledgers live in [`engineering/archive/`](archive/); the language specification is
 [`docs/spec.md`](../docs/spec.md).
 
-## Snapshot (2026-12-31, after 0.19.0 and #251)
+## Snapshot (2027-01-01, 0.20.0)
 
-- `0.19.0` is the release baseline: explicit stdlib packages, native
-  packages/plugins, v5 low-level types, and the opt-in `api abi` C ABI v1
-  refinement. On `main` after `0.19.0`, the breaking v6 Exposure/Use/RHS
-  contract-modifier cut, `lt run` project scripts, and `lt call` (interpreter
-  plus `--target ts|py|go|c|rs` host runners via the shared `lt-interp` crate)
-  are under `CHANGELOG.md` `## Unreleased`.
+- `0.20.0` is the release baseline: breaking v6 **Exposure**/**Use
+  declaration**/RHS contract modifiers, **Project profile**s with **Config
+  overlay**s and `lt.lock` v3, `lt run` project scripts, `lt call` (interpreter
+  plus `--target ts|py|go|c|rs` host runners via the shared `lt-interp` crate),
+  explicit stdlib packages, native packages/plugins, v5 low-level types, and the
+  opt-in `api abi` C ABI v1 refinement.
 - All five targets pass conformance, and the D12 verification pilot gate is
   complete (`2b0092d`; `gntrees-sql-builder` PR #60).
 - The feature freeze / pilot-driven policy was **lifted on 2026-12-31**; the
@@ -19,25 +19,28 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
 - Target expansion is allowed by policy but not planned or selected; see
   [`engineering/target-readiness.md`](target-readiness.md).
 - The post-0.18.0 test-reliability program closed on 2026-12-31: all 14
-  workspace crates have current audit reports, every accepted `blocker`/`should`
-  finding is covered by a regression test at an **Approved seam**, and the
-  `lt-interp`/`lt-wasm` direct seam suites plus the TDD-for-change evidence rules
-  are in place (`engineering/audit/README.md`).
-- Dependency management v2 (lock v2, backtracking resolver, sparse registry with
-  trust hooks, workspaces) shipped in #195; multi-version per source remains
-  deferred to Phase 5.
+  workspace crates had current audit reports at that tree, every accepted
+  `blocker`/`should` finding is covered by a regression test at an **Approved
+  seam**, and the `lt-interp`/`lt-wasm` direct seam suites plus the
+  TDD-for-change evidence rules are in place (`engineering/audit/README.md`).
+  Project profiles and v6 landed after that audit pass, so the units they
+  changed are due for another audit pass under the same policy.
+- Dependency management v2 (backtracking resolver, sparse registry with trust
+  hooks, workspaces) shipped in #195; Project profiles extended the lockfile to
+  v3 with one graph per effective profile stack. Multi-version per source
+  remains deferred to Phase 5.
 
 ## Component status
 
 | Layer | Condition |
 |---|---|
-| `lt-syntax` — lexer, AST, parser, formatter | done |
-| `lt-hir` — package = module, checker, privacy, naming | done |
+| `lt-syntax` — lexer, AST, parser, formatter | done (v6 syntax) |
+| `lt-hir` — package = module, checker, privacy, exposure, naming | done (v6 Exposure) |
 | `lt-ir` — struct/function/binding/test | done |
 | `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` | done; emit + golden + runners |
-| `lt-cli` — commands, output naming, `api` manifest, LSP | done |
+| `lt-cli` — commands, profile selection, output naming, `api` manifest, LSP | done |
 | `lt-interp` — shared IR interpreter + JSON codec | done (#251) |
-| `lt-pkg` — manifest, resolution, lock v2, registry/trust, workspace, vendor, scripts | done |
+| `lt-pkg` — manifest, profiles, pure-LT config, resolution, lock v3, registry/trust, workspace, vendor, scripts | done |
 | `lt-playground` / `lt-wasm` — gallery, browser compiler | done |
 | `lt-verify` — Tier 1–4, native five-target harnesses | done; pilot-validated |
 | Corpus — conformance, examples, playground, golden | migrated to v6 |
@@ -45,15 +48,20 @@ ledgers live in [`engineering/archive/`](archive/); the language specification i
 
 ## Remaining work order
 
-1. **Dependency management v2 Phase 5.** Multi-version per source remains an
+1. **Rerun affected code audits.** Project profiles and v6 changed the syntax,
+   checker, IR, emitters, package/lock, CLI, playground, wasm, and verification
+   surfaces after the 2026-12-31 audit pass; rerun those units per
+   [`engineering/audit/README.md`](audit/README.md) before relying on that
+   baseline for the next feature cycle.
+2. **Dependency management v2 Phase 5.** Multi-version per source remains an
    outline pending real demand.
-2. **Feature candidates (open).** Manual `equals` override (`Eq`/`Ord` are
+3. **Feature candidates (open).** Manual `equals` override (`Eq`/`Ord` are
    locked as non-overridable) and external schema codegen remain unshipped.
    With the freeze lifted, new feature proposals are allowed; stale candidates
    removed after the 0.17.2 audit already ship (`Ordering`, qualified builtin
    calls, `enum Value` + `json`, nested `match` patterns, `Map`/`Set` in the
    API surface, `api abi` in 0.19.0).
-3. **Target expansion (allowed, not planned).** Entry prerequisites and the
+4. **Target expansion (allowed, not planned).** Entry prerequisites and the
    future definition of done are in
    [`engineering/target-readiness.md`](target-readiness.md).
 

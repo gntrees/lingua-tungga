@@ -12,6 +12,7 @@
 
 - [Guide](guide/README.md)
   - [Packages and files](guide/packages.md)
+  - [Project profiles](guide/profiles.md)
   - [Types](guide/types.md)
   - [Declarations](guide/declarations.md)
   - [Expressions and statements](guide/expressions.md)
@@ -45,6 +46,8 @@
 
 - [Design notes](design/struct-subtyping.md)
   - [Dependency management v2](design/dependency-v2.md)
+  - [Project profiles](design/project-profiles.md)
+  - [Pure-LT config overlays](design/pure-lt-config.md)
   - [API surface](design/api-surface.md)
   - [C ABI](design/c-abi.md)
   - [Native types and namespaces](design/native-types.md)

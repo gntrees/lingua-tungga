@@ -75,6 +75,15 @@
   scripts, or providers.
 - **Project scripts and pure-code invocation.** `[scripts]` in `lt.toml` runs argv-only project commands through `lt run`, and `lt call` invokes Lingua Tungga functions or bindings through the shared IR interpreter (`lt-interp`), with optional `--target ts|py|go|c|rs` host runners.
 
+### Fixed
+
+- **Post-0.18.0 code-audit fixes across all workspace crates.** Hardened
+  checker/IR/lowering recursion, visibility, naming, and diagnostics; profile
+  and lock handling; CLI/LSP and verification harnesses; playground/wasm symlink
+  and prelude handling; and emitter/runtime edge cases across all five targets.
+  Every accepted `blocker`/`should` finding has a regression test at an approved
+  seam (details in `engineering/audit/2026-12.md`).
+
 ## 0.19.0 — 2026-12-30
 
 ### Added

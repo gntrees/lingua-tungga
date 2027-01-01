@@ -1,14 +1,16 @@
 # Design note: low-level types, fixed-scale Decimal, and boundary conversion
 
-Status: **implemented and shipped in 0.17.0; audit follow-ups for the 2026-12-22 tree are complete, and post-0.18 audit reruns remain pending** ([audit backlog](../../engineering/audit/README.md)); maintained through 0.19.x. Target: post-v4, breaking before 1.0.
+Status: **implemented and shipped in 0.17.0; the post-0.18 audit pass closed on 2026-12-31, with affected units due for a rerun after v6 and Project profiles** ([audit status](../../engineering/audit/README.md)); maintained through 0.20.x. Target: post-v4, breaking before 1.0.
 
-> **Current-state note (0.19.x).** The type system, Decimal, text types,
+> **Current-state note (0.20.x).** The type system, Decimal, text types,
 > boundary modes, and JSON/JsonNumber rules below remain current. On top of
 > them, 0.18.0 adds explicit `std` package imports
 > ([stdlib-packages.md](stdlib-packages.md)), native packages and compiler
 > plugins ([native-packages.md](native-packages.md)), and `lt verify`. 0.19.0
-> adds the opt-in `api abi` C ABI v1 refinement ([c-abi.md](c-abi.md)), which
-> ships self-contained C ABI artifacts for `api abi` declarations.
+> adds the opt-in `api abi` C ABI v1 refinement ([c-abi.md](c-abi.md)). 0.20.0
+> adds v6 Exposure/Use syntax, Project profiles and pure-LT config overlays
+> ([project-profiles.md](project-profiles.md)), and `lt.lock` v3 without
+> changing the numeric, text, Decimal, or boundary semantics below.
 
 This plan builds on spec v4 (`Decimal` + checked numeric `Result<T, NumError>`,
 `unwrap` removal, nested match exhaustiveness) and keeps `api` as the host

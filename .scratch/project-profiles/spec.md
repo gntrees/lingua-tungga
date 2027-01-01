@@ -1,6 +1,6 @@
 # Project profiles and pure-LT config overlays
 
-Status: ready-for-agent
+Status: complete
 ADRs: `docs/adr/0007-project-profiles.md`, `docs/adr/0008-pure-lt-config-overlay.md`
 
 ## Problem Statement
