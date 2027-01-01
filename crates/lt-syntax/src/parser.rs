@@ -391,6 +391,21 @@ impl<'a> Parser<'a> {
         self.bracket_depth > 0 || line == self.last_end_line
     }
 
+    /// Binding, destructuring, and assignment values start on the same line as
+    /// their operator; a newline there starts a new statement.
+    fn require_same_line(&mut self, op: &str) {
+        if !self.at_eof() && self.peek().line != self.last_end_line {
+            let token = self.peek().clone();
+            let (line, col) = self.position(token.span.start);
+            self.error(
+                format!("the value after `{op}` must start on the same line"),
+                token.span,
+                line,
+                col,
+            );
+        }
+    }
+
     /// Is the given 1-based source line empty or whitespace only?
     fn line_is_blank(&self, line: u32) -> bool {
         self.src
@@ -1888,7 +1903,9 @@ impl<'a> Parser<'a> {
                             "`:=` is only allowed for local declarations; package items are immutable, use `::`",
                         );
                     }
+                    let op = if mutable_op { ":=" } else { "::" };
                     self.bump();
+                    self.require_same_line(op);
                     let value = self.parse_expr()?;
                     if !mutable_op {
                         let (line, col) = self.position(name_span.start);
@@ -1922,6 +1939,7 @@ impl<'a> Parser<'a> {
                         "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
                     );
                 }
+                self.require_same_line("::");
                 Some(self.parse_expr()?)
             };
             return Some(PackageItem::Binding(BindingDecl {
@@ -2158,6 +2176,7 @@ impl<'a> Parser<'a> {
                 "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
             );
         }
+        self.require_same_line("::");
         let value = self.parse_expr()?;
         if is_native {
             let (line, col) = self.position(name_span.start);
@@ -2967,6 +2986,7 @@ impl<'a> Parser<'a> {
             self.error_here("expected `::` (immutable) or `:=` (mutable) in a local binding");
             return None;
         };
+        self.require_same_line(if mutable { ":=" } else { "::" });
         let value = self.parse_expr()?;
         Some(Stmt::Let {
             mutable,
@@ -3035,6 +3055,7 @@ impl<'a> Parser<'a> {
             );
             return None;
         };
+        self.require_same_line(if mutable { ":=" } else { "::" });
         let value = self.parse_expr()?;
         Some(Stmt::LetDestructure {
             mutable,
@@ -3048,6 +3069,7 @@ impl<'a> Parser<'a> {
     fn parse_assign(&mut self) -> Option<Stmt> {
         let (name, nspan) = self.expect_soft_name("in an assignment")?;
         self.expect(TokenKind::Eq, "in an assignment")?;
+        self.require_same_line("=");
         let value = self.parse_expr()?;
         Some(Stmt::Assign {
             name,

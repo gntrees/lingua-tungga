@@ -103,7 +103,9 @@ without fear of cycles.
 - Encoding: UTF-8. BOM is rejected.
 - Comments: `//` to end of line, `/* ... */` is not nested.
 - Statements are separated by **newline**; semicolons `;` are **rejected**. An expression may
-  continue onto the next line only if it is inside `(`, `[`, `<`, `{`, or after a binary operator.
+  continue onto the next line only if it is inside `(`, `[`, `<`, `{`, after a binary operator, or
+  before a postfix `.` or `?`. A binding, destructuring, or assignment value must begin on the
+  same line as its `::`, `:=`, or `=` operator.
 - Number literals: decimal integers (`1_000_000`) and decimal literals (`1.5`, `1_000.50`); `_` may be used as a separator inside digit runs. No hex/octal/binary and no exponent literal (`1e3` is rejected). `1.` is field access, not a decimal literal; `.5` is invalid. Integer literals are contextually typed: a literal takes the fixed-width integer type expected by its context and must be in range for it (an out-of-range literal is a compile error); unconstrained integer literals default to `I64`. Decimal literals are contextually typed as `Decimal<S, W>`: unconstrained, `S` is the written fractional digit count (excess trailing zeros may be trimmed minimally) and `W` defaults to `I128`; a non-zero digit beyond `S` is a compile error and is never rounded. A leading `-` on a numeric literal is folded into that literal (`-1` defaults to `I64`, `-1.5` to `Decimal<1>`, and `-128` fits `I8`); it is not a `Result`-returning negation. Unary `-` on a non-literal operand is checked and returns `Result`.
 - Boolean: `true`, `false`.
 - `None` is a literal keyword, not an identifier.

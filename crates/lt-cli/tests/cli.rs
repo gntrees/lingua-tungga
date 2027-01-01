@@ -130,6 +130,67 @@ fn fmt_rejects_inline_comments() {
 }
 
 #[test]
+fn check_accepts_multiline_postfix_continuations() {
+    let dir = temp_dir("multiline-postfix");
+    let file = dir.join("postfix.lt");
+    std::fs::write(
+        &file,
+        "a :: package {\n  list { List } :: use \"std\"\n  f :: (xs: List<I64>, maybe: Option<I64>) -> Option<I64> {\n    n :: xs\n      .len()\n    Some(maybe\n      ?)\n  }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn check_rejects_newline_before_binding_or_assignment_value() {
+    let dir = temp_dir("newline-rhs");
+    let cases = [
+        (
+            "local_immutable.lt",
+            "a :: package {\n  f :: () -> I64 {\n    x ::\n      1\n    x\n  }\n}\n",
+        ),
+        (
+            "local_mutable.lt",
+            "a :: package {\n  f :: () -> I64 {\n    x :=\n      1\n    x\n  }\n}\n",
+        ),
+        (
+            "destructure.lt",
+            "a :: package {\n  P :: struct { x: I64 }\n  f :: (p: P) -> I64 {\n    P { x } ::\n      p\n    x\n  }\n}\n",
+        ),
+        (
+            "package_binding.lt",
+            "a :: package {\n  VALUE ::\n    1\n}\n",
+        ),
+        (
+            "assign.lt",
+            "a :: package {\n  f :: () -> I64 {\n    x := 1\n    x =\n      2\n    x\n  }\n}\n",
+        ),
+    ];
+    for (name, source) in cases {
+        let file = dir.join(name);
+        std::fs::write(&file, source).unwrap();
+        let output = Command::new(bin())
+            .arg("check")
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{name} should fail");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("same line"), "{name}: {stderr}");
+    }
+}
+
+#[test]
 fn check_reports_diagnostics() {
     let dir = temp_dir("broken");
     let file = dir.join("bad.lt");

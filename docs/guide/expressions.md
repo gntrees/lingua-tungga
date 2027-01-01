@@ -2,7 +2,7 @@
 
 ## Statements
 
-Statements are separated by newlines. A semicolon is rejected, and two statements on one line are a compile error. An expression may continue onto the next line inside `(`, `[`, `<`, `{`, or after a binary operator.
+Statements are separated by newlines. A semicolon is rejected, and two statements on one line are a compile error. An expression may continue onto the next line inside `(`, `[`, `<`, `{`, after a binary operator, or before a postfix `.` or `?`. A binding, destructuring, or assignment value must begin on the same line as its `::`, `:=`, or `=` operator.
 
 Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x := expr` or `x: T := expr`, destructuring with `::` or `:=`, assignment `=` to a mutable local, `return`, `if`, `for`, `while`, `break`, `continue`, and expressions.
 
