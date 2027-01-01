@@ -882,7 +882,7 @@ fn init_creates_a_package_that_checks_and_builds() {
     let source = std::fs::read_to_string(dir.join("src/demo.lt")).unwrap();
     assert!(source.contains("demo :: package {"), "{source}");
     assert!(
-        source.contains("greet :: (name: Utf8) -> Utf8\n\nexpose { greet }\n"),
+        source.contains("greet :: (name: Utf8) -> Utf8 {\n    `Hello, ${name}!`\n  }\n\n  expose { greet }\n"),
         "{source}"
     );
 
@@ -1863,10 +1863,9 @@ fn migrate_renders_v5_source_first_imports_with_exports_aliases_and_dependency_k
         app.contains("util as u { twice as doubled } :: use"),
         "{app}"
     );
-    assert!(
-        app.contains("money { Price as P } :: use\n\nexpose { P }\n"),
-        "{app}"
-    );
+    assert!(app.contains("money { Price as P } :: use"), "{app}");
+    assert!(app.contains("expose { P }"), "{app}");
+    assert!(!app.contains("export "), "{app}");
     assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
     assert!(!app.contains(":: use from"), "{app}");
     assert!(!app.contains("P :: Price"), "{app}");

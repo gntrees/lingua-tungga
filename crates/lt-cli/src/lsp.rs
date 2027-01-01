@@ -2388,7 +2388,7 @@ fn import_edit(
         }
         format!(" \"{}\"", dependency.key)
     };
-    let line = format!("{} {{ {name} }} :: import{dependency}", target.name);
+    let line = format!("{} {{ {name} }} :: use{dependency}", target.name);
     let block = module
         .source
         .get(module.ast.span.start..module.ast.span.end)?;

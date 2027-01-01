@@ -1778,18 +1778,6 @@ impl<'a> Parser<'a> {
         } else {
             Vec::new()
         };
-        if is_native && is_abi {
-            let span = abi_span.unwrap_or(name_span);
-            let (line, col) = self.position(span.start);
-            self.error(
-                "`api abi` is not supported in a `native` package; v1 supports ordinary packages only",
-                span,
-                line,
-                col,
-            );
-            is_abi = false;
-        }
-
         // Typed package binding: `name: Type :: expr`, or `name: Type` in a
         // native package (no initializer).
         if self.eat(&TokenKind::Colon).is_some() {
@@ -1870,6 +1858,17 @@ impl<'a> Parser<'a> {
             &mut boundary,
             &mut boundary_span,
         );
+        if is_native && is_abi {
+            let span = abi_span.unwrap_or(name_span);
+            let (line, col) = self.position(span.start);
+            self.error(
+                "`api abi` is not supported in a `native` package; v1 supports ordinary packages only",
+                span,
+                line,
+                col,
+            );
+            is_abi = false;
+        }
 
         if self.refine_follows() {
             if is_abi {

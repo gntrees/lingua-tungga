@@ -3096,7 +3096,43 @@ fn declared_visibility<'a>(
             }
         }
     }
+    if let Some(owner) = generated_check_owner(program, module, name) {
+        for exposure in &target.ast.exposures {
+            for item in &exposure.items {
+                if item.name == owner {
+                    return if exposure.audiences.is_empty() {
+                        DeclaredVisibility::Public
+                    } else {
+                        DeclaredVisibility::Qualified(&exposure.audiences)
+                    };
+                }
+            }
+        }
+    }
     DeclaredVisibility::Private
+}
+
+fn generated_check_owner(program: &Program, module: ModuleId, name: &str) -> Option<String> {
+    let target = &program.modules[module];
+    for item in &target.ast.items {
+        match item {
+            ast::PackageItem::Refine(decl) if runtime_check_name(&decl.name) == name => {
+                return Some(decl.name.clone());
+            }
+            ast::PackageItem::Struct(decl)
+                if decl.invariant.is_some() && runtime_check_name(&decl.name) == name =>
+            {
+                return Some(decl.name.clone());
+            }
+            ast::PackageItem::Enum(decl)
+                if decl.invariant.is_some() && runtime_check_name(&decl.name) == name =>
+            {
+                return Some(decl.name.clone());
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn module_identity(program: &Program, module: ModuleId) -> (String, String) {
@@ -3871,7 +3907,7 @@ fn check_imports(
                 let loc = line_col_at(&module.source, item.span.start);
                 let message = if private {
                     format!(
-                        "`{}` is private to package `{}`; add `export`",
+                        "`{}` is private to package `{}`; add it to the package's `expose` block",
                         item.name, target.name
                     )
                 } else {
@@ -7848,7 +7884,7 @@ impl<'a> Checker<'a> {
         if self.program.find_binding(module, name).is_some() {
             self.diag(
                 span,
-                format!("`{name}` is private to package `{package}`; add `export`"),
+                format!("`{name}` is private to package `{package}`; add it to the package's `expose` block"),
             );
             return Ty::Error;
         }
@@ -8469,7 +8505,7 @@ impl<'a> Checker<'a> {
         if self.program.find_fn(module, name).is_some() {
             self.diag(
                 span,
-                format!("`{name}` is private to package `{package}`; add `export`"),
+                format!("`{name}` is private to package `{package}`; add it to the package's `expose` block"),
             );
             return Ty::Error;
         }
@@ -8481,7 +8517,7 @@ impl<'a> Checker<'a> {
         if self.program.find_binding(module, name).is_some() {
             self.diag(
                 span,
-                format!("`{name}` is private to package `{package}`; add `export`"),
+                format!("`{name}` is private to package `{package}`; add it to the package's `expose` block"),
             );
             return Ty::Error;
         }
@@ -8499,7 +8535,7 @@ impl<'a> Checker<'a> {
         if self.program.find_handle(module, name).is_some() {
             self.diag(
                 span,
-                format!("`{name}` is private to package `{package}`; add `export`"),
+                format!("`{name}` is private to package `{package}`; add it to the package's `expose` block"),
             );
             return Ty::Error;
         }
@@ -8520,7 +8556,7 @@ impl<'a> Checker<'a> {
         if self.program.find_struct(module, name).is_some() {
             self.diag(
                 span,
-                format!("`{name}` is private to package `{package}`; add `export`"),
+                format!("`{name}` is private to package `{package}`; add it to the package's `expose` block"),
             );
             return Ty::Error;
         }
@@ -8967,7 +9003,7 @@ impl<'a> Checker<'a> {
                 self.diag(
                     span,
                     format!(
-                        "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{home}`; add `{home} :: import \"std\"` to this package"
+                        "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{home}`; add `{home} :: use \"std\"` to this package"
                     ),
                 );
                 return Ty::Error;
@@ -9036,7 +9072,7 @@ impl<'a> Checker<'a> {
                     self.diag(
                         span,
                         format!(
-                            "`{}` is private to package `{package}`; add `export`",
+                            "`{}` is private to package `{package}`; add it to the package's `expose` block",
                             decl.name
                         ),
                     );
@@ -9070,7 +9106,7 @@ impl<'a> Checker<'a> {
             if !self.has_std_package("display") {
                 self.diag(
                     span,
-                    "`to_string` comes from std package `display`; add `display :: import \"std\"` to this package",
+                    "`to_string` comes from std package `display`; add `display :: use \"std\"` to this package",
                 );
                 return Ty::Error;
             }
@@ -9130,7 +9166,7 @@ impl<'a> Checker<'a> {
                 } else if self.program.find_fn(module, name).is_some() {
                     self.diag(
                         span,
-                        format!("`{owner}.{name}` is private to package `{owner}`; add `export`"),
+                        format!("`{owner}.{name}` is private to package `{owner}`; add it to the package's `expose` block"),
                     );
                     return Ty::Error;
                 } else {

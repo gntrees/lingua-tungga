@@ -198,23 +198,23 @@ pub const PRELUDE_PATH: &str = "__prelude__.lt";
 
 pub const PRELUDE_SOURCE: &str = "\
 value :: package {
-  export Ordering :: enum {
+  Ordering :: enum {
     Less
     Equal
     Greater
   }
 
-  export Pair<A, B> :: struct {
+  Pair<A, B> :: struct {
     first: A
     second: B
   }
 
-  export Entry<K, V> :: struct {
+  Entry<K, V> :: struct {
     key: K
     value: V
   }
 
-  export Value :: enum {
+  Value :: enum {
     Null
     Bool(Bool)
     Int(I64)
@@ -224,20 +224,22 @@ value :: package {
     Object(Dict<Value>)
   }
 
-  export NumError :: enum {
+  NumError :: enum {
     DivisionByZero
     Overflow
     ScaleOverflow
     NonTerminating
   }
 
-  export Rounding :: enum {
+  Rounding :: enum {
     HalfEven
     HalfUp
     Trunc
     Floor
     Ceil
   }
+
+  expose { Entry, NumError, Ordering, Pair, Rounding, Value }
 }
 ";
 
@@ -605,7 +607,7 @@ impl<'a> Loader<'a> {
                         path.clone(),
                         Diagnostic::error(
                             format!(
-                                "path import `{}` is not supported; write `{} :: import` or `{} :: import \"<key>\"`",
+                                "path import `{}` is not supported; write `{} :: use` or `{} :: use \"<key>\"`",
                                 decl.path, decl.package, decl.package
                             ),
                             decl.span,

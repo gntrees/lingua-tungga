@@ -1656,7 +1656,7 @@ fn cmd_init(args: &[String]) -> i32 {
 
 fn init_source(package: &str) -> String {
     format!(
-        "{package} :: package {{\n  export greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+        "{package} :: package {{\n  greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n\n  expose {{ greet }}\n}}\n"
     )
 }
 
@@ -4320,6 +4320,7 @@ fn migrate_to_v5(
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
         let mut lines = Vec::new();
+        let mut reexports: Vec<String> = Vec::new();
         for import in &file.imports {
             // Resolve/validate every legacy import first: a URL import also
             // records its dependency in the manifest.
@@ -4331,6 +4332,14 @@ fn migrate_to_v5(
                     .any(|item| item.is_export || used.contains(item.binding()));
             if !keep {
                 continue;
+            }
+            for item in &import.items {
+                if item.is_export {
+                    let binding = item.binding().to_string();
+                    if !reexports.contains(&binding) {
+                        reexports.push(binding);
+                    }
+                }
             }
             lines.push(render_import_decl(import, from.as_deref()));
         }
@@ -4353,6 +4362,25 @@ fn migrate_to_v5(
         }
         text.push('\n');
         edits.push((at, at, text));
+        if !reexports.is_empty() {
+            let end = package.span.end.min(source.len());
+            let close_index = source[..end].rfind('}').unwrap_or(end);
+            let close_line_start = source[..close_index]
+                .rfind('\n')
+                .map(|index| index + 1)
+                .unwrap_or(close_index);
+            let prefix = &source[close_line_start..close_index];
+            let expose = format!("  expose {{ {} }}", reexports.join(", "));
+            if prefix.trim().is_empty() {
+                edits.push((
+                    close_line_start,
+                    close_line_start,
+                    format!("{prefix}{expose}\n"),
+                ));
+            } else {
+                edits.push((close_index, close_index, format!(" {expose} ")));
+            }
+        }
     }
 
     if edits.is_empty() {
@@ -4647,8 +4675,8 @@ fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     out
 }
 
-/// Render a migrated import in v5 source-first syntax:
-/// `package [as binding] [{ export item [as alias], ... }] :: import ["key"]`.
+/// Render a migrated import in v6 source-first syntax:
+/// `package [as binding] [{ item [as alias], ... }] :: use ["key"]`.
 fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) -> String {
     let mut out = String::new();
     out.push_str(&import.package);
@@ -4662,9 +4690,6 @@ fn render_import_decl(import: &lt_syntax::ImportDecl, dependency: Option<&str>) 
             .iter()
             .map(|item| {
                 let mut text = String::new();
-                if item.is_export {
-                    text.push_str("export ");
-                }
                 text.push_str(&item.name);
                 if let Some(alias) = &item.alias {
                     text.push_str(" as ");

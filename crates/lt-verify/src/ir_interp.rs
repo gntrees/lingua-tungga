@@ -30,7 +30,7 @@ mod tests {
     use lt_interp::ir_interp::eval_expect;
 
     const EXPECT_SRC: &str = r#"wave9_expect :: package {
-  int, expect :: import "std"
+  int, expect :: use "std"
   add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
   pass_eq :: test { expect.eq(add8(1, 2), 3) }
   fail_eq :: test { expect.eq(1, 2) }
