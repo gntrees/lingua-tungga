@@ -286,9 +286,6 @@ impl<'a> Ctx<'a> {
         // appear inside containers as a byte placeholder (see runner
         // `storage_type`), so synthesize byte-based meta functions.
         if matches!(ty, Ty::Unit) {
-            if !self.for_call {
-                return String::new();
-            }
             let mangle = self.mangle(&ty);
             let name = self.meta_symbol(kind.tag(), &mangle);
             if self.meta_done.contains(&name) {
@@ -333,9 +330,6 @@ impl<'a> Ctx<'a> {
     pub(crate) fn callback_name(&mut self, ty: &Ty, kind: MetaKind) -> String {
         let ty = self.resolve(ty);
         if matches!(ty, Ty::Unit) {
-            if !self.for_call {
-                return String::new();
-            }
             let mangle = self.mangle(&ty);
             let name = self.meta_symbol(kind.cb_tag(), &mangle);
             if self.meta_done.contains(&name) {
@@ -1212,6 +1206,14 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    pub(crate) fn return_type_no_register(&self, ty: &Ty) -> String {
+        if matches!(self.resolve(ty), Ty::Unit) {
+            "void".to_string()
+        } else {
+            self.type_name_no_register(ty)
+        }
+    }
+
     pub(crate) fn node_definition(&self, node: &NodeDef) -> String {
         let name = &node.name;
         match &node.kind {
@@ -1309,7 +1311,7 @@ impl<'a> Ctx<'a> {
                 }
             }
             NodeKind::Closure { params, ret } => {
-                let ret_ty = self.type_name_no_register(ret);
+                let ret_ty = self.return_type_no_register(ret);
                 let mut args = String::from("void *");
                 for param in params {
                     args.push_str(", ");
@@ -1322,7 +1324,7 @@ impl<'a> Ctx<'a> {
                 format!("struct {name} {{ void *env; {ret_ty} (*fn)({args}); }};\n")
             }
             NodeKind::FnPtr { params, ret } => {
-                let ret_ty = self.type_name_no_register(ret);
+                let ret_ty = self.return_type_no_register(ret);
                 let args = if params.is_empty() {
                     "void".to_string()
                 } else {
@@ -1368,7 +1370,7 @@ impl<'a> Ctx<'a> {
             Ty::Bool => "bool".to_string(),
             Ty::Text(kind) => crate::c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
-            Ty::Unit => "void".to_string(),
+            Ty::Unit => "uint8_t".to_string(),
             Ty::List(_) => "lt_list".to_string(),
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),

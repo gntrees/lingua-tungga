@@ -356,7 +356,7 @@ f :: (x: I64) -> Utf8 {
     let module = find(&files, "src/a.ts");
     // A value with a native spelling prints through `String`; the runtime
     // `disp` is still what the generated `__lt_to_string` methods call.
-    assert!(module.contains("return String(x);"), "{module}");
+    assert!(module.contains("return lt.strOf(x);"), "{module}");
 }
 
 const GENERIC_ENUM: &str = r#"
@@ -417,9 +417,9 @@ fn generic_enum_nullary_variant_is_not_generic() {
 }
 
 #[test]
-fn a_guard_lambda_snapshot_is_declared_before_the_match() {
-    // A lambda in a guard snapshots its captures; that declaration belongs
-    // before the guard, not in the next arm's body.
+fn a_guard_lambda_snapshot_is_declared_inside_the_guard_after_scrutinee() {
+    // A lambda in a guard snapshots its captures when the guard runs, after
+    // the scrutinee and before the guard test, not in the next arm's body.
     let source = r#"
 guard :: package {
   export Tagged :: enum {
@@ -445,8 +445,8 @@ guard :: package {
         .find("const matchValue")
         .unwrap_or_else(|| panic!("missing match scrutinee:\n{module}"));
     assert!(
-        snapshot < scrutinee,
-        "capture declared after the match:\n{module}"
+        snapshot > scrutinee,
+        "capture must run after the scrutinee, inside the guard:\n{module}"
     );
     assert_eq!(
         module.matches("let capturedValue: bigint = k;").count(),

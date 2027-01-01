@@ -294,6 +294,18 @@ impl<'a> Parser<'a> {
         self.expect_name(ctx, NameScope::Soft)
     }
 
+    /// An imported item name: ordinary/soft names plus the keyword-named
+    /// `true`/`false` functions exported by the standard `expect` package.
+    fn expect_import_item_name(&mut self, ctx: &str) -> Option<(String, Span)> {
+        let token = self.peek().clone();
+        if matches!(token.kind, TokenKind::True | TokenKind::False) {
+            let word = token.kind.spelling();
+            self.bump();
+            return Some((word.to_string(), token.span));
+        }
+        self.expect_soft_name(ctx)
+    }
+
     /// A name in a position that already proves it is a name (after `.`, before
     /// `:`), so every keyword is acceptable.
     fn expect_any_name(&mut self, ctx: &str) -> Option<(String, Span)> {
@@ -508,9 +520,19 @@ impl<'a> Parser<'a> {
         let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
             return false;
         };
-        self.tokens.get(close + 1).is_some_and(|token| {
-            same_kind(&token.kind, &TokenKind::Arrow) || same_kind(&token.kind, &TokenKind::LBrace)
-        })
+        let Some(next) = self.tokens.get(close + 1) else {
+            return false;
+        };
+        same_kind(&next.kind, &TokenKind::Arrow)
+            || same_kind(&next.kind, &TokenKind::LBrace)
+            || matches!(
+                &next.kind,
+                TokenKind::Ident(word)
+                    if matches!(
+                        word.as_str(),
+                        "requires" | "ensures" | "assume" | "decreases"
+                    )
+            )
     }
 
     fn at_contextual(&self, word: &str) -> bool {
@@ -528,17 +550,16 @@ impl<'a> Parser<'a> {
         if !self.at_contextual("refine") {
             return false;
         }
-        let line = self.peek().line;
         let next = self.peek_at(1);
-        if next.line != line || !is_soft_name_token(&next.kind) {
+        if !is_soft_name_token(&next.kind) {
             return false;
         }
-        // Require `where` on the same declaration line before committing, so a
-        // package binding such as `Y :: refine(1)` stays a binding.
+        // A `where` may wrap onto a following line; a binding such as
+        // `Y :: refine(1)` is still rejected by the name check above.
         let mut n = 2usize;
         while n <= 40 {
             let tok = self.peek_at(n);
-            if tok.line != line || same_kind(&tok.kind, &TokenKind::Eof) {
+            if same_kind(&tok.kind, &TokenKind::Eof) {
                 return false;
             }
             if is_contextual_word(&tok.kind, "where") {
@@ -764,7 +785,8 @@ impl<'a> Parser<'a> {
                         }
                         continue;
                     }
-                    let Some((first_name, _)) = self.expect_any_name("as imported name") else {
+                    let Some((first_name, _)) = self.expect_import_item_name("as imported name")
+                    else {
                         while !self.at_eof()
                             && !self.at(&TokenKind::Comma)
                             && !self.at(&TokenKind::RBrace)
@@ -2216,42 +2238,48 @@ impl<'a> Parser<'a> {
 
     fn parse_block(&mut self) -> Option<Block> {
         let open = self.expect(TokenKind::LBrace, "to start a block")?;
-        let mut stmts = Vec::new();
-        loop {
-            if self.at(&TokenKind::RBrace) {
-                let close = self.bump();
-                return Some(Block {
-                    stmts,
-                    span: Span::new(open.span.start, close.span.end),
-                });
-            }
-            if self.at_eof() {
-                self.error_here("unexpected end of file, expected `}`");
-                return Some(Block {
-                    stmts,
-                    span: Span::new(open.span.start, self.last_end),
-                });
-            }
-
-            let before = self.pos;
-            match self.parse_stmt() {
-                Some(stmt) => {
-                    stmts.push(stmt);
-                    // Statements are newline separated: `xs[0]` used to parse as
-                    // two statements on one line and quietly drop the first.
-                    if !self.at(&TokenKind::RBrace)
-                        && !self.at_eof()
-                        && self.peek().line == self.last_end_line
-                    {
-                        self.error_here("statements must start on a new line");
-                    }
+        let saved_bracket_depth = self.bracket_depth;
+        self.bracket_depth = 0;
+        let block = (|| {
+            let mut stmts = Vec::new();
+            loop {
+                if self.at(&TokenKind::RBrace) {
+                    let close = self.bump();
+                    return Some(Block {
+                        stmts,
+                        span: Span::new(open.span.start, close.span.end),
+                    });
                 }
-                None => self.sync_stmt(),
+                if self.at_eof() {
+                    self.error_here("unexpected end of file, expected `}`");
+                    return Some(Block {
+                        stmts,
+                        span: Span::new(open.span.start, self.last_end),
+                    });
+                }
+
+                let before = self.pos;
+                match self.parse_stmt() {
+                    Some(stmt) => {
+                        stmts.push(stmt);
+                        // Statements are newline separated: `xs[0]` used to parse as
+                        // two statements on one line and quietly drop the first.
+                        if !self.at(&TokenKind::RBrace)
+                            && !self.at_eof()
+                            && self.peek().line == self.last_end_line
+                        {
+                            self.error_here("statements must start on a new line");
+                        }
+                    }
+                    None => self.sync_stmt(),
+                }
+                if self.pos == before {
+                    self.bump();
+                }
             }
-            if self.pos == before {
-                self.bump();
-            }
-        }
+        })();
+        self.bracket_depth = saved_bracket_depth;
+        block
     }
 
     fn sync_stmt(&mut self) {
@@ -2404,7 +2432,7 @@ impl<'a> Parser<'a> {
                 fields.push((source, Some(first)));
             } else if self.at_contextual("as") {
                 self.bump();
-                let (alias, _) = self.expect_any_name("as a destructuring alias")?;
+                let (alias, _) = self.expect_soft_name("as a destructuring alias")?;
                 fields.push((first, Some(alias)));
             } else {
                 fields.push((first, None));

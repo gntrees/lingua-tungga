@@ -231,15 +231,12 @@ fn selectors_bindings_private_items_and_output_modes() {
         expect_ok(&dir, &["call", "app.res_err", "--json"]),
         "{\"err\":\"nope\"}\n"
     );
-    assert_eq!(
-        expect_ok(&dir, &["call", "app.res_err"]),
-        "Result.Err(\"nope\")\n"
-    );
+    assert_eq!(expect_ok(&dir, &["call", "app.res_err"]), "Err(nope)\n");
     assert_eq!(
         expect_ok(&dir, &["call", "app.none_fn", "--json"]),
         "null\n"
     );
-    assert_eq!(expect_ok(&dir, &["call", "app.none_fn"]), "Option.None\n");
+    assert_eq!(expect_ok(&dir, &["call", "app.none_fn"]), "None\n");
     assert!(
         !dir.join("lt.lock").exists(),
         "lt call must not write lt.lock"
@@ -977,7 +974,7 @@ fn native_preflight_call_time_type_only_and_no_provider_execution() {
     // A branch that avoids the native call succeeds.
     assert_eq!(
         expect_ok(&dir, &["call", "app.safe", "--args", "{\"flag\": true}"]),
-        "\"yes\"\n"
+        "yes\n"
     );
 
     // Type-only native package structs/enums round-trip.
@@ -1184,4 +1181,19 @@ fn workspace_root_and_member_subdirectory_discovery() {
         expect_ok(&member, &["call", "app.id", "--args", "{\"x\": 8}"]),
         "8\n"
     );
+}
+
+#[test]
+fn list_rejects_target_flag() {
+    let dir = temp_project("list-target");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+    );
+    let output = run_in(&dir, &["call", "--list", "--target", "ts"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let err = stderr(&output);
+    assert!(err.contains("--list"), "{err}");
 }

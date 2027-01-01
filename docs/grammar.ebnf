@@ -140,7 +140,7 @@ ProcDecl       = [ "export" ] , [ ApiModifier ] , Identifier , [ Generics ] ,
 
 (* Verification-only ghost declarations accepted by `lt verify` and erased
    from generated libraries. See docs/spec.md §18 and
-   engineering/formal-verification-design.md. *)
+   engineering/archive/formal-verification-design.md. *)
 GhostProcDecl  = [ "export" ] , Identifier , "::" , "spec" ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Clauses , Block ;
 RefineDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,

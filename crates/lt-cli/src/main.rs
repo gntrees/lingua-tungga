@@ -10,6 +10,7 @@ mod native;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use lt_hir::types::substitute;
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Manifest, Mode, NativeCwd, NativePackageId};
@@ -126,15 +127,23 @@ fn collect_paths(inputs: &[String]) -> Result<Vec<PathBuf>, String> {
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .collect();
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        entries.push(path);
+    }
     entries.sort();
     for path in entries {
-        if path.is_dir() {
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if metadata.is_dir() {
             walk(&path, out)?;
-        } else if path.extension().is_some_and(|ext| ext == OsStr::new("lt")) {
+        } else if metadata.is_file() && path.extension().is_some_and(|ext| ext == OsStr::new("lt"))
+        {
             out.push(path);
         }
     }
@@ -438,6 +447,9 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
 
 /// Checks every target needs before emitting code.
 pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+    if target == "go" {
+        return go_by_value_recursion_error(ir);
+    }
     if target != "c" && target != "rs" {
         return None;
     }
@@ -489,93 +501,286 @@ pub(crate) fn target_validation(target: &str, ir: &IrProgram) -> Option<String> 
             ));
         }
     }
-    if target != "c" {
-        return None;
-    }
-
-    let mut by_value: HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>> = HashMap::new();
-    for module in &ir.modules {
-        for strukt in &module.structs {
-            let key = lt_hir::TypeName {
-                module: module.id,
-                name: strukt.name.clone(),
-            };
-            let mut edges = Vec::new();
-            for field in &strukt.fields {
-                collect_by_value(&field.ty, &mut edges);
-            }
-            by_value.insert(key, edges);
-        }
-        for enumeration in &module.enums {
-            let key = lt_hir::TypeName {
-                module: module.id,
-                name: enumeration.name.clone(),
-            };
-            let mut edges = Vec::new();
-            for variant in &enumeration.variants {
-                for payload in &variant.payload {
-                    collect_by_value(payload, &mut edges);
-                }
-            }
-            by_value.insert(key, edges);
-        }
-    }
-    let mut state: HashMap<lt_hir::TypeName, u8> = HashMap::new();
-    let mut path = Vec::new();
-    for name in by_value.keys() {
-        if visit_by_value(name, &by_value, &mut state, &mut path) {
+    if target == "c" || target == "rs" {
+        if let Some(cyclic) = by_value_recursion_error(ir, false) {
             return Some(format!(
-                "target `c` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
-                name.name
+                "target `{target}` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
+                cyclic.name
             ));
         }
     }
     None
 }
 
-fn collect_by_value(ty: &Ty, out: &mut Vec<lt_hir::TypeName>) {
-    match ty {
-        Ty::Named(name, args) => {
-            if !out.contains(name) {
-                out.push(name.clone());
-            }
-            for arg in args {
-                collect_by_value(arg, out);
-            }
+fn go_by_value_recursion_error(ir: &IrProgram) -> Option<String> {
+    by_value_recursion_error(ir, true).map(|name| {
+        format!(
+            "target `go` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
+            name.name
+        )
+    })
+}
+
+struct ByValueDef {
+    generics: Vec<String>,
+    fields: Vec<Ty>,
+    variants: Vec<Vec<Ty>>,
+    is_enum: bool,
+}
+
+fn by_value_defs(ir: &IrProgram) -> HashMap<lt_hir::TypeName, ByValueDef> {
+    let mut defs = HashMap::new();
+    for module in &ir.modules {
+        for strukt in &module.structs {
+            defs.insert(
+                lt_hir::TypeName {
+                    module: module.id,
+                    name: strukt.name.clone(),
+                },
+                ByValueDef {
+                    generics: strukt.generics.clone(),
+                    fields: strukt.fields.iter().map(|field| field.ty.clone()).collect(),
+                    variants: Vec::new(),
+                    is_enum: false,
+                },
+            );
         }
-        Ty::Array(inner, _) => collect_by_value(inner, out),
-        Ty::Option(inner) if !matches!(**inner, Ty::FnPtr(..)) => collect_by_value(inner, out),
-        Ty::Result(ok, err) => {
-            collect_by_value(ok, out);
-            collect_by_value(err, out);
+        for enumeration in &module.enums {
+            defs.insert(
+                lt_hir::TypeName {
+                    module: module.id,
+                    name: enumeration.name.clone(),
+                },
+                ByValueDef {
+                    generics: enumeration.generics.clone(),
+                    fields: Vec::new(),
+                    variants: enumeration
+                        .variants
+                        .iter()
+                        .map(|variant| variant.payload.clone())
+                        .collect(),
+                    is_enum: true,
+                },
+            );
         }
-        _ => {}
+    }
+    defs
+}
+
+fn by_value_recursion_error(ir: &IrProgram, go: bool) -> Option<lt_hir::TypeName> {
+    let defs = by_value_defs(ir);
+    let mut visited = std::collections::HashSet::new();
+    let mut names: Vec<lt_hir::TypeName> = defs.keys().cloned().collect();
+    names.sort_by(|a, b| (a.module, &a.name).cmp(&(b.module, &b.name)));
+    for name in names {
+        let def = &defs[&name];
+        let args: Vec<Ty> = def
+            .generics
+            .iter()
+            .map(|generic| Ty::Generic(generic.clone()))
+            .collect();
+        let mut stack = Vec::new();
+        if by_value_named_hits(&name, &args, &defs, go, &mut stack, &mut visited) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+struct ByValueFrame {
+    key: String,
+    name: lt_hir::TypeName,
+    args: Vec<Ty>,
+}
+
+/// Homeomorphic embedding over by-value type expressions: a generic variable
+/// embeds any type, constructors couple argument-wise, and an older type also
+/// embeds a newer one when it appears inside a newer argument (diving). An
+/// ancestor occurrence embedding a descendant occurrence signals an infinite
+/// recursive generic expansion.
+fn by_value_ty_embeds(old: &Ty, new: &Ty) -> bool {
+    if old == new || matches!(old, Ty::Generic(_)) {
+        return true;
+    }
+    let coupled = match (old, new) {
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::Dict(a), Ty::Dict(b)) => by_value_ty_embeds(a, b),
+        (Ty::Array(a, da), Ty::Array(b, db)) => da == db && by_value_ty_embeds(a, b),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+            by_value_ty_embeds(ak, bk) && by_value_ty_embeds(av, bv)
+        }
+        (Ty::Named(an, aa), Ty::Named(bn, ba)) => {
+            an == bn
+                && aa.len() == ba.len()
+                && aa
+                    .iter()
+                    .zip(ba.iter())
+                    .all(|(a, b)| by_value_ty_embeds(a, b))
+        }
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br)) => {
+            ap.len() == bp.len()
+                && ap
+                    .iter()
+                    .zip(bp.iter())
+                    .all(|(a, b)| by_value_ty_embeds(a, b))
+                && by_value_ty_embeds(ar, br)
+        }
+        _ => false,
+    };
+    if coupled {
+        return true;
+    }
+    match new {
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Option(inner)
+        | Ty::Dict(inner)
+        | Ty::Array(inner, _) => by_value_ty_embeds(old, inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            by_value_ty_embeds(old, key) || by_value_ty_embeds(old, value)
+        }
+        Ty::Named(_, args) => args.iter().any(|arg| by_value_ty_embeds(old, arg)),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(|param| by_value_ty_embeds(old, param))
+                || by_value_ty_embeds(old, ret)
+        }
+        _ => false,
     }
 }
 
-fn visit_by_value(
-    name: &lt_hir::TypeName,
-    graph: &HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>>,
-    state: &mut HashMap<lt_hir::TypeName, u8>,
-    path: &mut Vec<lt_hir::TypeName>,
-) -> bool {
-    match state.get(name).copied().unwrap_or(0) {
-        1 => return true,
-        2 => return false,
-        _ => {}
+fn by_value_ty_size(ty: &Ty) -> usize {
+    match ty {
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Option(inner)
+        | Ty::Dict(inner)
+        | Ty::Array(inner, _) => 1usize.saturating_add(by_value_ty_size(inner)),
+        Ty::Map(key, value) | Ty::Result(key, value) => 1usize
+            .saturating_add(by_value_ty_size(key))
+            .saturating_add(by_value_ty_size(value)),
+        Ty::Named(_, args) => args
+            .iter()
+            .fold(1usize, |sum, arg| sum.saturating_add(by_value_ty_size(arg))),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => params
+            .iter()
+            .fold(1usize, |sum, param| {
+                sum.saturating_add(by_value_ty_size(param))
+            })
+            .saturating_add(by_value_ty_size(ret)),
+        _ => 1,
     }
-    state.insert(name.clone(), 1);
-    path.push(name.clone());
-    if let Some(edges) = graph.get(name) {
-        for edge in edges {
-            if graph.contains_key(edge) && visit_by_value(edge, graph, state, path) {
-                return true;
+}
+
+fn by_value_named_hits(
+    name: &lt_hir::TypeName,
+    args: &[Ty],
+    defs: &HashMap<lt_hir::TypeName, ByValueDef>,
+    go: bool,
+    stack: &mut Vec<ByValueFrame>,
+    visited: &mut std::collections::HashSet<String>,
+) -> bool {
+    let Some(def) = defs.get(name) else {
+        return false;
+    };
+    if go && def.is_enum {
+        return false;
+    }
+    let key = format!("{name:?}|{args:?}");
+    if stack.iter().any(|frame| frame.key == key) {
+        return true;
+    }
+    if visited.contains(&key) {
+        return false;
+    }
+    let arg_size = args
+        .iter()
+        .fold(0usize, |sum, arg| sum.saturating_add(by_value_ty_size(arg)));
+    // A recursive nominal type whose substituted arguments strictly grow
+    // (e.g. `K<T> { Next(K<List<T>>) }` or `Loop<T> { next:
+    // Loop<Wrap2<T, T>> }`) can never terminate and would otherwise expand
+    // exponentially/forever. Acyclic nested instantiations such as
+    // `Pair<Pair<I64>>` only shrink their argument size.
+    if arg_size > 4096
+        || stack.iter().any(|frame| {
+            frame.name == *name
+                && frame.args.len() == args.len()
+                && frame
+                    .args
+                    .iter()
+                    .zip(args.iter())
+                    .all(|(old, new)| by_value_ty_embeds(old, new))
+        })
+    {
+        return true;
+    }
+    stack.push(ByValueFrame {
+        key: key.clone(),
+        name: name.clone(),
+        args: args.to_vec(),
+    });
+    let subst: HashMap<String, Ty> = def
+        .generics
+        .iter()
+        .cloned()
+        .zip(args.iter().cloned())
+        .collect();
+    let mut hit = false;
+    if def.is_enum {
+        'variants: for variant in &def.variants {
+            for payload in variant {
+                let payload_ty = substitute(payload, &subst);
+                if by_value_ty_hits(&payload_ty, defs, go, stack, visited) {
+                    hit = true;
+                    break 'variants;
+                }
+            }
+        }
+    } else {
+        for field in &def.fields {
+            let field_ty = substitute(field, &subst);
+            if by_value_ty_hits(&field_ty, defs, go, stack, visited) {
+                hit = true;
+                break;
             }
         }
     }
-    path.pop();
-    state.insert(name.clone(), 2);
-    false
+    stack.pop();
+    if !hit {
+        visited.insert(key);
+    }
+    hit
+}
+
+fn by_value_ty_hits(
+    ty: &Ty,
+    defs: &HashMap<lt_hir::TypeName, ByValueDef>,
+    go: bool,
+    stack: &mut Vec<ByValueFrame>,
+    visited: &mut std::collections::HashSet<String>,
+) -> bool {
+    match ty {
+        Ty::Named(name, args) => by_value_named_hits(name, args, defs, go, stack, visited),
+        Ty::Array(inner, _) => by_value_ty_hits(inner, defs, go, stack, visited),
+        Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => false,
+        Ty::Option(inner) => {
+            if go || matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) {
+                false
+            } else {
+                by_value_ty_hits(inner, defs, go, stack, visited)
+            }
+        }
+        Ty::Result(ok, err) => {
+            if go {
+                false
+            } else {
+                by_value_ty_hits(ok, defs, go, stack, visited)
+                    || by_value_ty_hits(err, defs, go, stack, visited)
+            }
+        }
+        _ => false,
+    }
 }
 
 /// Default output directory: `[build] out` from the owning `lt.toml`, else
@@ -1207,6 +1412,20 @@ fn api_package(program: &lt_hir::Program, module: lt_hir::ModuleId) -> String {
         .unwrap_or_default()
 }
 
+fn api_output_module_name(ir: &IrProgram, module: lt_hir::ModuleId) -> Option<String> {
+    ir.modules
+        .iter()
+        .find(|candidate| candidate.id == module)
+        .map(|candidate| candidate.name.clone())
+        .or_else(|| ir.names.get(module).cloned())
+}
+
+fn api_c_package(program: &lt_hir::Program, ir: &IrProgram, module: lt_hir::ModuleId) -> String {
+    api_output_module_name(ir, module)
+        .map(|name| lt_emit_c::package_name_of(&name))
+        .unwrap_or_else(|| api_package(program, module))
+}
+
 fn api_is_api_type(program: &lt_hir::Program, name: &lt_hir::TypeName) -> bool {
     program
         .modules
@@ -1231,7 +1450,7 @@ fn api_is_enum(program: &lt_hir::Program, name: &lt_hir::TypeName) -> bool {
 
 fn api_member_name(name: &str, target: &str) -> String {
     match target {
-        "ts" => lt_emit_ts::ts::camel(name),
+        "ts" => lt_emit_ts::ts::field_name(name),
         "py" => lt_emit_py::py::field_member(name),
         "go" => lt_emit_go::go::field_name(name),
         "c" => lt_emit_c::field(name),
@@ -1277,22 +1496,26 @@ fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool, is_abi: b
 }
 
 fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
-    api_c_mangle_with(ty, program, false)
+    api_c_mangle_with(ty, program, false, None)
 }
 
-fn api_c_abi_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
-    api_c_mangle_with(ty, program, true)
-}
-
-fn api_c_mangle_with(ty: &Ty, program: &lt_hir::Program, abi: bool) -> String {
+fn api_c_mangle_with(
+    ty: &Ty,
+    program: &lt_hir::Program,
+    abi: bool,
+    names: Option<&[String]>,
+) -> String {
     match ty {
         Ty::Handle(name) => {
             if abi {
-                let pkg = api_package(program, name.module);
+                let pkg = names
+                    .and_then(|all| all.get(name.module))
+                    .map(|name| lt_emit_c::package_name_of(name))
+                    .unwrap_or_else(|| api_package(program, name.module));
                 format!(
                     "h_{}_{}",
-                    lt_emit_c::c_ident(&pkg),
-                    lt_emit_c::c_ident(&name.name)
+                    lt_emit_c::escape_component(&pkg),
+                    lt_emit_c::escape_component(&name.name)
                 )
             } else {
                 format!("h_{}_{}", name.module, name.name)
@@ -1315,56 +1538,59 @@ fn api_c_mangle_with(ty: &Ty, program: &lt_hir::Program, abi: bool) -> String {
         },
         Ty::Bytes => "by".to_string(),
         Ty::Unit => "u".to_string(),
-        Ty::List(inner) => format!("l_{}", api_c_mangle_with(inner, program, abi)),
+        Ty::List(inner) => format!("l_{}", api_c_mangle_with(inner, program, abi, names)),
         Ty::Map(k, v) => format!(
             "m_{}_{}",
-            api_c_mangle_with(k, program, abi),
-            api_c_mangle_with(v, program, abi)
+            api_c_mangle_with(k, program, abi, names),
+            api_c_mangle_with(v, program, abi, names)
         ),
-        Ty::Set(inner) => format!("st_{}", api_c_mangle_with(inner, program, abi)),
-        Ty::Dict(inner) => format!("d_{}", api_c_mangle_with(inner, program, abi)),
+        Ty::Set(inner) => format!("st_{}", api_c_mangle_with(inner, program, abi, names)),
+        Ty::Dict(inner) => format!("d_{}", api_c_mangle_with(inner, program, abi, names)),
         Ty::Array(inner, dims) => {
-            let mut out = format!("a_{}", api_c_mangle_with(inner, program, abi));
+            let mut out = format!("a_{}", api_c_mangle_with(inner, program, abi, names));
             for dim in dims {
                 out.push('_');
                 out.push_str(&dim.to_string());
             }
             out
         }
-        Ty::Option(inner) => format!("o_{}", api_c_mangle_with(inner, program, abi)),
+        Ty::Option(inner) => format!("o_{}", api_c_mangle_with(inner, program, abi, names)),
         Ty::Result(ok, err) => format!(
             "r_{}_{}",
-            api_c_mangle_with(ok, program, abi),
-            api_c_mangle_with(err, program, abi)
+            api_c_mangle_with(ok, program, abi, names),
+            api_c_mangle_with(err, program, abi, names)
         ),
         Ty::Fn(params, ret) => {
             let mut out = String::from("fn_");
             for p in params {
-                out.push_str(&api_c_mangle_with(p, program, abi));
+                out.push_str(&api_c_mangle_with(p, program, abi, names));
                 out.push('_');
             }
-            out.push_str(&api_c_mangle_with(ret, program, abi));
+            out.push_str(&api_c_mangle_with(ret, program, abi, names));
             out
         }
         Ty::FnPtr(params, ret) => {
             let mut out = String::from("fp_");
             for p in params {
-                out.push_str(&api_c_mangle_with(p, program, abi));
+                out.push_str(&api_c_mangle_with(p, program, abi, names));
                 out.push('_');
             }
-            out.push_str(&api_c_mangle_with(ret, program, abi));
+            out.push_str(&api_c_mangle_with(ret, program, abi, names));
             out
         }
         Ty::Named(name, args) => {
-            let pkg = api_package(program, name.module);
+            let pkg = names
+                .and_then(|all| all.get(name.module))
+                .map(|name| lt_emit_c::package_name_of(name))
+                .unwrap_or_else(|| api_package(program, name.module));
             let mut out = format!(
                 "n_{}_{}",
-                lt_emit_c::c_ident(&pkg),
-                lt_emit_c::c_ident(&name.name)
+                lt_emit_c::escape_component(&pkg),
+                lt_emit_c::escape_component(&name.name)
             );
             for arg in args {
                 out.push('_');
-                out.push_str(&api_c_mangle_with(arg, program, abi));
+                out.push_str(&api_c_mangle_with(arg, program, abi, names));
             }
             out
         }
@@ -1877,7 +2103,7 @@ fn api_type(
 /// C ABI type spelling mirroring `lt-emit-c`'s ABI emitter (`lt_abi_` names
 /// for user types/handles and structural wrappers, runtime names for prelude
 /// enums and shared value types).
-fn api_abi_c_type(ty: &Ty, program: &lt_hir::Program) -> String {
+fn api_abi_c_type(ty: &Ty, program: &lt_hir::Program, names: &[String]) -> String {
     match ty {
         Ty::Int => "int64_t".to_string(),
         Ty::Fixed(kind) => match kind {
@@ -1914,11 +2140,17 @@ fn api_abi_c_type(ty: &Ty, program: &lt_hir::Program) -> String {
         Ty::Set(_) => "lt_set".to_string(),
         Ty::Dict(_) => "lt_dict".to_string(),
         Ty::Handle(name) => {
-            let pkg = api_package(program, name.module);
+            let pkg = names
+                .get(name.module)
+                .map(|name| lt_emit_c::package_name_of(name))
+                .unwrap_or_else(|| api_package(program, name.module));
             format!("lt_abi_{}", lt_emit_c::named_base(&pkg, &name.name, true))
         }
         Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {
-            format!("lt_abi_{}", api_c_abi_mangle(ty, program))
+            format!(
+                "lt_abi_{}",
+                api_c_mangle_with(ty, program, true, Some(names))
+            )
         }
         Ty::Named(name, args) => {
             let is_runtime_enum = program
@@ -1935,14 +2167,17 @@ fn api_abi_c_type(ty: &Ty, program: &lt_hir::Program) -> String {
                 }
                 .to_string();
             }
-            let pkg = api_package(program, name.module);
+            let pkg = names
+                .get(name.module)
+                .map(|name| lt_emit_c::package_name_of(name))
+                .unwrap_or_else(|| api_package(program, name.module));
             let mut base = format!(
                 "lt_abi_{}",
                 lt_emit_c::named_base(&pkg, &name.name, api_is_api_type(program, name))
             );
             for arg in args {
                 base.push('_');
-                base.push_str(&api_c_abi_mangle(arg, program));
+                base.push_str(&api_c_mangle_with(arg, program, true, Some(names)));
             }
             base
         }
@@ -1958,12 +2193,25 @@ fn api_decl_type(
     program: &lt_hir::Program,
     module: lt_hir::ModuleId,
     is_abi: bool,
+    ir: &IrProgram,
 ) -> String {
     if target == "c" && is_abi {
-        api_abi_c_type(ty, program)
-    } else {
-        api_type(ty, target, package, program, module)
+        return api_abi_c_type(ty, program, &ir.names);
     }
+    if target == "c" && matches!(ty, Ty::Unit) {
+        return "void".to_string();
+    }
+    if let Some(ir_module) = ir.modules.iter().find(|candidate| candidate.id == module) {
+        return match target {
+            "ts" => lt_emit_ts::native_contract_type(ir, ir_module, ty),
+            "py" => lt_emit_py::native_contract_type(ir, ir_module, ty),
+            "go" => lt_emit_go::native_contract_type(ir, ir_module, ty),
+            "c" => lt_emit_c::native_contract_type(ir, ir_module, ty),
+            "rs" => lt_emit_rs::native_contract_type(ir, ir_module, ty),
+            _ => api_type(ty, target, package, program, module),
+        };
+    }
+    api_type(ty, target, package, program, module)
 }
 
 /// `lt api`: the contract surface of the root packages, as deterministic JSON.
@@ -2009,7 +2257,7 @@ fn cmd_api(args: &[String]) -> i32 {
         eprintln!("lt: `api` needs an entry file");
         return 2;
     };
-    let (checked, _ir, _manager) = match prepare(&[entry], Mode::Locked, offline, true) {
+    let (checked, ir, _manager) = match prepare(&[entry], Mode::Locked, offline, true) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -2023,12 +2271,16 @@ fn cmd_api(args: &[String]) -> i32 {
             continue;
         }
         let mut items = Vec::new();
-        let pkg = module
-            .name
-            .rsplit('/')
-            .next()
-            .unwrap_or(&module.name)
-            .to_string();
+        let pkg = if target.as_deref() == Some("c") {
+            api_c_package(&checked.program, &ir, module.id)
+        } else {
+            module
+                .name
+                .rsplit('/')
+                .next()
+                .unwrap_or(&module.name)
+                .to_string()
+        };
         let mut decl_items: Vec<(usize, serde_json::Value)> = Vec::new();
         for handle in &module.handles {
             let name = match target.as_deref() {
@@ -2064,6 +2316,7 @@ fn cmd_api(args: &[String]) -> i32 {
                             &checked.program,
                             module.id,
                             strukt.is_abi,
+                            &ir,
                         ),
                         None => field.ty.to_string(),
                     };
@@ -2104,6 +2357,7 @@ fn cmd_api(args: &[String]) -> i32 {
                                 &checked.program,
                                 module.id,
                                 enumeration.is_abi,
+                                &ir,
                             ),
                             None => ty.to_string(),
                         })
@@ -2142,9 +2396,15 @@ fn cmd_api(args: &[String]) -> i32 {
                         None => name.clone(),
                     };
                     let ty = match target.as_deref() {
-                        Some(t) => {
-                            api_decl_type(ty, t, &pkg, &checked.program, module.id, function.is_abi)
-                        }
+                        Some(t) => api_decl_type(
+                            ty,
+                            t,
+                            &pkg,
+                            &checked.program,
+                            module.id,
+                            function.is_abi,
+                            &ir,
+                        ),
                         None => ty.to_string(),
                     };
                     serde_json::json!({ "name": n, "type": ty })
@@ -2162,6 +2422,7 @@ fn cmd_api(args: &[String]) -> i32 {
                     &checked.program,
                     module.id,
                     function.is_abi,
+                    &ir,
                 ),
                 None => function.ret.to_string(),
             };
@@ -3938,13 +4199,10 @@ fn native_import_module_path(
         "py" => format!("gen.{}", to.replace('/', ".")),
         "go" => format!("linguatungga/gen/{to}"),
         "c" => {
-            let package = to.rsplit('/').next().unwrap_or(to);
-            format!("gen/{to}/{}.h", lt_emit_c::c_ident(package))
+            let package = lt_emit_c::package_name_of(to);
+            format!("gen/{to}/{}.h", lt_emit_c::c_ident(&package))
         }
-        "rs" => {
-            let package = to.rsplit('/').next().unwrap_or(to);
-            format!("crate::{}", package)
-        }
+        "rs" => format!("crate::{}", lt_emit_rs::package_ident(to)),
         _ => String::new(),
     }
 }
@@ -4251,30 +4509,31 @@ fn native_diag_location(
     }
 }
 
+fn normalize_go_output_path(relative: &Path) -> PathBuf {
+    let mut relative = relative.to_path_buf();
+    if relative.extension().and_then(|ext| ext.to_str()) == Some("go") {
+        let rename = relative
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| name.starts_with('_') || name.starts_with('.'))
+            .map(|name| {
+                let trimmed = name.trim_start_matches(['_', '.']);
+                if trimmed.is_empty() {
+                    "module.go".to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            });
+        if let Some(renamed) = rename {
+            relative.set_file_name(renamed);
+        }
+    }
+    relative
+}
+
 fn write_output_files(out_dir: &Path, files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
     for (relative, contents) in files {
-        let mut relative = relative.clone();
-        // The Go toolchain ignores source files whose names begin with `_` or
-        // `.`. The hidden core prelude is emitted as module `__core__`, so its
-        // `__core__.go` file would be skipped; keep the package directory and
-        // rename only the file.
-        if relative.extension().and_then(|ext| ext.to_str()) == Some("go") {
-            let rename = relative
-                .file_name()
-                .and_then(|name| name.to_str())
-                .filter(|name| name.starts_with('_') || name.starts_with('.'))
-                .map(|name| {
-                    let trimmed = name.trim_start_matches(['_', '.']);
-                    if trimmed.is_empty() {
-                        "module.go".to_string()
-                    } else {
-                        trimmed.to_string()
-                    }
-                });
-            if let Some(renamed) = rename {
-                relative.set_file_name(renamed);
-            }
-        }
+        let relative = normalize_go_output_path(relative);
         let path = out_dir.join(&relative);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -4523,8 +4782,22 @@ fn emit_with_native_staged(
                     task.id
                 ));
             }
-            let final_rel = format!("{pkg_dir}/{relative}");
-            if initial_map.contains_key(&final_rel) {
+            let raw_final = format!("{pkg_dir}/{relative}");
+            let final_path = if target == "go" {
+                normalize_go_output_path(Path::new(&raw_final))
+            } else {
+                PathBuf::from(&raw_final)
+            };
+            let final_rel = final_path.to_string_lossy().replace('\\', "/");
+            if initial_map.contains_key(&final_rel)
+                || (target == "go"
+                    && initial_map.keys().any(|key| {
+                        normalize_go_output_path(Path::new(key))
+                            .to_string_lossy()
+                            .replace('\\', "/")
+                            == final_rel
+                    }))
+            {
                 return Err(format!(
                     "native package `{}`: plugin file `{final_rel}` collides with a compiler-owned file",
                     task.id
@@ -4538,9 +4811,16 @@ fn emit_with_native_staged(
             }
             let bytes = std::fs::read(staging_abs.join(relative))
                 .map_err(|error| format!("{}: {error}", relative))?;
-            plugin_files.push((PathBuf::from(final_rel), bytes));
+            plugin_files.push((final_path, bytes));
         }
-        entries.push((task.module_id, format!("{pkg_dir}/{entry_rel}")));
+        let entry_path = if target == "go" {
+            normalize_go_output_path(Path::new(&format!("{pkg_dir}/{entry_rel}")))
+                .to_string_lossy()
+                .replace('\\', "/")
+        } else {
+            format!("{pkg_dir}/{entry_rel}")
+        };
+        entries.push((task.module_id, entry_path));
     }
 
     for (module_id, entry) in entries {
@@ -4568,6 +4848,11 @@ fn emit_with_native_staged(
     let mut out: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut all_paths = BTreeSet::new();
     for (path, contents) in final_emitted {
+        let path = if target == "go" {
+            normalize_go_output_path(&path)
+        } else {
+            path
+        };
         let key = path.to_string_lossy().replace('\\', "/");
         if !all_paths.insert(key) {
             return Err(format!("duplicate emitted file `{}`", path.display()));

@@ -46,7 +46,7 @@ money :: package {
     let files = emit(&[("money.lt", src)], "money.lt");
     let generated = find(&files, "lt_gen.c");
     assert!(
-        generated.contains("int64_t Lt_money_MAX_AMOUNT(void)"),
+        generated.contains("int64_t Lt_money_MAX__AMOUNT(void)"),
         "{generated}"
     );
     assert!(
@@ -54,7 +54,7 @@ money :: package {
         "{generated}"
     );
     assert!(
-        generated.contains("if (lt_fixed_i64_eq(Lt_money_MAX_AMOUNT(), Lt_money_LIMIT()))"),
+        generated.contains("if (lt_fixed_i64_eq(Lt_money_MAX__AMOUNT(), Lt_money_LIMIT()))"),
         "{generated}"
     );
     assert!(!generated.contains("bind_MAX_AMOUNT"), "{generated}");
@@ -72,7 +72,7 @@ app :: package {
     let files = emit(&[("money.lt", src), ("app.lt", qualified)], "app.lt");
     let generated = find(&files, "lt_gen.c");
     assert!(
-        generated.contains("return Lt_money_MAX_AMOUNT();"),
+        generated.contains("return Lt_money_MAX__AMOUNT();"),
         "{generated}"
     );
 }
@@ -100,10 +100,13 @@ keywords :: package {
 "#;
     let files = emit(&[("keywords.lt", src)], "keywords.lt");
     let generated = find(&files, "lt_gen.c");
-    assert!(generated.contains("static_;"), "{generated}");
-    assert!(generated.contains("int64_t l_static_"), "{generated}");
-    assert!(generated.contains("Lt_keywords_static_("), "{generated}");
-    assert!(generated.contains(".static_ ="), "{generated}");
+    assert!(generated.contains("._lt_kw_static"), "{generated}");
+    assert!(generated.contains("int64_t l__lt_kw_static"), "{generated}");
+    assert!(
+        generated.contains("Lt_keywords___lt__kw__static("),
+        "{generated}"
+    );
+    assert!(generated.contains("._lt_kw_static ="), "{generated}");
     assert!(generated.contains(".self ="), "{generated}");
 }
 
@@ -369,16 +372,16 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
     let header = find(&files, "lt_api.h");
     let generated = find(&files, "lt_gen.c");
     assert!(
-        header.contains("Lt_o_u8 Lt_check_demo_check_month(uint8_t l_n);"),
+        header.contains("Lt_o_u8 Lt_check__demo_check__month(uint8_t l_n);"),
         "{header}"
     );
     assert!(
-        generated.contains("Lt_o_u8 Lt_check_demo_check_month(uint8_t l_n) {"),
+        generated.contains("Lt_o_u8 Lt_check__demo_check__month(uint8_t l_n) {"),
         "{generated}"
     );
     assert!(
         generated.contains(
-            "if (((lt_fixed_u8_cmp(l_n, ((uint8_t)UINT64_C(1))) >= 0) && (lt_fixed_u8_cmp(l_n, ((uint8_t)UINT64_C(12))) <= 0))) {"
+            "lt_pred_u_ge(lt_pred_u_make((uint64_t)(l_n), UINT8_MAX), lt_pred_u_make((uint64_t)(((uint8_t)UINT64_C(1))), UINT8_MAX))"
         ),
         "{generated}"
     );
@@ -388,34 +391,28 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
     );
     assert!(
         header.contains(
-            "Lt_o_n_check_demo_Range check_demo_check_range(int64_t l_lo, int64_t l_hi);"
+            "Lt_o_n_check__demo_Range check__demo_check__range(int64_t l_lo, int64_t l_hi);"
         ),
         "{header}"
     );
     assert!(
         generated.contains(
-            "check_demo_Range l_self_value = (check_demo_Range){ .lo = l_lo, .hi = l_hi };"
+            "check__demo_Range l_self_value = (check__demo_Range){ .lo = l_lo, .hi = l_hi };"
         ),
         "{generated}"
     );
+    assert!(generated.contains("lt_pred_i_le("), "{generated}");
+    assert!(generated.contains("lt_pred_i_ge("), "{generated}");
     assert!(
-        generated.contains("if ((lt_fixed_i64_cmp(l_lo, l_hi) <= 0)) {"),
+        generated.contains("check__demo_check__color(check__demo_Color l_value)"),
         "{generated}"
     );
     assert!(
-        generated.contains("if ((lt_fixed_i64_cmp(l_n, ((int64_t)0)) >= 0)) {"),
+        generated.contains("(check__demo_Color){ .tag = 0 }"),
         "{generated}"
     );
     assert!(
-        generated.contains("check_demo_check_color(check_demo_Color l_value)"),
-        "{generated}"
-    );
-    assert!(
-        generated.contains("(check_demo_Color){ .tag = 0 }"),
-        "{generated}"
-    );
-    assert!(
-        generated.contains("Lt_check_demo_check_fallback"),
+        generated.contains("Lt_check__demo_check__fallback"),
         "{generated}"
     );
     assert!(
@@ -423,7 +420,7 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
         "{generated}"
     );
     let fallback = generated
-        .split("Lt_check_demo_check_fallback")
+        .split("Lt_check__demo_check__fallback")
         .nth(1)
         .expect("fallback check");
     let fallback = fallback.split("\n}\n").next().expect("fallback body");

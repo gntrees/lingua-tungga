@@ -20,7 +20,7 @@ Current baseline facts:
   `gntrees-sql-builder` PR #60 (merged as `0a87a38`, evidence in that repo's
   `engineering/verify-pilot.md`).
 - The feature freeze / pilot-driven policy was **lifted on 2026-12-31**
-  ([`PLAN.md`](../PLAN.md) §9/§9b). Feature work is no longer gated on pilot
+  ([`status.md`](status.md)). Feature work is no longer gated on pilot
   evidence; the pilot remains the first real user and useful validation input.
 
 ## `api abi` status

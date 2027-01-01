@@ -40,7 +40,7 @@ The crate has no external dependencies. `lt test -t rs --run` runs `cargo test`.
 | `struct` | `struct` + derives |
 | `enum` | native `enum` |
 | `T[N]` | `[T; N]` |
-| `(..) -> ..` | `Box<dyn Fn(..) -> ..>`; in an `api` function type position it stays a thin function-pointer type |
+| `(..) -> ..` | `std::rc::Rc<dyn Fn(..) -> ..>`; in an `api` function type position it stays a thin function-pointer type |
 | `Handle` (`Name :: handle`) | `*mut core::ffi::c_void` |
 | `Option<Handle>` | `Option<*mut core::ffi::c_void>` |
 
@@ -73,7 +73,7 @@ The generated `lt` module provides the inline runtime domains (`core`, `array`, 
 including `LtDisp`, `Dict`, Unicode-aware `utf8` helpers, byte helpers, fixed-width 128-bit
 helpers where needed, and numeric display. Fixed-width arithmetic is checked and returns
 `Result<T, NumError>`; `Decimal<S,W>` arithmetic returns `Result<Decimal<S,W>, NumError>`.
-Generics are native Rust generics, closures are `Box<dyn Fn>` captured by `move`, and JSON
+Generics are native Rust generics, closures are `std::rc::Rc<dyn Fn>` captured by `move`, and JSON
 is a hand-written parser and serializer over the generated `Value` enum exported by the
 `json` package (`Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)`; the variant name `Str`
 is historical while its payload is the current `Utf8` type). The runtime uses

@@ -484,6 +484,15 @@ fn enum_ref<'a>(
             return Some(found);
         }
     }
+    if let Some((pkg, item)) = crate::check::std_imported_item(program, module, name) {
+        if crate::std_catalog::has_type(pkg, &item) {
+            if let Some(prelude) = program.prelude() {
+                if let Some(decl) = program.find_enum(prelude, &item) {
+                    return Some((prelude, decl));
+                }
+            }
+        }
+    }
     let prelude = program.prelude()?;
     let decl = program.find_enum(prelude, name)?;
     if !decl.is_export {
@@ -497,6 +506,16 @@ fn qualified_enum<'a>(
     module: ModuleId,
     name: &str,
 ) -> Option<(ModuleId, &'a EnumInfo)> {
+    if let Some(pkg) = program.std_package_name(module) {
+        if crate::std_catalog::has_type(pkg, name) {
+            if let Some(prelude) = program.prelude() {
+                if let Some(decl) = program.find_enum(prelude, name) {
+                    return Some((prelude, decl));
+                }
+            }
+        }
+        return None;
+    }
     find_public_enum(program, module, name)
 }
 

@@ -78,8 +78,13 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 - [`docs/spec.md`](docs/spec.md) — language specification v5.0
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
-- [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks
-- [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, agent policy)
+- [`AGENTS.md`](AGENTS.md) — agent navigation, workflow, issue tracker, and domain docs
+- [`CODING_STANDARDS.md`](CODING_STANDARDS.md) — TDD seams and review standards
+- [`GLOSSARY.md`](GLOSSARY.md) — project domain vocabulary
+- [`engineering/status.md`](engineering/status.md) — current status and work order; historical plans live in [`engineering/archive/`](engineering/archive/)
+- [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, archive)
+- [`docs/agents/workflow.md`](docs/agents/workflow.md) — after-grill pipeline, combined code review, and PR rules
+- [`docs/adr/`](docs/adr/) — architecture decision records
 - [`docs/import-v5.md`](docs/import-v5.md) — import v5 syntax and explicit `std` packages
 - [`docs/import-v4.md`](docs/import-v4.md) — package identity and addressing
 - [`CHANGELOG.md`](CHANGELOG.md) — breaking syntax cut, naming/emitter changes, and migration script notes
@@ -99,5 +104,7 @@ cd site && npm run dev      # live docs at http://127.0.0.1:3000
 CI runs Ubuntu and Windows on every push and pull request; TypeScript, C, and Rust conformance also run on every PR; Python/Go and macOS run on `main`; the playground runs nightly. Everything heavy can run locally with `--full`.
 
 Builds use the [Kache](engineering/kache.md) compiler cache. `cargo build` and `cargo test` need no extra step.
+
+Agent workflow: TDD with agreed test seams and a combined three-axis `code-review` before the PR; see [`AGENTS.md`](AGENTS.md) and [`docs/agents/workflow.md`](docs/agents/workflow.md).
 
 Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-interp` (shared IR interpreter and JSON codec), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (playground corpus exporter), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, a five-target conformance suite in `tests/conformance/`, and playground and diagnostic cases under `playground/`.

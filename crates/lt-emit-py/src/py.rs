@@ -102,6 +102,11 @@ pub fn test_name(title: &str) -> String {
 
 pub fn member(name: &str) -> String {
     let mut out = snake(name);
+    // Preserve the distinction between `class` (escaped to `class_`) and a
+    // source name that already ends in an underscore (`class_` -> `class__`).
+    if name.ends_with('_') {
+        out.push('_');
+    }
     if RESERVED.contains(&out.as_str()) {
         out.push('_');
     }
@@ -179,6 +184,14 @@ fn private_name_of(program: &IrProgram, module: ModuleId, name: &str) -> String 
 
 /// The exact top-level Python symbol a source-level function or binding emits
 /// under. Shared by the emitter and the `lt call --target py` runner.
+fn is_import_alias(name: &str) -> bool {
+    name == RUNTIME_ALIAS
+        || name == NATIVE_IMPL_ALIAS
+        || name
+            .strip_prefix('m')
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()))
+}
+
 pub(crate) fn value_symbol(
     program: &IrProgram,
     module: ModuleId,
@@ -186,14 +199,48 @@ pub(crate) fn value_symbol(
     is_export: bool,
     is_api: bool,
 ) -> String {
-    if is_api || is_export {
+    let mut candidate = if is_api || is_export {
         let slug = module_by_id(program, module)
             .map(|module| package_slug_of(&module.name))
             .unwrap_or_default();
         top_name(&slug, name, is_export, is_api)
     } else {
         private_name_of(program, module, name)
+    };
+    if is_import_alias(&candidate) {
+        let base = candidate.clone();
+        let module_ref = module_by_id(program, module);
+        let slug = module_ref
+            .map(|module| package_slug_of(&module.name))
+            .unwrap_or_default();
+        let mut suffix = 2usize;
+        loop {
+            candidate = format!("{base}_{suffix}");
+            let taken = module_ref.is_some_and(|module| {
+                module.functions.iter().any(|f| {
+                    f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+                }) || module.bindings.iter().any(|b| {
+                    b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate
+                }) || module
+                    .structs
+                    .iter()
+                    .any(|decl| type_symbol(program, module.id, &decl.name) == candidate)
+                    || module
+                        .enums
+                        .iter()
+                        .any(|decl| type_symbol(program, module.id, &decl.name) == candidate)
+                    || module
+                        .handles
+                        .iter()
+                        .any(|handle| type_symbol(program, module.id, &handle.name) == candidate)
+            });
+            if !is_import_alias(&candidate) && !taken {
+                break;
+            }
+            suffix += 1;
+        }
     }
+    candidate
 }
 
 pub(crate) fn function_symbol(program: &IrProgram, module: &IrModule, function: &IrFn) -> String {
@@ -301,29 +348,135 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
     }
 }
 
-/// Every name a pattern binds, in source order.
-/// Names assigned by `Assign` statements in the block, ignoring nested lambdas.
+fn walk_expr_blocks(expr: &IrExpr, on_block: &mut dyn FnMut(&IrBlock)) {
+    match expr {
+        IrExpr::List { items, .. }
+        | IrExpr::Json { args: items, .. }
+        | IrExpr::NewVariant { args: items, .. }
+        | IrExpr::FnCall { args: items, .. }
+        | IrExpr::Expect { args: items, .. }
+        | IrExpr::Template { exprs: items, .. } => {
+            for item in items {
+                walk_expr_blocks(item, on_block);
+            }
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                walk_expr_blocks(key, on_block);
+                walk_expr_blocks(value, on_block);
+            }
+        }
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            walk_expr_blocks(left, on_block);
+            walk_expr_blocks(right, on_block);
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            walk_expr_blocks(callee, on_block);
+            for arg in args {
+                walk_expr_blocks(arg, on_block);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => walk_expr_blocks(entries, on_block),
+        IrExpr::Field { base, .. }
+        | IrExpr::Upcast { value: base, .. }
+        | IrExpr::WrapFnPtr { value: base, .. }
+        | IrExpr::Print { value: base }
+        | IrExpr::ToStr { value: base, .. }
+        | IrExpr::Try { value: base, .. }
+        | IrExpr::Un { value: base, .. } => walk_expr_blocks(base, on_block),
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                walk_expr_blocks(value, on_block);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            walk_expr_blocks(receiver, on_block);
+            for arg in args {
+                walk_expr_blocks(arg, on_block);
+            }
+        }
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            walk_expr_blocks(cond, on_block);
+            on_block(then_block);
+            match else_branch {
+                Some(IrElse::Block(block)) => on_block(block),
+                Some(IrElse::If(expr)) => walk_expr_blocks(expr, on_block),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            walk_expr_blocks(scrutinee, on_block);
+            for arm in arms {
+                on_block(&arm.body);
+                if let Some(guard) = &arm.guard {
+                    walk_expr_blocks(guard, on_block);
+                }
+            }
+        }
+        // Nested lambdas have their own nonlocal/declaration analysis.
+        IrExpr::Lambda { .. } => {}
+        _ => {}
+    }
+}
+
+/// Names assigned by `Assign` statements in the block, including assignments
+/// in `if`/`match` expression blocks, ignoring nested lambdas.
 fn assigned_names(block: &IrBlock, out: &mut Vec<String>) {
     for stmt in &block.stmts {
         match stmt {
             IrStmt::Assign { name, .. } => out.push(name.clone()),
-            IrStmt::For { body, .. } | IrStmt::While { body, .. } => assigned_names(body, out),
-            _ => {}
+            IrStmt::Let { value, .. } | IrStmt::Return(Some(value)) | IrStmt::Expr(value) => {
+                walk_expr_blocks(value, &mut |inner| assigned_names(inner, out));
+            }
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                walk_expr_blocks(iter, &mut |inner| assigned_names(inner, out));
+                assigned_names(body, out);
+            }
+            IrStmt::While { cond, body } => {
+                walk_expr_blocks(cond, &mut |inner| assigned_names(inner, out));
+                assigned_names(body, out);
+            }
         }
     }
 }
 
-/// Names bound by `let`/`for` at this function level, ignoring nested lambdas.
+/// Names bound by `let`/`for` at this function level, including expression
+/// blocks, ignoring nested lambdas.
 fn declared_names(block: &IrBlock, out: &mut Vec<String>) {
     for stmt in &block.stmts {
         match stmt {
-            IrStmt::Let { name, .. } => out.push(name.clone()),
-            IrStmt::For { var, body, .. } => {
+            IrStmt::Let { name, value, .. } => {
+                out.push(name.clone());
+                walk_expr_blocks(value, &mut |inner| declared_names(inner, out));
+            }
+            IrStmt::Assign { value, .. } | IrStmt::Return(Some(value)) | IrStmt::Expr(value) => {
+                walk_expr_blocks(value, &mut |inner| declared_names(inner, out));
+            }
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For {
+                var, iter, body, ..
+            } => {
                 out.push(var.clone());
+                walk_expr_blocks(iter, &mut |inner| declared_names(inner, out));
                 declared_names(body, out);
             }
-            IrStmt::While { body, .. } => declared_names(body, out),
-            _ => {}
+            IrStmt::While { cond, body } => {
+                walk_expr_blocks(cond, &mut |inner| declared_names(inner, out));
+                declared_names(body, out);
+            }
         }
     }
 }
@@ -575,6 +728,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         }
     }
     emitter.declared.clear();
+    emitter.vars.clear();
     for binding in &module.bindings {
         body.push_str(&emitter.binding_decl(binding));
         body.push('\n');
@@ -607,6 +761,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         let test_name = test_name(&test.title);
         body.push_str(&format!("def {test_name}() -> None:\n"));
         emitter.declared.clear();
+        emitter.vars.clear();
         let lines = emitter.block_lines(&test.body, 1, &Tail::Plain);
         if lines.is_empty() {
             body.push_str("    pass\n");
@@ -645,9 +800,16 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     let reserved: BTreeSet<String> = (0..program.modules.len())
         .map(|id| usage_module_alias(program, id))
         .chain(
-            ["contract", "print", "str", "builtins"]
-                .into_iter()
-                .map(str::to_string),
+            [
+                "contract",
+                "print",
+                "str",
+                "builtins",
+                RUNTIME_ALIAS,
+                NATIVE_IMPL_ALIAS,
+            ]
+            .into_iter()
+            .map(str::to_string),
         )
         .collect();
 
@@ -679,7 +841,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         header.push_str("import builtins\n");
     }
     if body.contains("contract.") {
-        header.push_str("import gen.contract as contract\n");
+        header.push_str("import lt_runtime.contract as contract\n");
     }
     if body.contains("_lt.") {
         header.push_str("import lt_runtime as _lt\n");
@@ -691,6 +853,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
             usage_module_alias(program, *id)
         ));
     }
+    header.push_str("from typing import Any, Callable\n");
     if !header.is_empty() {
         header.push('\n');
     }
@@ -968,7 +1131,7 @@ impl<'a> Emitter<'a> {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
             Some(Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Text(_) | Ty::Named(..)) => {
-                format!("str({code})")
+                format!("builtins.str({code})")
             }
             Some(
                 ty @ (Ty::Array(..)
@@ -1099,6 +1262,38 @@ impl<'a> Emitter<'a> {
             Ty::Fn(..) | Ty::FnPtr(..) | Ty::Generic(_) | Ty::Var(_) | Ty::Error => {
                 "(\"opaque\",)".to_string()
             }
+        }
+    }
+
+    fn pair_value(&self, pair_ref: &str, pair_ty: &Ty, first: &str, second: &str) -> String {
+        let base = format!("{pair_ref}(first={first}, second={second})");
+        let Ty::Named(_, args) = pair_ty else {
+            return base;
+        };
+        if args.len() != 2 {
+            return base;
+        }
+        let helper = if self.usage_mode {
+            "contract.with_desc"
+        } else {
+            "_lt.with_desc"
+        };
+        let code = format!(
+            "{helper}({base}, ({}, {}))",
+            self.descriptor(&args[0]),
+            self.descriptor(&args[1])
+        );
+        format!(
+            "_lt.with_type({code}, [{}, {}])",
+            py_type_key(&args[0]),
+            py_type_key(&args[1])
+        )
+    }
+
+    fn list_pair_ty(result_ty: &Ty) -> Ty {
+        match result_ty {
+            Ty::List(inner) => (**inner).clone(),
+            _ => Ty::Error,
         }
     }
 
@@ -1565,6 +1760,15 @@ impl<'a> Emitter<'a> {
         }
         names.push(NATIVE_IMPL_ALIAS.to_string());
         self.reserved.extend(names);
+        self.reserve_import_aliases();
+    }
+
+    fn reserve_import_aliases(&mut self) {
+        self.reserved.insert(RUNTIME_ALIAS.to_string());
+        self.reserved.insert(NATIVE_IMPL_ALIAS.to_string());
+        for id in 0..self.program.modules.len() {
+            self.reserved.insert(format!("m{id}"));
+        }
     }
 
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
@@ -1591,13 +1795,36 @@ impl<'a> Emitter<'a> {
     /// Attach concrete type-argument metadata to a named value crossing a
     /// generic call/field boundary.
     fn with_named_type_metadata(&self, ty: &Ty, code: String) -> String {
-        let Ty::Named(_, args) = ty else {
+        let Ty::Named(type_name, args) = ty else {
             return code;
         };
         if args.is_empty() || args.iter().any(has_unresolved_generic) {
             return code;
         }
         let keys: Vec<String> = args.iter().map(py_type_key).collect();
+        let mut code = code;
+        if let Some(module) = self
+            .program
+            .modules
+            .iter()
+            .find(|m| m.id == type_name.module)
+        {
+            if module
+                .structs
+                .iter()
+                .any(|decl| decl.name == type_name.name)
+            {
+                let descs = self.struct_field_descs(type_name.module, &type_name.name, args);
+                if !descs.is_empty() {
+                    let helper = if self.usage_mode {
+                        "contract.with_desc"
+                    } else {
+                        "_lt.with_desc"
+                    };
+                    code = format!("{helper}({code}, ({},))", descs.join(", "));
+                }
+            }
+        }
         format!("_lt.with_type({code}, [{}])", keys.join(", "))
     }
 
@@ -1974,7 +2201,9 @@ impl<'a> Emitter<'a> {
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
-                    lines.push(format!("{pad}for {idx} in range(len({target})):"));
+                    lines.push(format!(
+                        "{pad}for {idx} in builtins.range(builtins.len({target})):"
+                    ));
                     lines.push(format!("{pad}    {item} = {target}[{idx}]"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {target}[{idx}] = {item}"));
@@ -1992,12 +2221,14 @@ impl<'a> Emitter<'a> {
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, &elem_ty, &item, mode, level + 1, stack);
                 if !body.is_empty() {
-                    lines.push(format!("{pad}{tmp} = list({target})"));
-                    lines.push(format!("{pad}for {idx} in range(len({tmp})):"));
+                    lines.push(format!("{pad}{tmp} = builtins.list({target})"));
+                    lines.push(format!(
+                        "{pad}for {idx} in builtins.range(builtins.len({tmp})):"
+                    ));
                     lines.push(format!("{pad}    {item} = {tmp}[{idx}]"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {tmp}[{idx}] = {item}"));
-                    lines.push(format!("{pad}{target} = tuple({tmp})"));
+                    lines.push(format!("{pad}{target} = builtins.tuple({tmp})"));
                 }
             }
             Ty::Set(inner) => {
@@ -2006,17 +2237,21 @@ impl<'a> Emitter<'a> {
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
-                    lines.push(format!("{pad}{tmp} = set()"));
                     if self.native_key(inner) {
+                        lines.push(format!("{pad}{tmp} = builtins.set()"));
                         lines.push(format!("{pad}for {item} in {target}:"));
                         lines.extend(body);
                         lines.push(format!("{pad}    {tmp}.add({item})"));
+                        lines.push(format!("{pad}{target} = {tmp}"));
                     } else {
+                        lines.push(format!("{pad}{tmp} = []"));
                         lines.push(format!("{pad}for {item} in {target}.items:"));
                         lines.extend(body);
-                        lines.push(format!("{pad}    {tmp}.add({item})"));
+                        lines.push(format!("{pad}    {tmp}.append({item})"));
+                        lines.push(format!(
+                            "{pad}{target} = builtins.type({target}).create({tmp})"
+                        ));
                     }
-                    lines.push(format!("{pad}{target} = {tmp}"));
                 }
             }
             Ty::Map(key, value) => {
@@ -2037,7 +2272,9 @@ impl<'a> Emitter<'a> {
                         lines.push(format!("{pad}for {k}, {v} in {target}.entries:"));
                         lines.extend(body);
                         lines.push(format!("{pad}    {tmp}.append(({k}, {v}))"));
-                        lines.push(format!("{pad}{tmp} = type({target}).create({tmp})"));
+                        lines.push(format!(
+                            "{pad}{tmp} = builtins.type({target}).create({tmp})"
+                        ));
                     }
                     lines.push(format!("{pad}{target} = {tmp}"));
                 }
@@ -2071,12 +2308,12 @@ impl<'a> Emitter<'a> {
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
                     lines.push(format!("{pad}if {target}.tag == \"some\":"));
-                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {tmp} = builtins.list({target}.values)"));
                     lines.push(format!("{pad}    {item} = {tmp}[0]"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {tmp}[0] = {item}"));
                     lines.push(format!(
-                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                        "{pad}    builtins.object.__setattr__({target}, \"values\", builtins.tuple({tmp}))"
                     ));
                 }
             }
@@ -2089,22 +2326,22 @@ impl<'a> Emitter<'a> {
                 self.emit_boundary(&mut err_body, err, &item, mode, level + 1, stack);
                 if !ok_body.is_empty() {
                     lines.push(format!("{pad}if {target}.tag == \"ok\":"));
-                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {tmp} = builtins.list({target}.values)"));
                     lines.push(format!("{pad}    {item} = {tmp}[0]"));
                     lines.extend(ok_body);
                     lines.push(format!("{pad}    {tmp}[0] = {item}"));
                     lines.push(format!(
-                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                        "{pad}    builtins.object.__setattr__({target}, \"values\", builtins.tuple({tmp}))"
                     ));
                 }
                 if !err_body.is_empty() {
                     lines.push(format!("{pad}if {target}.tag == \"err\":"));
-                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {tmp} = builtins.list({target}.values)"));
                     lines.push(format!("{pad}    {item} = {tmp}[0]"));
                     lines.extend(err_body);
                     lines.push(format!("{pad}    {tmp}[0] = {item}"));
                     lines.push(format!(
-                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                        "{pad}    builtins.object.__setattr__({target}, \"values\", builtins.tuple({tmp}))"
                     ));
                 }
             }
@@ -2162,7 +2399,7 @@ impl<'a> Emitter<'a> {
                             }
                             let mut body = Vec::new();
                             let vals = self.temp("vals");
-                            body.push(format!("{pad}    {vals} = list({target}.values)"));
+                            body.push(format!("{pad}    {vals} = builtins.list({target}.values)"));
                             for (index, payload_ty) in payload.iter().enumerate() {
                                 let item = self.temp("v");
                                 body.push(format!("{pad}    {item} = {vals}[{index}]"));
@@ -2177,7 +2414,7 @@ impl<'a> Emitter<'a> {
                                 body.push(format!("{pad}    {vals}[{index}] = {item}"));
                             }
                             body.push(format!(
-                                "{pad}    object.__setattr__({target}, \"values\", tuple({vals}))"
+                                "{pad}    builtins.object.__setattr__({target}, \"values\", builtins.tuple({vals}))"
                             ));
                             if body.len() > 1 {
                                 lines
@@ -2395,6 +2632,7 @@ impl<'a> Emitter<'a> {
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
         self.declared.clear();
+        self.vars.clear();
         for param in &function.params {
             self.declared.insert(member(&param.name));
             self.vars.insert(param.name.clone(), param.ty.clone());
@@ -2485,6 +2723,7 @@ impl<'a> Emitter<'a> {
     // ------------------------------------------------------------ statements
 
     fn block_lines(&mut self, block: &IrBlock, level: usize, tail: &Tail) -> Vec<String> {
+        let saved_vars = self.vars.clone();
         self.aliases.push(std::collections::HashMap::new());
         let mut lines = Vec::new();
         let count = block.stmts.len();
@@ -2494,6 +2733,7 @@ impl<'a> Emitter<'a> {
             lines.extend(self.stmt(stmt, level, &stmt_tail));
         }
         self.aliases.pop();
+        self.vars = saved_vars;
         lines
     }
 
@@ -2540,6 +2780,7 @@ impl<'a> Emitter<'a> {
                 body,
                 ..
             } => {
+                let saved_vars = self.vars.clone();
                 let frag = self.expr(iter, level);
                 let mut lines = frag.prelude;
                 self.vars.insert(var.clone(), ty.clone());
@@ -2555,6 +2796,7 @@ impl<'a> Emitter<'a> {
                 }
                 lines.extend(self.indented_block(body, level + 1, &Tail::Plain));
                 self.aliases.pop();
+                self.vars = saved_vars;
                 lines
             }
             IrStmt::While { cond, body } => {
@@ -3228,10 +3470,8 @@ impl<'a> Emitter<'a> {
                 let code = if *parse {
                     self.use_module(*prelude);
                     let value = self.type_target(*prelude, "Value");
-                    format!(
-                        "_lt.json_parse({}, m{prelude}.{value})",
-                        rendered.join(", ")
-                    )
+                    let value_ref = self.qualify(*prelude, &value);
+                    format!("_lt.json_parse({}, {value_ref})", rendered.join(", "))
                 } else if *pretty {
                     format!("_lt.json_pretty({}, {})", rendered[0], rendered[1])
                 } else {
@@ -3270,7 +3510,7 @@ impl<'a> Emitter<'a> {
                         let value_ref = self.type_ref(value);
                         format!("_lt.LMap[{key_ref}, {value_ref}](())")
                     }
-                    Ty::Set(inner) if self.native_key(inner) => "set()".to_string(),
+                    Ty::Set(inner) if self.native_key(inner) => "builtins.set()".to_string(),
                     Ty::Set(inner) => {
                         let inner_ref = self.type_ref(inner);
                         format!("_lt.LSet[{inner_ref}](())")
@@ -3487,7 +3727,9 @@ impl<'a> Emitter<'a> {
                 // `print` itself calls `str`, so a value with a native spelling
                 // goes in as is; a bool must still render as `true`/`false`.
                 let code = match self.expr_ty(value) {
-                    Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
+                    Some(Ty::Bool) => {
+                        format!("builtins.print(\"true\" if {} else \"false\")", frag.code)
+                    }
                     Some(
                         Ty::Int
                         | Ty::Fixed(_)
@@ -3507,7 +3749,7 @@ impl<'a> Emitter<'a> {
                         | Ty::Dict(_),
                     ) => {
                         let shown = self.display_expr(value, &frag.code);
-                        format!("print({shown})")
+                        format!("builtins.print({shown})")
                     }
                     Some(Ty::Unit) | Some(Ty::Fn(..)) | Some(Ty::FnPtr(..))
                     | Some(Ty::Handle(_)) | Some(Ty::Generic(_)) | Some(Ty::Var(_))
@@ -4191,16 +4433,24 @@ impl<'a> Emitter<'a> {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
-                format!(
-                    "_lt.list_enumerate({recv}, lambda index, value: m{prelude}.{pair}(first=index, second=value))"
-                )
+                let pair_ref = self.qualify(prelude, &pair);
+                let pair_ty = Self::list_pair_ty(result_ty);
+                let index = self.temp("i");
+                let value = self.temp("v");
+                let pair_expr = self.pair_value(&pair_ref, &pair_ty, &index, &value);
+                format!("_lt.list_enumerate({recv}, lambda {index}, {value}: {pair_expr})")
             }
             Builtin::ListZip => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
+                let pair_ref = self.qualify(prelude, &pair);
+                let pair_ty = Self::list_pair_ty(result_ty);
+                let first = self.temp("i");
+                let second = self.temp("v");
+                let pair_expr = self.pair_value(&pair_ref, &pair_ty, &first, &second);
                 format!(
-                    "_lt.list_zip({recv}, {}, lambda first, second: m{prelude}.{pair}(first=first, second=second))",
+                    "_lt.list_zip({recv}, {}, lambda {first}, {second}: {pair_expr})",
                     args.join(", ")
                 )
             }
@@ -4208,18 +4458,17 @@ impl<'a> Emitter<'a> {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
+                let pair_ref = self.qualify(prelude, &pair);
+                let pair_ty = Self::list_pair_ty(result_ty);
+                let key = self.temp("k");
+                let value = self.temp("v");
+                let pair_expr = self.pair_value(&pair_ref, &pair_ty, &key, &value);
                 if matches!(kind, Builtin::DictEntries) {
-                    format!(
-                        "_lt.dict_entries({recv}, lambda key, value: m{prelude}.{pair}(first=key, second=value))"
-                    )
+                    format!("_lt.dict_entries({recv}, lambda {key}, {value}: {pair_expr})")
                 } else if map_native {
-                    format!(
-                        "_lt.map_entries({recv}, lambda key, value: m{prelude}.{pair}(first=key, second=value))"
-                    )
+                    format!("_lt.map_entries({recv}, lambda {key}, {value}: {pair_expr})")
                 } else {
-                    format!(
-                        "{recv}.entries_pairs(lambda key, value: m{prelude}.{pair}(first=key, second=value))"
-                    )
+                    format!("{recv}.entries_pairs(lambda {key}, {value}: {pair_expr})")
                 }
             }
             Builtin::ListReverse => format!("_lt.list_reverse({recv})"),

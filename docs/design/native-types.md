@@ -281,7 +281,7 @@ generated helper type only when the host lacks a suitable type.
 | `struct` | `struct` | class with `readonly` fields | frozen dataclass | struct + constructor | plain `struct` |
 | `enum` | native `enum` | tagged union/const namespace | frozen dataclass/union | generated tag+payload type | tag + union |
 | `T[N]` | `[T; N]` | read-only array/tuple | tuple | `[N]T` | generated wrapper struct around `T v[N]` |
-| `(..) -> ..` | `Box<dyn Fn(...) -> ...>` | function | callable | func | closure struct `{ void *env; R (*fn)(void *, ...); }` |
+| `(..) -> ..` | `Rc<dyn Fn(...) -> ...>` | function | callable | func | closure struct `{ void *env; R (*fn)(void *, ...); }` |
 | `Handle` (`Name :: handle`) | `*mut core::ffi::c_void` | `unknown` | `object` | `any` | `void *` |
 | `Option<Handle>` | `Option<*mut core::ffi::c_void>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) |
 

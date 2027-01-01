@@ -338,15 +338,15 @@ fn typescript_native_api_typechecks_and_validates() {
         "{source}"
     );
     assert!(
-        source.contains("export function bytesEcho(b: Uint8Array): Uint8Array"),
+        source.contains("export function bytesEcho(b: lt.Bytes): lt.Bytes"),
         "{source}"
     );
     assert!(
-        source.contains("export function bytesToStrOpt(b: Uint8Array): lt.Opt<string>"),
+        source.contains("export function bytesToStrOpt(b: lt.Bytes): lt.Opt<string>"),
         "{source}"
     );
     assert!(
-        source.contains("export function blobData(b: Blob): Uint8Array"),
+        source.contains("export function blobData(b: Blob): lt.Bytes"),
         "{source}"
     );
 
@@ -384,42 +384,42 @@ static int utf8_is(const lt_utf8 value, const char *text) {
 }
 
 int main(void) {
-    lt_list xs = native_api_items();
+    lt_list xs = native__api_items();
     assert(lt_list_len(&xs) == 2);
-    lt_list seed = native_api_seed_copy();
+    lt_list seed = native__api_seed__copy();
     assert(lt_list_len(&seed) == 2);
     assert(*(const int64_t *)lt_list_at(&seed, 0) == 7);
-    lt_list seed2 = native_api_seed_copy();
+    lt_list seed2 = native__api_seed__copy();
     assert(lt_list_len(&seed2) == 2);
-    assert(utf8_is(native_api_echo((lt_utf8){ (const uint8_t *)"ok", 2 }), "ok"));
-    Lt_o_utf8 some = native_api_some_empty();
+    assert(utf8_is(native__api_echo((lt_utf8){ (const uint8_t *)"ok", 2 }), "ok"));
+    Lt_o_utf8 some = native__api_some__empty();
     assert(some.tag == 1 && some.value.len == 0);
-    Lt_o_utf8 none = native_api_none_str();
+    Lt_o_utf8 none = native__api_none__str();
     assert(none.tag == 0);
     lt_utf8 nul = lt_utf8_lit("a\0b", 3);
-    lt_utf8 col = native_api_echo(nul);
+    lt_utf8 col = native__api_echo(nul);
     assert(col.len == 3 && col.data[1] == 0);
-    native_api_Session session = { .conn = (void *)"a", .label = { (const uint8_t *)"ok", 2 } };
-    assert(utf8_is(native_api_session_label(session), "ok"));
+    native__api_Session session = { .conn = (void *)"a", .label = { (const uint8_t *)"ok", 2 } };
+    assert(utf8_is(native__api_session__label(session), "ok"));
     const uint8_t raw_bytes[3] = { 0xff, 0, 1 };
     lt_bytes raw = { .data = raw_bytes, .len = 3 };
-    lt_bytes echoed = native_api_bytes_echo(raw);
+    lt_bytes echoed = native__api_bytes__echo(raw);
     assert(echoed.len == 3 && memcmp(echoed.data, raw_bytes, 3) == 0);
-    assert(native_api_bytes_len(raw) == 3);
-    assert(native_api_bytes_to_str_opt(raw).tag == 0);
+    assert(native__api_bytes__len(raw) == 3);
+    assert(native__api_bytes__to__str__opt(raw).tag == 0);
     lt_bytes nul_bytes = { .data = (const uint8_t *)"\0", .len = 1 };
-    Lt_o_utf8 nul_text = native_api_bytes_to_str_opt(nul_bytes);
+    Lt_o_utf8 nul_text = native__api_bytes__to__str__opt(nul_bytes);
     assert(nul_text.tag == 1 && nul_text.value.len == 1 && nul_text.value.data[0] == 0);
     lt_bytes empty_bytes = lt_bytes_empty();
-    Lt_o_utf8 empty_text = native_api_bytes_to_str_opt(empty_bytes);
+    Lt_o_utf8 empty_text = native__api_bytes__to__str__opt(empty_bytes);
     assert(empty_text.tag == 1 && empty_text.value.len == 0);
     lt_bytes ok = { .data = (const uint8_t *)"ok", .len = 2 };
-    assert(utf8_is(native_api_bytes_to_str_opt(ok).value, "ok"));
-    lt_bytes seed_bytes = native_api_seed_bytes_copy();
+    assert(utf8_is(native__api_bytes__to__str__opt(ok).value, "ok"));
+    lt_bytes seed_bytes = native__api_seed__bytes__copy();
     assert(seed_bytes.len == 4 && memcmp(seed_bytes.data, "seed", 4) == 0);
-    assert(native_api_bytes_echo((lt_bytes){ .data = (const uint8_t *)"ab", .len = 2 }).len == 2);
-    native_api_Blob blob = { .data = raw, .label = { (const uint8_t *)"b", 1 } };
-    assert(memcmp(native_api_blob_data(blob).data, raw_bytes, 3) == 0);
+    assert(native__api_bytes__echo((lt_bytes){ .data = (const uint8_t *)"ab", .len = 2 }).len == 2);
+    native__api_Blob blob = { .data = raw, .label = { (const uint8_t *)"b", 1 } };
+    assert(memcmp(native__api_blob__data(blob).data, raw_bytes, 3) == 0);
     lt_arena_reset();
     return 0;
 }
@@ -550,7 +550,7 @@ fn rust_handle_and_fn_leaves_build_in_api_validation() {
   export api list_handle :: (xs: List<Opaque>) -> U64 { list.len(xs) }
   export api map_handle :: (m: Map<Utf8, Opaque>) -> U64 { map.len(m) }
   export api both_handle :: (b: Both<Opaque>) -> I64 { 1 }
-  export api both_fn :: (b: Both<(I64) -> I64>) -> I64 { 1 }
+  export api apply_fn :: (f: (I64) -> I64, x: I64) -> I64 { f(x) }
 }
 "#,
     )
@@ -773,11 +773,11 @@ fn typescript_native_collection_api_signatures() {
         "{source}"
     );
     assert!(
-        source.contains("export function dictItems(): Map<string, bigint>"),
+        source.contains("export function dictItems(): lt.NativeMap<string, bigint>"),
         "{source}"
     );
     assert!(
-        source.contains("export function mapItems(): Map<string, bigint>"),
+        source.contains("export function mapItems(): lt.NativeMap<string, bigint>"),
         "{source}"
     );
     assert!(
@@ -785,7 +785,7 @@ fn typescript_native_collection_api_signatures() {
         "{source}"
     );
     assert!(
-        source.contains("export function setItems(): Set<bigint>"),
+        source.contains("export function setItems(): lt.NativeSet<bigint>"),
         "{source}"
     );
     assert!(

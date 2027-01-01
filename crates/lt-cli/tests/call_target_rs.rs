@@ -294,15 +294,9 @@ fn host_call_parity_and_host_only_types() {
     assert_eq!(host_pretty, interp_pretty, "pretty parity");
     assert!(host_pretty.contains("Choice.Empty"), "{host_pretty}");
     assert!(host_pretty.contains("Choice.Two(5, true)"), "{host_pretty}");
-    assert!(
-        host_pretty.contains("Option.Some(Option.Some(3))"),
-        "{host_pretty}"
-    );
-    assert!(
-        host_pretty.contains("Option.Some(Option.None)"),
-        "{host_pretty}"
-    );
-    assert!(host_pretty.contains("Result.Err(\"bad\")"), "{host_pretty}");
+    assert!(host_pretty.contains("Some(Some(3))"), "{host_pretty}");
+    assert!(host_pretty.contains("Some(None)"), "{host_pretty}");
+    assert!(host_pretty.contains("Err(bad)"), "{host_pretty}");
 
     let interp_json = expect_ok(
         &dir,

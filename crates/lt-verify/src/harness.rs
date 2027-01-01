@@ -2987,8 +2987,31 @@ fn parse_string(b: &[u8], p: &mut usize) -> Result<String, String> {
                         let code = u32::from_str_radix(hex, 16)
                             .map_err(|e| format!("bad unicode escape: {e}"))?;
                         *p += 4;
-                        if let Some(ch) = char::from_u32(code) {
+                        if (0xD800..=0xDBFF).contains(&code) {
+                            if b.get(*p) != Some(&b'\\') || b.get(*p + 1) != Some(&b'u') {
+                                return Err("unpaired high surrogate in JSON string".to_string());
+                            }
+                            let low_hex = std::str::from_utf8(
+                                b.get(*p + 2..*p + 6)
+                                    .ok_or_else(|| "bad unicode escape".to_string())?,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            let low = u32::from_str_radix(low_hex, 16)
+                                .map_err(|e| format!("bad unicode escape: {e}"))?;
+                            if !(0xDC00..=0xDFFF).contains(&low) {
+                                return Err("invalid low surrogate in JSON string".to_string());
+                            }
+                            *p += 6;
+                            let scalar = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                            let ch = char::from_u32(scalar)
+                                .ok_or_else(|| "invalid unicode scalar".to_string())?;
                             out.push(ch);
+                        } else if (0xDC00..=0xDFFF).contains(&code) {
+                            return Err("unpaired low surrogate in JSON string".to_string());
+                        } else if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        } else {
+                            return Err("invalid unicode escape".to_string());
                         }
                     }
                     _ => return Err("unknown JSON escape".to_string()),
@@ -3222,10 +3245,13 @@ pub fn target_filename(target: &str, base: &str, single: bool) -> String {
 
 pub struct HarnessLock {
     path: PathBuf,
+    token: String,
 }
 impl Drop for HarnessLock {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        if lock_owner_token(&self.path).as_deref() == Some(self.token.as_str()) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -3246,6 +3272,31 @@ fn default_harness_lock_timeout() -> std::time::Duration {
 fn lock_owner_pid(path: &Path) -> Option<u32> {
     let text = fs::read_to_string(path.join("owner")).ok()?;
     text.lines().next()?.trim().parse::<u32>().ok()
+}
+
+fn lock_owner_token(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path.join("owner")).ok()?;
+    text.lines().nth(1).map(|line| line.trim().to_string())
+}
+
+struct ReclaimGuard {
+    path: PathBuf,
+}
+impl ReclaimGuard {
+    fn try_acquire(lock_path: &Path) -> Option<Self> {
+        let parent = lock_path.parent().unwrap_or_else(|| Path::new("."));
+        let name = lock_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("lock");
+        let path = parent.join(format!(".{name}.reclaim"));
+        fs::create_dir(&path).ok().map(|()| ReclaimGuard { path })
+    }
+}
+impl Drop for ReclaimGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 fn process_is_alive(pid: u32) -> Option<bool> {
@@ -3300,11 +3351,25 @@ fn lock_is_stale(path: &Path) -> bool {
 }
 
 fn try_reclaim_stale_lock(path: &Path) -> bool {
+    let Some(_guard) = ReclaimGuard::try_acquire(path) else {
+        return false;
+    };
+    // Re-check under the per-lock reclaim guard so two waiters cannot both
+    // act on a stale observation and move a freshly acquired live lock.
+    if !lock_is_stale(path) {
+        return false;
+    }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("lock");
     let seq = LOCK_RECLAIM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stale = parent.join(format!(".{}.stale-{}-{}", name, std::process::id(), seq));
     if fs::rename(path, &stale).is_err() {
+        return false;
+    }
+    // Verify the moved directory still matches the stale observation; if a
+    // live owner appeared between checks, restore it rather than deleting it.
+    if !lock_is_stale(&stale) {
+        let _ = fs::rename(&stale, path);
         return false;
     }
     let _ = fs::remove_dir_all(&stale);
@@ -3319,7 +3384,21 @@ pub fn acquire_harness_lock_at(
     loop {
         match fs::create_dir(path) {
             Ok(()) => {
-                if let Err(e) = fs::write(path.join("owner"), format!("{}\n", std::process::id())) {
+                let seq = LOCK_RECLAIM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let token = format!(
+                    "{}-{}-{}-{}",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0),
+                    seq,
+                    path.display()
+                );
+                if let Err(e) = fs::write(
+                    path.join("owner"),
+                    format!("{}\n{}\n", std::process::id(), token),
+                ) {
                     let _ = fs::remove_dir_all(path);
                     return Err(format!(
                         "failed to write harness lock owner {}: {e}",
@@ -3328,6 +3407,7 @@ pub fn acquire_harness_lock_at(
                 }
                 return Ok(HarnessLock {
                     path: path.to_path_buf(),
+                    token,
                 });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {

@@ -1595,6 +1595,9 @@ pub struct Manager {
     tags: HashMap<String, Vec<(Version, String, String)>>,
     tag_commits: HashMap<String, HashMap<String, String>>,
     dirty: bool,
+    /// True while resolving an update: never trust vendored copies; fetch or
+    /// verify from the source before re-hashing them into a new lock.
+    updating: bool,
 }
 
 impl Manager {
@@ -1727,6 +1730,7 @@ impl Manager {
             tags: HashMap::new(),
             tag_commits: HashMap::new(),
             dirty: false,
+            updating: false,
         }
     }
 
@@ -1935,38 +1939,44 @@ impl Manager {
         all_movable: bool,
         target_key: Option<&str>,
     ) -> Result<(), String> {
-        self.warnings.clear();
-        self.fetched_anchors.clear();
-        self.root_dependency_roots.clear();
-        let mut solver = Solver::new(self, all_movable, target_key.map(str::to_string));
-        let solution = solver.solve(keys)?;
-        let new_lock = self.materialize_solution(&solution)?;
-        for edge in &solution.root_edges {
-            let Some(decision) = solution.decisions.get(&edge.source) else {
-                continue;
-            };
-            let root = match &decision.candidate {
-                Candidate::Path { root } => Some(root.clone()),
-                Candidate::Git { root, .. } => Some(root.clone()),
-                Candidate::Registry {
-                    version,
-                    checksum,
-                    entry,
-                    package,
-                    ..
-                } => Some(self.ensure_registry_tree(entry, package, version, checksum)?),
-            };
-            if let Some(root) = root {
-                self.root_dependency_roots.insert(edge.key.clone(), root);
+        let previous_updating = self.updating;
+        self.updating = true;
+        let result = (|| -> Result<(), String> {
+            self.warnings.clear();
+            self.fetched_anchors.clear();
+            self.root_dependency_roots.clear();
+            let mut solver = Solver::new(self, all_movable, target_key.map(str::to_string));
+            let solution = solver.solve(keys)?;
+            let new_lock = self.materialize_solution(&solution)?;
+            for edge in &solution.root_edges {
+                let Some(decision) = solution.decisions.get(&edge.source) else {
+                    continue;
+                };
+                let root = match &decision.candidate {
+                    Candidate::Path { root } => Some(root.clone()),
+                    Candidate::Git { root, .. } => Some(root.clone()),
+                    Candidate::Registry {
+                        version,
+                        checksum,
+                        entry,
+                        package,
+                        ..
+                    } => Some(self.ensure_registry_tree(entry, package, version, checksum)?),
+                };
+                if let Some(root) = root {
+                    self.root_dependency_roots.insert(edge.key.clone(), root);
+                }
             }
-        }
-        self.lock = new_lock;
-        self.resolved_keys.clear();
-        self.root_sources.clear();
-        self.root_ids.clear();
-        self.package_keys.clear();
-        self.fetched_anchors.clear();
-        Ok(())
+            self.lock = new_lock;
+            self.resolved_keys.clear();
+            self.root_sources.clear();
+            self.root_ids.clear();
+            self.package_keys.clear();
+            self.fetched_anchors.clear();
+            Ok(())
+        })();
+        self.updating = previous_updating;
+        result
     }
 
     pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
@@ -2291,10 +2301,19 @@ impl Manager {
         );
         if let Err(error) = published {
             // Retrying with an attestation after a successful publish hits
-            // 409; still let the attestation upload complete.
+            // 409; only continue if the published archive is byte-identical
+            // to the one built locally.
             if attestation_bytes.is_none() || !error.contains("already published") {
                 return Err(error);
             }
+            verify_published_archive_checksum(
+                &entry,
+                &package.name,
+                &package.version,
+                &archive,
+                &self.cache_dir,
+            )
+            .map_err(|checksum_error| format!("{error}; {checksum_error}"))?;
         }
         if let Some(bytes) = attestation_bytes {
             registry::upload_attestation(
@@ -2425,7 +2444,7 @@ impl Manager {
         commit: &str,
         subdir: &str,
     ) -> Result<PathBuf, String> {
-        let base = if self.vendor_path(source, commit).is_dir() {
+        let base = if !self.updating && self.vendor_path(source, commit).is_dir() {
             self.vendor_path(source, commit)
         } else {
             self.ensure_checkout(source, url, commit)?
@@ -2529,7 +2548,7 @@ impl Manager {
         checksum: &str,
     ) -> Result<PathBuf, String> {
         let vendor = self.vendor_registry_path(checksum);
-        if vendor.is_dir() {
+        if !self.updating && vendor.is_dir() {
             return Ok(vendor);
         }
         registry::fetch_archive(
@@ -2999,23 +3018,25 @@ impl DependencyResolver for Manager {
             let (source, clone_url) = canonical_git_source(git)?;
             let requirement = spec.version.clone().unwrap_or_else(|| "*".to_string());
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
-                if target.kind != "git" || target.source != source {
-                    return Err(format!(
-                        "locked source `{}` does not satisfy dependency `{key}` (`{source}`); run `lt update {key}`",
-                        target.source
-                    ));
-                }
                 target
+            } else if workspace_root {
+                let id = self.lock.roots.get(key).ok_or_else(|| {
+                    format!("dependency `{key}` is not locked; run `lt update {key}`")
+                })?;
+                self.lock.packages.get(id).cloned().ok_or_else(|| {
+                    format!("dependency `{key}` is not locked; run `lt update {key}`")
+                })?
             } else {
-                self.lock
-                    .packages
-                    .values()
-                    .find(|package| package.source == source && package.kind == "git")
-                    .cloned()
-                    .ok_or_else(|| {
-                        format!("dependency `{key}` is not locked; run `lt update {key}`")
-                    })?
+                return Err(format!(
+                    "dependency `{key}` is not locked for this package; run `lt update {key}`"
+                ));
             };
+            if package.kind != "git" || package.source != source {
+                return Err(format!(
+                    "locked source `{}` does not satisfy dependency `{key}` (`{source}`); run `lt update {key}`",
+                    package.source
+                ));
+            }
             if package.kind != "git" {
                 return Err(format!(
                     "dependency `{key}` is not a git package in the lock; run `lt update {key}`"
@@ -3072,23 +3093,25 @@ impl DependencyResolver for Manager {
             let entry = config.resolve(alias)?;
             let source = format!("registry+{}#{}", entry.index, key);
             let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
-                if target.kind != "registry" || target.source != source {
-                    return Err(format!(
-                        "locked source `{}` does not match dependency `{key}` (`{source}`); run `lt update {key}`",
-                        target.source
-                    ));
-                }
                 target
+            } else if workspace_root {
+                let id = self.lock.roots.get(key).ok_or_else(|| {
+                    format!("dependency `{key}` is not locked; run `lt update {key}`")
+                })?;
+                self.lock.packages.get(id).cloned().ok_or_else(|| {
+                    format!("dependency `{key}` is not locked; run `lt update {key}`")
+                })?
             } else {
-                self.lock
-                    .packages
-                    .values()
-                    .find(|package| package.source == source && package.kind == "registry")
-                    .cloned()
-                    .ok_or_else(|| {
-                        format!("dependency `{key}` is not locked; run `lt update {key}`")
-                    })?
+                return Err(format!(
+                    "dependency `{key}` is not locked for this package; run `lt update {key}`"
+                ));
             };
+            if package.kind != "registry" || package.source != source {
+                return Err(format!(
+                    "locked source `{}` does not match dependency `{key}` (`{source}`); run `lt update {key}`",
+                    package.source
+                ));
+            }
             let version = package
                 .version
                 .clone()
@@ -5205,12 +5228,8 @@ fn build_publish_archive(
             header.set_gid(0);
             header.set_mtime(0);
             header.set_entry_type(tar::EntryType::Directory);
-            header
-                .set_path(format!("{directory}/"))
-                .map_err(|error| format!("cannot build archive: {error}"))?;
-            header.set_cksum();
             builder
-                .append(&header, std::io::empty())
+                .append_data(&mut header, format!("{directory}/"), std::io::empty())
                 .map_err(|error| format!("cannot build archive: {error}"))?;
         }
         for (path, bytes) in &files {
@@ -5221,12 +5240,8 @@ fn build_publish_archive(
             header.set_gid(0);
             header.set_mtime(0);
             header.set_entry_type(tar::EntryType::Regular);
-            header
-                .set_path(path)
-                .map_err(|error| format!("cannot build archive: {error}"))?;
-            header.set_cksum();
             builder
-                .append(&header, bytes.as_slice())
+                .append_data(&mut header, path, bytes.as_slice())
                 .map_err(|error| format!("cannot build archive: {error}"))?;
         }
         builder
@@ -5244,6 +5259,34 @@ fn build_publish_archive(
     encoder
         .finish()
         .map_err(|error| format!("cannot compress archive for `{package}@{version}`: {error}"))
+}
+
+fn verify_published_archive_checksum(
+    entry: &registry::RegistryEntry,
+    package: &str,
+    version: &str,
+    archive: &[u8],
+    cache_dir: &Path,
+) -> Result<(), String> {
+    let local_checksum = sha256_hex(archive);
+    let index = registry::fetch_index(entry, package, cache_dir, false)
+        .map_err(|error| format!("cannot verify existing version checksum: {error}"))?;
+    let Some(existing) = index
+        .versions
+        .iter()
+        .find(|candidate| candidate.version == version)
+    else {
+        return Err(format!(
+            "published version `{package}@{version}` is missing from the registry index"
+        ));
+    };
+    if !existing.checksum.eq_ignore_ascii_case(&local_checksum) {
+        return Err(format!(
+            "local archive checksum {local_checksum} differs from published {}",
+            existing.checksum
+        ));
+    }
+    Ok(())
 }
 
 fn collect_publish_files(

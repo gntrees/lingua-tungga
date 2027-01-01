@@ -49,7 +49,6 @@ pub fn lower_with_boundary(
             capture_stmts: Vec::new(),
             pending: Vec::new(),
             names: source_identifiers(&module.source),
-            bound_names: Vec::new(),
         };
 
         let mut structs = Vec::new();
@@ -120,7 +119,7 @@ pub fn lower_with_boundary(
         // Bindings are eager and order-independent in the language, but target
         // runtimes evaluate in file order: emit a binding after the bindings it
         // reads (the checker rejects cycles).
-        let bindings = order_bindings(bindings, module_id);
+        let bindings = order_bindings(bindings, module_id, &functions);
 
         modules.push(IrModule {
             id: module_id,
@@ -166,8 +165,52 @@ fn source_identifiers(source: &str) -> HashSet<String> {
 }
 
 /// Bindings in dependency order: a binding that reads another follows it.
-fn order_bindings(bindings: Vec<IrBinding>, module: ModuleId) -> Vec<IrBinding> {
+/// A binding also follows bindings read by same-module functions it calls.
+fn order_bindings(
+    bindings: Vec<IrBinding>,
+    module: ModuleId,
+    functions: &[IrFn],
+) -> Vec<IrBinding> {
     let names: HashSet<String> = bindings.iter().map(|b| b.name.clone()).collect();
+    let mut fn_deps: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut fn_calls: HashMap<String, HashSet<String>> = HashMap::new();
+    for function in functions {
+        let mut direct = Vec::new();
+        block_deps(&function.body, module, &mut direct);
+        fn_deps
+            .entry(function.name.clone())
+            .or_default()
+            .extend(direct);
+        let mut calls = HashSet::new();
+        collect_fn_calls_block(&function.body, module, &mut calls);
+        fn_calls
+            .entry(function.name.clone())
+            .or_default()
+            .extend(calls);
+    }
+    loop {
+        let mut changed = false;
+        let names: Vec<String> = fn_deps.keys().cloned().collect();
+        for function in names {
+            let calls = fn_calls.get(&function).cloned().unwrap_or_default();
+            let mut extra = Vec::new();
+            for call in calls {
+                if let Some(deps) = fn_deps.get(&call) {
+                    extra.extend(deps.iter().cloned());
+                }
+            }
+            let entry = fn_deps.entry(function).or_default();
+            for dep in extra {
+                if entry.insert(dep) {
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     let mut pending: Vec<IrBinding> = bindings;
     let mut emitted: HashSet<String> = HashSet::new();
     let mut order: Vec<IrBinding> = Vec::new();
@@ -177,6 +220,13 @@ fn order_bindings(bindings: Vec<IrBinding>, module: ModuleId) -> Vec<IrBinding> 
         for binding in pending {
             let mut deps = Vec::new();
             binding_deps(&binding.value, module, &mut deps);
+            let mut calls = HashSet::new();
+            collect_fn_calls_expr(&binding.value, module, &mut calls);
+            for call in calls {
+                if let Some(extra) = fn_deps.get(&call) {
+                    deps.extend(extra.iter().cloned());
+                }
+            }
             let ready = deps
                 .iter()
                 .all(|dep| !names.contains(dep) || emitted.contains(dep));
@@ -214,9 +264,14 @@ fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
         | IrExpr::Json { args: items, .. }
         | IrExpr::NewVariant { args: items, .. }
         | IrExpr::FnCall { args: items, .. }
-        | IrExpr::CallValue { args: items, .. }
         | IrExpr::Template { exprs: items, .. } => {
             for item in items {
+                binding_deps(item, module, out);
+            }
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            binding_deps(callee, module, out);
+            for item in args {
                 binding_deps(item, module, out);
             }
         }
@@ -302,6 +357,125 @@ fn block_deps(block: &IrBlock, module: ModuleId, out: &mut Vec<String>) {
             IrStmt::While { cond, body } => {
                 binding_deps(cond, module, out);
                 block_deps(body, module, out);
+            }
+        }
+    }
+}
+
+fn collect_fn_calls_expr(expr: &IrExpr, module: ModuleId, out: &mut HashSet<String>) {
+    match expr {
+        IrExpr::FnCall {
+            module: target,
+            name,
+            args,
+            ..
+        } => {
+            if *target == module {
+                out.insert(name.clone());
+            }
+            for arg in args {
+                collect_fn_calls_expr(arg, module, out);
+            }
+        }
+        IrExpr::List { items, .. }
+        | IrExpr::Expect { args: items, .. }
+        | IrExpr::Json { args: items, .. }
+        | IrExpr::NewVariant { args: items, .. }
+        | IrExpr::Template { exprs: items, .. } => {
+            for item in items {
+                collect_fn_calls_expr(item, module, out);
+            }
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            collect_fn_calls_expr(callee, module, out);
+            for item in args {
+                collect_fn_calls_expr(item, module, out);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => collect_fn_calls_expr(entries, module, out),
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            collect_fn_calls_expr(left, module, out);
+            collect_fn_calls_expr(right, module, out);
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                collect_fn_calls_expr(key, module, out);
+                collect_fn_calls_expr(value, module, out);
+            }
+        }
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                collect_fn_calls_expr(value, module, out);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            collect_fn_calls_expr(receiver, module, out);
+            for arg in args {
+                collect_fn_calls_expr(arg, module, out);
+            }
+        }
+        IrExpr::Print { value }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Field { base: value, .. }
+        | IrExpr::Upcast { value, .. }
+        | IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Un { value, .. } => collect_fn_calls_expr(value, module, out),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_fn_calls_expr(cond, module, out);
+            collect_fn_calls_block(then_block, module, out);
+            match else_branch {
+                Some(IrElse::Block(block)) => collect_fn_calls_block(block, module, out),
+                Some(IrElse::If(expr)) => collect_fn_calls_expr(expr, module, out),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_fn_calls_expr(scrutinee, module, out);
+            for arm in arms {
+                collect_fn_calls_block(&arm.body, module, out);
+                if let Some(guard) = &arm.guard {
+                    collect_fn_calls_expr(guard, module, out);
+                }
+            }
+        }
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => collect_fn_calls_expr(expr, module, out),
+            IrLambdaBody::Block(block) => collect_fn_calls_block(block, module, out),
+        },
+        _ => {}
+    }
+}
+
+fn collect_fn_calls_block(block: &IrBlock, module: ModuleId, out: &mut HashSet<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
+                collect_fn_calls_expr(value, module, out)
+            }
+            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => {
+                collect_fn_calls_expr(value, module, out)
+            }
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                collect_fn_calls_expr(iter, module, out);
+                collect_fn_calls_block(body, module, out);
+            }
+            IrStmt::While { cond, body } => {
+                collect_fn_calls_expr(cond, module, out);
+                collect_fn_calls_block(body, module, out);
             }
         }
     }
@@ -440,18 +614,14 @@ struct Lowerer<'a> {
     captures: Vec<HashMap<String, String>>,
     /// Names of capture snapshots created in this module.
     capture_snapshots: Vec<String>,
-    /// Snapshot declarations for a lambda lowered here. They run at the
-    /// lambda's creation point, so they become the enclosing statement's
-    /// prelude rather than part of the lambda body.
-    capture_stmts: Vec<IrStmt>,
+    /// Snapshot declarations per active lambda, aligned with `captures`. Each
+    /// inner list runs at that lambda's creation point.
+    capture_stmts: Vec<Vec<IrStmt>>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
     /// Identifiers the source already uses, so generated temporaries never
     /// collide with a user name.
     names: HashSet<String>,
-    /// Match-arm binding names currently in scope. A binding shadows a package
-    /// function with the same name; it is not a function value.
-    bound_names: Vec<HashSet<String>>,
 }
 
 fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
@@ -2315,39 +2485,50 @@ impl<'a> Lowerer<'a> {
         if is_local {
             return name.to_string();
         }
-        for captures in self.captures.iter().rev() {
-            if let Some(snapshot) = captures.get(name) {
-                return snapshot.clone();
-            }
-        }
-        let Some(ty) = self
+        let Some((owner_scope, ty)) = self
             .scopes
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|scope| scope.get(name).cloned())
+            .find_map(|(index, scope)| scope.get(name).map(|ty| (index, ty.clone())))
         else {
             return name.to_string();
         };
-        let source = self
-            .captures
+        let owner_lambda = self
+            .lambda_floors
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|captures| captures.get(name).cloned())
-            .unwrap_or_else(|| name.to_string());
-        let snapshot = self.temp("captured_value");
-        self.capture_snapshots.push(snapshot.clone());
-        // The snapshot is written inside the lambda when the captured binding
-        // is reassigned there; the write must not leak to the outer binding.
-        self.capture_stmts.push(IrStmt::Let {
-            name: snapshot.clone(),
-            ty,
-            mutable: true,
-            value: IrExpr::Var(source),
-        });
-        if let Some(captures) = self.captures.last_mut() {
-            captures.insert(name.to_string(), snapshot.clone());
+            .find(|(_, floor)| owner_scope >= **floor)
+            .map(|(index, _)| index);
+        // Capture at every lambda layer from the owner's boundary down to the
+        // current lambda: each lambda takes its own value snapshot from its
+        // enclosing layer, so mutations in a nested lambda never leak back into
+        // the enclosing lambda's snapshot, and each outer invocation creates a
+        // fresh snapshot for its inner lambdas.
+        let start = owner_lambda.map_or(0, |index| index + 1);
+        let current = self.captures.len().saturating_sub(1);
+        let mut source = name.to_string();
+        for lambda_index in start..=current {
+            if let Some(snapshot) = self.captures[lambda_index].get(name).cloned() {
+                source = snapshot;
+                continue;
+            }
+            let snapshot = self.temp("captured_value");
+            self.capture_snapshots.push(snapshot.clone());
+            // The snapshot is written inside the lambda when the captured
+            // binding is reassigned there; the write must not leak out.
+            let stmt = IrStmt::Let {
+                name: snapshot.clone(),
+                ty: ty.clone(),
+                mutable: true,
+                value: IrExpr::Var(source.clone()),
+            };
+            self.capture_stmts[lambda_index].push(stmt);
+            self.captures[lambda_index].insert(name.to_string(), snapshot.clone());
+            source = snapshot;
         }
-        snapshot
+        source
     }
 
     /// A readable local name for a generated binding. The base is used as-is
@@ -2381,8 +2562,9 @@ impl<'a> Lowerer<'a> {
     /// Move this lambda's snapshots into the enclosing pending prelude: they
     /// run once when the lambda is created, never per call.
     fn flush_captures(&mut self) {
-        let captures = std::mem::take(&mut self.capture_stmts);
-        self.pending.extend(captures);
+        if let Some(captures) = self.capture_stmts.pop() {
+            self.pending.extend(captures);
+        }
     }
 
     /// Lower an expression that feeds a nested block (`if`/`for`/`while`
@@ -2586,8 +2768,32 @@ impl<'a> Lowerer<'a> {
                 let cond = self.expr(cond);
                 let cond_prelude = self.take_prelude();
                 let body = self.block(body);
-                self.pending.extend(cond_prelude);
-                IrStmt::While { cond, body }
+                if cond_prelude.is_empty() {
+                    IrStmt::While { cond, body }
+                } else {
+                    let mut stmts = cond_prelude;
+                    let break_if_false = IrExpr::If {
+                        cond: Box::new(IrExpr::Un {
+                            op: UnOp::Not,
+                            value: Box::new(cond),
+                            ty: Ty::Bool,
+                        }),
+                        then_block: IrBlock {
+                            stmts: vec![IrStmt::Break],
+                            ty: Ty::Unit,
+                        },
+                        else_branch: Some(IrElse::Block(body)),
+                        ty: Ty::Unit,
+                    };
+                    stmts.push(IrStmt::Expr(break_if_false));
+                    IrStmt::While {
+                        cond: IrExpr::Bool(true),
+                        body: IrBlock {
+                            stmts,
+                            ty: Ty::Unit,
+                        },
+                    }
+                }
             }
             ast::Stmt::Expr(expr) => IrStmt::Expr(self.expr(expr)),
         }
@@ -2655,8 +2861,6 @@ impl<'a> Lowerer<'a> {
                 if self.scopes.iter().any(|scope| scope.contains_key(name)) {
                     let resolved = self.capture_reference(name);
                     IrExpr::Var(resolved)
-                } else if self.bound_names.iter().any(|names| names.contains(name)) {
-                    IrExpr::Var(name.clone())
                 } else if let Some((module, binding)) = self.binding_ref(name) {
                     IrExpr::BindingRef {
                         module,
@@ -2750,6 +2954,7 @@ impl<'a> Lowerer<'a> {
                 self.scopes.push(HashMap::new());
                 self.lambda_floors.push(self.scopes.len() - 1);
                 self.captures.push(HashMap::new());
+                self.capture_stmts.push(Vec::new());
                 let mut ir_params = Vec::new();
                 for (param, ty) in params.iter().zip(param_tys) {
                     self.declare(&param.name, ty.clone());
@@ -3219,6 +3424,15 @@ impl<'a> Lowerer<'a> {
         let ast::Args::Named(named) = args else {
             return self.unsupported(span, "construction needs named arguments");
         };
+        let subst: HashMap<String, Ty> = match &ty {
+            Ty::Named(_, type_args) if type_args.len() == decl.generics.len() => decl
+                .generics
+                .iter()
+                .cloned()
+                .zip(type_args.iter().cloned())
+                .collect(),
+            _ => HashMap::new(),
+        };
         let lowered: Vec<(String, IrExpr)> = decl
             .fields
             .iter()
@@ -3229,7 +3443,8 @@ impl<'a> Lowerer<'a> {
                     .map(|arg| {
                         let value = self.expr(&arg.value);
                         let actual = self.ty_of(&arg.value);
-                        self.coerce(value, &actual, &field.ty)
+                        let expected = substitute(&field.ty, &subst);
+                        self.coerce(value, &actual, &expected)
                     })
                     .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
                 (field.name.clone(), value)
@@ -3968,6 +4183,7 @@ impl<'a> Lowerer<'a> {
         // capture floor, and names it reads from outside are snapshotted.
         self.lambda_floors.push(self.scopes.len() - 1);
         self.captures.push(HashMap::new());
+        self.capture_stmts.push(Vec::new());
         let mut params = Vec::new();
         for (param, ty) in names.iter().zip(param_types) {
             self.declare(&param.name, ty.clone());
@@ -3979,7 +4195,8 @@ impl<'a> Lowerer<'a> {
 
         let expected_ret = match self.ty_of(expr) {
             Ty::Fn(_, ret) | Ty::FnPtr(_, ret) => Some(*ret),
-            _ => None,
+            Ty::Error => None,
+            other => Some(other),
         };
         let previous_ret_ty = self.ret_ty.clone();
         if let Some(ret) = &expected_ret {
@@ -4048,13 +4265,26 @@ impl<'a> Lowerer<'a> {
         let result_ty = self.ty_of(whole);
 
         let mut lowered = Vec::new();
-        let mut hoisted = Vec::new();
         for arm in arms {
-            // The arm's names shadow package functions while the body and guard
-            // are lowered: `match t { Tagged { label, .. } => `${label}` }`
-            // interpolates the binding, not a function `label`.
-            let names: HashSet<String> = ast_pattern_names(&arm.pattern).into_iter().collect();
-            self.bound_names.push(names);
+            // An or-pattern is expanded into one arm per alternative, sharing the
+            // body: the checker already proved every alternative binds the same
+            // names with the same types.
+            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
+                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
+                other => vec![other],
+            };
+            let patterns: Vec<IrPattern> = alternatives
+                .iter()
+                .map(|alternative| self.pattern(alternative, &scrutinee_ty, &variants))
+                .collect();
+            let bindings = patterns
+                .first()
+                .map(Self::ir_pattern_bindings)
+                .unwrap_or_default();
+            self.scopes.push(HashMap::new());
+            for (name, ty) in bindings {
+                self.declare(&name, ty);
+            }
             // Lower the guard before the body. A lambda in the guard snapshots
             // its captures through `pending`; those statements must run before
             // the guard, not inside whichever arm is lowered next. They are
@@ -4063,7 +4293,26 @@ impl<'a> Lowerer<'a> {
             // created inside an arm.
             let base = self.pending.len();
             let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
-            hoisted.extend(self.pending.drain(base..));
+            let guard_prelude: Vec<IrStmt> = self.pending.drain(base..).collect();
+            let guard = match (guard, guard_prelude.is_empty()) {
+                (Some(guard), false) => {
+                    let mut stmts = guard_prelude;
+                    stmts.push(IrStmt::Return(Some(guard)));
+                    Some(IrExpr::CallValue {
+                        callee: Box::new(IrExpr::Lambda {
+                            params: Vec::new(),
+                            ret: Ty::Bool,
+                            body: IrLambdaBody::Block(IrBlock {
+                                stmts,
+                                ty: Ty::Unit,
+                            }),
+                        }),
+                        args: Vec::new(),
+                        ty: Ty::Bool,
+                    })
+                }
+                (guard, _) => guard,
+            };
             let body = match &arm.body {
                 MatchBody::Expr(expr) => {
                     let base = self.pending.len();
@@ -4077,16 +4326,8 @@ impl<'a> Lowerer<'a> {
             };
             let body_actual = body.ty.clone();
             let body = self.coerce_tail(body, &body_actual, &result_ty);
-            self.bound_names.pop();
-            // An or-pattern is expanded into one arm per alternative, sharing the
-            // body: the checker already proved every alternative binds the same
-            // names with the same types.
-            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
-                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
-                other => vec![other],
-            };
-            for alternative in alternatives {
-                let pattern = self.pattern(alternative, &scrutinee_ty, &variants);
+            self.scopes.pop();
+            for pattern in patterns {
                 lowered.push(IrArm {
                     pattern,
                     guard: guard.clone(),
@@ -4095,13 +4336,34 @@ impl<'a> Lowerer<'a> {
             }
         }
         self.pending.extend(scrutinee_prelude);
-        self.pending.extend(hoisted);
 
         IrExpr::Match {
             scrutinee: Box::new(scrutinee_ir),
             arms: lowered,
             ty: self.ty_of(whole),
         }
+    }
+
+    fn ir_pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
+        let mut out = Vec::new();
+        fn collect(pattern: &IrPattern, out: &mut Vec<(String, Ty)>) {
+            match pattern {
+                IrPattern::Binding { name, ty } => out.push((name.clone(), ty.clone())),
+                IrPattern::Struct { fields, .. } => {
+                    for (_, _, field) in fields {
+                        collect(field, out);
+                    }
+                }
+                IrPattern::Variant { args, .. } => {
+                    for arg in args {
+                        collect(arg, out);
+                    }
+                }
+                IrPattern::Wildcard => {}
+            }
+        }
+        collect(pattern, &mut out);
+        out
     }
 
     fn pattern(
@@ -4348,6 +4610,15 @@ impl<'a> Lowerer<'a> {
             );
         };
         let class = class.clone();
+        let subst: HashMap<String, Ty> = match &ty {
+            Ty::Named(_, type_args) if type_args.len() == class.generics.len() => class
+                .generics
+                .iter()
+                .cloned()
+                .zip(type_args.iter().cloned())
+                .collect(),
+            _ => HashMap::new(),
+        };
 
         let mut provided: HashMap<String, IrExpr> = HashMap::new();
         for attr in &element.attrs {
@@ -4362,7 +4633,8 @@ impl<'a> Lowerer<'a> {
         }
 
         if let Some(children_field) = class.fields.iter().find(|field| field.name == "children") {
-            let element_ty = match &children_field.ty {
+            let children_ty = substitute(&children_field.ty, &subst);
+            let element_ty = match &children_ty {
                 Ty::List(inner) => (**inner).clone(),
                 _ => Ty::Error,
             };
@@ -4371,16 +4643,17 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .map(|child| {
                     let (value, actual) = match child {
-                        ast::JsxChild::Element(nested) => match self.jsx_struct(&nested.path) {
-                            Some((_, type_name)) => {
-                                // The child keeps its own type; the coercion
-                                // below adds the `embed` upcast into the
-                                // parent's `children` element type.
-                                let own = Ty::Named(type_name, Vec::new());
-                                (self.jsx(nested, own.clone()), own)
-                            }
-                            None => (self.jsx(nested, element_ty.clone()), element_ty.clone()),
-                        },
+                        ast::JsxChild::Element(nested) => {
+                            let own = self
+                                .types
+                                .get(self.module, (nested.span.start, nested.span.end))
+                                .cloned()
+                                .unwrap_or_else(|| match self.jsx_struct(&nested.path) {
+                                    Some((_, type_name)) => Ty::Named(type_name, Vec::new()),
+                                    None => element_ty.clone(),
+                                });
+                            (self.jsx(nested, own.clone()), own)
+                        }
                         ast::JsxChild::Text(text) => (
                             IrExpr::Str {
                                 value: text.clone(),
@@ -4406,6 +4679,7 @@ impl<'a> Lowerer<'a> {
             .fields
             .iter()
             .map(|field| {
+                let expected = substitute(&field.ty, &subst);
                 let value = provided
                     .remove(&field.name)
                     .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
@@ -4414,9 +4688,9 @@ impl<'a> Lowerer<'a> {
                         ast::JsxAttrValue::Expr(expr) => self.ty_of(expr),
                         ast::JsxAttrValue::Str(_) => Ty::Text(TextType::Utf8),
                     },
-                    None => field.ty.clone(),
+                    None => expected.clone(),
                 };
-                (field.name.clone(), self.coerce(value, &actual, &field.ty))
+                (field.name.clone(), self.coerce(value, &actual, &expected))
             })
             .collect();
 
@@ -4425,25 +4699,6 @@ impl<'a> Lowerer<'a> {
             strukt: class.name.clone(),
             args,
             ty,
-        }
-    }
-}
-
-/// Every name an arm pattern binds, as written in the source.
-fn ast_pattern_names(pattern: &Pattern) -> Vec<String> {
-    match pattern {
-        Pattern::Wildcard { .. } | Pattern::NoneLit { .. } => Vec::new(),
-        Pattern::Or { patterns, .. } => patterns.iter().flat_map(ast_pattern_names).collect(),
-        Pattern::Struct { fields, .. } => fields
-            .iter()
-            .flat_map(|(_, pattern)| ast_pattern_names(pattern))
-            .collect(),
-        Pattern::Variant { path, args, .. } => {
-            if path.len() == 1 && args.is_empty() {
-                vec![path[0].clone()]
-            } else {
-                args.iter().flat_map(ast_pattern_names).collect()
-            }
         }
     }
 }

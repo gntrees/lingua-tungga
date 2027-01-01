@@ -312,9 +312,14 @@ def utf8_trim(value: str) -> str:
 
 
 def utf8_trim_indent(value: str) -> str:
-    import textwrap
-
-    return textwrap.dedent(value).strip("\n")
+    lines = value.split("\n")
+    if lines and lines[0] == "":
+        lines = lines[1:]
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    indents = [len(line) - len(line.lstrip()) for line in lines if line.strip() != ""]
+    indent = min(indents, default=0)
+    return "\n".join(line[indent:] for line in lines)
 
 
 def utf8_lower(value: str) -> str:

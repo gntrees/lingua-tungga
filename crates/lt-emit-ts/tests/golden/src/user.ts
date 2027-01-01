@@ -3,7 +3,7 @@ import * as lt from "../_lingua_rt/index";
 
 const _lt_user_Role_variant = {
   Admin: { order: 0, brand: "user::Role", display: () => "Role.Admin" },
-  Member: { order: 1, brand: "user::Role", display: (value: any) => `Role.Member(${String(value.values[0])})` },
+  Member: { order: 1, brand: "user::Role", display: (value: any) => `Role.Member(${lt.strOf(value.values[0])})` },
 } as const;
 
 export type _lt_user_Role =
@@ -40,7 +40,7 @@ export class _lt_user_User {
   }
 
   __lt_to_string(): string {
-    return `User(name: ${String(this.name)}, role: ${String(this.role)})`;
+    return `User(name: ${lt.strOf(this.name)}, role: ${lt.strOf(this.role)})`;
   }
 
   toString(): string {
@@ -54,7 +54,7 @@ export function _lt_user_label(u: _lt_user_User): string {
     return "admin";
   } else {
     const level: bigint = matchValue.values[0];
-    return "member-" + String(level);
+    return "member-" + lt.strOf(level);
   }
 }
 

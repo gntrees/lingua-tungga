@@ -297,26 +297,26 @@ int main(int argc, char **argv) {
     const uint32_t sur[1] = { 0xD800 };
     const char *emoji = "é😀";
     if (argc > 1) {
-        if (strcmp(argv[1], "ascii") == 0) bd_trap_ascii((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) });
-        else if (strcmp(argv[1], "utf8") == 0) bd_trap_utf8((lt_utf8){ bad, 1 });
-        else if (strcmp(argv[1], "utf32") == 0) bd_trap_utf32((lt_utf32){ sur, 1 });
+        if (strcmp(argv[1], "ascii") == 0) bd_trap__ascii((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) });
+        else if (strcmp(argv[1], "utf8") == 0) bd_trap__utf8((lt_utf8){ bad, 1 });
+        else if (strcmp(argv[1], "utf32") == 0) bd_trap__utf32((lt_utf32){ sur, 1 });
         else if (strcmp(argv[1], "holder") == 0) {
             bd_Holder h = { .a = { (const uint8_t *)emoji, strlen(emoji) }, .u = { (const uint8_t *)"ok", 2 }, .t = { (const uint32_t[]){ 65 }, 1 }, .xs = { NULL, 0, 0, 0 }, .o = { .tag = 0 } };
-            bd_trap_holder(h);
+            bd_trap__holder(h);
         }
         return 0;
     }
-    assert(ascii_is(bd_default_ascii((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) }), "??"));
-    assert(ascii_is(bd_force_convert((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) }), "??"));
+    assert(ascii_is(bd_default__ascii((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) }), "??"));
+    assert(ascii_is(bd_force__convert((lt_ascii){ (const uint8_t *)emoji, strlen(emoji) }), "??"));
     const uint8_t nul[3] = { 'a', 0, 'b' };
-    assert(bd_default_ascii((lt_ascii){ nul, 3 }).len == 3);
-    lt_utf8 fixed = bd_default_utf8((lt_utf8){ bad, 1 });
+    assert(bd_default__ascii((lt_ascii){ nul, 3 }).len == 3);
+    lt_utf8 fixed = bd_default__utf8((lt_utf8){ bad, 1 });
     assert(fixed.len == 3 && fixed.data[0] == 0xef && fixed.data[1] == 0xbf && fixed.data[2] == 0xbd);
-    assert(bd_default_utf8((lt_utf8){ nul, 3 }).len == 3);
-    lt_utf32 pf = bd_default_utf32((lt_utf32){ sur, 1 });
+    assert(bd_default__utf8((lt_utf8){ nul, 3 }).len == 3);
+    lt_utf32 pf = bd_default__utf32((lt_utf32){ sur, 1 });
     assert(pf.len == 1 && pf.data[0] == 0xFFFD);
     bd_Holder h = { .a = { (const uint8_t *)emoji, strlen(emoji) }, .u = { bad, 1 }, .t = { sur, 1 }, .xs = lt_list_push(lt_list_new(sizeof(lt_ascii)), &(lt_ascii){ (const uint8_t *)emoji, strlen(emoji) }), .o = { .tag = 1, .value = { (const uint8_t *)emoji, strlen(emoji) } } };
-    bd_Holder r = bd_echo_holder(h);
+    bd_Holder r = bd_echo__holder(h);
     assert(ascii_is(r.a, "??"));
     assert(r.u.len == 3 && r.u.data[0] == 0xef);
     assert(r.t.len == 1 && r.t.data[0] == 0xFFFD);

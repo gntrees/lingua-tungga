@@ -78,19 +78,21 @@ pub fn emit_tests(opts: &CliOptions) -> Result<Vec<String>, String> {
     let single = opts.files.len() == 1;
 
     let mut bases: Vec<String> = Vec::new();
-    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut used_bases: BTreeMap<String, ()> = BTreeMap::new();
     for file in &opts.files {
         let base_raw = Path::new(file)
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("input.lt");
-        let mut base = sanitize_base(base_raw);
-        let count = seen.entry(base.clone()).or_insert(0);
-        *count += 1;
-        if *count > 1 {
-            base = format!("{}_{}", base, *count);
+        let base = sanitize_base(base_raw);
+        let mut candidate = base.clone();
+        let mut suffix = 2usize;
+        while used_bases.contains_key(&candidate) {
+            candidate = format!("{}_{}", base, suffix);
+            suffix += 1;
         }
-        bases.push(base);
+        used_bases.insert(candidate.clone(), ());
+        bases.push(candidate);
     }
 
     let mut written = Vec::new();

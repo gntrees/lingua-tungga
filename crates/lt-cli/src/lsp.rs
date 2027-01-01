@@ -1965,26 +1965,55 @@ fn rename_edits(
     }
     // Aliased import items store their reference span at the tail of the item;
     // rename the source token explicitly so `Price as P` becomes `Cost as P`
-    // while the local alias `P` stays untouched.
-    for module in &output.program.modules {
-        for import in &module.imports {
-            if import.module != target.module {
-                continue;
-            }
-            for item in &import.items {
-                if item.alias.is_none() || item.name != target.name {
+    // while the local alias `P` stays untouched. Only package-level
+    // declarations can be imported, so a local/field rename must not rewrite
+    // unrelated import items that happen to share its spelling.
+    let package_decl = {
+        let module = &output.program.modules[target.module];
+        module
+            .structs
+            .iter()
+            .any(|item| item.span == target.decl && item.name == target.name)
+            || module
+                .enums
+                .iter()
+                .any(|item| item.span == target.decl && item.name == target.name)
+            || module
+                .handles
+                .iter()
+                .any(|item| item.span == target.decl && item.name == target.name)
+            || module
+                .functions
+                .iter()
+                .any(|item| item.span == target.decl && item.name == target.name)
+            || module
+                .bindings
+                .iter()
+                .any(|item| item.span == target.decl && item.name == target.name)
+    };
+    if package_decl {
+        for module in &output.program.modules {
+            for import in &module.imports {
+                if import.module != target.module {
                     continue;
                 }
-                if let Some(span) = import_item_source_span(&module.source, item.span, &item.name) {
-                    let edit = json!({
-                        "range": span_range(&module.source, span),
-                        "newText": new_name
-                    });
-                    let entry = changes
-                        .entry(uri(&module.path.display().to_string()))
-                        .or_default();
-                    if !entry.iter().any(|existing| existing == &edit) {
-                        entry.push(edit);
+                for item in &import.items {
+                    if item.alias.is_none() || item.name != target.name {
+                        continue;
+                    }
+                    if let Some(span) =
+                        import_item_source_span(&module.source, item.span, &item.name)
+                    {
+                        let edit = json!({
+                            "range": span_range(&module.source, span),
+                            "newText": new_name
+                        });
+                        let entry = changes
+                            .entry(uri(&module.path.display().to_string()))
+                            .or_default();
+                        if !entry.iter().any(|existing| existing == &edit) {
+                            entry.push(edit);
+                        }
                     }
                 }
             }

@@ -34,6 +34,19 @@ impl Frag {
     }
 }
 
+#[derive(Clone)]
+struct PredCode {
+    code: String,
+    kind: PredKind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PredKind {
+    Plain,
+    Unsigned(FixedInt),
+    Signed(FixedInt),
+}
+
 /// Readable base word for a generated local. The short codes at call sites
 /// remain internal, while emitted C reads like hand-written code.
 fn temp_name(prefix: &str) -> &str {
@@ -148,7 +161,7 @@ impl<'a> Ctx<'a> {
         };
         let package = package_of(self.program, module);
         let name = self.abi_impl_symbol(binding_base(&package, &binding.name));
-        let ret = self.type_ref(&binding.ty);
+        let ret = self.ret_type(&binding.ty);
         self.add_proto(&format!("{ret} {name}(void);"));
         let saved_ret = self.current_ret.clone();
         let saved_vars = std::mem::take(&mut self.var_types);
@@ -161,7 +174,14 @@ impl<'a> Ctx<'a> {
             out.push_str(&line);
             out.push('\n');
         }
-        out.push_str(&format!("    return {};\n}}\n\n", frag.code));
+        if self.is_unit_ty(&binding.ty) {
+            if !frag.code.is_empty() {
+                out.push_str(&format!("    (void)({});\n", frag.code));
+            }
+            out.push_str("}\n\n");
+        } else {
+            out.push_str(&format!("    return {};\n}}\n\n", frag.code));
+        }
         self.var_types = saved_vars;
         self.var_exprs = saved_exprs;
         self.current_ret = saved_ret;
@@ -198,9 +218,13 @@ impl<'a> Ctx<'a> {
         let mut out = format!("{signature} {{\n");
         for param in &function.params {
             let ty = self.resolve(&param.ty);
+            let expr = if matches!(ty, Ty::Unit) {
+                "(uint8_t)0".to_string()
+            } else {
+                local(&param.name)
+            };
             self.var_types.insert(param.name.clone(), ty);
-            self.var_exprs
-                .insert(param.name.clone(), local(&param.name));
+            self.var_exprs.insert(param.name.clone(), expr);
             out.push_str(&format!("    (void){};\n", local(&param.name)));
         }
         if function.is_api && !self.abi_mode {
@@ -278,6 +302,7 @@ impl<'a> Ctx<'a> {
         vars.insert("self".to_string(), param.clone());
         match self.check_predicate_code(&refine.predicate, &vars) {
             Ok(cond) => {
+                let cond = cond.code;
                 out.push_str(&format!(
                     "    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {param} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
                 ));
@@ -358,6 +383,7 @@ impl<'a> Ctx<'a> {
         };
         match self.check_predicate_code(invariant, &vars) {
             Ok(cond) => {
+                let cond = cond.code;
                 out.push_str(&format!(
                     "    {ctype} {self_local} = {constructed};\n    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {self_local} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
                 ));
@@ -410,6 +436,7 @@ impl<'a> Ctx<'a> {
         vars.insert("self".to_string(), param.clone());
         match self.check_predicate_code(invariant, &vars) {
             Ok(cond) => {
+                let cond = cond.code;
                 out.push_str(&format!(
                     "    if ({cond}) {{\n        return ({option_ty}){{ .tag = 1, .value = {param} }};\n    }}\n    return ({option_ty}){{ .tag = 0 }};\n"
                 ));
@@ -442,41 +469,111 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    fn predicate_leaf(&self, code: String, ty: &Ty) -> PredCode {
+        match self.resolve(ty) {
+            Ty::Fixed(kind) if kind.bits() <= 64 => {
+                if kind.signed() {
+                    PredCode {
+                        code: format!(
+                            "lt_pred_i_make((int64_t)({code}), INT{}_MIN, INT{}_MAX)",
+                            kind.bits(),
+                            kind.bits()
+                        ),
+                        kind: PredKind::Signed(kind),
+                    }
+                } else {
+                    PredCode {
+                        code: format!(
+                            "lt_pred_u_make((uint64_t)({code}), UINT{}_MAX)",
+                            kind.bits()
+                        ),
+                        kind: PredKind::Unsigned(kind),
+                    }
+                }
+            }
+            _ => PredCode {
+                code,
+                kind: PredKind::Plain,
+            },
+        }
+    }
+
+    fn predicate_operand(&self, operand: PredCode, kind: FixedInt) -> PredCode {
+        match operand.kind {
+            PredKind::Unsigned(k) if k == kind => operand,
+            PredKind::Signed(k) if k == kind => operand,
+            _ => self.predicate_leaf(operand.code, &Ty::Fixed(kind)),
+        }
+    }
+
+    fn predicate_compare(
+        &self,
+        op: BinOp,
+        left: &PredCode,
+        right: &PredCode,
+        kind: FixedInt,
+    ) -> String {
+        let suffix = if kind.signed() { "i" } else { "u" };
+        let name = match op {
+            BinOp::Eq => "eq",
+            BinOp::Ne => "ne",
+            BinOp::Lt => "lt",
+            BinOp::Le => "le",
+            BinOp::Gt => "gt",
+            BinOp::Ge => "ge",
+            _ => unreachable!(),
+        };
+        format!("lt_pred_{suffix}_{name}({}, {})", left.code, right.code)
+    }
+
     fn check_predicate_code(
         &mut self,
         predicate: &IrPredicate,
         vars: &HashMap<String, String>,
-    ) -> Result<String, String> {
+    ) -> Result<PredCode, String> {
         match predicate {
-            IrPredicate::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
+            IrPredicate::Bool(value) => Ok(PredCode {
+                code: if *value { "true" } else { "false" }.to_string(),
+                kind: PredKind::Plain,
+            }),
             IrPredicate::Int { raw, ty } => match ty {
                 Ty::Fixed(kind) => {
                     let bits = kind
                         .parse_literal(raw, false)
                         .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
-                    Ok(c_fixed_literal(*kind, bits))
+                    let literal = c_fixed_literal(*kind, bits);
+                    Ok(self.predicate_leaf(literal, ty))
                 }
-                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
+                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(PredCode {
+                    code: raw.clone(),
+                    kind: PredKind::Plain,
+                }),
                 other => Err(format!("unsupported integer predicate type `{other}`")),
             },
             IrPredicate::Str { value, ty } => match ty {
-                Ty::Text(kind @ (TextType::Ascii | TextType::Utf8)) => {
-                    Ok(c_text_literal(value, *kind))
-                }
+                Ty::Text(kind @ (TextType::Ascii | TextType::Utf8)) => Ok(PredCode {
+                    code: c_text_literal(value, *kind),
+                    kind: PredKind::Plain,
+                }),
                 Ty::Text(TextType::Utf16 | TextType::Utf32) | Ty::Bytes => Err(format!(
                     "unsupported string literal type `{ty}` in predicate"
                 )),
-                Ty::Str => Ok(c_string(value)),
+                Ty::Str => Ok(PredCode {
+                    code: c_string(value),
+                    kind: PredKind::Plain,
+                }),
                 _ => Err(format!(
                     "unsupported string literal type `{ty}` in predicate"
                 )),
             },
-            IrPredicate::Var { name, .. } => {
-                Ok(vars.get(name).cloned().unwrap_or_else(|| local(name)))
+            IrPredicate::Var { name, ty } => {
+                let raw = vars.get(name).cloned().unwrap_or_else(|| local(name));
+                Ok(self.predicate_leaf(raw, ty))
             }
-            IrPredicate::Field { base, name, .. } => {
+            IrPredicate::Field { base, name, ty } => {
                 let base = self.check_predicate_code(base, vars)?;
-                Ok(format!("{base}.{}", field(name)))
+                let raw = format!("{}.{}", base.code, field(name));
+                Ok(self.predicate_leaf(raw, ty))
             }
             IrPredicate::Variant {
                 module,
@@ -496,25 +593,53 @@ impl<'a> Ctx<'a> {
                     return Err(format!("variant `{enum_name}.{variant}` carries a payload"));
                 }
                 let ctype = self.type_ref(ty);
-                Ok(format!("({ctype}){{ .tag = {index} }}"))
+                Ok(PredCode {
+                    code: format!("({ctype}){{ .tag = {index} }}"),
+                    kind: PredKind::Plain,
+                })
             }
             IrPredicate::Unary { op, value, .. } => {
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
-                    UnOp::Not => Ok(format!("(!({rendered}))")),
+                    UnOp::Not => Ok(PredCode {
+                        code: format!("(!({}))", rendered.code),
+                        kind: PredKind::Plain,
+                    }),
                     UnOp::Neg => match operand {
                         Some(Ty::Fixed(kind)) if kind.bits() > 64 => Err(format!(
                             "negation of `{}` is not supported in a predicate",
                             kind.name()
                         )),
-                        Some(Ty::Fixed(_)) | Some(Ty::Error) | Some(Ty::Var(_)) => {
-                            Ok(format!("(-({rendered}))"))
+                        Some(Ty::Fixed(kind)) => {
+                            let wrapped = self.predicate_operand(rendered, kind);
+                            if kind.signed() {
+                                Ok(PredCode {
+                                    code: format!(
+                                        "lt_pred_i_neg({}, INT{}_MIN)",
+                                        wrapped.code,
+                                        kind.bits()
+                                    ),
+                                    kind: PredKind::Signed(kind),
+                                })
+                            } else {
+                                Ok(PredCode {
+                                    code: format!("lt_pred_u_neg({})", wrapped.code),
+                                    kind: PredKind::Unsigned(kind),
+                                })
+                            }
                         }
+                        Some(Ty::Error) | Some(Ty::Var(_)) => Ok(PredCode {
+                            code: format!("(-({}))", rendered.code),
+                            kind: PredKind::Plain,
+                        }),
                         Some(other) => Err(format!(
                             "unsupported negation operand `{other}` in predicate"
                         )),
-                        None => Ok(format!("(-({rendered}))")),
+                        None => Ok(PredCode {
+                            code: format!("(-({}))", rendered.code),
+                            kind: PredKind::Plain,
+                        }),
                     },
                 }
             }
@@ -526,14 +651,94 @@ impl<'a> Ctx<'a> {
             } => {
                 let left = self.check_predicate_code(lhs, vars)?;
                 let right = self.check_predicate_code(rhs, vars)?;
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let symbol = if matches!(op, BinOp::And) { "&&" } else { "||" };
+                    return Ok(PredCode {
+                        code: format!("({} {symbol} {})", left.code, right.code),
+                        kind: PredKind::Plain,
+                    });
+                }
                 let operand = Self::predicate_operand_ty(lhs, rhs);
                 let resolved_operand = operand
                     .as_ref()
                     .map(|value| self.resolve(value))
                     .unwrap_or(Ty::Error);
+                if let Ty::Fixed(kind) = resolved_operand {
+                    if kind.bits() <= 64 {
+                        let left = self.predicate_operand(left, kind);
+                        let right = self.predicate_operand(right, kind);
+                        let signed = kind.signed();
+                        match op {
+                            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                                let code = match (op, signed) {
+                                    (BinOp::Add, true) => format!(
+                                        "lt_pred_i_add({}, {}, INT{}_MIN, INT{}_MAX)",
+                                        left.code,
+                                        right.code,
+                                        kind.bits(),
+                                        kind.bits()
+                                    ),
+                                    (BinOp::Add, false) => format!(
+                                        "lt_pred_u_add({}, {}, UINT{}_MAX)",
+                                        left.code,
+                                        right.code,
+                                        kind.bits()
+                                    ),
+                                    (BinOp::Sub, true) => format!(
+                                        "lt_pred_i_sub({}, {}, INT{}_MIN, INT{}_MAX)",
+                                        left.code,
+                                        right.code,
+                                        kind.bits(),
+                                        kind.bits()
+                                    ),
+                                    (BinOp::Sub, false) => {
+                                        format!("lt_pred_u_sub({}, {})", left.code, right.code)
+                                    }
+                                    (BinOp::Mul, true) => format!(
+                                        "lt_pred_i_mul({}, {}, INT{}_MIN, INT{}_MAX)",
+                                        left.code,
+                                        right.code,
+                                        kind.bits(),
+                                        kind.bits()
+                                    ),
+                                    (BinOp::Mul, false) => format!(
+                                        "lt_pred_u_mul({}, {}, UINT{}_MAX)",
+                                        left.code,
+                                        right.code,
+                                        kind.bits()
+                                    ),
+                                    _ => unreachable!(),
+                                };
+                                let result_kind = if signed {
+                                    PredKind::Signed(kind)
+                                } else {
+                                    PredKind::Unsigned(kind)
+                                };
+                                return Ok(PredCode {
+                                    code,
+                                    kind: result_kind,
+                                });
+                            }
+                            BinOp::Eq
+                            | BinOp::Ne
+                            | BinOp::Lt
+                            | BinOp::Le
+                            | BinOp::Gt
+                            | BinOp::Ge => {
+                                return Ok(PredCode {
+                                    code: self.predicate_compare(*op, &left, &right, kind),
+                                    kind: PredKind::Plain,
+                                });
+                            }
+                            BinOp::Div | BinOp::Rem => {
+                                return Err("division/remainder is not supported in a predicate"
+                                    .to_string());
+                            }
+                            BinOp::And | BinOp::Or => unreachable!(),
+                        }
+                    }
+                }
                 match op {
-                    BinOp::And => return Ok(format!("({left} && {right})")),
-                    BinOp::Or => return Ok(format!("({left} || {right})")),
                     BinOp::Eq | BinOp::Ne => {
                         if !matches!(
                             resolved_operand,
@@ -583,22 +788,16 @@ impl<'a> Ctx<'a> {
                         }
                     },
                     BinOp::Div | BinOp::Rem => {
-                        if matches!(resolved_operand, Ty::Fixed(kind) if kind.bits() > 64) {
-                            return Err(
-                                "128-bit arithmetic is not supported in a predicate".to_string()
-                            );
-                        }
-                        if !matches!(
-                            resolved_operand,
-                            Ty::Fixed(_) | Ty::Int | Ty::Str | Ty::Decimal | Ty::Error
-                        ) {
-                            return Err(format!(
-                                "unsupported division on `{resolved_operand}` in predicate"
-                            ));
-                        }
+                        return Err(
+                            "division/remainder is not supported in a predicate".to_string()
+                        );
                     }
+                    BinOp::And | BinOp::Or => unreachable!(),
                 }
-                Ok(self.binary(*op, &left, &right, &resolved_operand))
+                Ok(PredCode {
+                    code: self.binary(*op, &left.code, &right.code, &resolved_operand),
+                    kind: PredKind::Plain,
+                })
             }
             IrPredicate::Unsupported { reason } => Err(reason.clone()),
         }
@@ -616,9 +815,13 @@ impl<'a> Ctx<'a> {
         let mut out = format!("{signature} {{\n");
         for param in &function.params {
             let ty = self.resolve(&param.ty);
+            let expr = if matches!(ty, Ty::Unit) {
+                "(uint8_t)0".to_string()
+            } else {
+                local(&param.name)
+            };
             self.var_types.insert(param.name.clone(), ty);
-            self.var_exprs
-                .insert(param.name.clone(), local(&param.name));
+            self.var_exprs.insert(param.name.clone(), expr);
             out.push_str(&format!("    (void){};\n", local(&param.name)));
         }
         if function.is_api && !self.abi_mode {
@@ -707,14 +910,14 @@ impl<'a> Ctx<'a> {
                     continue;
                 }
                 let symbol = module.native_binding_impl_name(&binding.name);
-                let ret = self.type_ref(&binding.ty);
+                let ret = self.ret_type(&binding.ty);
                 self.add_proto(&format!("extern {ret} {symbol}(void);"));
             }
         }
     }
 
     fn fn_signature(&mut self, function: &IrFn, symbol: &str) -> String {
-        let ret = self.type_ref(&function.ret);
+        let ret = self.ret_type(&function.ret);
         let mut params = Vec::new();
         for param in &function.params {
             let ty = self.type_ref(&param.ty);
@@ -750,10 +953,11 @@ impl<'a> Ctx<'a> {
                 let mut lines = frag.prelude;
                 if self.is_unit_ty(&ty) {
                     if !frag.code.is_empty() {
-                        lines.push(format!("{pad}{};", frag.code));
+                        lines.push(format!("{pad}(void)({});", frag.code));
                     }
                     self.var_types.insert(name.clone(), Ty::Unit);
-                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    self.var_exprs
+                        .insert(name.clone(), "(uint8_t)0".to_string());
                     return lines;
                 }
                 let declared = self.declare_local(name);
@@ -776,7 +980,7 @@ impl<'a> Ctx<'a> {
                     .is_some_and(|ty| self.is_unit_ty(ty))
                 {
                     if !frag.code.is_empty() {
-                        lines.push(format!("{pad}{};", frag.code));
+                        lines.push(format!("{pad}(void)({});", frag.code));
                     }
                     return lines;
                 }
@@ -794,7 +998,7 @@ impl<'a> Ctx<'a> {
                     let mut lines = frag.prelude;
                     if is_void_expr(value) || matches!(self.expr_ty(value), Ty::Unit) {
                         if !frag.code.is_empty() {
-                            lines.push(format!("{pad}{};", frag.code));
+                            lines.push(format!("{pad}(void)({});", frag.code));
                         }
                         lines.push(format!("{pad}return;"));
                     } else {
@@ -814,7 +1018,7 @@ impl<'a> Ctx<'a> {
                     Tail::Return => {
                         if void {
                             if !frag.code.is_empty() {
-                                lines.push(format!("{pad}{};", frag.code));
+                                lines.push(format!("{pad}(void)({});", frag.code));
                             }
                         } else {
                             lines.push(format!("{pad}return {};", frag.code));
@@ -823,7 +1027,7 @@ impl<'a> Ctx<'a> {
                     Tail::Plain => {
                         if void {
                             if !frag.code.is_empty() {
-                                lines.push(format!("{pad}{};", frag.code));
+                                lines.push(format!("{pad}(void)({});", frag.code));
                             }
                         } else if !frag.code.is_empty() {
                             lines.push(format!("{pad}(void)({});", frag.code));
@@ -833,7 +1037,7 @@ impl<'a> Ctx<'a> {
                         if !void && !frag.code.is_empty() {
                             lines.push(format!("{pad}{target} = {};", frag.code));
                         } else if void && !frag.code.is_empty() {
-                            lines.push(format!("{pad}{};", frag.code));
+                            lines.push(format!("{pad}(void)({});", frag.code));
                         }
                     }
                 }
@@ -850,7 +1054,11 @@ impl<'a> Ctx<'a> {
                 let mut lines = vec![format!("{pad}for (;;) {{")];
                 lines.extend(cond_frag.prelude);
                 lines.push(format!("{pad}    if (!({})) break;", cond_frag.code));
+                let saved_types = self.var_types.clone();
+                let saved_exprs = self.var_exprs.clone();
                 lines.extend(self.block_lines(body, level + 1, Tail::Plain));
+                self.var_types = saved_types;
+                self.var_exprs = saved_exprs;
                 lines.push(format!("{pad}}}"));
                 lines
             }
@@ -938,6 +1146,8 @@ impl<'a> Ctx<'a> {
             _ => unreachable!("unsupported C for-loop iterable type {iter_ty:?}"),
         };
         let element = element_code;
+        let saved_types = self.var_types.clone();
+        let saved_exprs = self.var_exprs.clone();
         let bound = self.declare_local(var);
         self.var_types.insert(var.to_string(), elem_ty);
         self.var_exprs.insert(var.to_string(), bound.clone());
@@ -948,6 +1158,8 @@ impl<'a> Ctx<'a> {
         lines.push(format!("{pad}    (void){bound};"));
         lines.extend(self.block_lines(body, level + 1, Tail::Plain));
         lines.push(format!("{pad}}}"));
+        self.var_types = saved_types;
+        self.var_exprs = saved_exprs;
         lines
     }
 
@@ -1075,6 +1287,7 @@ impl<'a> Ctx<'a> {
                 module,
                 name,
                 args,
+                ty,
                 impl_name,
                 ..
             } => {
@@ -1091,9 +1304,17 @@ impl<'a> Ctx<'a> {
                     Some(symbol) => symbol.clone(),
                     None => self.fn_symbol(*module, name, args),
                 };
+                let call = format!("{target}({})", rendered.join(", "));
+                if matches!(self.resolve(ty), Ty::Unit) {
+                    prelude.push(format!("{call};"));
+                    return Frag {
+                        prelude,
+                        code: "(uint8_t)0".to_string(),
+                    };
+                }
                 Frag {
                     prelude,
-                    code: format!("{target}({})", rendered.join(", ")),
+                    code: call,
                 }
             }
             IrExpr::FnRef { module, name, ty } => self.fn_ref(*module, name, ty),
@@ -1128,6 +1349,27 @@ impl<'a> Ctx<'a> {
                 }
                 let mut prelude = left.prelude;
                 prelude.extend(right.prelude);
+                // Unit equality has a single value: evaluate both operands for
+                // their effects and return the constant result without touching
+                // a `void`-typed meta callback.
+                if matches!(op, BinOp::Eq | BinOp::Ne)
+                    && matches!(self.resolve(&operand_ty), Ty::Unit)
+                {
+                    if !left.code.is_empty() {
+                        prelude.push(format!("(void)({});", left.code));
+                    }
+                    if !right.code.is_empty() {
+                        prelude.push(format!("(void)({});", right.code));
+                    }
+                    return Frag {
+                        prelude,
+                        code: if matches!(op, BinOp::Eq) {
+                            "true".to_string()
+                        } else {
+                            "false".to_string()
+                        },
+                    };
+                }
                 // A structural comparison calls the generated `LtEq_*` helper;
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -1168,6 +1410,27 @@ impl<'a> Ctx<'a> {
                         frag.code
                     })
                     .collect();
+                if matches!(name.as_str(), "eq" | "not_equal")
+                    && tys
+                        .first()
+                        .is_some_and(|ty| matches!(self.resolve(ty), Ty::Unit))
+                {
+                    for code in &rendered {
+                        if !code.is_empty() {
+                            prelude.push(format!("(void)({});", code));
+                        }
+                    }
+                    let pass = name == "eq";
+                    let call = format!(
+                        "lt_expect_true({}, {})",
+                        if pass { "true" } else { "false" },
+                        c_string("test")
+                    );
+                    return Frag {
+                        prelude,
+                        code: call,
+                    };
+                }
                 let call = self.expect_call(name, tys, &rendered);
                 Frag {
                     prelude,
@@ -1800,7 +2063,8 @@ impl<'a> Ctx<'a> {
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
                 if self.is_unit_ty(&ty) {
-                    self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                    self.var_exprs
+                        .insert(name.clone(), "(uint8_t)0".to_string());
                     self.var_types.insert(name.clone(), Ty::Unit);
                     return;
                 }
@@ -1859,7 +2123,8 @@ impl<'a> Ctx<'a> {
                         .unwrap_or_else(|| pattern_ty(pattern));
                     if self.is_unit_ty(&payload_ty) {
                         if let IrPattern::Binding { name, .. } = pattern {
-                            self.var_exprs.insert(name.clone(), "(void)0".to_string());
+                            self.var_exprs
+                                .insert(name.clone(), "(uint8_t)0".to_string());
                             self.var_types.insert(name.clone(), Ty::Unit);
                         }
                         continue;
@@ -1948,10 +2213,16 @@ impl<'a> Ctx<'a> {
             Tail::Assign(result.clone())
         };
         prelude.push(format!("if ({}) {{", cond_frag.code));
+        let saved_types = self.var_types.clone();
+        let saved_exprs = self.var_exprs.clone();
         prelude.extend(self.block_lines(then_block, 1, tail.clone()));
+        self.var_types = saved_types;
+        self.var_exprs = saved_exprs;
         prelude.push("}".to_string());
         if let Some(branch) = else_branch {
             prelude.push("else {".to_string());
+            let saved_types = self.var_types.clone();
+            let saved_exprs = self.var_exprs.clone();
             match branch {
                 IrElse::Block(block) => {
                     prelude.extend(self.block_lines(block, 1, tail.clone()));
@@ -1968,6 +2239,8 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
+            self.var_types = saved_types;
+            self.var_exprs = saved_exprs;
             prelude.push("}".to_string());
         }
         Frag {
@@ -2079,11 +2352,13 @@ impl<'a> Ctx<'a> {
         }
         let adaptor = self.helper_symbol("Ref", self.lambdas);
         self.lambdas += 1;
-        let ret = self.type_ref(&function.ret);
-        let def = format!(
-            "static {ret} {adaptor}({params}) {{ (void)env; return {symbol}({}); }}\n",
-            args.join(", ")
-        );
+        let ret = self.ret_type(&function.ret);
+        let body = if matches!(self.resolve(&function.ret), Ty::Unit) {
+            format!("{symbol}({});", args.join(", "))
+        } else {
+            format!("return {symbol}({});", args.join(", "))
+        };
+        let def = format!("static {ret} {adaptor}({params}) {{ (void)env; {body} }}\n");
         self.aux_protos
             .push(format!("static {ret} {adaptor}({params});"));
         self.aux_defs.push(def);
@@ -2105,8 +2380,7 @@ impl<'a> Ctx<'a> {
             prelude.extend(frag.prelude);
             rendered.push(frag.code);
         }
-        let _ = ty;
-        let code = if matches!(callee_ty, Ty::FnPtr(_, _)) {
+        let call = if matches!(callee_ty, Ty::FnPtr(_, _)) {
             format!("{f}({})", rendered.join(", "))
         } else {
             format!(
@@ -2118,7 +2392,17 @@ impl<'a> Ctx<'a> {
                 }
             )
         };
-        Frag { prelude, code }
+        if matches!(self.resolve(ty), Ty::Unit) {
+            prelude.push(format!("{call};"));
+            return Frag {
+                prelude,
+                code: "(uint8_t)0".to_string(),
+            };
+        }
+        Frag {
+            prelude,
+            code: call,
+        }
     }
 
     /// Wrap a thin contract function pointer into the fat closure the C
@@ -2139,7 +2423,7 @@ impl<'a> Ctx<'a> {
             signature.push_str(&format!(", {param_ty} arg{index}"));
             args.push(format!("arg{index}"));
         }
-        let ret_ty = self.type_ref(ret);
+        let ret_ty = self.ret_type(ret);
         let adaptor = self.helper_symbol("Wrap", self.lambdas);
         self.lambdas += 1;
         let call = format!("(({thin_name})env)({})", args.join(", "));
@@ -2205,7 +2489,7 @@ impl<'a> Ctx<'a> {
         let saved_types = std::mem::take(&mut self.var_types);
         for (name, ty) in &params {
             let expr = if self.is_unit_ty(ty) {
-                "(void)0".to_string()
+                "(uint8_t)0".to_string()
             } else {
                 local(name)
             };
@@ -2222,7 +2506,7 @@ impl<'a> Ctx<'a> {
         }
         let saved_ret = self.current_ret.clone();
         self.current_ret = ret.clone();
-        let mut out = format!("static {} {fn_name}(void *env", self.type_ref(&ret));
+        let mut out = format!("static {} {fn_name}(void *env", self.ret_type(&ret));
         for (name, ty) in &params {
             let c_ty = if self.is_unit_ty(ty) {
                 "uint8_t".to_string()
@@ -2244,7 +2528,7 @@ impl<'a> Ctx<'a> {
                 }
                 if self.is_unit_ty(&ret) || is_void_expr(expr) {
                     if !frag.code.is_empty() {
-                        out.push_str(&format!("    {};\n", frag.code));
+                        out.push_str(&format!("    (void)({});\n", frag.code));
                     }
                     out.push_str("    return;\n");
                 } else {
@@ -3594,10 +3878,8 @@ impl<'a> Ctx<'a> {
                 let k = self.type_ref(&key);
                 let out = self.temp("has");
                 let karg = self.addr_temp(&mut prelude, &key, &rendered[0]);
-                prelude.push(format!(
-                    "bool {out} = lt_map_get(&{}, &{karg}) != NULL;",
-                    recv.code
-                ));
+                let src = self.container_temp(&mut prelude, &recv.code, &recv_ty, "map");
+                prelude.push(format!("bool {out} = lt_map_get(&{src}, &{karg}) != NULL;"));
                 let _ = k;
                 Frag { prelude, code: out }
             }

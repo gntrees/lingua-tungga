@@ -151,7 +151,7 @@ function rewriteHref(href, source, routes) {
     if (rel === "CHANGELOG.md") return `/changelog${suffix}`;
     if (rel === "editors/README.md") return `/editors${suffix}`;
     if (rel.startsWith("examples/")) return `${GitHub}/tree/main/${rel}${suffix}`;
-    if (rel === "PLAN.md" || rel.startsWith("engineering/")) return `${GitHub}/blob/main/${rel}${suffix}`;
+    if (rel.startsWith("engineering/")) return `${GitHub}/blob/main/${rel}${suffix}`;
     return `${GitHub}/blob/main/${rel}${suffix}`;
   }
 

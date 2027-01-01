@@ -1,6 +1,6 @@
 # Lingua Tungga — Language Specification v5.0 (Low-level types)
 
-Status: **v5.0 current specification — low-level types shipped in 0.17.0; import v5 and explicit `std` packages added in 0.18.0; opt-in `api abi` C ABI v1 added in 0.19.0.** This is the current specification per the approved [low-level types plan](design/low-level-types.md), which was implemented in phases through 0.17.0. v5 removes legacy `Int` and `Str` and dynamic `Decimal`, adds fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes. It builds on v4.0's checked arithmetic returning `Result<T, NumError>`, removal of `option.unwrap`/`result.unwrap`, and nested-pattern `match` exhaustiveness. The 0.18.0 release adds explicit `std` package imports (import v5), native packages and compiler plugins ([design/native-packages.md](design/native-packages.md)), and `lt verify` ([cli.md](cli.md), [formal verification design](../engineering/formal-verification-design.md)). The 0.19.0 release adds the opt-in `api abi` C ABI v1 refinement ([design/c-abi.md](design/c-abi.md)).
+Status: **v5.0 current specification — low-level types shipped in 0.17.0; import v5 and explicit `std` packages added in 0.18.0; opt-in `api abi` C ABI v1 added in 0.19.0.** This is the current specification per the approved [low-level types plan](design/low-level-types.md), which was implemented in phases through 0.17.0. v5 removes legacy `Int` and `Str` and dynamic `Decimal`, adds fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes. It builds on v4.0's checked arithmetic returning `Result<T, NumError>`, removal of `option.unwrap`/`result.unwrap`, and nested-pattern `match` exhaustiveness. The 0.18.0 release adds explicit `std` package imports (import v5), native packages and compiler plugins ([design/native-packages.md](design/native-packages.md)), and `lt verify` ([cli.md](cli.md), [formal verification design](../engineering/archive/formal-verification-design.md)). The 0.19.0 release adds the opt-in `api abi` C ABI v1 refinement ([design/c-abi.md](design/c-abi.md)).
 
 History: v4.0 is a breaking numeric redesign: arithmetic is checked and returns
 `Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match`
@@ -30,8 +30,8 @@ and explicit stdlib packages are in [`import-v5.md`](./import-v5.md) and §13/§
 dependency, manifest,
 and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in
-[`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
-[`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
+[`v2-decisions.md`](../engineering/archive/v2-decisions.md). Formal grammar:
+[`grammar.ebnf`](./grammar.ebnf). Project status: [`../engineering/status.md`](../engineering/status.md); historical plan: [`../engineering/archive/PLAN.md`](../engineering/archive/PLAN.md).
 
 Biggest change from v4.0: **low-level value types**. `Int` and `Str` are gone in favor of
 ten fixed-width integer types and five explicit text/byte types; `Decimal` is parameterized
@@ -1776,4 +1776,4 @@ The source forms are ghost-only and erased from generated libraries:
   step: ..., check: ... }`.
 
 Obligation semantics, statuses, receipts, and the verifier subset are defined
-in [`../engineering/formal-verification-design.md`](../engineering/formal-verification-design.md).
+in [`../engineering/archive/formal-verification-design.md`](../engineering/archive/formal-verification-design.md).

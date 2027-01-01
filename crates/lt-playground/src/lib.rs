@@ -160,6 +160,15 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
     if feature_file.feature.is_empty() {
         return Err("playground/features.toml has no [[feature]] entries".to_string());
     }
+    let mut known: BTreeSet<String> = BTreeSet::new();
+    for feature in &feature_file.feature {
+        if !known.insert(feature.id.clone()) {
+            return Err(format!(
+                "playground/features.toml lists feature id `{}` more than once",
+                feature.id
+            ));
+        }
+    }
 
     let curriculum_path = options.root.join("curriculum.toml");
     let curriculum_text = std::fs::read_to_string(&curriculum_path)
@@ -172,12 +181,14 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
 
     let mut cases = Vec::new();
     let mut seen_cases = BTreeMap::new();
+    let mut visited_dirs = BTreeSet::new();
     load_dir(
         &options.root.join("cases"),
         "",
         "run",
         &mut cases,
         &mut seen_cases,
+        &mut visited_dirs,
     )?;
     // `scripts/playground.sh` records every non-underscore `.lt` under `cases/`
     // whatever its sidecar `kind`, so freshness must use that same set.
@@ -188,6 +199,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         "diagnostic",
         &mut cases,
         &mut seen_cases,
+        &mut visited_dirs,
     )?;
     cases.sort_by(|a, b| a.id.cmp(&b.id));
 
@@ -231,7 +243,6 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         ));
     }
 
-    let known: BTreeSet<String> = feature_file.feature.iter().map(|f| f.id.clone()).collect();
     let mut covered: BTreeSet<String> = BTreeSet::new();
     for case in &cases {
         if !known.contains(&case.feature) {
@@ -415,24 +426,42 @@ fn load_dir(
     kind: &str,
     cases: &mut Vec<Case>,
     seen: &mut BTreeMap<String, PathBuf>,
+    visited: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     if !dir.is_dir() {
         return Ok(());
     }
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .collect();
+    let canonical =
+        std::fs::canonicalize(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    if !visited.insert(canonical) {
+        return Ok(());
+    }
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+        let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+        entries.push(entry.path());
+    }
     entries.sort();
 
     for path in entries {
-        if path.is_dir() {
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .unwrap_or("");
-            load_dir(&path, &format!("{prefix}{name}/"), kind, cases, seen)?;
+                .ok_or_else(|| format!("{}: invalid directory name", path.display()))?;
+            load_dir(
+                &path,
+                &format!("{prefix}{name}/"),
+                kind,
+                cases,
+                seen,
+                visited,
+            )?;
             continue;
         }
         if path.extension().and_then(|ext| ext.to_str()) != Some("lt") {
@@ -465,6 +494,13 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let meta_path = path.with_extension("toml");
+    if std::fs::symlink_metadata(&meta_path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(format!(
+            "{}: case metadata must not be a symlink",
+            meta_path.display()
+        ));
+    }
     let meta_text = std::fs::read_to_string(&meta_path).map_err(|error| {
         format!(
             "{}: {error} (every case needs a sidecar .toml)",
@@ -493,12 +529,22 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
     let mut helper_sources: Vec<(String, String)> = Vec::new();
     // Sibling `_name.lt` files exist only as import targets for this case.
     if let Some(dir) = path.parent() {
-        let mut helpers: Vec<PathBuf> = std::fs::read_dir(dir)
-            .map_err(|error| format!("{}: {error}", dir.display()))?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("lt"))
-            .collect();
+        let mut helpers: Vec<PathBuf> = Vec::new();
+        for entry in
+            std::fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?
+        {
+            let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+            let path = entry.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+                helpers.push(path);
+            }
+        }
         helpers.sort();
         for helper in helpers {
             let Some(name) = helper.file_name().and_then(|name| name.to_str()) else {
@@ -701,10 +747,22 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         // The contract is the only thing a consumer can name. A case that
         // declares `api` surface must therefore not leak the `*Impl` runtime
         // entry points into its Go example.
-        if declares_api(module) && names_runtime_impl(&go_usage) {
-            return Err(format!(
-                "{id}: the Go usage example names an `api` runtime implementation; call the public wrapper instead"
-            ));
+        if declares_api(module) {
+            let mut public_api_names = BTreeSet::new();
+            for function in module.functions.iter().filter(|item| item.is_api) {
+                public_api_names.insert(lt_emit_go::go::export_name(&function.name));
+            }
+            for strukt in module.structs.iter().filter(|item| item.is_api) {
+                public_api_names.insert(lt_emit_go::go::export_name(&strukt.name));
+            }
+            for enumeration in module.enums.iter().filter(|item| item.is_api) {
+                public_api_names.insert(lt_emit_go::go::export_name(&enumeration.name));
+            }
+            if names_runtime_impl(&go_usage, &public_api_names) {
+                return Err(format!(
+                    "{id}: the Go usage example names an `api` runtime implementation; call the public wrapper instead"
+                ));
+            }
         }
         usage.insert("go".to_string(), go_usage);
         usage.insert(
@@ -745,7 +803,7 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
 
 /// True when generated Go code names a runtime implementation identifier
 /// (`FooImpl`), not merely a word containing `Impl` such as `Imply`.
-fn names_runtime_impl(go_usage: &str) -> bool {
+fn names_runtime_impl(go_usage: &str, public_api_names: &BTreeSet<String>) -> bool {
     let bytes = go_usage.as_bytes();
     let mut index = 0;
     while index < bytes.len() {
@@ -804,7 +862,8 @@ fn names_runtime_impl(go_usage: &str) -> bool {
                 {
                     index += 1;
                 }
-                if go_usage[start..index].ends_with("Impl") {
+                let ident = &go_usage[start..index];
+                if ident.ends_with("Impl") && !public_api_names.contains(ident) {
                     return true;
                 }
             }
@@ -1012,16 +1071,17 @@ fn collect_expr(expr: &IrExpr, module: ModuleId, used: &mut BTreeSet<String>) {
 /// such a test cannot produce a runnable calling example.
 fn private_usage_ref(module: &lt_ir::IrModule, block: &IrBlock) -> Option<String> {
     block.stmts.iter().find_map(|stmt| match stmt {
-        IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
-            private_usage_expr(module, value)
+        IrStmt::Let { ty, value, .. } => {
+            private_usage_ty(module, ty).or_else(|| private_usage_expr(module, value))
         }
+        IrStmt::Assign { value, .. } => private_usage_expr(module, value),
         IrStmt::Return(value) => value
             .as_ref()
             .and_then(|value| private_usage_expr(module, value)),
         IrStmt::Break | IrStmt::Continue => None,
-        IrStmt::For { iter, body, .. } => {
-            private_usage_expr(module, iter).or_else(|| private_usage_ref(module, body))
-        }
+        IrStmt::For { ty, iter, body, .. } => private_usage_ty(module, ty)
+            .or_else(|| private_usage_expr(module, iter))
+            .or_else(|| private_usage_ref(module, body)),
         IrStmt::While { cond, body } => {
             private_usage_expr(module, cond).or_else(|| private_usage_ref(module, body))
         }
@@ -1123,52 +1183,68 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
         | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
         | IrExpr::Bool(_)
-        | IrExpr::EmptyCollection { .. }
         | IrExpr::Var(_) => None,
-        IrExpr::List { items, .. } => items
-            .iter()
-            .find_map(|item| private_usage_expr(module, item)),
-        IrExpr::DictLit { entries, .. } => entries.iter().find_map(|(key, value)| {
-            private_usage_expr(module, key).or_else(|| private_usage_expr(module, value))
+        IrExpr::EmptyCollection { ty } => private_usage_ty(module, ty),
+        IrExpr::List { items, ty } => private_usage_ty(module, ty).or_else(|| {
+            items
+                .iter()
+                .find_map(|item| private_usage_expr(module, item))
+        }),
+        IrExpr::DictLit { entries, ty } => private_usage_ty(module, ty).or_else(|| {
+            entries.iter().find_map(|(key, value)| {
+                private_usage_expr(module, key).or_else(|| private_usage_expr(module, value))
+            })
         }),
         IrExpr::OrdCmp { left, right, .. } => {
             private_usage_expr(module, left).or_else(|| private_usage_expr(module, right))
         }
-        IrExpr::CallValue { callee, args, .. } => private_usage_expr(module, callee)
+        IrExpr::CallValue {
+            callee, args, ty, ..
+        } => private_usage_ty(module, ty)
+            .or_else(|| private_usage_expr(module, callee))
             .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
-        IrExpr::MapFrom { entries, .. } => private_usage_expr(module, entries),
-        IrExpr::Json { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
+        IrExpr::MapFrom { entries, ty, .. } => {
+            private_usage_ty(module, ty).or_else(|| private_usage_expr(module, entries))
+        }
+        IrExpr::Json { args, ty, .. } => private_usage_ty(module, ty)
+            .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
         IrExpr::BindingRef {
             module: target,
             name,
-            ..
+            ty,
         } => {
             if *target == module.id {
                 if let Some(found) = private_value(module, name) {
                     return Some(found);
                 }
             }
-            None
+            private_usage_ty(module, ty)
         }
-        IrExpr::Field { base, .. } => private_usage_expr(module, base),
-        IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => {
-            private_usage_expr(module, value)
+        IrExpr::Field { base, ty, .. } => {
+            private_usage_ty(module, ty).or_else(|| private_usage_expr(module, base))
+        }
+        IrExpr::Upcast { value, ty, .. } | IrExpr::WrapFnPtr { value, ty } => {
+            private_usage_ty(module, ty).or_else(|| private_usage_expr(module, value))
         }
         IrExpr::StructNew {
             module: target,
             strukt,
             args,
-            ..
+            ty,
         } => {
             if *target == module.id {
                 if let Some(found) = private_kind(module, strukt) {
                     return Some(found);
                 }
             }
-            args.iter()
-                .find_map(|(_, arg)| private_usage_expr(module, arg))
+            private_usage_ty(module, ty).or_else(|| {
+                args.iter()
+                    .find_map(|(_, arg)| private_usage_expr(module, arg))
+            })
         }
-        IrExpr::NewVariant { target, args, .. } => {
+        IrExpr::NewVariant {
+            target, args, ty, ..
+        } => {
             if let VariantRef::Enum {
                 module: target,
                 name,
@@ -1180,12 +1256,14 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
                     }
                 }
             }
-            args.iter().find_map(|arg| private_usage_expr(module, arg))
+            private_usage_ty(module, ty)
+                .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg)))
         }
         IrExpr::FnCall {
             module: target,
             name,
             args,
+            ty,
             ..
         } => {
             if *target == module.id {
@@ -1193,20 +1271,25 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
                     return Some(found);
                 }
             }
-            args.iter().find_map(|arg| private_usage_expr(module, arg))
+            private_usage_ty(module, ty)
+                .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg)))
         }
         IrExpr::FnRef {
             module: target,
             name,
-            ..
+            ty,
         } => {
             if *target == module.id {
-                private_value(module, name)
-            } else {
-                None
+                if let Some(found) = private_value(module, name) {
+                    return Some(found);
+                }
             }
+            private_usage_ty(module, ty)
         }
-        IrExpr::Builtin { receiver, args, .. } => private_usage_expr(module, receiver)
+        IrExpr::Builtin {
+            receiver, args, ty, ..
+        } => private_usage_ty(module, ty)
+            .or_else(|| private_usage_expr(module, receiver))
             .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
         IrExpr::Expect { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {

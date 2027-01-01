@@ -353,13 +353,148 @@ fn match_pattern(pattern: &IrPattern, value: &Val, bindings: &mut Vec<(String, V
     }
 }
 
-fn display_value(v: &Val) -> String {
+fn display_ty_short(ty: &str) -> &str {
+    ty.rsplit("::").next().unwrap_or(ty)
+}
+
+fn find_ir_struct_decl<'a>(ir: &'a IrProgram, tag: &str) -> Option<&'a IrStruct> {
+    for module in &ir.modules {
+        for decl in &module.structs {
+            if named_tag(ir, module.id, &decl.name) == tag {
+                return Some(decl);
+            }
+        }
+    }
+    None
+}
+
+fn find_to_string_override(ir: &IrProgram, tag: &str) -> Option<(usize, usize)> {
+    for module in &ir.modules {
+        for (index, function) in module.functions.iter().enumerate() {
+            if function.name != "to_string" || !function.is_receiver {
+                continue;
+            }
+            if let Some(Ty::Named(name, _)) = function.params.first().map(|param| &param.ty) {
+                if named_tag(ir, module.id, &name.name) == tag {
+                    return Some((module.id, index));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn display_value(
+    rt: &mut dyn InterpRuntime,
+    ir: Option<&IrProgram>,
+    ctx: &mut CallCtx,
+    v: &Val,
+    depth: usize,
+) -> EvalResult<String> {
+    if depth > 128 {
+        return Ok(pretty(v));
+    }
+    if let (Some(ir), Val::Struct { ty, .. } | Val::Variant { ty, .. }) = (ir, v) {
+        let short = display_ty_short(ty);
+        if short != "Option" && short != "Result" {
+            if let Some((module, index)) = find_to_string_override(ir, ty) {
+                let rendered = call_ir_fn_index(rt, ir, module, index, vec![v.clone()], ctx)?;
+                return match rendered {
+                    Val::Str(s) => Ok(s),
+                    other => Ok(pretty(&other)),
+                };
+            }
+        }
+    }
     match v {
-        Val::Str(s) => s.clone(),
-        Val::Bool(b) => b.to_string(),
-        Val::Int(n) => n.to_string(),
-        Val::Fixed { value, .. } => value.to_string_radix10(),
-        _ => pretty(v),
+        Val::Str(s) => Ok(s.clone()),
+        Val::Bool(b) => Ok(b.to_string()),
+        Val::Int(n) => Ok(n.to_string()),
+        Val::Fixed { value, .. } => Ok(value.to_string_radix10()),
+        Val::Unit => Ok("()".to_string()),
+        Val::List(items) => {
+            let mut parts = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(display_value(rt, ir, ctx, item, depth + 1)?);
+            }
+            Ok(format!("List({})", parts.join(", ")))
+        }
+        Val::Map(entries) => {
+            let mut parts = Vec::with_capacity(entries.len());
+            for (key, item) in entries {
+                let key = display_value(rt, ir, ctx, key, depth + 1)?;
+                let item = display_value(rt, ir, ctx, item, depth + 1)?;
+                parts.push(format!("{key}: {item}"));
+            }
+            Ok(format!("Map({})", parts.join(", ")))
+        }
+        Val::Dict(entries) => {
+            let mut parts = Vec::with_capacity(entries.len());
+            for (key, item) in entries {
+                let key = display_value(rt, ir, ctx, key, depth + 1)?;
+                let item = display_value(rt, ir, ctx, item, depth + 1)?;
+                parts.push(format!("{key}: {item}"));
+            }
+            Ok(format!("Dict({})", parts.join(", ")))
+        }
+        Val::Set(items) => {
+            let mut parts = Vec::with_capacity(items.len());
+            for item in items {
+                parts.push(display_value(rt, ir, ctx, item, depth + 1)?);
+            }
+            Ok(format!("Set({})", parts.join(", ")))
+        }
+        Val::Struct { ty, fields } => {
+            let name = display_ty_short(ty).to_string();
+            if fields.is_empty() {
+                return Ok(name);
+            }
+            let ordered: Vec<(String, &Val)> = if let Some(ir) = ir {
+                match find_ir_struct_decl(ir, ty) {
+                    Some(decl) => decl
+                        .fields
+                        .iter()
+                        .filter_map(|field| {
+                            fields
+                                .get(&field.name)
+                                .map(|value| (field.name.clone(), value))
+                        })
+                        .collect(),
+                    None => fields.iter().map(|(k, v)| (k.clone(), v)).collect(),
+                }
+            } else {
+                fields.iter().map(|(k, v)| (k.clone(), v)).collect()
+            };
+            let mut parts = Vec::with_capacity(ordered.len());
+            for (key, item) in ordered {
+                let item = display_value(rt, ir, ctx, item, depth + 1)?;
+                parts.push(format!("{key}: {item}"));
+            }
+            Ok(format!("{name}({})", parts.join(", ")))
+        }
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } => {
+            let shown_ty = display_ty_short(ty);
+            if shown_ty == "Option" || shown_ty == "Result" {
+                if payload.is_empty() {
+                    return Ok(variant.clone());
+                }
+                let inner = display_value(rt, ir, ctx, &payload[0], depth + 1)?;
+                return Ok(format!("{variant}({inner})"));
+            }
+            if payload.is_empty() {
+                return Ok(format!("{shown_ty}.{variant}"));
+            }
+            let mut parts = Vec::with_capacity(payload.len());
+            for item in payload {
+                parts.push(display_value(rt, ir, ctx, item, depth + 1)?);
+            }
+            Ok(format!("{}.{}({})", shown_ty, variant, parts.join(", ")))
+        }
+        Val::Fn(_) | Val::IrFn(_) => Ok("<fn>".to_string()),
     }
 }
 
@@ -1385,7 +1520,7 @@ fn eval_ir_expr(
         IrExpr::Builtin {
             kind,
             receiver,
-            recv_ty: _,
+            recv_ty,
             args,
             ty,
         } => {
@@ -1394,7 +1529,7 @@ fn eval_ir_expr(
             for arg in args {
                 arg_vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
             }
-            eval_builtin(Some(ir), rt, kind, receiver_val, arg_vals, ty, ctx)
+            eval_builtin(Some(ir), rt, kind, receiver_val, recv_ty, arg_vals, ty, ctx)
         }
         IrExpr::Expect { name, args, .. } => {
             let mut vals = Vec::with_capacity(args.len());
@@ -1409,7 +1544,8 @@ fn eval_ir_expr(
         }
         IrExpr::ToStr { value, .. } => {
             let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
-            Ok(str_(&display_value(&v)))
+            let shown = display_value(rt, Some(ir), ctx, &v, 0)?;
+            Ok(str_(&shown))
         }
         IrExpr::Template { parts, exprs, .. } => {
             let mut out = String::new();
@@ -1417,7 +1553,8 @@ fn eval_ir_expr(
                 out.push_str(part);
                 if let Some(expr) = exprs.get(index) {
                     let v = eval_ir_expr(expr, env, rt, ir, module, ctx)?;
-                    out.push_str(&display_value(&v));
+                    let shown = display_value(rt, Some(ir), ctx, &v, 0)?;
+                    out.push_str(&shown);
                 }
             }
             Ok(str_(&out))
@@ -1660,11 +1797,13 @@ fn eval_ir_bin(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_builtin(
     ir: Option<&IrProgram>,
     rt: &mut dyn InterpRuntime,
     kind: &Builtin,
     receiver: Val,
+    recv_ty: &Ty,
     args: Vec<Val>,
     ty: &Ty,
     ctx: &mut CallCtx,
@@ -1803,12 +1942,22 @@ fn eval_builtin(
         Builtin::TextConvert { from, to } => match receiver {
             Val::Str(s) => {
                 let non_ascii = |text: &str| text.chars().any(|ch| ch as u32 > 0x7F);
-                let invalid = (matches!(from, lt_hir::TextType::Ascii) && non_ascii(&s))
-                    || (matches!(to, lt_hir::TextType::Ascii) && non_ascii(&s));
-                if invalid {
-                    Ok(none())
+                let decoded = if matches!(from, lt_hir::TextType::Utf16) {
+                    std::char::decode_utf16(s.encode_utf16())
+                        .collect::<Result<String, _>>()
+                        .ok()
                 } else {
-                    Ok(some(str_(&s)))
+                    Some(s.clone())
+                };
+                let invalid_from = matches!(from, lt_hir::TextType::Ascii) && non_ascii(&s);
+                match decoded {
+                    Some(text)
+                        if !(invalid_from
+                            || (matches!(to, lt_hir::TextType::Ascii) && non_ascii(&text))) =>
+                    {
+                        Ok(some(str_(&text)))
+                    }
+                    _ => Ok(none()),
                 }
             }
             other => Err(format!(
@@ -1817,7 +1966,42 @@ fn eval_builtin(
             )),
         },
         Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => Ok(receiver),
-        _ => eval_builtin_method(ir, rt, kind, receiver, args, ctx),
+        _ => eval_builtin_method(ir, rt, kind, receiver, recv_ty, args, ctx),
+    }
+}
+
+fn text_kind(recv_ty: &Ty) -> Option<lt_hir::TextType> {
+    match recv_ty {
+        Ty::Text(kind) => Some(*kind),
+        _ => None,
+    }
+}
+
+fn text_unit_fixed(kind: lt_hir::TextType) -> FixedInt {
+    match kind {
+        lt_hir::TextType::Ascii => FixedInt::U8,
+        lt_hir::TextType::Utf16 => FixedInt::U16,
+        lt_hir::TextType::Utf8 | lt_hir::TextType::Utf32 => FixedInt::U32,
+    }
+}
+
+fn text_units(value: &str, kind: lt_hir::TextType) -> Vec<u32> {
+    match kind {
+        lt_hir::TextType::Utf16 => value.encode_utf16().map(u32::from).collect::<Vec<_>>(),
+        _ => value.chars().map(|ch| ch as u32).collect(),
+    }
+}
+
+fn text_units_string(kind: lt_hir::TextType, units: &[u32]) -> String {
+    match kind {
+        lt_hir::TextType::Utf16 => {
+            let code_units: Vec<u16> = units.iter().map(|unit| *unit as u16).collect();
+            String::from_utf16_lossy(&code_units)
+        }
+        _ => units
+            .iter()
+            .filter_map(|unit| char::from_u32(*unit))
+            .collect(),
     }
 }
 
@@ -1826,6 +2010,7 @@ fn eval_builtin_method(
     rt: &mut dyn InterpRuntime,
     kind: &Builtin,
     receiver: Val,
+    recv_ty: &Ty,
     args: Vec<Val>,
     ctx: &mut CallCtx,
 ) -> EvalResult<Val> {
@@ -1837,11 +2022,15 @@ fn eval_builtin_method(
     match kind {
         TextIndex => {
             let idx = args.first().and_then(numeric_i128_local).unwrap_or(-1);
+            let kind = text_kind(recv_ty).unwrap_or(lt_hir::TextType::Utf8);
             match receiver {
                 Val::Str(s) => {
                     if idx >= 0 {
-                        let ch = s.chars().nth(idx as usize);
-                        Ok(ch.map(|c| some(str_(&c.to_string()))).unwrap_or_else(none))
+                        let units = text_units(&s, kind);
+                        Ok(units
+                            .get(idx as usize)
+                            .map(|unit| some(str_(&text_units_string(kind, &[*unit]))))
+                            .unwrap_or_else(none))
                     } else {
                         Ok(none())
                     }
@@ -1849,10 +2038,77 @@ fn eval_builtin_method(
                 _ => Err("indexing expects List, Map, Dict, or Utf8".to_string()),
             }
         }
-        TextLen | StrLen => call_method_named(rt, receiver, "len", &args, ctx),
-        TextGet => call_method_named(rt, receiver, "get", &args, ctx),
-        TextChars | StrChars => call_method_named(rt, receiver, "chars", &args, ctx),
-        TextSlice | StrSlice => call_method_named(rt, receiver, "slice", &args, ctx),
+        TextLen => {
+            expect_arg(&args, 0, "len")?;
+            let kind = text_kind(recv_ty).unwrap_or(lt_hir::TextType::Utf8);
+            match receiver {
+                Val::Str(s) => Ok(fixed_value(
+                    FixedInt::U64,
+                    text_units(&s, kind).len() as u128,
+                )),
+                _ => Err("len() expects text".to_string()),
+            }
+        }
+        TextGet => {
+            expect_arg(&args, 1, "get")?;
+            let idx = numeric_i128_local(&args[0]).unwrap_or(-1);
+            let kind = text_kind(recv_ty).unwrap_or(lt_hir::TextType::Utf8);
+            match receiver {
+                Val::Str(s) => {
+                    if idx < 0 {
+                        return Ok(none());
+                    }
+                    let units = text_units(&s, kind);
+                    let Some(unit) = units.get(idx as usize) else {
+                        return Ok(none());
+                    };
+                    Ok(some(fixed_value(text_unit_fixed(kind), *unit as u128)))
+                }
+                _ => Err("get() expects text".to_string()),
+            }
+        }
+        TextChars => {
+            expect_arg(&args, 0, "chars")?;
+            let kind = text_kind(recv_ty).unwrap_or(lt_hir::TextType::Utf8);
+            match receiver {
+                Val::Str(s) => Ok(Val::List(
+                    text_units(&s, kind)
+                        .into_iter()
+                        .map(|unit| str_(&text_units_string(kind, &[unit])))
+                        .collect(),
+                )),
+                _ => Err("chars() expects text".to_string()),
+            }
+        }
+        TextSlice => {
+            expect_arg(&args, 2, "slice")?;
+            let kind = text_kind(recv_ty).unwrap_or(lt_hir::TextType::Utf8);
+            match receiver {
+                Val::Str(s) => {
+                    let start = numeric_i128_local(&args[0])
+                        .ok_or_else(|| "slice() start expects Int".to_string())?;
+                    let end = numeric_i128_local(&args[1])
+                        .ok_or_else(|| "slice() end expects Int".to_string())?;
+                    let units = text_units(&s, kind);
+                    let len = units.len() as i128;
+                    let mut from = if start < 0 { start + len } else { start };
+                    let mut to = if end < 0 { end + len } else { end };
+                    from = from.clamp(0, len);
+                    to = to.clamp(0, len);
+                    if from > to {
+                        from = to;
+                    }
+                    Ok(str_(&text_units_string(
+                        kind,
+                        &units[from as usize..to as usize],
+                    )))
+                }
+                _ => Err("slice() expects text".to_string()),
+            }
+        }
+        StrLen => call_method_named(rt, receiver, "len", &args, ctx),
+        StrChars => call_method_named(rt, receiver, "chars", &args, ctx),
+        StrSlice => call_method_named(rt, receiver, "slice", &args, ctx),
         StrTrim => call_method_named(rt, receiver, "trim", &args, ctx),
         StrTrimIndent => call_method_named(rt, receiver, "trim_indent", &args, ctx),
         StrLower => call_method_named(rt, receiver, "lower", &args, ctx),
@@ -1865,8 +2121,8 @@ fn eval_builtin_method(
         StrParseInt => call_method_named(rt, receiver, "parse_int", &args, ctx),
         StrParseDecimal => call_method_named(rt, receiver, "parse_decimal", &args, ctx),
         StrChar => call_method_named(rt, receiver, "get", &args, ctx),
-        ListLen => call_method_named(rt, receiver, "len", &args, ctx),
-        ListGet => call_method_named(rt, receiver, "get", &args, ctx),
+        ListLen | ArrayLen => call_method_named(rt, receiver, "len", &args, ctx),
+        ListGet | ArrayGet => call_method_named(rt, receiver, "get", &args, ctx),
         ListPush | ListPushMut => call_method_named(rt, receiver, "push", &args, ctx),
         ListPop => call_method_named(rt, receiver, "pop", &args, ctx),
         ListMap => call_method_named(rt, receiver, "map", &args, ctx),

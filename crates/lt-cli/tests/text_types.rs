@@ -93,7 +93,7 @@ fn manifest_maps_text_types_per_target() {
     let expectations = [
         (
             "ts",
-            ["string", "string", "string", "string", "Uint8Array"],
+            ["string", "string", "string", "string", "lt.Bytes"],
             "echoUtf8",
             "convUtf8Utf16",
             "lt.Opt<string>",
@@ -115,22 +115,22 @@ fn manifest_maps_text_types_per_target() {
         (
             "c",
             ["lt_ascii", "lt_utf8", "lt_utf16", "lt_utf32", "lt_bytes"],
-            "text_boundary_echo_utf8",
-            "text_boundary_conv_utf8_utf16",
+            "text__boundary_echo__utf8",
+            "text__boundary_conv__utf8__utf16",
             "Lt_o_utf16",
         ),
         (
             "rs",
             [
-                "lt::Ascii",
-                "lt::Utf8",
-                "lt::Utf16",
-                "lt::Utf32",
-                "lt::Bytes",
+                "crate::lt::Ascii",
+                "crate::lt::Utf8",
+                "crate::lt::Utf16",
+                "crate::lt::Utf32",
+                "crate::lt::Bytes",
             ],
             "echo_utf8",
             "conv_utf8_utf16",
-            "Option<lt::Utf16>",
+            "Option<crate::lt::Utf16>",
         ),
     ];
     for (target, field_tys, echo_name, conv_name, conv_ret) in expectations {
@@ -232,7 +232,7 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
     assert!(header.contains("lt_utf16 c;"), "{header}");
     assert!(header.contains("lt_utf32 d;"), "{header}");
     assert!(
-        header.contains("lt_utf8 text_boundary_echo_utf8(lt_utf8 l_u);"),
+        header.contains("lt_utf8 text__boundary_echo__utf8(lt_utf8 l_u);"),
         "{header}"
     );
     let gen = emitted(&out, "c/lt_gen.c");
@@ -260,18 +260,18 @@ int main(void) {
     lt_utf8 u = utf8_from_cstr("ok");
     assert(u.len == 2 && strcmp(utf8_to_cstr(u), "ok") == 0);
     lt_utf8 nul = lt_utf8_lit("a\0b", 3);
-    lt_utf8 echoed = text_boundary_echo_utf8(nul);
+    lt_utf8 echoed = text__boundary_echo__utf8(nul);
     assert(echoed.len == 3 && echoed.data[1] == 0);
     const uint8_t bad_utf8[1] = { 0xff };
-    lt_utf8 fixed = text_boundary_echo_utf8((lt_utf8){ bad_utf8, 1 });
+    lt_utf8 fixed = text__boundary_echo__utf8((lt_utf8){ bad_utf8, 1 });
     assert(fixed.len == 3 && fixed.data[0] == 0xef && fixed.data[1] == 0xbf && fixed.data[2] == 0xbd);
     uint16_t units[1] = { 0xD800 };
-    text_boundary_echo_utf16((lt_utf16){ units, 1 });
+    text__boundary_echo__utf16((lt_utf16){ units, 1 });
     lt_utf32 pts = { (const uint32_t[]){ 0xD800 }, 1 };
-    lt_utf32 pfixed = text_boundary_echo_utf32(pts);
+    lt_utf32 pfixed = text__boundary_echo__utf32(pts);
     assert(pfixed.len == 1 && pfixed.data[0] == 0xFFFD);
     const uint8_t bad_ascii[2] = { 0x80, 'A' };
-    lt_ascii mapped = text_boundary_echo_ascii((lt_ascii){ bad_ascii, 2 });
+    lt_ascii mapped = text__boundary_echo__ascii((lt_ascii){ bad_ascii, 2 });
     assert(mapped.len == 2 && mapped.data[0] == '?' && mapped.data[1] == 'A');
     return 0;
 }

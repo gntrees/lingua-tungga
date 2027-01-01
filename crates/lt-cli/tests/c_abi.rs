@@ -259,17 +259,17 @@ int main(void) {
     assert(LT_ABI_ERR == 1);
 
     int64_t picked = 0;
-    assert(lt_abi_c_abi_pick(42, &picked) == LT_ABI_OK && picked == 42);
-    assert(lt_abi_c_abi_pick(42, NULL) == LT_ABI_ERR_INVALID_POINTER);
-    assert(lt_abi_c_abi_ping() == LT_ABI_OK);
+    assert(lt_abi_c__abi_pick(42, &picked) == LT_ABI_OK && picked == 42);
+    assert(lt_abi_c__abi_pick(42, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_ping() == LT_ABI_OK);
 
     int64_t ok = 0;
     lt_num_error err = LT_NUM_OVERFLOW;
-    assert(lt_abi_c_abi_checked_add(2, 3, &ok, &err) == LT_ABI_OK && ok == 5);
-    assert(lt_abi_c_abi_checked_add(INT64_MAX, 1, &ok, &err) == LT_ABI_ERR &&
+    assert(lt_abi_c__abi_checked__add(2, 3, &ok, &err) == LT_ABI_OK && ok == 5);
+    assert(lt_abi_c__abi_checked__add(INT64_MAX, 1, &ok, &err) == LT_ABI_ERR &&
            err == LT_NUM_OVERFLOW);
-    assert(lt_abi_c_abi_checked_add(1, 2, NULL, &err) == LT_ABI_ERR_INVALID_POINTER);
-    assert(lt_abi_c_abi_checked_add(1, 2, &ok, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_checked__add(1, 2, NULL, &err) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_checked__add(1, 2, &ok, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
     lt_ctx *ctx = lt_ctx_new();
     assert(ctx != NULL);
@@ -277,140 +277,140 @@ int main(void) {
     lt_ctx_free(NULL);
 
     lt_utf8 out = {0};
-    assert(lt_abi_c_abi_none_text(&out, NULL) == LT_ABI_ERR_INVALID_POINTER);
-    assert(lt_abi_c_abi_none_text(NULL, ctx) == LT_ABI_ERR_INVALID_POINTER);
-    assert(lt_abi_c_abi_none_text(&out, ctx) == LT_ABI_NONE);
+    assert(lt_abi_c__abi_none__text(&out, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_none__text(NULL, ctx) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_none__text(&out, ctx) == LT_ABI_NONE);
 
     lt_utf8 bad = { (const uint8_t *)"\xff", 1 };
-    assert(lt_abi_c_abi_some_text(bad, &out, ctx) == LT_ABI_ERR_INVALID_UTF8);
+    assert(lt_abi_c__abi_some__text(bad, &out, ctx) == LT_ABI_ERR_INVALID_UTF8);
     lt_utf8 badptr = { NULL, 1 };
-    assert(lt_abi_c_abi_some_text(badptr, &out, ctx) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_some__text(badptr, &out, ctx) == LT_ABI_ERR_INVALID_POINTER);
 
     lt_utf8 good = { (const uint8_t *)"ada", 3 };
-    assert(lt_abi_c_abi_some_text(good, &out, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_some__text(good, &out, ctx) == LT_ABI_OK);
     assert(out.len == 5 && memcmp(out.data, "[ada]", 5) == 0);
 
     lt_utf8 ok_text = {0}, err_text = {0};
-    assert(lt_abi_c_abi_greet(good, &ok_text, &err_text, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_greet(good, &ok_text, &err_text, ctx) == LT_ABI_OK);
     assert(ok_text.len == 6 && memcmp(ok_text.data, "hi ada", 6) == 0);
     lt_utf8 keep = ok_text;
-    assert(lt_abi_c_abi_greet(good, &ok_text, &err_text, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_greet(good, &ok_text, &err_text, ctx) == LT_ABI_OK);
     assert(keep.len == 6 && memcmp(keep.data, "hi ada", 6) == 0);
 
-    assert(lt_abi_c_abi_split(true, good, &ok_text, &err_text, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_split(true, good, &ok_text, &err_text, ctx) == LT_ABI_OK);
     assert(ok_text.len == 6 && memcmp(ok_text.data, "ok ada", 6) == 0);
-    assert(lt_abi_c_abi_split(false, good, &ok_text, &err_text, ctx) == LT_ABI_ERR);
+    assert(lt_abi_c__abi_split(false, good, &ok_text, &err_text, ctx) == LT_ABI_ERR);
     assert(err_text.len == 7 && memcmp(err_text.data, "bad ada", 7) == 0);
-    assert(lt_abi_c_abi_split(true, bad, &ok_text, &err_text, ctx) ==
+    assert(lt_abi_c__abi_split(true, bad, &ok_text, &err_text, ctx) ==
            LT_ABI_ERR_INVALID_UTF8);
 
     lt_num_error num_err = LT_NUM_OVERFLOW;
-    assert(lt_abi_c_abi_text_or_num(true, good, &ok_text, &num_err, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_text__or__num(true, good, &ok_text, &num_err, ctx) == LT_ABI_OK);
     assert(ok_text.len == 3 && memcmp(ok_text.data, "ada", 3) == 0);
-    assert(lt_abi_c_abi_text_or_num(false, good, &ok_text, &num_err, ctx) == LT_ABI_ERR);
+    assert(lt_abi_c__abi_text__or__num(false, good, &ok_text, &num_err, ctx) == LT_ABI_ERR);
     assert(num_err == LT_NUM_OVERFLOW);
 
     bool overflow = false;
-    assert(lt_abi_c_abi_is_overflow(LT_NUM_OVERFLOW, &overflow) == LT_ABI_OK && overflow);
-    assert(lt_abi_c_abi_is_overflow(LT_NUM_DIVISION_BY_ZERO, &overflow) == LT_ABI_OK && !overflow);
-    assert(lt_abi_c_abi_is_overflow((lt_num_error)99, &overflow) == LT_ABI_ERR_INVALID_TAG);
+    assert(lt_abi_c__abi_is__overflow(LT_NUM_OVERFLOW, &overflow) == LT_ABI_OK && overflow);
+    assert(lt_abi_c__abi_is__overflow(LT_NUM_DIVISION_BY_ZERO, &overflow) == LT_ABI_OK && !overflow);
+    assert(lt_abi_c__abi_is__overflow((lt_num_error)99, &overflow) == LT_ABI_ERR_INVALID_TAG);
 
     lt_ctx_reset(ctx);
-    assert(lt_abi_c_abi_some_text(good, &out, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_some__text(good, &out, ctx) == LT_ABI_OK);
     assert(out.len == 5 && memcmp(out.data, "[ada]", 5) == 0);
 
-    lt_abi_c_abi_Color color = { .tag = 0 };
-    assert(lt_abi_c_abi_color_code(color, &ok) == LT_ABI_OK && ok == 0);
+    lt_abi_c__abi_Color color = { .tag = 0 };
+    assert(lt_abi_c__abi_color__code(color, &ok) == LT_ABI_OK && ok == 0);
     color.tag = 1;
     color.u.Green = 9;
-    assert(lt_abi_c_abi_color_code(color, &ok) == LT_ABI_OK && ok == 9);
-    lt_abi_c_abi_Color invalid_color = { .tag = 7, .u = {0} };
-    assert(lt_abi_c_abi_color_code(invalid_color, &ok) == LT_ABI_ERR_INVALID_TAG);
+    assert(lt_abi_c__abi_color__code(color, &ok) == LT_ABI_OK && ok == 9);
+    lt_abi_c__abi_Color invalid_color = { .tag = 7, .u = {0} };
+    assert(lt_abi_c__abi_color__code(invalid_color, &ok) == LT_ABI_ERR_INVALID_TAG);
 
-    lt_abi_c_abi_Choice choice;
+    lt_abi_c__abi_Choice choice;
     memset(&choice, 0, sizeof(choice));
     choice.label = (lt_utf8){ (const uint8_t *)"x", 1 };
     choice.flag = true;
     choice.color.tag = 0;
     choice.maybe.tag = 0;
-    assert(lt_abi_c_abi_check_choice(choice, &ok) == LT_ABI_OK && ok == 1);
+    assert(lt_abi_c__abi_check__choice(choice, &ok) == LT_ABI_OK && ok == 1);
     choice.color.tag = 9;
-    assert(lt_abi_c_abi_check_choice(choice, &ok) == LT_ABI_ERR_INVALID_TAG);
+    assert(lt_abi_c__abi_check__choice(choice, &ok) == LT_ABI_ERR_INVALID_TAG);
     choice.color.tag = 0;
     unsigned char raw_bool = 2;
     memcpy(&choice.flag, &raw_bool, 1);
-    assert(lt_abi_c_abi_check_choice(choice, &ok) == LT_ABI_ERR_INVALID_BOOL);
+    assert(lt_abi_c__abi_check__choice(choice, &ok) == LT_ABI_ERR_INVALID_BOOL);
 
     int sentinel = 1;
-    lt_abi_c_abi_Counter handle = &sentinel;
-    lt_abi_c_abi_Counter got = NULL;
-    assert(lt_abi_c_abi_some_handle(handle, &got) == LT_ABI_OK && got == handle);
-    assert(lt_abi_c_abi_some_handle(NULL, &got) == LT_ABI_ERR_INVALID_HANDLE);
-    assert(lt_abi_c_abi_none_handle(&got) == LT_ABI_NONE);
-    assert(lt_abi_c_abi_none_handle(NULL) == LT_ABI_ERR_INVALID_POINTER);
+    lt_abi_c__abi_Counter handle = &sentinel;
+    lt_abi_c__abi_Counter got = NULL;
+    assert(lt_abi_c__abi_some__handle(handle, &got) == LT_ABI_OK && got == handle);
+    assert(lt_abi_c__abi_some__handle(NULL, &got) == LT_ABI_ERR_INVALID_HANDLE);
+    assert(lt_abi_c__abi_none__handle(&got) == LT_ABI_NONE);
+    assert(lt_abi_c__abi_none__handle(NULL) == LT_ABI_ERR_INVALID_POINTER);
 
-    lt_abi_c_abi_Callback cb = { .f = twice, .maybe = { .tag = 0 } };
+    lt_abi_c__abi_Callback cb = { .f = twice, .maybe = { .tag = 0 } };
     int64_t cb_out = 0;
-    assert(lt_abi_c_abi_apply_cb(cb, 21, &cb_out) == LT_ABI_OK && cb_out == 42);
+    assert(lt_abi_c__abi_apply__cb(cb, 21, &cb_out) == LT_ABI_OK && cb_out == 42);
     cb.f = NULL;
-    assert(lt_abi_c_abi_apply_cb(cb, 21, &cb_out) == LT_ABI_ERR_INVALID_FNPTR);
+    assert(lt_abi_c__abi_apply__cb(cb, 21, &cb_out) == LT_ABI_ERR_INVALID_FNPTR);
     lt_abi_o_fp_i64_i64 optf = { .tag = 1, .value = twice };
     int64_t opt_out = 0;
-    assert(lt_abi_c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 8);
+    assert(lt_abi_c__abi_call__opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 8);
     optf.tag = 0;
-    assert(lt_abi_c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 0);
+    assert(lt_abi_c__abi_call__opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 0);
     optf.tag = 1;
     optf.value = NULL;
-    assert(lt_abi_c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_FNPTR);
+    assert(lt_abi_c__abi_call__opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_FNPTR);
     optf.tag = 5;
-    assert(lt_abi_c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_TAG);
+    assert(lt_abi_c__abi_call__opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_TAG);
 
-    lt_abi_c_abi_Grid grid = { .cells = { .v = { 3, 4 } } };
-    assert(lt_abi_c_abi_grid_sum(grid, &ok, &err) == LT_ABI_OK && ok == 7);
+    lt_abi_c__abi_Grid grid = { .cells = { .v = { 3, 4 } } };
+    assert(lt_abi_c__abi_grid__sum(grid, &ok, &err) == LT_ABI_OK && ok == 7);
 
-    lt_abi_c_abi_Marker marker = {0};
-    assert(lt_abi_c_abi_marker_id(marker, &ok) == LT_ABI_OK && ok == 0);
-    assert(lt_abi_c_abi_marker_id(marker, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    lt_abi_c__abi_Marker marker = {0};
+    assert(lt_abi_c__abi_marker__id(marker, &ok) == LT_ABI_OK && ok == 0);
+    assert(lt_abi_c__abi_marker__id(marker, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
-    lt_abi_c_abi_Combo pair = { .tag = 0, .u = { .Mix = { .value0 = 7, .value1 = true } } };
+    lt_abi_c__abi_Combo pair = { .tag = 0, .u = { .Mix = { .value0 = 7, .value1 = true } } };
     bool pair_ok = false;
-    assert(lt_abi_c_abi_pair_flag(pair, &pair_ok) == LT_ABI_OK && pair_ok);
+    assert(lt_abi_c__abi_pair__flag(pair, &pair_ok) == LT_ABI_OK && pair_ok);
     pair.u.Mix.value1 = false;
-    assert(lt_abi_c_abi_pair_flag(pair, &pair_ok) == LT_ABI_OK && !pair_ok);
+    assert(lt_abi_c__abi_pair__flag(pair, &pair_ok) == LT_ABI_OK && !pair_ok);
     unsigned char bad_pair_bool = 2;
     memcpy(&pair.u.Mix.value1, &bad_pair_bool, 1);
-    assert(lt_abi_c_abi_pair_flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_BOOL);
+    assert(lt_abi_c__abi_pair__flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_BOOL);
     pair.tag = 9;
-    assert(lt_abi_c_abi_pair_flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_TAG);
+    assert(lt_abi_c__abi_pair__flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_TAG);
 
     uint16_t lone_surrogate = 0xD800;
     lt_utf16 utf16_value = { &lone_surrogate, 1 };
     bool utf16_ok = false;
-    assert(lt_abi_c_abi_accept_utf16(utf16_value, &utf16_ok) == LT_ABI_OK && utf16_ok);
+    assert(lt_abi_c__abi_accept__utf16(utf16_value, &utf16_ok) == LT_ABI_OK && utf16_ok);
 
-    lt_abi_c_abi_Price price = {
+    lt_abi_c__abi_Price price = {
         .amount = { .coef = 150 },
         .label = { (const uint8_t *)"p", 1 },
     };
-    lt_abi_c_abi_Price echoed = {0};
-    assert(lt_abi_c_abi_price_echo(price, &echoed, ctx) == LT_ABI_OK);
+    lt_abi_c__abi_Price echoed = {0};
+    assert(lt_abi_c__abi_price__echo(price, &echoed, ctx) == LT_ABI_OK);
     assert(echoed.amount.coef == 150 && echoed.label.len == 1);
-    lt_abi_c_abi_Price no_ctx = {0};
-    assert(lt_abi_c_abi_price_echo(price, &no_ctx, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    lt_abi_c__abi_Price no_ctx = {0};
+    assert(lt_abi_c__abi_price__echo(price, &no_ctx, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
-    assert(lt_abi_c_abi_pick(0, &picked) == LT_ABI_OK && picked == 0);
+    assert(lt_abi_c__abi_pick(0, &picked) == LT_ABI_OK && picked == 0);
     lt_utf8 echoed_text = {0};
-    assert(lt_abi_c_abi_echo(good, &echoed_text, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_echo(good, &echoed_text, ctx) == LT_ABI_OK);
     assert(echoed_text.len == 3 && memcmp(echoed_text.data, "ada", 3) == 0);
-    assert(lt_abi_c_abi_echo(good, &echoed_text, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    assert(lt_abi_c__abi_echo(good, &echoed_text, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
     lt_utf8 json_in = { (const uint8_t *)"[1,2]", 5 };
     lt_utf8 json_out = {0};
-    assert(lt_abi_c_abi_json_roundtrip(json_in, &json_out, ctx) == LT_ABI_OK);
+    assert(lt_abi_c__abi_json__roundtrip(json_in, &json_out, ctx) == LT_ABI_OK);
     assert(json_out.len == 5 && memcmp(json_out.data, "[1,2]", 5) == 0);
     bool same = false;
-    assert(lt_abi_c_abi_same_opt(true, &same) == LT_ABI_OK && same);
-    assert(lt_abi_c_abi_same_opt(false, &same) == LT_ABI_OK && same);
+    assert(lt_abi_c__abi_same__opt(true, &same) == LT_ABI_OK && same);
+    assert(lt_abi_c__abi_same__opt(false, &same) == LT_ABI_OK && same);
 
     lt_ctx_reset(ctx);
     lt_ctx_free(ctx);
@@ -429,28 +429,28 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
 
     let header = emitted(&c_dir, "lt_abi.h");
     assert!(!header.contains("lt_runtime.h"), "{header}");
-    assert!(header.contains("lt_abi_o_h_c_abi_Counter"), "{header}");
+    assert!(header.contains("lt_abi_o_h_c__abi_Counter"), "{header}");
     assert!(header.contains("lt_abi_o_fp_i64_i64"), "{header}");
     assert!(
-        header.contains("typedef void * lt_abi_c_abi_Counter;"),
+        header.contains("typedef void * lt_abi_c__abi_Counter;"),
         "{header}"
     );
     assert!(
         header.contains(
-            "lt_status lt_abi_c_abi_greet(lt_utf8 l_s, lt_utf8 *out_ok, lt_utf8 *out_err, lt_ctx *ctx);"
+            "lt_status lt_abi_c__abi_greet(lt_utf8 l_s, lt_utf8 *out_ok, lt_utf8 *out_err, lt_ctx *ctx);"
         ),
         "{header}"
     );
     assert!(
-        !header.contains("lt_status c_abi_greet"),
+        !header.contains("lt_status c__abi_greet"),
         "unprefixed ABI symbol in {header}"
     );
     assert!(
-        !header.contains("lt_status lt_abi_c_abi_some_counter"),
+        !header.contains("lt_status lt_abi_c__abi_some_counter"),
         "unexpected symbol in {header}"
     );
     let source = emitted(&c_dir, "lt_abi.c");
-    assert!(source.contains("LtAbiImpl_c_abi_echo("), "{source}");
+    assert!(source.contains("LtAbiImpl_c__abi_echo("), "{source}");
     assert!(!source.contains("lt_abi_impl_"), "{source}");
     assert!(source.contains("LtAbiEq_"), "{source}");
     assert!(!source.contains("LtEq_"), "{source}");
@@ -468,7 +468,7 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["name"] == "lt_abi_c_abi_Color")
+        .find(|item| item["name"] == "lt_abi_c__abi_Color")
         .unwrap();
     let green_layout = color_layout["variants"]
         .as_array()
@@ -479,15 +479,15 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
     assert_eq!(green_layout["payload"][0]["name"], "Green");
     let checks = layout_checks(&layout);
     assert!(
-        checks.contains("offsetof(lt_abi_c_abi_Color, u.Green) == 8"),
+        checks.contains("offsetof(lt_abi_c__abi_Color, u.Green) == 8"),
         "enum payload offset check missing:\n{checks}"
     );
     assert!(
-        checks.contains("offsetof(lt_abi_c_abi_Combo, u.Mix.value0) == 8"),
+        checks.contains("offsetof(lt_abi_c__abi_Combo, u.Mix.value0) == 8"),
         "multi-field enum payload offset check missing:\n{checks}"
     );
     assert!(
-        checks.contains("offsetof(lt_abi_c_abi_Combo, u.Mix.value1) == 16"),
+        checks.contains("offsetof(lt_abi_c__abi_Combo, u.Mix.value1) == 16"),
         "multi-field enum payload offset check missing:\n{checks}"
     );
     std::fs::write(dir.join("layout_checks.inc"), checks).unwrap();
@@ -608,7 +608,7 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
         std::fs::write(
             &both,
             format!(
-                "{headers}#include <assert.h>\nint main(void) {{\n    int64_t picked = 0;\n    assert(lt_abi_c_abi_pick(7, &picked) == LT_ABI_OK && picked == 7);\n    return 0;\n}}\n"
+                "{headers}#include <assert.h>\nint main(void) {{\n    int64_t picked = 0;\n    assert(lt_abi_c__abi_pick(7, &picked) == LT_ABI_OK && picked == 7);\n    return 0;\n}}\n"
             ),
         )
         .unwrap();
@@ -781,10 +781,10 @@ fn c_abi_unit_payload_operations_compile_and_run() {
 #include <assert.h>
 int main(void) {
     bool out = false;
-    assert(lt_abi_unit_abi_opt_probe(true, &out) == LT_ABI_OK && out);
-    assert(lt_abi_unit_abi_opt_probe(false, &out) == LT_ABI_OK && !out);
-    assert(lt_abi_unit_abi_try_probe(true, &out) == LT_ABI_OK && out);
-    assert(lt_abi_unit_abi_try_probe(false, &out) == LT_ABI_OK && !out);
+    assert(lt_abi_unit__abi_opt__probe(true, &out) == LT_ABI_OK && out);
+    assert(lt_abi_unit__abi_opt__probe(false, &out) == LT_ABI_OK && !out);
+    assert(lt_abi_unit__abi_try__probe(true, &out) == LT_ABI_OK && out);
+    assert(lt_abi_unit__abi_try__probe(false, &out) == LT_ABI_OK && !out);
     return 0;
 }
 "#,

@@ -1934,3 +1934,231 @@ fn check_rejects_old_v4_import_from_syntax() {
     assert!(stderr.contains("from"), "{stderr}");
     assert!(stderr.contains("import"), "{stderr}");
 }
+
+#[test]
+fn go_rejects_recursive_by_value_structs() {
+    let dir = temp_dir("go-rec");
+    std::fs::write(
+        dir.join("rec.lt"),
+        "rec :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "go", "rec.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+
+    std::fs::write(
+        dir.join("ok.lt"),
+        "ok_rec :: package {\n  export Node :: struct {\n    next: Option<Node>\n  }\n}\n",
+    )
+    .unwrap();
+    let ok = run_in(&dir, &["build", "-t", "go", "ok.lt", "--out", "out"]);
+    assert!(ok.status.success(), "{ok:?}");
+}
+
+#[test]
+fn generic_by_value_recursion_ignores_heap_wrappers() {
+    let dir = temp_dir("rec-generic");
+    let source = r#"rec_ok :: package {
+  list { List } :: import "std"
+  Box<T> :: struct { items: List<T> }
+  export Node :: struct { children: Box<Node> }
+}
+"#;
+    std::fs::write(dir.join("rec_ok.lt"), source).unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(&dir, &["build", "-t", target, "rec_ok.lt", "--out", "out"]);
+        assert!(
+            output.status.success(),
+            "{target} rejected a finite heap-wrapped type: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::write(
+        dir.join("rec_enum.lt"),
+        r#"rec_enum :: package {
+  export Wrap<T> :: enum { Wrap(T) }
+  export Node :: struct { wrap: Wrap<Node> }
+}
+"#,
+    )
+    .unwrap();
+    let go = run_in(
+        &dir,
+        &["build", "-t", "go", "rec_enum.lt", "--out", "out-go"],
+    );
+    assert!(
+        go.status.success(),
+        "Go rejected a heap Variant enum wrapper: {}",
+        String::from_utf8_lossy(&go.stderr)
+    );
+}
+
+#[test]
+fn rs_rejects_recursive_by_value_types() {
+    let dir = temp_dir("rs-rec");
+    std::fs::write(
+        dir.join("rec.lt"),
+        "rec_rs :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "rs", "rec.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("target `rs`"), "{stderr}");
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+
+    std::fs::write(
+        dir.join("rec_opt.lt"),
+        "rec_opt_rs :: package {\n  export Tree :: enum {\n    Leaf\n    Next(Option<Tree>)\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(
+        &dir,
+        &["build", "-t", "rs", "rec_opt.lt", "--out", "out-opt"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("target `rs`"), "{stderr}");
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+}
+
+#[test]
+fn changing_argument_generic_recursion_reports_target_error_without_overflow() {
+    let dir = temp_dir("rec-changing-args");
+    std::fs::write(
+        dir.join("rec_generic.lt"),
+        "rec_generic :: package {\n  list { List } :: import \"std\"\n  export Loop<T> :: struct {\n    next: Loop<List<T>>\n  }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "rec_generic.lt",
+                "--out",
+                &format!("out-{target}"),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("recursive non-`api`"), "{target}: {stderr}");
+        assert!(!stderr.contains("stack overflow"), "{target}: {stderr}");
+    }
+
+    std::fs::write(
+        dir.join("rec_exp.lt"),
+        "rec_exp :: package {\n  export Wrap2<A, B> :: struct {\n    a: A\n    b: B\n  }\n  export Loop<T> :: struct {\n    next: Loop<Wrap2<T, T>>\n  }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "rec_exp.lt",
+                "--out",
+                &format!("out-exp-{target}"),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("recursive non-`api`"), "{target}: {stderr}");
+        assert!(
+            !stderr.contains("stack overflow") && !stderr.contains("memory allocation"),
+            "{target}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn deep_acyclic_by_value_chain_is_not_rejected_as_recursive() {
+    let dir = temp_dir("deep-acyclic");
+    let mut source = String::from("deep_chain :: package {\n");
+    for index in 1..=70 {
+        if index == 70 {
+            source.push_str(&format!("  export S{index} :: struct {{ value: I64 }}\n"));
+        } else {
+            source.push_str(&format!(
+                "  export S{index} :: struct {{ next: S{} }}\n",
+                index + 1
+            ));
+        }
+    }
+    source.push_str("}\n");
+    std::fs::write(dir.join("deep_chain.lt"), source).unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "deep_chain.lt",
+                "--out",
+                &format!("out-{target}"),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target} rejected acyclic 70-type chain: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    std::fs::write(
+        dir.join("intervening.lt"),
+        "acyclic :: package {\n  export Holder :: struct { b: Box<Box<I64>> }\n  export Foo :: struct { p: Box<Holder> }\n  export Box<T> :: struct { inner: T }\n}\n",
+    )
+    .unwrap();
+    for target in ["go", "c", "rs"] {
+        let output = run_in(
+            &dir,
+            &[
+                "build",
+                "-t",
+                target,
+                "intervening.lt",
+                "--out",
+                &format!("out-intervening-{target}"),
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target} rejected acyclic intervening-struct generics: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn check_and_fmt_skip_symlink_loops() {
+    let dir = temp_dir("walk-loop");
+    let pkg = dir.join("pkg");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("ok.lt"),
+        "pkg_ok :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(".", pkg.join("loop")).unwrap();
+    let check = run_in(&dir, &["check", "pkg"]);
+    assert!(
+        check.status.success(),
+        "symlink loop broke check: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let check = run_in(&dir, &["fmt", "--check", "pkg"]);
+    assert!(
+        check.status.success(),
+        "symlink loop broke fmt --check: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}

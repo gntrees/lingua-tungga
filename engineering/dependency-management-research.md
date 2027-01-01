@@ -156,7 +156,7 @@ From this repository:
   (`docs/import-v4.md`; `crates/lt-hir/src/loader.rs`).
 - Cache (`$LT_CACHE_DIR` / `$XDG_CACHE_HOME/lt` / `~/.cache/lt`), `vendor/`,
   and `--offline` already existed.
-- The language design forbids build scripts/hooks (`PLAN.md` decision 29),
+- The language design forbids build scripts/hooks (`engineering/archive/PLAN.md` decision 29),
   making supply chain and hermeticity much simpler than Rust/Python systems
   that execute code during builds.
 
@@ -224,4 +224,4 @@ per source, workspace, custom signatures, and `[package]` (`docs/import-v3.md`
   [JSR Packages](https://jsr.io/docs/packages)
 - LT repository: `docs/import-v3.md`, `docs/import-v4.md`,
   `docs/design/dependency-v2.md`, `docs/package-manager.md`,
-  `crates/lt-pkg/src/lib.rs`, `crates/lt-hir/src/loader.rs`, `PLAN.md`
+  `crates/lt-pkg/src/lib.rs`, `crates/lt-hir/src/loader.rs`, `engineering/archive/PLAN.md`

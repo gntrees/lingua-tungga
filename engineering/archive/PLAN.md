@@ -1,10 +1,11 @@
 # Lingua Tungga — Project Plan
 
-> **Historical, except §9.** This document records the plan before v2. The syntax
+> **Archived historical document.** Current status and work order live in
+> [`../status.md`](../status.md); see [`README.md`](README.md) for the archive index.
+> This document records the plan before v2. The syntax
 > and tables in it (including `Map.empty()` and type sharing) no longer apply; see
-> [`docs/spec.md`](docs/spec.md) for the current state. The syntax examples (§3) and
-> micro-decision list (§11) were aligned with v2 on 2026-12-02. The status table at
-> the top of §9 is maintained; its "v1 history" subsection is the archive.
+> [`docs/spec.md`](../../docs/spec.md) for the current state. The syntax examples (§3) and
+> micro-decision list (§11) were aligned with v2 on 2026-12-02. Its "v1 history" subsection is the archive.
 
 > This document is the outcome of a design session locked decision by decision. All decisions below are approved; those not yet locked are listed explicitly in the **Unlocked Micro-Decisions** section, so that no assumptions stay hidden.
 

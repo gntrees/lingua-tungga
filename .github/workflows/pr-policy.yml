@@ -1,8 +1,8 @@
 name: pr-policy
 
-# Machine-checkable rules from engineering/agent-skills.md:
-#   - changes under crates/ or runtimes/ carry a sol-loop marker in the PR body
-#     (or the no-sol-loop label)
+# Machine-checkable rules from docs/agents/workflow.md:
+#   - changes under crates/ or runtimes/ carry a code-review marker in the PR body
+#     (or the no-code-review label; legacy sol-loop/no-sol-loop accepted)
 #   - changes under crates/ or runtimes/ touch CHANGELOG.md (or the no-changelog label)
 #
 # `continue-on-error` keeps the workflow run green on policy violations so GitHub
@@ -39,12 +39,13 @@ jobs:
             );
             const problems = [];
             if (touchesRuntime) {
-              if (!labels.has('no-sol-loop')) {
+              const noReview = labels.has('no-code-review') || labels.has('no-sol-loop');
+              if (!noReview) {
                 const body = pull.body || '';
-                const hasMarker = /^sol-loop:[ \t]*(clean|fixed\b.*|skipped\b.*)$/im.test(body);
+                const hasMarker = /^(?:code-review|sol-loop):[ \t]*(clean|fixed\b.*|skipped\b.*)$/im.test(body);
                 if (!hasMarker) {
                   problems.push(
-                    'PR body needs a `sol-loop: clean`, `sol-loop: fixed — …`, or `sol-loop: skipped — …` line (or the `no-sol-loop` label).'
+                    'PR body needs a `code-review: clean`, `code-review: fixed — …`, or `code-review: skipped — …` line (or the `no-code-review` label; legacy `sol-loop:` markers are accepted).'
                   );
                 }
               }

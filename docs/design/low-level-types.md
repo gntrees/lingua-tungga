@@ -201,7 +201,7 @@ C/Go/Rust use nominal types. Composite types keep nominal wrappers/brands.
 | `enum` | tagged class/union | frozen dataclass/union | `lt.Variant`/tagged struct | tag + union | native enum |
 | `Handle` (`Name :: handle`) | `unknown` | `object` | `any` | `void *` | `*mut core::ffi::c_void` |
 | `Option<Handle>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) | `Option<*mut core::ffi::c_void>` |
-| `(A,B)->R` | `(a,b)=>R` | `Callable[[A,B],R]` | `func(A,B) R` | closure struct `{env,fn}` | `Box<dyn Fn(A,B)->R>` |
+| `(A,B)->R` | `(a,b)=>R` | `Callable[[A,B],R]` | `func(A,B) R` | closure struct `{env,fn}` | `Rc<dyn Fn(A,B)->R>` |
 | generic decl | generic | `Generic`/`TypeVar` | type parameter | closed monomorphization | generic |
 | `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Opt[T]`/`lt.Variant` | tagged struct; `Option<handle>` and `Option<(..) -> ..>` are nullable pointers | `Option<T>` |
 | `Result<T,E>` | `lt.Res<T,E>` | `lt.Res[T,E]` | `lt.Res[T,E]`/`lt.Variant` | tagged struct | `Result<T,E>` |

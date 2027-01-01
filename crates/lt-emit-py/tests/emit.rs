@@ -322,7 +322,7 @@ f :: (x: I64) -> Utf8 {
     let module = find(&files, "gen/a.py");
     // A value with a native spelling prints through `str`; the runtime `disp`
     // is still what the generated `to_display` methods call.
-    assert!(module.contains("return str(x)"), "{module}");
+    assert!(module.contains("return builtins.str(x)"), "{module}");
 }
 
 #[test]

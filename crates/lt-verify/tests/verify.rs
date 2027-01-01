@@ -2051,6 +2051,35 @@ fn native_harness_indexing_contracts_are_option_across_targets() {
 }
 
 #[test]
+fn native_harness_mixed_clause_statuses_are_independent_across_targets() {
+    let dir = emit_fixture_all_targets("tier1_mixed_clauses.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping mixed-clause harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for (id, expected) in [
+            ("mixed_clauses.mixed_ensures#ensures[0]", "tested"),
+            ("mixed_clauses.mixed_ensures#ensures[1]", "failed"),
+            ("mixed_clauses.mixed_requires#requires[0]", "tested"),
+            ("mixed_clauses.mixed_requires#requires[1]", "failed"),
+        ] {
+            assert_eq!(
+                harness_result(&results, id).status,
+                expected,
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_harness_rounding_enums_convert_across_targets() {
     let dir = emit_fixture_all_targets("tier1_rounding.lt", "20");
     for target in ["ts", "py", "go", "c", "rs"] {

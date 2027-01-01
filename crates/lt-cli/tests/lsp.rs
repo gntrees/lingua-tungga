@@ -1903,3 +1903,39 @@ fn renaming_an_import_alias_skips_shadowing_parameters() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn renaming_a_local_does_not_rewrite_unrelated_aliased_imports() {
+    let text = "a :: package {\n  export foo :: () -> I64 { 1 }\n  export run :: () -> I64 {\n    foo :: 2\n    foo\n  }\n}\n\nb :: package {\n  a { foo as f } :: import\n  export use :: () -> I64 { f() }\n}\n";
+    let local_line = text
+        .lines()
+        .position(|line| line.contains("foo :: 2"))
+        .unwrap();
+    let local_col = text.lines().nth(local_line).unwrap().find("foo").unwrap();
+    let import_line = text
+        .lines()
+        .position(|line| line.contains("foo as f"))
+        .unwrap() as u64;
+    let responses = open_text("rename-local-alias", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": local_line, "character": local_col + 1},
+                "newName": "bar"
+            }}),
+        ]
+    });
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|object| object.values().next())
+        .and_then(Value::as_array)
+        .expect("file edits");
+    assert!(!edits.is_empty(), "{changes}");
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["range"]["start"]["line"].as_u64() != Some(import_line)),
+        "local rename rewrote the aliased import: {changes}"
+    );
+}

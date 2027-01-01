@@ -1,7 +1,7 @@
 # Verification spike — Tiers 1–4 prototype
 
 Standalone prototype of the verification design in
-[`engineering/formal-verification-design.md`](../../engineering/formal-verification-design.md).
+[`engineering/archive/formal-verification-design.md`](../../engineering/archive/formal-verification-design.md).
 It lives under `spikes/` and does **not** modify the `lt` compiler, its
 grammar, or the `lt` binary. It parses an LT-shaped core language with the
 ghost forms from the design (`requires`, `ensures`, `decreases`, `assume`,

@@ -234,64 +234,54 @@ fn host_call_parity_and_host_only_types() {
             "170141183460469231731687303715884105727\n",
             "\"170141183460469231731687303715884105727\"\n",
         ),
-        (
-            "app.utf16_echo",
-            r#"{"s": "hé😀"}"#,
-            "\"hé😀\"\n",
-            "\"hé😀\"\n",
-        ),
-        (
-            "app.utf32_echo",
-            r#"{"s": "hé😀"}"#,
-            "\"hé😀\"\n",
-            "\"hé😀\"\n",
-        ),
+        ("app.utf16_echo", r#"{"s": "hé😀"}"#, "hé😀\n", "\"hé😀\"\n"),
+        ("app.utf32_echo", r#"{"s": "hé😀"}"#, "hé😀\n", "\"hé😀\"\n"),
         (
             "app.utf8_echo",
             r#"{"s": "héllo"}"#,
-            "\"héllo\"\n",
+            "héllo\n",
             "\"héllo\"\n",
         ),
         (
             "app.list_echo",
             r#"{"xs": [1, "2"]}"#,
-            "[1, 2]\n",
+            "List(1, 2)\n",
             "[\"1\",\"2\"]\n",
         ),
         (
             "app.array_echo",
             r#"{"xs": [1, 2, 3]}"#,
-            "[1, 2, 3]\n",
+            "List(1, 2, 3)\n",
             "[\"1\",\"2\",\"3\"]\n",
         ),
         (
             "app.set_echo",
             r#"{"xs": [10, 2, 2]}"#,
-            "{2, 10}\n",
+            "Set(2, 10)\n",
             "[\"2\",\"10\"]\n",
         ),
         (
             "app.map_echo",
             r#"{"m": [["b", 2], ["a", 1]]}"#,
-            "[\"a\": 1, \"b\": 2]\n",
+            "Map(a: 1, b: 2)\n",
             "[[\"a\",\"1\"],[\"b\",\"2\"]]\n",
         ),
         (
             "app.dict_echo",
             r#"{"d": {"b": 2, "a": 1}}"#,
-            "[\"b\": 2, \"a\": 1]\n",
+            "Dict(b: 2, a: 1)\n",
             "{\"b\":\"2\",\"a\":\"1\"}\n",
         ),
         (
             "app.pair_echo",
             r#"{"p": [1, "x"]}"#,
-            "Pair(first: 1, second: \"x\")\n",
+            "Pair(first: 1, second: x)\n",
             "[\"1\",\"x\"]\n",
         ),
         (
             "app.record_echo",
             r#"{"r": {"name": "Ana", "age": 30}}"#,
-            "Record(age: 30, name: \"Ana\")\n",
+            "Record(age: 30, name: Ana)\n",
             "{\"name\":\"Ana\",\"age\":\"30\"}\n",
         ),
         (
@@ -324,8 +314,8 @@ fn host_call_parity_and_host_only_types() {
             "Color.Red\n",
             "\"Red\"\n",
         ),
-        ("app.opt_echo", r#"{"o": 5}"#, "Option.Some(5)\n", "\"5\"\n"),
-        ("app.opt_echo", r#"{"o": null}"#, "Option.None\n", "null\n"),
+        ("app.opt_echo", r#"{"o": 5}"#, "Some(5)\n", "\"5\"\n"),
+        ("app.opt_echo", r#"{"o": null}"#, "None\n", "null\n"),
         (
             "app.maybe_echo",
             r#"{"m": {"SomeBox": 9}}"#,
@@ -335,28 +325,23 @@ fn host_call_parity_and_host_only_types() {
         (
             "app.opt_nested",
             r#"{"o": {"some": 3}}"#,
-            "Option.Some(Option.Some(3))\n",
+            "Some(Some(3))\n",
             "{\"some\":\"3\"}\n",
         ),
         (
             "app.opt_nested",
             r#"{"o": {"some": null}}"#,
-            "Option.Some(Option.None)\n",
+            "Some(None)\n",
             "{\"some\":null}\n",
         ),
         (
             "app.res_echo",
             r#"{"r": {"ok": 4}}"#,
-            "Result.Ok(4)\n",
+            "Ok(4)\n",
             "{\"ok\":\"4\"}\n",
         ),
-        (
-            "app.res_err",
-            "{}",
-            "Result.Err(\"nope\")\n",
-            "{\"err\":\"nope\"}\n",
-        ),
-        ("app.none_fn", "{}", "Option.None\n", "null\n"),
+        ("app.res_err", "{}", "Err(nope)\n", "{\"err\":\"nope\"}\n"),
+        ("app.none_fn", "{}", "None\n", "null\n"),
         ("app.hidden", r#"{"x": 9}"#, "9\n", "\"9\"\n"),
         ("app.ANSWER", "{}", "42\n", "\"42\"\n"),
         ("app.PRIVATE_BINDING", "{}", "7\n", "\"7\"\n"),
@@ -992,11 +977,15 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
     );
     assert!(stderr(&fuel_err).contains("fuel"), "{}", stderr(&fuel_err));
 
-    // --list still works, and --target does not make listing invoke the host.
+    // --list works and rejects --target instead of silently ignoring it.
     let listed = expect_ok(&dir, &["call", "--list", "app"]);
     assert!(listed.contains("package app"), "{listed}");
-    let listed_target = expect_ok(&dir, &["call", "--target", "go", "--list", "app"]);
-    assert_eq!(listed_target, listed);
+    let listed_target = expect_code(&dir, &["call", "--target", "go", "--list", "app"], 2);
+    assert!(
+        stderr(&listed_target).contains("--list"),
+        "{}",
+        stderr(&listed_target)
+    );
     let keep_list = expect_code(
         &dir,
         &["call", "--target", "go", "--keep", "--list", "app"],
@@ -1053,4 +1042,31 @@ fn interpreter_only_flags_and_entry_overrides_with_target() {
         ),
         "6\n"
     );
+}
+
+#[test]
+fn go_runner_encodes_composite_map_keys() {
+    let dir = temp_project("map-key");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  map { Map } :: import "std"
+  export Key :: struct { n: I64 }
+  export map_echo :: (m: Map<Key, I64>) -> Map<Key, I64> { m }
+}"#,
+    );
+    let output = run_in(
+        &dir,
+        &[
+            "call",
+            "--target",
+            "go",
+            "app.map_echo",
+            "--args",
+            r#"{"m": [[{"n": 1}, 2]]}"#,
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
 }

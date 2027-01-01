@@ -2393,7 +2393,7 @@ fn render_proc(
     }
 
     out.push_str(&format!(
-        "static void ltvRun_{}(const LVal *args, bool *okOut, bool *reqOut) {{\n",
+        "static void ltvRun_{}(const LVal *args, int64_t *failOut, int64_t *reqMaskOut, bool *reqOut) {{\n",
         idx
     ));
     for (i, _) in proc.params.iter().enumerate() {
@@ -2405,26 +2405,31 @@ fn render_proc(
             pb.insert("self".to_string(), format!("a{}", i));
             let code = render_expr(syntax, pred, &pb, pkg)?;
             out.push_str(&format!(
-                "    if (!{}) {{ *okOut = true; *reqOut = false; return; }}\n",
+                "    if (!{}) {{ *failOut = 0; *reqMaskOut = 0; *reqOut = false; return; }}\n",
                 syntax.clause_eval(&code)
             ));
         }
     }
+    out.push_str("    int64_t reqMask = 0;\n");
+    for (k, c) in proc.requires.iter().enumerate() {
+        let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
+        out.push_str(&format!(
+            "    if ({}) reqMask |= {};\n",
+            syntax.clause_eval(&code),
+            1usize << k
+        ));
+    }
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
-            "    if (!{}) {{ *okOut = true; *reqOut = false; return; }}\n",
+            "    if (!{}) {{ *failOut = 0; *reqMaskOut = reqMask; *reqOut = false; return; }}\n",
             syntax.clause_eval(&code)
         ));
     }
     let mut arg_exprs = Vec::new();
     for (i, p) in proc.params.iter().enumerate() {
         let nid = child_id(&nodes, &p.node);
-        if matches!(p.node.desc, Desc::Unit) {
-            arg_exprs.push(format!("ltvTo_{idx}_{nid}(&a{})", i));
-        } else {
-            arg_exprs.push(format!("ltvTo_{idx}_{nid}(&a{})", i));
-        }
+        arg_exprs.push(format!("ltvTo_{idx}_{nid}(&a{})", i));
     }
     let call = format!("{}({})", c_sym, arg_exprs.join(", "));
     let is_unit = matches!(proc.ret_node.desc, Desc::Unit);
@@ -2438,25 +2443,28 @@ fn render_proc(
     }
     out.push_str("    (void)outv;\n");
     if proc.ensures.is_empty() {
-        out.push_str("    *okOut = true; *reqOut = true;\n}\n");
+        out.push_str("    *failOut = 0; *reqMaskOut = reqMask; *reqOut = true;\n}\n");
     } else {
         let checks: Vec<String> = proc
             .ensures
             .iter()
             .map(|c| render_expr(syntax, &c.expr, &ensure_bindings, pkg))
             .collect::<Result<_, _>>()?;
-        let expr = checks
-            .iter()
-            .map(|c| syntax.clause_eval(c))
-            .collect::<Vec<_>>()
-            .join(" && ");
-        out.push_str(&format!("    *okOut = {}; *reqOut = true;\n}}\n", expr));
+        out.push_str("    int64_t fail = 0;\n");
+        for (k, c) in checks.iter().enumerate() {
+            out.push_str(&format!(
+                "    if (!({})) fail |= {};\n",
+                syntax.clause_eval(c),
+                1usize << k
+            ));
+        }
+        out.push_str("    *failOut = fail; *reqMaskOut = reqMask; *reqOut = true;\n}\n");
     }
 
     let n = proc.params.len();
     let slots = n.max(1);
     out.push_str(&format!(
-        "static void ltvShrink_{}(const LVal *args, LVal *out, int n) {{\n",
+        "static void ltvShrink_{}(const LVal *args, LVal *out, int n, int64_t targetMask) {{\n",
         idx
     ));
     out.push_str(&format!(
@@ -2480,10 +2488,10 @@ fn render_proc(
     out.push_str("            LValList cands = ltvShrinkValue(best[i], descs[i]);\n            for (int ci = 0; ci < cands.len; ci++) {\n");
     out.push_str("                memcpy(trial, best, sizeof(LVal) * (size_t)n);\n                trial[i] = cands.items[ci];\n");
     out.push_str(&format!(
-        "                bool ok, req;\n                ltvRun_{}(trial, &ok, &req);\n",
+        "                int64_t fail, reqMask;\n                bool req;\n                ltvRun_{}(trial, &fail, &reqMask, &req);\n                (void)reqMask;\n",
         idx
     ));
-    out.push_str("                if (req && !ok) {\n                    memcpy(best, trial, sizeof(LVal) * (size_t)n);\n                    improved = true;\n                    break;\n                }\n");
+    out.push_str("                if (req && (fail & targetMask) != 0) {\n                    memcpy(best, trial, sizeof(LVal) * (size_t)n);\n                    improved = true;\n                    break;\n                }\n");
     out.push_str("            }\n            if (improved) break;\n        }\n        if (!improved) break;\n    }\n");
     out.push_str("    if (n > 0) memcpy(out, best, sizeof(LVal) * (size_t)n);\n}\n");
 
@@ -2506,10 +2514,19 @@ fn render_proc(
     }
     out.push_str("};\n");
     out.push_str(&format!(
-        "    int n = {};\n    (void)n;\n    LVal args[{}];\n    LVal first[{}];\n    LVal shrunk[{}];\n    bool hasFirst = false;\n    bool hasShrunk = false;\n",
-        n, slots, slots, slots
+        "    int n = {};\n    (void)n;\n    LVal args[{}];\n    LVal first[{}];\n    bool hasFirst = false;\n",
+        n, slots, slots
     ));
-    out.push_str("    int64_t accepted = 0, attemptsDone = 0;\n    bool failed = false;\n");
+    out.push_str("    int64_t accepted = 0, attemptsDone = 0;\n");
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!("    int64_t reqSatisfied_{k} = 0;\n"));
+    }
+    for k in 0..proc.ensures.len() {
+        out.push_str(&format!(
+            "    bool failed_{k} = false;\n    bool hasShrunk_{k} = false;\n    LVal shrunk_{k}[{}];\n",
+            slots
+        ));
+    }
     out.push_str(&format!(
         "    for (int64_t attempt = 0; attempt < {}; attempt++) {{\n",
         spec.attempts
@@ -2517,29 +2534,30 @@ fn render_proc(
     out.push_str("        attemptsDone += 1;\n");
     out.push_str("        for (int i = 0; i < n; i++) args[i] = ltvGen(&rng, descs[i]);\n");
     out.push_str(&format!(
-        "        bool ok, req;\n        ltvRun_{}(args, &ok, &req);\n",
+        "        int64_t fail, reqMask;\n        bool req;\n        ltvRun_{}(args, &fail, &reqMask, &req);\n        (void)fail;\n        (void)reqMask;\n",
         idx
     ));
-    out.push_str("        if (!req) continue;\n        accepted += 1;\n");
-    out.push_str(
-        "        if (!hasFirst) { if (n > 0) memcpy(first, args, sizeof(LVal) * (size_t)n); hasFirst = true; }\n",
-    );
-    out.push_str(&format!("        if (!ok) {{ failed = true; ltvShrink_{}(args, shrunk, n); hasShrunk = true; break; }}\n", idx));
-    out.push_str("    }\n");
-    out.push_str("    const char *status = \"tested\";\n    const char *reason = \"\";\n    bool hasReason = false;\n");
-    out.push_str(&format!(
-        "    if (failed && hasShrunk) {{ status = \"failed\"; }} else if (accepted == 0) {{ status = \"failed\"; reason = \"no_accepted_samples\"; hasReason = true; }} else if (accepted < {}) {{ status = \"unknown\"; reason = \"under-sampled\"; hasReason = true; }}\n",
-        spec.min_accepted
-    ));
-    out.push_str("    const char *reqStatus = \"tested\";\n    const char *reqReason = \"\";\n    bool reqHasReason = false;\n");
-    out.push_str(&format!(
-        "    if (accepted == 0) {{ reqStatus = \"failed\"; reqReason = \"no_accepted_samples\"; reqHasReason = true; }} else if (accepted < {}) {{ reqStatus = \"unknown\"; reqReason = \"under-sampled\"; reqHasReason = true; }}\n",
-        spec.min_accepted
-    ));
-    if proc.assumption_count > 0 {
-        out.push_str("    if (strcmp(status, \"tested\") == 0) status = \"assumed\";\n");
-        out.push_str("    if (strcmp(reqStatus, \"tested\") == 0) reqStatus = \"assumed\";\n");
+    for k in 0..proc.requires.len() {
+        out.push_str(&format!(
+            "        if ((reqMask & {}) != 0) reqSatisfied_{k} += 1;\n",
+            1usize << k
+        ));
     }
+    out.push_str("        if (!req) continue;\n        accepted += 1;\n");
+    out.push_str("        if (!hasFirst) { if (n > 0) memcpy(first, args, sizeof(LVal) * (size_t)n); hasFirst = true; }\n");
+    for k in 0..proc.ensures.len() {
+        let mask = 1usize << k;
+        out.push_str(&format!(
+            "        if (!failed_{k} && (fail & {mask}) != 0) {{ failed_{k} = true; ltvShrink_{idx}(args, shrunk_{k}, n, {mask}); hasShrunk_{k} = true; }}\n"
+        ));
+    }
+    if !proc.ensures.is_empty() {
+        let all: Vec<String> = (0..proc.ensures.len())
+            .map(|k| format!("failed_{k}"))
+            .collect();
+        out.push_str(&format!("        if ({}) break;\n", all.join(" && ")));
+    }
+    out.push_str("    }\n");
     let names: Vec<String> = proc.params.iter().map(|p| double_quote(&p.name)).collect();
     out.push_str(&format!(
         "    const char *names[] = {{{}}};\n",
@@ -2562,23 +2580,49 @@ fn render_proc(
         out.push_str("(const LtvDesc *)&(LtvDesc){ .kind = 3 }");
     }
     out.push_str("};\n");
-    out.push_str("    char *shrunkJson = NULL;\n    if (hasShrunk) shrunkJson = n > 0 ? ltvJsonObjN(names, shrunk, argDescs, n) : ltvDup(\"{}\");\n");
     if proc.api {
         out.push_str("    char *witnessJson = NULL;\n    bool hasWitness = false;\n    if (hasFirst) { witnessJson = n > 0 ? ltvJsonObjN(names, first, argDescs, n) : ltvDup(\"{}\"); hasWitness = true; }\n");
     } else {
         out.push_str("    char *witnessJson = NULL;\n    bool hasWitness = false;\n");
     }
-    for c in &proc.requires {
+    for (k, c) in proc.requires.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, reqStatus, {}, attemptsDone, accepted, {}, \"\", false, witnessJson == NULL ? \"\" : witnessJson, hasWitness, reqReason, reqHasReason);\n    if (strcmp(reqStatus, \"failed\") == 0) ltvFailedCount += 1;\n",
+            "    const char *reqStatus_{k} = \"tested\";\n    const char *reqReason_{k} = \"\";\n    bool reqHasReason_{k} = false;\n"
+        ));
+        out.push_str(&format!(
+            "    if (reqSatisfied_{k} == 0) {{ reqStatus_{k} = \"failed\"; reqReason_{k} = \"no_accepted_samples\"; reqHasReason_{k} = true; }} else if (reqSatisfied_{k} < {}) {{ reqStatus_{k} = \"unknown\"; reqReason_{k} = \"under-sampled\"; reqHasReason_{k} = true; }}\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if (strcmp(reqStatus_{k}, \"tested\") == 0) reqStatus_{k} = \"assumed\";\n"
+            ));
+        }
+        out.push_str(&format!(
+            "    ltvEmitResult({}, reqStatus_{k}, {}, attemptsDone, accepted, {}, \"\", false, witnessJson == NULL ? \"\" : witnessJson, hasWitness, reqReason_{k}, reqHasReason_{k});\n    if (strcmp(reqStatus_{k}, \"failed\") == 0) ltvFailedCount += 1;\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted
         ));
     }
-    for c in &proc.ensures {
+    for (k, c) in proc.ensures.iter().enumerate() {
         out.push_str(&format!(
-            "    ltvEmitResult({}, status, {}, attemptsDone, accepted, {}, shrunkJson == NULL ? \"\" : shrunkJson, hasShrunk, witnessJson == NULL ? \"\" : witnessJson, hasWitness, reason, hasReason);\n    if (strcmp(status, \"failed\") == 0) ltvFailedCount += 1;\n",
+            "    const char *status_{k} = \"tested\";\n    const char *reason_{k} = \"\";\n    bool hasReason_{k} = false;\n"
+        ));
+        out.push_str(&format!(
+            "    if (failed_{k} && hasShrunk_{k}) {{ status_{k} = \"failed\"; }} else if (accepted == 0) {{ status_{k} = \"failed\"; reason_{k} = \"no_accepted_samples\"; hasReason_{k} = true; }} else if (accepted < {}) {{ status_{k} = \"unknown\"; reason_{k} = \"under-sampled\"; hasReason_{k} = true; }}\n",
+            spec.min_accepted
+        ));
+        if proc.assumption_count > 0 {
+            out.push_str(&format!(
+                "    if (strcmp(status_{k}, \"tested\") == 0) status_{k} = \"assumed\";\n"
+            ));
+        }
+        out.push_str(&format!(
+            "    char *shrunkJson_{k} = NULL;\n    if (hasShrunk_{k}) shrunkJson_{k} = n > 0 ? ltvJsonObjN(names, shrunk_{k}, argDescs, n) : ltvDup(\"{{}}\");\n"
+        ));
+        out.push_str(&format!(
+            "    ltvEmitResult({}, status_{k}, {}, attemptsDone, accepted, {}, shrunkJson_{k} == NULL ? \"\" : shrunkJson_{k}, hasShrunk_{k}, witnessJson == NULL ? \"\" : witnessJson, hasWitness, reason_{k}, hasReason_{k});\n    if (strcmp(status_{k}, \"failed\") == 0) ltvFailedCount += 1;\n",
             double_quote(&c.id),
             proc.seed,
             spec.min_accepted

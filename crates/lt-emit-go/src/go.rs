@@ -82,7 +82,18 @@ const PREDECLARED: &[&str] = &[
     "uint64",
     "uintptr",
 ];
+fn escaping_underscores_needed(name: &str) -> bool {
+    name.starts_with('_') || name.ends_with('_') || name.contains("__")
+}
+
+fn escaped_underscores(name: &str) -> String {
+    name.replace('_', "__")
+}
+
 pub fn export_name(name: &str) -> String {
+    if escaping_underscores_needed(name) {
+        return format!("LtEsc_{}", escaped_underscores(name));
+    }
     let mut out = String::new();
     let mut upper = true;
     for ch in name.chars() {
@@ -140,6 +151,12 @@ fn is_generated_import_name(name: &str) -> bool {
 }
 
 pub fn local_name(name: &str) -> String {
+    // A single leading underscore is already distinguished by the forced
+    // uppercase suffix below (`_price` -> `Price_`). Escape only the shapes
+    // that otherwise collapse (trailing or repeated underscores).
+    if name.ends_with('_') || name.contains("__") {
+        return format!("ltEsc_{}", escaped_underscores(name));
+    }
     let mut out = String::new();
     let mut upper = false;
     for ch in name.chars() {
@@ -489,6 +506,8 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         let target = emitter.fn_target(module.id, &function.name);
         emitter.reserved.insert(target);
     }
+    // `t *testing.T` is a real parameter in every emitted test function.
+    emitter.reserved.insert("t".to_string());
 
     let mut body = String::new();
     for test in &module.tests {
@@ -1536,20 +1555,19 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|binding| binding.name.clone())
             .collect();
+        let main_used = std::mem::take(&mut self.used);
         let mut body = String::new();
         for name in functions.iter().chain(bindings.iter()) {
             body.push_str(&self.usage_bridge_decl(name));
         }
         if body.is_empty() {
+            self.used = main_used;
             return String::new();
         }
-        // The bridge file lives in the package it describes, so importing that
-        // package would be a cycle.
-        let self_used = self.used.remove(&self.module.id);
+        // The bridge file lives in the package it describes and has its own
+        // imports; do not leak imports used only by the runnable example.
         let out = self.header(&body);
-        if self_used {
-            self.used.insert(self.module.id);
-        }
+        self.used = main_used;
         trim_end(out)
     }
 
@@ -1569,7 +1587,7 @@ impl<'a> Emitter<'a> {
             Ty::Text(TextType::Utf16) => "lt.Utf16".to_string(),
             Ty::Text(TextType::Utf32) => "lt.Utf32".to_string(),
             Ty::Bytes => "[]byte".to_string(),
-            Ty::Unit => "".to_string(),
+            Ty::Unit => "struct{}".to_string(),
             Ty::List(inner) => format!("[]{}", self.type_ref(inner)),
             Ty::Array(inner, dims) => {
                 let mut text = self.type_ref(inner);
@@ -1599,7 +1617,8 @@ impl<'a> Emitter<'a> {
             Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> =
                     params.iter().map(|param| self.type_ref(param)).collect();
-                format!("func({}) {}", rendered.join(", "), self.type_ref(ret))
+                let ret = self.ret_type(ret);
+                format!("func({}){}", rendered.join(", "), render_return(&ret))
             }
             Ty::Option(_) | Ty::Result(_, _) => "lt.Variant".to_string(),
             Ty::Handle(_) => "any".to_string(),
@@ -2066,7 +2085,7 @@ impl<'a> Emitter<'a> {
             .map(|function| self.fn_target(self.module.id, &function.name));
         if let Some(target) = override_target {
             out.push_str(&format!(
-                "func init() {{\n\tlt.RegisterDisplay({}, {}, func(v lt.Variant) string {{ return string({target}(v)) }})\n}}\n\n",
+                "var _ = func() bool {{\n\tlt.RegisterDisplay({}, {}, func(v lt.Variant) string {{ return string({target}(v)) }})\n\treturn true\n}}()\n\n",
                 quote(&self.module.name),
                 quote(&decl.name)
             ));
@@ -3608,7 +3627,7 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 type_args,
-                ty: _,
+                ty,
                 impl_name,
             } => {
                 let mut prelude = Vec::new();
@@ -3621,10 +3640,13 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 if let Some(symbol) = impl_name {
-                    return Frag {
-                        prelude,
-                        code: format!("{symbol}({})", rendered.join(", ")),
+                    let code = format!("{symbol}({})", rendered.join(", "));
+                    let code = if matches!(ty, Ty::Unit) {
+                        unit_value_expr(&code)
+                    } else {
+                        code
                     };
+                    return Frag { prelude, code };
                 }
                 let callee = self.fn_target(*module, name);
                 self.use_module(*module);
@@ -3637,10 +3659,12 @@ impl<'a> Emitter<'a> {
                     format!("[{}]", rendered.join(", "))
                 };
                 let call = format!("{target}{type_args}({})", rendered.join(", "));
-                Frag {
-                    prelude,
-                    code: call,
-                }
+                let code = if matches!(ty, Ty::Unit) {
+                    unit_value_expr(&call)
+                } else {
+                    call
+                };
+                Frag { prelude, code }
             }
             IrExpr::Builtin {
                 kind,
@@ -3662,6 +3686,11 @@ impl<'a> Emitter<'a> {
                 let receiver_ty = recv_ty.clone();
                 let result_ty = ty.clone();
                 let code = self.builtin(*kind, &recv.code, &receiver_ty, &result_ty, &rendered);
+                let code = if matches!(ty, Ty::Unit) {
+                    unit_value_expr(&code)
+                } else {
+                    code
+                };
                 Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {
@@ -3918,7 +3947,7 @@ impl<'a> Emitter<'a> {
                     ),
                 }
             }
-            IrExpr::CallValue { callee, args, .. } => {
+            IrExpr::CallValue { callee, args, ty } => {
                 let callee_frag = self.expr(callee, level);
                 let mut prelude = callee_frag.prelude;
                 let rendered: Vec<String> = args
@@ -3929,10 +3958,13 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("{}({})", callee_frag.code, rendered.join(", ")),
-                }
+                let call = format!("{}({})", callee_frag.code, rendered.join(", "));
+                let code = if matches!(ty, Ty::Unit) {
+                    unit_value_expr(&call)
+                } else {
+                    call
+                };
+                Frag { prelude, code }
             }
             IrExpr::Lambda { params, ret, body } => {
                 self.push_scope();
@@ -4638,7 +4670,7 @@ impl<'a> Emitter<'a> {
                 if map_native {
                     format!("lt.MapInsertMut({recv}, {})", args.join(", "))
                 } else {
-                    format!("{recv}.InsertMut({})", args.join(", "))
+                    format!("{recv}.Insert({})", args.join(", "))
                 }
             }
             Builtin::MapRemove => {
@@ -4652,7 +4684,7 @@ impl<'a> Emitter<'a> {
                 if map_native {
                     format!("lt.MapRemoveMut({recv}, {})", args.join(", "))
                 } else {
-                    format!("{recv}.RemoveMut({})", args.join(", "))
+                    format!("{recv}.Remove({})", args.join(", "))
                 }
             }
             Builtin::MapKeys => {
@@ -4940,13 +4972,17 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
 /// gofmt drops a redundant outer parenthesis pair in `if`/`for` conditions.
 /// Only strip it when the opening paren matches the final closing paren, so
 /// `(a) && (b)` is left alone.
+fn unit_value_expr(call: &str) -> String {
+    format!("func() struct{{}} {{ {call}; return struct{{}}{{}} }}()")
+}
+
 /// Does the expression evaluate to `Unit`? Go has no Unit value, so its use
 /// as a value (`return f()`, `let x = f()`, a lambda body) is rewritten.
 /// Is the type still tied to inference or an unresolved parameter? Type
 /// arguments are then left to Go's own inference.
 fn unresolved_ty(ty: &Ty) -> bool {
     match ty {
-        Ty::Var(_) | Ty::Error | Ty::Generic(_) => true,
+        Ty::Var(_) | Ty::Error => true,
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             unresolved_ty(inner)
         }
@@ -4966,6 +5002,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
         | Ty::Str
         | Ty::Text(_)
         | Ty::Bytes
+        | Ty::Generic(_)
         | Ty::Unit => false,
     }
 }

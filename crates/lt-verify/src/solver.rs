@@ -1609,11 +1609,21 @@ fn inline_call<'a>(
             ftypes.insert(pname.clone(), pty.clone());
         }
         let mut pre = mode.conds.clone();
+        let mut callee_assumes = Vec::new();
         for c in &fn_decl.clauses {
-            if c.kind == ClauseKind::Requires {
-                pre.push(eval_spec_bool(&c.e, &fenv, ctx)?);
+            match c.kind {
+                ClauseKind::Requires => {
+                    pre.push(eval_spec_bool(&c.e, &fenv, ctx)?);
+                }
+                ClauseKind::Assume => {
+                    let guard = eval_spec_bool(&c.e, &fenv, ctx)?;
+                    pre.push(guard.clone());
+                    callee_assumes.push(guard);
+                }
+                ClauseKind::Ensures => {}
             }
         }
+        mode.conds.extend(callee_assumes);
         let old_ret = ctx.ret_fixed;
         let old_ret_ty = ctx.ret_type.clone();
         ctx.ret_fixed = fn_decl

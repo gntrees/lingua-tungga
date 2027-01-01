@@ -262,6 +262,18 @@ fn canonical_http_url(value: &str, what: &str) -> Result<String, String> {
         }
         return Ok(format!("file://{}", rest.trim_end_matches('/')));
     }
+    if value.starts_with("https://") || value.starts_with("http://") {
+        let scheme_end = value.find("://").unwrap() + 3;
+        let authority = value[scheme_end..]
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("");
+        if authority.contains('@') {
+            return Err(format!(
+                "{what} URL `{value}` must not contain userinfo or credentials"
+            ));
+        }
+    }
     if value.starts_with("https://") {
         return Ok(value.to_string());
     }

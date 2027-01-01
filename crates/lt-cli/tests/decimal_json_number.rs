@@ -82,11 +82,11 @@ fn manifest_and_emitted_mappings_for_decimal_and_json_number() {
         (
             "rs",
             [
-                "lt::Decimal<2, i128>",
-                "lt::Decimal<2, i64>",
-                "lt::JsonNumber",
+                "crate::lt::Decimal<2, i128>",
+                "crate::lt::Decimal<2, i64>",
+                "crate::lt::JsonNumber",
             ],
-            "lt::JsonNumber",
+            "crate::lt::JsonNumber",
         ),
     ];
     for (target, fields, raw) in cases {
@@ -107,7 +107,9 @@ fn manifest_and_emitted_mappings_for_decimal_and_json_number() {
             .iter()
             .find(|item| {
                 let name = item["name"].as_str().unwrap().to_lowercase();
-                name.ends_with("parse_num") || name.ends_with("parsenum")
+                name.ends_with("parse_num")
+                    || name.ends_with("parse__num")
+                    || name.ends_with("parsenum")
             })
             .unwrap();
         assert!(

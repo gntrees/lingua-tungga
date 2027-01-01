@@ -1,6 +1,6 @@
 //! Standalone Rust runner generation for `lt call --target rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use lt_hir::types::substitute;
 use lt_hir::{DecimalWidth, Ty, TypeName};
@@ -49,7 +49,7 @@ pub fn emit_runner(
         .or_else(|| program.modules.get(module))
         .ok_or_else(|| format!("module index {module} is out of range"))?;
 
-    let package_ident = ident(&package_name(module_ref));
+    let package_ident = package_name(module_ref);
     let (params, ret_ty, call_expr) = match target {
         RunnerTarget::Function(index) => {
             let function = module_ref.functions.get(index).ok_or_else(|| {
@@ -102,7 +102,7 @@ pub fn emit_runner(
         enc_defs: Vec::new(),
     };
 
-    let mut visiting = HashSet::new();
+    let mut visiting = HashMap::new();
     for (_, ty) in &params {
         codegen.ensure_supported(ty, &mut visiting)?;
     }
@@ -240,7 +240,7 @@ impl<'a> RunnerCodegen<'a> {
     fn ensure_supported(
         &self,
         ty: &Ty,
-        visiting: &mut HashSet<(usize, String)>,
+        visiting: &mut HashMap<(usize, String), Vec<Ty>>,
     ) -> Result<(), String> {
         match ty {
             Ty::Fn(..) | Ty::FnPtr(..) => Err(format!(
@@ -277,9 +277,15 @@ impl<'a> RunnerCodegen<'a> {
                     return Ok(());
                 }
                 let key = (name.module, name.name.clone());
-                if !visiting.insert(key.clone()) {
-                    return Ok(());
+                if let Some(previous) = visiting.get(&key) {
+                    if previous == args {
+                        return Ok(());
+                    }
+                    return Err(format!(
+                        "recursive type `{name}` with changing type arguments is not compatible with `lt call`"
+                    ));
                 }
+                visiting.insert(key.clone(), args.to_vec());
                 let result = if let Ok((decl, subst)) = self.lookup_struct(name, args) {
                     let mut outcome = Ok(());
                     for field in &decl.fields {
@@ -323,10 +329,7 @@ impl<'a> RunnerCodegen<'a> {
 
     fn module_path(&self, module_id: usize) -> Result<String, String> {
         let module = self.module(module_id)?;
-        Ok(format!(
-            "lingua_tungga_out::{}",
-            ident(&package_name(module))
-        ))
+        Ok(format!("lingua_tungga_out::{}", package_name(module)))
     }
 
     fn named_base_path(&self, name: &TypeName) -> Result<String, String> {

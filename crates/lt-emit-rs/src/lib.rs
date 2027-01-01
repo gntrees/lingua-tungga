@@ -2,7 +2,7 @@
 //!
 //! Both `api` and non-`api` declarations use idiomatic Rust: structs/enums
 //! with derives, `String`, `Vec`, `BTreeMap`, `BTreeSet`, `Option`, `Result`,
-//! and `Box<dyn Fn>`.
+//! and `Rc<dyn Fn>`.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -106,7 +106,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         // library paths (`crate::…`). Glob imports put those roots in scope, so
         // strip the qualifier; quoted strings keep their text.
         let body = strip_crate_paths(&emitter.block_return(&block));
-        let package = ident(&package_name(module));
+        let package = package_name(module);
         let mut name = module.name.replace('/', "_");
         if !used_names.insert(name.clone()) {
             name = format!("{name}_{}", module.id);
@@ -116,11 +116,11 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         // Bring only the modules the example actually names into scope:
         // its own package items are glob-imported, while cross-package paths
         // use the module names re-exported by the crate root.
-        let own = ident(&package_name(module));
+        let own = package_name(module);
         let mut uses_other_module = false;
         for other in &program.modules {
-            if other.is_root && other.id != module.id {
-                let name = ident(&package_name(other));
+            if other.id != module.id {
+                let name = package_name(other);
                 if body.contains(&format!("{name}::")) {
                     uses_other_module = true;
                     break;
@@ -226,18 +226,25 @@ fn is_keyword(name: &str) -> bool {
 
 fn ident(name: &str) -> String {
     let name = sanitize(name);
+    if matches!(name.as_str(), "self" | "Self" | "super" | "crate") {
+        return format!("{name}_");
+    }
+    // Injective escape for user names sharing a special-name escape prefix:
+    // `self` emits `self_`, `self_` emits `self__`, and so on.
+    if ["self_", "Self_", "super_", "crate_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    {
+        return format!("{name}_");
+    }
     if !is_keyword(&name) {
         return name;
     }
-    if matches!(name.as_str(), "self" | "Self" | "super" | "crate") {
-        format!("{name}_")
-    } else {
-        format!("r#{name}")
-    }
+    format!("r#{name}")
 }
 
 fn type_ident(name: &str) -> String {
-    let name = sanitize(name);
+    let name = ident(name);
     if name.is_empty() {
         "Type".to_string()
     } else {
@@ -262,23 +269,42 @@ fn module_has_referenced_item(module: &IrModule, body: &str) -> bool {
             .enums
             .iter()
             .any(|e| body.contains(&type_ident(&e.name)))
+        || module
+            .refines
+            .iter()
+            .any(|r| body.contains(&ident(&lt_hir::runtime_check_name(&r.name))))
+        || module.structs.iter().any(|s| {
+            s.invariant.is_some() && body.contains(&ident(&lt_hir::runtime_check_name(&s.name)))
+        })
+        || module.enums.iter().any(|e| {
+            e.invariant.is_some() && body.contains(&ident(&lt_hir::runtime_check_name(&e.name)))
+        })
 }
 
-fn package_name(module: &IrModule) -> String {
-    if let Some(rest) = module.name.strip_prefix("_deps/") {
+/// Emit-visible Rust package/module identifier for an output module name.
+pub fn package_ident(name: &str) -> String {
+    let raw = if let Some(rest) = name.strip_prefix("_deps/") {
         let encoded = rest
             .split('/')
             .map(|segment| segment.replace('_', "__"))
             .collect::<Vec<_>>()
             .join("_0_");
-        return format!("__lt_dep_{encoded}");
+        format!("__lt_dep_{encoded}")
+    } else {
+        name.rsplit('/').next().unwrap_or(name).to_string()
+    };
+    let id = ident(&raw);
+    if id == "lt" {
+        "__lt_pkg_lt".to_string()
+    } else if id.starts_with("__lt_pkg_") {
+        format!("__lt_pkg_{id}")
+    } else {
+        id
     }
-    module
-        .name
-        .rsplit('/')
-        .next()
-        .unwrap_or(&module.name)
-        .to_string()
+}
+
+fn package_name(module: &IrModule) -> String {
+    package_ident(&module.name)
 }
 
 fn package_of(program: &IrProgram, module: ModuleId) -> String {
@@ -1207,7 +1233,7 @@ impl<'a> Emitter<'a> {
 
     fn module(&mut self, module: &IrModule) -> String {
         let mut out = std::string::String::new();
-        let name = ident(&package_name(module));
+        let name = package_name(module);
         out.push_str(&format!("pub mod {name} {{\n"));
         out.push_str("    use crate::lt::LtDisp as _;\n\n");
         if let Some(entry) = &module.native_impl_entry {
@@ -1347,7 +1373,7 @@ impl<'a> Emitter<'a> {
                 let module = if name.module == self.current {
                     std::string::String::new()
                 } else {
-                    format!("crate::{}::", ident(&package_of(self.program, name.module)))
+                    format!("crate::{}::", package_of(self.program, name.module))
                 };
                 format!("{module}{}", type_ident(&name.name))
             }
@@ -1402,10 +1428,7 @@ impl<'a> Emitter<'a> {
                     .map(|p| self.ty(p))
                     .collect::<std::vec::Vec<_>>()
                     .join(", ");
-                format!(
-                    "std::boxed::Box<dyn std::ops::Fn({args}) -> {}>",
-                    self.ty(ret)
-                )
+                format!("std::rc::Rc<dyn std::ops::Fn({args}) -> {}>", self.ty(ret))
             }
             Ty::FnPtr(params, ret) => {
                 let args = params
@@ -1424,7 +1447,7 @@ impl<'a> Emitter<'a> {
                 let module = if name.module == self.current {
                     std::string::String::new()
                 } else {
-                    format!("crate::{}::", ident(&package_of(self.program, name.module)))
+                    format!("crate::{}::", package_of(self.program, name.module))
                 };
                 let root = format!("{module}{}", type_ident(&name.name));
                 if args.is_empty() {
@@ -2208,22 +2231,29 @@ impl<'a> Emitter<'a> {
     ) -> Result<String, String> {
         match predicate {
             IrPredicate::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
-            IrPredicate::Int { raw, ty } => match ty {
-                Ty::Fixed(kind) => {
-                    let bits = kind
-                        .parse_literal(raw, false)
-                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
-                    Ok(fixed_literal(*kind, bits))
+            IrPredicate::Int { raw, ty } => {
+                let (digits, negative) = match raw.strip_prefix('-') {
+                    Some(rest) => (rest, true),
+                    None => (raw.as_str(), false),
+                };
+                match ty {
+                    Ty::Fixed(kind) => {
+                        let bits = kind
+                            .parse_literal(digits, negative)
+                            .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                        Ok(fixed_literal(*kind, bits))
+                    }
+                    Ty::Int => {
+                        let clean = raw.replace('_', "");
+                        let value = clean
+                            .parse::<i64>()
+                            .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                        Ok(int_literal(value))
+                    }
+                    Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
+                    other => Err(format!("unsupported integer predicate type `{other}`")),
                 }
-                Ty::Int => {
-                    let value = raw
-                        .parse::<i64>()
-                        .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
-                    Ok(int_literal(value))
-                }
-                Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
-                other => Err(format!("unsupported integer predicate type `{other}`")),
-            },
+            }
             IrPredicate::Str { value, ty } => match ty {
                 Ty::Text(TextType::Ascii) => Ok(format!(
                     "crate::lt::Ascii(std::string::String::from({}))",
@@ -2293,6 +2323,27 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrPredicate::Unary { op, value, .. } => {
+                if matches!(op, UnOp::Neg) {
+                    if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                        return match ty {
+                            Ty::Fixed(kind) => {
+                                let bits = kind.parse_literal(raw, true).map_err(|error| {
+                                    format!("invalid integer literal `-{raw}`: {error}")
+                                })?;
+                                Ok(fixed_literal(*kind, bits))
+                            }
+                            Ty::Int => {
+                                let text = format!("-{}", raw.replace('_', ""));
+                                let value = text.parse::<i64>().map_err(|error| {
+                                    format!("invalid integer literal `{text}`: {error}")
+                                })?;
+                                Ok(int_literal(value))
+                            }
+                            Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(format!("(-({raw}))")),
+                            other => Err(format!("unsupported integer predicate type `{other}`")),
+                        };
+                    }
+                }
                 let operand = value.ty().cloned();
                 let rendered = self.check_predicate_code(value, vars)?;
                 match op {
@@ -2523,6 +2574,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn block_expr(&mut self, block: &IrBlock) -> String {
+        let saved_vars = self.vars.clone();
         let mut out = std::string::String::from("{\n");
         let count = block.stmts.len();
         for (index, stmt) in block.stmts.iter().enumerate() {
@@ -2538,6 +2590,7 @@ impl<'a> Emitter<'a> {
             }
             out.push_str(&self.stmt(stmt, false));
         }
+        self.vars = saved_vars;
         out.push('}');
         out
     }
@@ -2553,7 +2606,7 @@ impl<'a> Emitter<'a> {
                 let value = self.expr(value);
                 self.vars.insert(name.clone(), ty.clone());
                 let keyword = if *mutable { "let mut" } else { "let" };
-                if self.wraps_capture(name, ty) {
+                if self.wraps_capture(name) {
                     format!(
                         "        {keyword} {}: std::rc::Rc<std::cell::RefCell<{}>> = std::rc::Rc::new(std::cell::RefCell::new({value}));\n",
                         ident(name),
@@ -2606,27 +2659,33 @@ impl<'a> Emitter<'a> {
                 ..
             } => {
                 let source = self.for_source(iter);
+                let saved_vars = self.vars.clone();
                 self.vars.insert(var.clone(), ty.clone());
                 let mut out = format!("        for {} in {source} {{\n", ident(var));
                 out.push_str(&self.block_inner(body));
                 out.push_str("        }\n");
+                self.vars = saved_vars;
                 out
             }
             IrStmt::While { cond, body } => {
                 let cond = self.expr(cond);
+                let saved_vars = self.vars.clone();
                 let mut out = format!("        while {cond} {{\n");
                 out.push_str(&self.block_inner(body));
                 out.push_str("        }\n");
+                self.vars = saved_vars;
                 out
             }
         }
     }
 
     fn block_inner(&mut self, block: &IrBlock) -> String {
+        let saved_vars = self.vars.clone();
         let mut out = std::string::String::new();
         for stmt in &block.stmts {
             out.push_str(&self.stmt(stmt, false));
         }
+        self.vars = saved_vars;
         out
     }
 
@@ -2723,7 +2782,7 @@ impl<'a> Emitter<'a> {
                     return format!("{code}.borrow().clone()");
                 }
                 match self.vars.get(name).cloned() {
-                    Some(Ty::Fn(_, _)) | None => code,
+                    None => code,
                     Some(Ty::Error) => code,
                     Some(ty) if self.is_copy_ty(&ty) => code,
                     Some(ty) => {
@@ -2835,12 +2894,44 @@ impl<'a> Emitter<'a> {
                 if matches!(ty, Ty::FnPtr(_, _)) {
                     target
                 } else {
-                    format!("std::boxed::Box::new({target})")
+                    format!("std::rc::Rc::new({target})")
                 }
             }
             // A lambda is emitted in the shape of the body that created it, so
             // its parameter and result types already match the call site.
             IrExpr::CallValue { callee, args, .. } => {
+                // The lowerer wraps match guards with capture preludes in an
+                // immediately-invoked zero-argument lambda. Rust closures are
+                // emitted as `move`, which would move non-Copy guard inputs
+                // into the closure; inline a simple prelude+return guard as a
+                // block expression instead.
+                if let IrExpr::Lambda {
+                    params,
+                    body: IrLambdaBody::Block(block),
+                    ..
+                } = callee.as_ref()
+                {
+                    if params.is_empty()
+                        && args.is_empty()
+                        && block.stmts.len() >= 2
+                        && block.stmts[..block.stmts.len() - 1]
+                            .iter()
+                            .all(|stmt| matches!(stmt, IrStmt::Let { .. }))
+                    {
+                        if let Some(IrStmt::Return(Some(value))) = block.stmts.last() {
+                            let saved = self.vars.clone();
+                            let mut out = std::string::String::from("{\n");
+                            for stmt in &block.stmts[..block.stmts.len() - 1] {
+                                out.push_str(&self.stmt(stmt, false));
+                            }
+                            let value = self.expr(value);
+                            out.push_str(&format!("        {value}\n"));
+                            self.vars = saved;
+                            out.push('}');
+                            return out;
+                        }
+                    }
+                }
                 let callee = self.expr(callee);
                 let rendered = args
                     .iter()
@@ -2854,14 +2945,14 @@ impl<'a> Emitter<'a> {
                 let target = self.ty(ty);
                 let params = match ty {
                     Ty::Fn(params, _) => params,
-                    _ => return format!("std::boxed::Box::new({value}) as {target}"),
+                    _ => return format!("std::rc::Rc::new({value}) as {target}"),
                 };
                 let mut names: Vec<String> = Vec::with_capacity(params.len());
                 for index in 0..params.len() {
                     names.push(self.helper_local(&format!("arg{index}")));
                 }
                 format!(
-                    "std::boxed::Box::new(move |{}| ({value})({})) as {target}",
+                    "std::rc::Rc::new(move |{}| ({value})({})) as {target}",
                     names.join(", "),
                     names.join(", ")
                 )
@@ -3010,6 +3101,7 @@ impl<'a> Emitter<'a> {
                 let scrutinee = self.expr(scrutinee);
                 let mut out = format!("match {scrutinee} {{\n");
                 for arm in arms {
+                    let saved_vars = self.vars.clone();
                     let pattern = self.pattern(&arm.pattern, &scrut_ty);
                     let guard = arm
                         .guard
@@ -3030,6 +3122,7 @@ impl<'a> Emitter<'a> {
                         let body = self.block_expr(&arm.body);
                         out.push_str(&format!("            {pattern}{guard} => {body},\n"));
                     }
+                    self.vars = saved_vars;
                 }
                 out.push_str("        }");
                 out
@@ -3100,7 +3193,7 @@ impl<'a> Emitter<'a> {
         if module == self.current {
             std::string::String::new()
         } else {
-            format!("crate::{}::", ident(&package_of(self.program, module)))
+            format!("crate::{}::", package_of(self.program, module))
         }
     }
 
@@ -3223,6 +3316,11 @@ impl<'a> Emitter<'a> {
             | ListEnumerate | ListReverse | ListConcat | ListGet => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
+            ArrayGet => {
+                if let Ty::Array(inner, _) = recv_ty {
+                    self.require_ty_bound(inner, "std::clone::Clone");
+                }
+            }
             ListSort => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
                 self.require_ty_bound(recv_ty, "std::cmp::PartialOrd");
@@ -3283,10 +3381,14 @@ impl<'a> Emitter<'a> {
         // A `*Mut` builtin consumes a uniquely owned local, so the receiver is
         // moved instead of cloned; a read-only builtin only borrows it, so a
         // plain local is used without cloning the whole collection.
-        let recv = if kind.is_mut() || kind.borrows_receiver() {
-            match receiver {
-                IrExpr::Var(name) => ident(name),
-                other => self.expr(other),
+        let recv = if let IrExpr::Var(name) = receiver {
+            if self.is_wrapped(name) {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                format!("({}).borrow().clone()", ident(name))
+            } else if kind.is_mut() || kind.borrows_receiver() {
+                ident(name)
+            } else {
+                self.expr(receiver)
             }
         } else {
             self.expr(receiver)
@@ -3784,12 +3886,7 @@ impl<'a> Emitter<'a> {
             Builtin::ArrayLen => format!("(({recv}).len() as u64)"),
             Builtin::ListGet => format!("({recv}).get({} as usize).cloned()", arg(0)),
             Builtin::ArrayGet => {
-                let array_value = self.helper_local("array_value");
-                let index = self.helper_local("index");
-                format!(
-                    "{{ let {array_value} = {recv}; let {index} = {}; if ({index} as usize) < {array_value}.len() {{ {array_value}.into_iter().nth({index} as usize) }} else {{ None }} }}",
-                    arg(0)
-                )
+                format!("({recv}).get({} as usize).cloned()", arg(0))
             }
             Builtin::ListPush => {
                 let list_value = self.helper_local("list_value");
@@ -4156,16 +4253,14 @@ impl<'a> Emitter<'a> {
         self.wrapped
             .get(&self.current)
             .is_some_and(|names| names.contains(name))
-            && self.vars.get(name).is_some_and(|ty| !contains_fn_trait(ty))
+            && self.vars.contains_key(name)
     }
 
     /// Whether this `let` declares a capture snapshot that must be wrapped.
-    fn wraps_capture(&self, name: &str, ty: &Ty) -> bool {
-        !contains_fn_trait(ty)
-            && self
-                .wrapped
-                .get(&self.current)
-                .is_some_and(|names| names.contains(name))
+    fn wraps_capture(&self, name: &str) -> bool {
+        self.wrapped
+            .get(&self.current)
+            .is_some_and(|names| names.contains(name))
     }
 
     fn lambda(&mut self, params: &[IrParam], body: &IrLambdaBody) -> String {
@@ -4194,11 +4289,11 @@ impl<'a> Emitter<'a> {
         let result = match body {
             IrLambdaBody::Expr(expr) => {
                 let value = self.expr(expr);
-                format!("std::boxed::Box::new(move |{rendered}| {value})")
+                format!("std::rc::Rc::new(move |{rendered}| {value})")
             }
             IrLambdaBody::Block(block) => {
                 let body = self.block_expr(block);
-                format!("std::boxed::Box::new(move |{rendered}| {body})")
+                format!("std::rc::Rc::new(move |{rendered}| {body})")
             }
         };
         self.lambda_depth -= 1;
@@ -4328,17 +4423,30 @@ impl<'a> Emitter<'a> {
                     (1, vec![err.as_ref().clone()])
                 }
             }
-            Ty::Named(name, _) => self
+            Ty::Named(name, args) => self
                 .program
                 .modules
                 .iter()
                 .find(|m| m.id == name.module)
                 .and_then(|m| m.enums.iter().find(|e| e.name == name.name))
                 .and_then(|decl| {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
                     decl.variants
                         .iter()
                         .position(|v| v.name == variant)
-                        .map(|index| (index, decl.variants[index].payload.clone()))
+                        .map(|index| {
+                            let payload = decl.variants[index]
+                                .payload
+                                .iter()
+                                .map(|payload| substitute(payload, &subst))
+                                .collect();
+                            (index, payload)
+                        })
                 })
                 .unwrap_or((0, std::vec::Vec::new())),
             _ => (0, std::vec::Vec::new()),
@@ -4367,24 +4475,6 @@ fn option_inner(ty: &Ty) -> Ty {
     match ty {
         Ty::Option(inner) => inner.as_ref().clone(),
         _ => Ty::Error,
-    }
-}
-
-/// Function values (`Box<dyn Fn>`) are not `Clone`, so a snapshot of one
-/// cannot be read back out of a `RefCell` by value.
-fn contains_fn_trait(ty: &Ty) -> bool {
-    match ty {
-        Ty::Fn(_, _) => true,
-        Ty::FnPtr(params, ret) => params.iter().any(contains_fn_trait) || contains_fn_trait(ret),
-        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
-            contains_fn_trait(inner)
-        }
-        Ty::Array(inner, _) => contains_fn_trait(inner),
-        Ty::Map(key, value) | Ty::Result(key, value) => {
-            contains_fn_trait(key) || contains_fn_trait(value)
-        }
-        Ty::Named(_, args) => args.iter().any(contains_fn_trait),
-        _ => false,
     }
 }
 
@@ -4723,7 +4813,10 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::Match { ty, .. }
         | IrExpr::Bin { ty, .. }
         | IrExpr::Un { ty, .. } => ty.clone(),
-        IrExpr::Lambda { ret, .. } => ret.clone(),
+        IrExpr::Lambda { params, ret, .. } => Ty::Fn(
+            params.iter().map(|param| param.ty.clone()).collect(),
+            Box::new(ret.clone()),
+        ),
         IrExpr::Template { ty, .. } => ty.clone(),
         IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
     }

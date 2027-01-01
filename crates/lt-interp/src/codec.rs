@@ -1325,7 +1325,7 @@ fn typed_cmp(ir: &IrProgram, ty: &Ty, a: &Json, b: &Json) -> Result<Ordering, Co
                 Json::Str(s) => s.clone(),
                 _ => String::new(),
             };
-            Ok(cmp_decimal_texts(&text_of(a), &text_of(b)))
+            Ok(text_of(a).cmp(&text_of(b)))
         }
         Ty::Str | Ty::Text(_) => Ok(cmp_str_json(a, b)),
         Ty::Bytes => {
@@ -2559,7 +2559,7 @@ mod tests {
 
         let opt_nested = Ty::option(Ty::option(Ty::Int));
         let val = decode_json(&opt_nested, &parse_json("{\"some\": 9}").unwrap(), ir).unwrap();
-        assert_eq!(val.pretty_for_test(), "Option.Some(Option.Some(9))");
+        assert_eq!(val.pretty_for_test(), "Some(Some(9))");
         assert_eq!(
             encode_val(&opt_nested, &val, ir).unwrap().to_string(),
             "{\"some\":\"9\"}"

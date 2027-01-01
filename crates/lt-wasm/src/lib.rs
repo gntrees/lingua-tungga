@@ -81,6 +81,25 @@ pub fn compile(files_json: &str, entry: &str) -> String {
 
 /// The Rust-native entry point, used by tests and by `compile`.
 pub fn compile_graph(request: CompileRequest) -> CompileResponse {
+    let mut seen_paths: BTreeMap<PathBuf, &str> = BTreeMap::new();
+    for key in request.files.keys() {
+        let normalized = normalize(PathBuf::from(key));
+        if let Some(previous) = seen_paths.insert(normalized.clone(), key.as_str()) {
+            return CompileResponse {
+                ok: false,
+                diagnostics: vec![plain_diagnostic(
+                    key.clone(),
+                    format!(
+                        "files `{previous}` and `{key}` normalize to the same path `{}`",
+                        normalized.display()
+                    ),
+                )],
+                outputs: BTreeMap::new(),
+                usage: BTreeMap::new(),
+                out: "out".to_string(),
+            };
+        }
+    }
     let mut loader = MapLoader::new();
     for (path, source) in &request.files {
         loader.add(path, source);
@@ -156,11 +175,32 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     // output layout: external packages live under `_deps/<key>/` so two
     // dependencies (or a dependency and the root project) may share a package
     // name without their emitted files colliding.
+    let user_has_value_package = checked
+        .program
+        .modules
+        .iter()
+        .any(|module| module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == "value");
+    let prelude_output_name = if user_has_value_package {
+        let mut candidate = "lt_core".to_string();
+        let mut suffix = 1;
+        while checked.program.modules.iter().any(|module| {
+            module.path != Path::new(lt_hir::PRELUDE_PATH) && module.name == candidate
+        }) {
+            candidate = format!("lt_core_{suffix}");
+            suffix += 1;
+        }
+        candidate
+    } else {
+        "value".to_string()
+    };
     let names: Vec<String> = checked
         .program
         .modules
         .iter()
         .map(|module| {
+            if module.path == Path::new(lt_hir::PRELUDE_PATH) {
+                return prelude_output_name.clone();
+            }
             let dependency = &checked.program.dependencies[module.dependency];
             if dependency.is_root {
                 return module.name.clone();
@@ -259,7 +299,11 @@ fn manifest_for(
                 Err(message) => Err(((*key).to_string(), message)),
             };
         }
-        if dir.as_os_str().is_empty() || dir == Path::new(".") {
+        let parent_component = dir
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir));
+        let at_root = dir.parent().is_none();
+        if dir.as_os_str().is_empty() || dir == Path::new(".") || parent_component || at_root {
             break;
         }
         dir = dir
@@ -1001,12 +1045,12 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
             .expect("c lt_api.h");
         assert!(
-            c_api.contents.contains("Lt___lt_dep_a_0_shared_make"),
+            c_api.contents.contains("Lt_____lt__dep__a__0__shared_make"),
             "{}",
             c_api.contents
         );
         assert!(
-            c_api.contents.contains("Lt___lt_dep_b_0_shared_make"),
+            c_api.contents.contains("Lt_____lt__dep__b__0__shared_make"),
             "{}",
             c_api.contents
         );
@@ -1210,9 +1254,9 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
             .expect("c lt_api.h");
         for symbol in [
-            "Lt_a_shared_root",
-            "Lt___lt_dep_a__b_0_shared_make",
-            "Lt___lt_dep_a_0_b_0_shared_make",
+            "Lt_a__shared_root",
+            "Lt_____lt__dep__a__0__b__0__shared_make",
+            "Lt_____lt__dep__a____b__0__shared_make",
         ] {
             assert_eq!(
                 c_api.contents.matches(symbol).count(),

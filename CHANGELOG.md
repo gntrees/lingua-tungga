@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **C symbol component escaping.** C generated symbols now escape underscores
+  in package and item components by doubling them (`foo_bar` → `foo__bar`,
+  `pkg` + `foo_bar` → `pkg_foo__bar`), making joins injective against names
+  like `pkg_foo` + `bar` and keyword-prefix colliding identifiers. Update C
+  consumers that link generated `api` symbols whose package or item names
+  contain underscores.
+- **Rust function values use `Rc<dyn Fn>`.** Non-`api` `(..) -> ..` values are
+  now emitted as `std::rc::Rc<dyn Fn(...) -> ...>` instead of
+  `Box<dyn Fn(...) -> ...>` so function values are `Clone` and can be passed
+  or reassigned multiple times; `api` function types remain thin function
+  pointers.
+
 ### Added
 
 - **Project scripts and pure-code invocation.** `[scripts]` in `lt.toml` runs argv-only project commands through `lt run`, and `lt call` invokes Lingua Tungga functions or bindings through the shared IR interpreter (`lt-interp`), with optional `--target ts|py|go|c|rs` host runners.
