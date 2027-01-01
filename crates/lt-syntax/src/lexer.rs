@@ -734,6 +734,44 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_number(&mut self, mark: Mark) -> Token {
+        if self.peek() == Some('0') {
+            if let Some(prefix) = self.peek_at(1) {
+                let radix = match prefix {
+                    'x' | 'X' => Some((16u32, "hexadecimal")),
+                    'b' | 'B' => Some((2u32, "binary")),
+                    'o' | 'O' => Some((8u32, "octal")),
+                    _ => None,
+                };
+                if let Some((radix, label)) = radix {
+                    if prefix.is_ascii_uppercase() {
+                        self.bump_n(2);
+                        self.error_at(
+                            mark,
+                            format!("use lowercase `0{prefix}` for {label} integer literals"),
+                        );
+                        while let Some(c) = self.peek() {
+                            if c.is_ascii_alphanumeric() || c == '_' {
+                                self.bump();
+                            } else {
+                                break;
+                            }
+                        }
+                        return self.emit(TokenKind::Int, mark);
+                    }
+                    self.bump_n(2);
+                    let digits_start = self.pos;
+                    while let Some(c) = self.peek() {
+                        if c.is_ascii_alphanumeric() || c == '_' {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.validate_radix_digits(mark, &self.src[digits_start..self.pos], radix, label);
+                    return self.emit(TokenKind::Int, mark);
+                }
+            }
+        }
         while let Some(c) = self.peek() {
             if c.is_ascii_digit() || c == '_' {
                 self.bump();
@@ -804,6 +842,40 @@ impl<'a> Lexer<'a> {
             TokenKind::Int
         };
         self.emit(kind, mark)
+    }
+
+    fn validate_radix_digits(&mut self, mark: Mark, digits: &str, radix: u32, label: &str) {
+        if digits.is_empty() {
+            self.error_at(
+                mark,
+                format!("{label} integer literal is missing digits after its prefix"),
+            );
+            return;
+        }
+        let chars: Vec<char> = digits.chars().collect();
+        let mut previous_underscore = false;
+        for (index, ch) in chars.iter().copied().enumerate() {
+            if ch == '_' {
+                if index == 0
+                    || index + 1 == chars.len()
+                    || previous_underscore
+                    || chars[index + 1] == '_'
+                {
+                    self.error_at(mark, "numeric literal may not start, end, or repeat `_`");
+                    return;
+                }
+                previous_underscore = true;
+                continue;
+            }
+            previous_underscore = false;
+            if ch.to_digit(radix).is_none() {
+                self.error_at(
+                    mark,
+                    format!("invalid digit `{ch}` for {label} integer literal"),
+                );
+                return;
+            }
+        }
     }
 
     fn lex_ident(&mut self, mark: Mark) -> Token {

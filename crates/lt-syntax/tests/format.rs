@@ -803,3 +803,18 @@ fn abi_formatting_never_prints_a_boundary_mode() {
     );
     assert!(!formatted.contains("convert"), "{formatted}");
 }
+
+#[test]
+fn radix_spelling_and_trailing_use_comma_format_canonically() {
+    let src = "a :: package {\n  list { List, } :: use \"std\"\n  f :: () -> I64 {\n    0xFF + 0b1010 + 0o17\n  }\n\n  expose { f }\n}\n";
+    let expected = "a :: package {\n  list { List } :: use \"std\"\n\n  f :: () -> I64 {\n    0xFF + 0b1010 + 0o17\n  }\n\n  expose { f }\n}\n";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn bitwise_precedence_parenthesizes_only_when_needed() {
+    let src = "a :: package {\n  f :: (x: I64, y: I64) -> Bool {\n    x & y == 0\n  }\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}

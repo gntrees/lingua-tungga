@@ -2244,10 +2244,10 @@ impl<'a> Emitter<'a> {
                         Ok(fixed_literal(*kind, bits))
                     }
                     Ty::Int => {
-                        let clean = raw.replace('_', "");
-                        let value = clean
-                            .parse::<i64>()
-                            .map_err(|error| format!("invalid integer literal `{raw}`: {error}"))?;
+                        let value = lt_hir::parse_integer_magnitude(raw)
+                            .ok()
+                            .and_then(|magnitude| i64::try_from(magnitude).ok())
+                            .ok_or_else(|| format!("invalid integer literal `{raw}`"))?;
                         Ok(int_literal(value))
                     }
                     Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(raw.clone()),
@@ -2333,10 +2333,18 @@ impl<'a> Emitter<'a> {
                                 Ok(fixed_literal(*kind, bits))
                             }
                             Ty::Int => {
-                                let text = format!("-{}", raw.replace('_', ""));
-                                let value = text.parse::<i64>().map_err(|error| {
-                                    format!("invalid integer literal `{text}`: {error}")
-                                })?;
+                                let value = lt_hir::parse_integer_magnitude(raw)
+                                    .ok()
+                                    .and_then(|magnitude| {
+                                        if magnitude == (i64::MAX as u128) + 1 {
+                                            Some(i64::MIN)
+                                        } else if magnitude <= i64::MAX as u128 {
+                                            Some(-(magnitude as i64))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .ok_or_else(|| format!("invalid integer literal `-{raw}`"))?;
                                 Ok(int_literal(value))
                             }
                             Ty::Error | Ty::Var(_) | Ty::Generic(_) => Ok(format!("(-({raw}))")),

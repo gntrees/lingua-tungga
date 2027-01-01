@@ -650,3 +650,26 @@ fn abi_is_an_active_keyword() {
     assert!(TokenKind::Abi.is_keyword());
     assert_eq!(TokenKind::Abi.describe(), "`abi`");
 }
+
+#[test]
+fn radix_integer_literals_lex_as_integers() {
+    assert_eq!(kinds("0x1f 0b1010_0011 0o755 0xFF_FF"), vec![TokenKind::Int; 4]);
+    for src in ["0x", "0b", "0o"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(errors[0].message.contains("missing digits"), "{src}: {:?}", errors[0]);
+    }
+    for src in ["0xG", "0b102", "0o8"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(errors[0].message.contains("invalid digit"), "{src}: {:?}", errors[0]);
+    }
+    for src in ["0x_1", "0x1_", "0b1__0"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(errors[0].message.contains("may not start, end, or repeat `_`"), "{src}: {:?}", errors[0]);
+    }
+    let (_, errors) = tokenize("0X1");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(errors[0].message.contains("lowercase `0X`"), "{:?}", errors[0]);
+}

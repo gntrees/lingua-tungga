@@ -727,9 +727,9 @@ impl<'a> LowerCtx<'a> {
     fn convert_expr(&self, expr: &sast::Expr) -> Expr {
         let line = line_of(self.src, expr.span().start);
         let kind = match expr {
-            sast::Expr::Int { raw, .. } => match IntLit::parse_decimal(&raw.replace('_', "")) {
-                Some(v) => ExprKind::Num(v),
-                None => ExprKind::Unsupported {
+            sast::Expr::Int { raw, .. } => match lt_hir::parse_integer_magnitude(raw) {
+                Ok(mag) => ExprKind::Num(IntLit { neg: false, mag }),
+                Err(_) => ExprKind::Unsupported {
                     what: unsupported_detail(self.src, expr.span(), "integer-literal"),
                 },
             },
@@ -1056,7 +1056,11 @@ fn extract_limits(expr: &sast::Expr) -> (Option<i64>, Option<i64>) {
             let Some(raw) = int_raw(&item.value) else {
                 continue;
             };
-            if let Ok(v) = raw.replace('_', "").parse::<i64>() {
+            if let Ok(v) = lt_hir::parse_integer_magnitude(raw)
+                .ok()
+                .and_then(|magnitude| i64::try_from(magnitude).ok())
+                .ok_or(())
+            {
                 if item.name == "max_states" {
                     max_states = Some(v);
                 } else if item.name == "max_depth" {

@@ -12,7 +12,7 @@ use crate::program::{
 };
 use crate::types::{
     contains_fnptr, contains_function, fixed_int_for, mentions_any_generic,
-    parse_decimal_literal_for, parse_endian_helper, parse_signed_decimal_literal, substitute,
+    parse_decimal_literal_for, parse_endian_helper, parse_integer_magnitude, parse_signed_decimal_literal, substitute,
     DecimalWidth, FixedInt, Refs, Subst, TextType, Ty, TypeName, TypeTable,
 };
 
@@ -5392,12 +5392,13 @@ impl<'a> Checker<'a> {
             return Ty::Fixed(kind);
         }
         // Legacy `Int` literal handling (including decimal widening).
-        let clean = raw.replace('_', "");
-        let ok = if negative {
-            clean == "9223372036854775808" || clean.parse::<i64>().is_ok()
-        } else {
-            clean.parse::<i64>().is_ok()
-        };
+        let ok = parse_integer_magnitude(raw).is_ok_and(|magnitude| {
+            if negative {
+                magnitude <= (i64::MAX as u128) + 1
+            } else {
+                magnitude <= i64::MAX as u128
+            }
+        });
         if !ok {
             self.diag(
                 span,

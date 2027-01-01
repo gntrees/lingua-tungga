@@ -115,15 +115,15 @@ fn binop_of(kind: &TokenKind) -> Option<(BinOp, u8)> {
     Some(match kind {
         TokenKind::PipePipe => (BinOp::Or, 1),
         TokenKind::AmpAmp => (BinOp::And, 2),
-        TokenKind::Pipe => (BinOp::BitOr, 3),
-        TokenKind::Caret => (BinOp::BitXor, 4),
-        TokenKind::Amp => (BinOp::BitAnd, 5),
-        TokenKind::EqEq => (BinOp::Eq, 6),
-        TokenKind::BangEq => (BinOp::Ne, 6),
-        TokenKind::Lt => (BinOp::Lt, 7),
-        TokenKind::LtEq => (BinOp::Le, 7),
-        TokenKind::Gt => (BinOp::Gt, 7),
-        TokenKind::GtEq => (BinOp::Ge, 7),
+        TokenKind::EqEq => (BinOp::Eq, 3),
+        TokenKind::BangEq => (BinOp::Ne, 3),
+        TokenKind::Lt => (BinOp::Lt, 4),
+        TokenKind::LtEq => (BinOp::Le, 4),
+        TokenKind::Gt => (BinOp::Gt, 4),
+        TokenKind::GtEq => (BinOp::Ge, 4),
+        TokenKind::Pipe => (BinOp::BitOr, 5),
+        TokenKind::Caret => (BinOp::BitXor, 6),
+        TokenKind::Amp => (BinOp::BitAnd, 7),
         TokenKind::Shl => (BinOp::Shl, 8),
         TokenKind::Shr => (BinOp::Shr, 8),
         TokenKind::Plus => (BinOp::Add, 9),
@@ -938,7 +938,7 @@ impl<'a> Parser<'a> {
                     });
                     if self.eat(&TokenKind::Comma).is_some() {
                         if self.at(&TokenKind::RBrace) {
-                            self.error_here("expected an imported name after `,`");
+                            break;
                         }
                         continue;
                     }

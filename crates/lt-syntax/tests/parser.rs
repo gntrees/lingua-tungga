@@ -2420,3 +2420,47 @@ fn export_api_ffi_safe_is_not_a_marker() {
         );
     }
 }
+
+#[test]
+fn bitwise_binds_tighter_than_comparison() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  f :: (a: I64, b: I64, c: I64) -> Bool {
+    a & b == c
+  }
+}
+"#,
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Binary { op, lhs, rhs, .. }) = &stmts[0] else {
+        panic!("expected comparison, got {:?}", stmts[0]);
+    };
+    assert_eq!(*op, BinOp::Eq);
+    assert!(matches!(lhs.as_ref(), Expr::Binary { op: BinOp::BitAnd, .. }));
+    assert!(matches!(rhs.as_ref(), Expr::Ident { name, .. } if name == "c"));
+}
+
+#[test]
+fn radix_literals_preserve_source_spelling() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  f :: () -> I64 {
+    0xFF + 0b1010 + 0o17
+  }
+}
+"#,
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    assert!(format!("{:?}", stmts[0]).contains("0xFF"));
+    assert!(format!("{:?}", stmts[0]).contains("0b1010"));
+    assert!(format!("{:?}", stmts[0]).contains("0o17"));
+}
+
+#[test]
+fn trailing_comma_is_allowed_in_use_item_lists() {
+    let file = parse_ok("a :: package {\n  json { Value, parse, } :: use \"std\"\n}\n");
+    let package = first_package(&file);
+    assert_eq!(package.imports[0].items.len(), 2);
+}

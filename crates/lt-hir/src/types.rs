@@ -321,6 +321,48 @@ pub enum FixedInt {
     U128,
 }
 
+/// Parse a source integer literal (decimal, `0x`, `0b`, or `0o`) into its
+/// unsigned magnitude. Underscores are allowed only between digits.
+pub fn parse_integer_magnitude(raw: &str) -> Result<u128, String> {
+    let (radix, digits) = if let Some(rest) = raw.strip_prefix("0x") {
+        (16u32, rest)
+    } else if let Some(rest) = raw.strip_prefix("0b") {
+        (2u32, rest)
+    } else if let Some(rest) = raw.strip_prefix("0o") {
+        (8u32, rest)
+    } else {
+        (10u32, raw)
+    };
+    if digits.is_empty() {
+        return Err("integer literal is missing digits".to_string());
+    }
+    let chars: Vec<char> = digits.chars().collect();
+    let mut magnitude = 0u128;
+    let mut previous_underscore = false;
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if ch == '_' {
+            if index == 0
+                || index + 1 == chars.len()
+                || previous_underscore
+                || chars[index + 1] == '_'
+            {
+                return Err("numeric literal underscores must sit between digits".to_string());
+            }
+            previous_underscore = true;
+            continue;
+        }
+        previous_underscore = false;
+        let Some(digit) = ch.to_digit(radix) else {
+            return Err(format!("invalid digit `{ch}` for base-{radix} integer literal"));
+        };
+        magnitude = magnitude
+            .checked_mul(radix as u128)
+            .and_then(|value| value.checked_add(digit as u128))
+            .ok_or_else(|| "integer literal is too large".to_string())?;
+    }
+    Ok(magnitude)
+}
+
 impl FixedInt {
     pub const ALL: [FixedInt; 10] = [
         FixedInt::U8,
@@ -393,17 +435,23 @@ impl FixedInt {
 
     /// Validate and encode a source integer literal as its width-bit pattern.
     pub fn parse_literal(self, raw: &str, negative: bool) -> Result<u128, String> {
-        let clean = raw.replace('_', "");
-        if clean.is_empty() {
-            return Err(format!("invalid integer literal for `{}`", self.name()));
-        }
-        let magnitude = clean.parse::<u128>().map_err(|_| {
-            format!(
-                "integer literal does not fit in `{}` ({} bits)",
-                self.name(),
-                self.bits()
-            )
-        })?;
+        let magnitude = match parse_integer_magnitude(raw) {
+            Ok(value) => value,
+            Err(message)
+                if message.contains("invalid digit")
+                    || message.contains("underscores")
+                    || message.contains("missing digits") =>
+            {
+                return Err(message);
+            }
+            Err(_) => {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+        };
         if negative {
             if !self.signed() {
                 return Err(format!(

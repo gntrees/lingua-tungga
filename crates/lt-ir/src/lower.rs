@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
-    parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
+    parse_integer_magnitude, parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
     EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo, StructInfo, TextType, Ty, TypeName,
     TypeTable,
 };
@@ -2817,9 +2817,12 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                 } else {
-                    match raw.replace('_', "").parse::<i64>() {
-                        Ok(value) => IrExpr::Int(value),
-                        Err(_) => {
+                    match parse_integer_magnitude(raw)
+                        .ok()
+                        .and_then(|magnitude| i64::try_from(magnitude).ok())
+                    {
+                        Some(value) => IrExpr::Int(value),
+                        None => {
                             self.diag(*span, "integer literal does not fit in `Int` (i64)");
                             IrExpr::Int(0)
                         }
@@ -3294,22 +3297,25 @@ impl<'a> Lowerer<'a> {
                                     }
                                 };
                             }
-                            let clean = raw.replace('_', "");
-                            let value = if clean == "9223372036854775808" {
-                                i64::MIN
-                            } else {
-                                match clean.parse::<i64>() {
-                                    Ok(positive) => -positive,
-                                    Err(_) => {
-                                        self.diag(
-                                            *span,
-                                            "negated integer literal does not fit in `Int` (i64)",
-                                        );
-                                        0
-                                    }
+                            let value = parse_integer_magnitude(raw).ok().and_then(|magnitude| {
+                                if magnitude == (i64::MAX as u128) + 1 {
+                                    Some(i64::MIN)
+                                } else if magnitude <= i64::MAX as u128 {
+                                    Some(-(magnitude as i64))
+                                } else {
+                                    None
+                                }
+                            });
+                            return match value {
+                                Some(value) => IrExpr::Int(value),
+                                None => {
+                                    self.diag(
+                                        *span,
+                                        "negated integer literal does not fit in `Int` (i64)",
+                                    );
+                                    IrExpr::Int(0)
                                 }
                             };
-                            return IrExpr::Int(value);
                         }
                         ast::Expr::Decimal { raw, span } => {
                             let literal = match &ty {
