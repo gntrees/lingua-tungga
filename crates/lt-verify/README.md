@@ -399,9 +399,11 @@ each toolchain only when it is installed.
   combinations, `match`/`if` value blocks, lambdas, inlined pure helpers,
   `?`, `map.from`, struct/variant constructors, and the listed text/list
   methods in contracts). Generic procedures, other unsupported types, and
-  unsupported contract expression forms still use the Rust property engine
-  fallback in runtime `--level contracts` receipts. Harness result lines from
-  Node's TAP reporter are escaped (`\#`) and are normalized by the parser.
+  unsupported contract expression forms are skipped by the native harnesses and
+  reported per target as synthetic `unknown: generic` or
+  `unknown: unsupported-construct` results in runtime `--level contracts`
+  receipts instead of cloning a baseline `tested` result. Harness result lines
+  from Node's TAP reporter are escaped (`\#`) and are normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a

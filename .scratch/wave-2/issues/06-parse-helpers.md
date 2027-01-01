@@ -7,7 +7,7 @@
 **Status:** resolved
 
 - [x] `utf8.parse(s)` infers the target fixed-width integer type from context and returns `None` when the input is malformed or out of range; a missing or non-integer context produces a clear compile diagnostic.
-- [x] Integer parsing trims ASCII whitespace (space, tab, LF, CR), accepts optional `+`/`-` for signed types, accepts optional `+` but rejects `-` (including `-0`) for unsigned types, allows ASCII digits only, rejects underscores and leading zeros per existing rules, and handles `-0`/leading zeros per documented rules.
+- [x] Integer parsing trims ASCII whitespace (space, tab, LF, CR), accepts optional `+`/`-` for signed types, accepts optional `+` but rejects `-` (including `-0`) for unsigned types, allows ASCII digits only, rejects underscores, allows leading zeros per documented rules, and handles `-0` per signed/unsigned rules.
 - [x] `utf8.parse_bool(s)` trims ASCII whitespace and accepts exactly lowercase `true` or `false`; everything else is `None`.
 - [x] Existing `utf8.parse_int` (`Option<I64>`) and strict no-surrounding-whitespace `utf8.parse_decimal` remain unchanged.
 - [x] Helpers require the `utf8` Use declaration, support receiver sugar, and have explicit interpreter and verification support status (full verification harness support lands in ticket 09).

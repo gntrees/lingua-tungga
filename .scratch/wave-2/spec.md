@@ -35,8 +35,8 @@ Deliver a focused Wave 2 of nine accepted roadmap items:
   `parse_bool`, and `expect.some`/`none`/`ok`/`err`.
 - Extend the pure interpreter and `lt call` to host-only values (`Decimal`,
   `Bytes`, `JsonNumber`, plus `json.*` and `parse_decimal`), keep the canonical
-  JSON wire contract, and widen pure-LT config overlay preflight to match the
-  new interpreter capability.
+  JSON wire contract, and keep pure-LT config overlay validation in sync with
+  the new interpreter capability.
 - Synchronize verification support with one shared helper catalog, support all
   portable Wave 1 and Wave 2 helpers in the verifier interpreter and five target
   harnesses, expose host-only values in the shared verifier IR interpreter, and
@@ -110,10 +110,12 @@ thin executable/`main`, verification completeness) stay outside Wave 2.
     stay unchanged while default output uses the language's structural Display
     format for host-only values so that scripts keep working and output is
     consistent with other types.
-21. As a pure-LT config overlay author, I want config preflight to allow
-    `Decimal`, `Bytes`, `JsonNumber`, `json`, and `parse_decimal` once the
-    interpreter supports them, while still rejecting unsupported constructs
-    before evaluation with clear diagnostics.
+21. As a pure-LT config overlay author, I want config overlays to allow
+    `Decimal`, `Bytes`, `JsonNumber`, `json`, `hex`/`base64`, and
+    `parse_decimal` once the shared interpreter supports them, while
+    pre-evaluation validation still rejects non-`std`/unavailable imports,
+    `native` packages, and invalid overlay signatures/exports with clear
+    diagnostics.
 22. As a verification user, I want helper support status derived from one
     shared catalog instead of a duplicated hardcoded list so that verification
     cannot silently drift from runtime semantics.
@@ -251,11 +253,13 @@ thin executable/`main`, verification completeness) stay outside Wave 2.
   format for host-only values once the interpreter can represent them, matching
   other value types.
 - Function values and handles remain unsupported by `lt call`.
-- Pure-LT config overlay preflight widens in sync with the interpreter: it
-  accepts `Decimal`, `Bytes`, `JsonNumber`, `json` operations, and
-  `utf8.parse_decimal` while continuing to reject unsupported constructs before
-  evaluation with file/line diagnostics. The supported config surface is
-  documented.
+- Pure-LT config overlay validation stays in sync with the interpreter: the
+  shared interpreter evaluates `Decimal`, `Bytes`, `JsonNumber`, `json`
+  operations, `hex`/`base64`, and `utf8.parse_decimal`, while pre-evaluation
+  validation continues to reject non-`std`/unavailable imports (for example
+  `std.fs`, `std.net`, and `std.env`), `native` packages, and invalid
+  `config`/`profile` overlay signatures/exports with file/line diagnostics. The
+  supported config surface is documented.
 
 ### Verification harness expansion
 
@@ -301,7 +305,7 @@ Two approved seams are used:
    and expansion in `lt api`, literal-pattern matching and exhaustiveness,
    comparison auto-propagation, new helper runtime behavior, `lt call`
    host-only arguments/results/Display/canonical JSON and config overlay
-   preflight, and `lt verify` helper support/unknown status.
+   validation, and `lt verify` helper support/unknown status.
 2. **Rust public crate APIs (fast inner loop)** — `lt_syntax` parse/format public
    APIs, `lt_hir` check entry points, and `lt_interp` public value/codec APIs
    for host-only values and interpreter helper support.
