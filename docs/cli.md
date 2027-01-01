@@ -39,6 +39,9 @@ lt lsp                                                   LSP server over stdio
 lt playground                                            write the playground corpus JSON
 ```
 
+Manifest-aware commands also accept repeatable `--profile <name>` and
+`--config-var key=value`; see [Project profiles and config inputs](#project-profiles-and-config-inputs).
+
 ## `lt init`
 
 ```sh
@@ -94,7 +97,7 @@ lt check src/
 lt check --offline src/
 ```
 
-Resolves the **Use declaration** graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
+Resolves the **Use declaration** graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An older lock version or an incomplete `lt.lock` is an error; run `lt update --all` to rewrite `lt.lock` v3. `--all-profiles` validates every defined project profile and config `.lt` file in addition to the selected profile.
 
 ## `lt run`
 
@@ -319,6 +322,50 @@ Test declarations use a `snake_case` identifier name (`name :: test { ... }`, no
 
 Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`; Python writes `usage/<module>.py` and runs from the output root as `python -m usage.<module>` (so the example needs no `sys.path` setup of its own).
 
+## Project profiles and config inputs
+
+A **Project profile** is a named configuration layer declared inline as
+`[profiles.<name>]`, in `lt.profiles/<name>.toml`, or in a pure-LT
+`lt.profiles/<name>.lt` file. The static `lt.toml` stays mandatory, and each
+profile name has one definition per manifest. Profiles compose with `extends`
+within the same manifest; maps deep-merge, scalars and arrays replace, and
+`remove = ["dotted.path"]` deletes inherited paths after the layer applies.
+Profiles override `[build]`, `[dependencies]`, `[native]`, `[scripts]`, and
+`[api]`; `[package]` and `[workspace]` stay global, and unknown fields are
+errors.
+
+Selection precedence is repeatable `--profile <name>`, then comma-separated
+`LT_PROFILE`, then root `[profile] default`. An explicit `--profile` replaces
+lower-precedence selection; selecting nothing uses base config. Explicit CLI
+flags such as `-t`, `--out`, and `--no-ownership` override merged config.
+Profile-aware commands are `check`, `build`, `test`, `call`, `api`, `verify`,
+`run`, `add`, `remove`, `update`, `vendor`, `publish`, `playground`, and `lsp`;
+`migrate` follows the selected manifest config. `fmt` and `init` remain
+profile-agnostic. `lt run` reads scripts from effective config and exports the
+active list as `LT_PROFILE` to child processes.
+
+Profile names are global across a workspace root and its members: root profiles
+apply workspace-wide, a same-named member profile overrides only that member
+manifest before the workspace merge, `extends` stays manifest-local, and only
+the root may set `[profile] default`.
+
+`lt.config.lt` and profile `.lt` files are optional **Config overlay**s: pure,
+`std`-only LT functions `config`/`profile :: (ctx: ConfigContext) -> ConfigOverlay`
+evaluated above the static layers. `ConfigContext` carries the command, active
+profiles, current profile, absolute project root, and repeatable
+`--config-var key=value` inputs. Overlays cannot define profiles or change
+identity sections. `lt check` type-checks every config and profile `.lt` file
+even when unselected; `lt check --all-profiles` checks every profile,
+`lt update --all` refreshes every profile dependency graph, and
+`lt vendor --all-profiles` vendors all graphs. `lt publish` validates every
+profile and relevant command context and archives `lt.toml`, `lt.config.lt`,
+and `lt.profiles/**`.
+
+The lockfile is version 3: `lt.lock` stores a resolved graph per effective
+profile stack (`[[graph]]`, with `profiles = []` for base). See
+[Project profiles guide](guide/profiles.md) and the
+[Pure-LT config design](design/pure-lt-config.md).
+
 ## Dependencies
 
 ```sh
@@ -336,8 +383,9 @@ lt vendor packages/app
 
 - `add` writes the dependency to `lt.toml`. `--root` selects a subdirectory inside the checkout. `--version` is required for `git` and `registry` sources, and `--registry <name>` selects a named registry from user config.
 - `remove` deletes it from `lt.toml` and `lt.lock`.
-- `update` resolves versions and rewrites `lt.lock`; `--all` walks the whole graph. `lt update --all` is also the repair command when a v1 `lt.lock` is rejected.
-- `vendor` copies locked git and registry sources into `vendor/` for offline builds. Positional paths select the project root; without them the current project is used. `--offline` allows only `vendor/` and the cache.
+- `update` resolves versions and rewrites `lt.lock`; `--all` walks every profile graph. `lt update --all` is also the repair command when an older `lt.lock` is rejected.
+- Without a profile, `add` and `remove` edit the base manifest. With exactly one `--profile`, they edit that inline or TOML profile definition; generated `.lt` profiles cannot be rewritten, and multiple profiles require `--base` to force base editing.
+- `vendor` copies locked git and registry sources into `vendor/` for offline builds. Positional paths select the project root; without them the current project is used. `--offline` allows only `vendor/` and the cache; `--all-profiles` vendors every profile graph.
 - `build`, `check`, `test`, and `vendor` never write `lt.lock`; only `add`, `remove`, and `update` do.
 
 ### Registries and configuration
@@ -357,11 +405,11 @@ transparency_checkpoint = "<seq:hash>" # optional
 
 The sparse registry protocol uses `<index>/<package>.json` index metadata and immutable `<index>/<package>/<version>.tar.gz` archives; the client verifies the SHA-256 checksum and rejects unsafe archives. Archives contain `lt.toml`, `.lt` files, and all regular non-hidden files under `native/**` recursively at the package root, excluding `vendor/`, `.git`, hidden directories/files, symlinks, and build output. Registry archives are immutable; republishing an existing version is rejected.
 
-### Resolution and lock v2
+### Resolution and lock v3
 
-Semver requirements support `^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, and `!=`, combined with comma-separated AND, plus exact tags and 40-hex commits. Pre-release versions match only when the requirement names a pre-release. Resolution backtracks, prefers locked versions when they still satisfy all requirements and are not movable, and reports conflict traces naming every involved parent, source, and range. One version per source per build is enforced; multi-version per source is deferred to Phase 5.
+Semver requirements support `^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, and `!=`, combined with comma-separated AND, plus exact tags and 40-hex commits. Pre-release versions match only when the requirement names a pre-release. Resolution backtracks, prefers locked versions when they still satisfy all requirements and are not movable, and reports conflict traces naming every involved parent, source, and range. One version per source per effective profile graph is enforced; multi-version per source is deferred to Phase 5.
 
-`lt.lock` is `version = 2` with stable node IDs (`git+<canonical-source>#<commit>`, `registry+<canonical-index>#<package>@<version>`, `path+<relative-path>`). Lock v1 or an incomplete lock is rejected with `lt update --all` as the repair command. `lt update <key>` moves that key and its transitive closure; other locked sources stay pinned unless their requirement makes the pin invalid. Build, check, test, and vendor verify the lock and checksums without selecting versions or writing the lock.
+`lt.lock` is `version = 3` with stable node IDs (`git+<canonical-source>#<commit>`, `registry+<canonical-index>#<package>@<version>`, `path+<relative-path>`) and one `[[graph]]` per effective profile stack (`profiles = []` for base). Older lock versions (v1/v2) or an incomplete lock are rejected with `lt update --all` as the repair command. `lt update <key>` moves that key and its transitive closure in the selected profile graph; other locked sources stay pinned unless their requirement makes the pin invalid. Build, check, test, and vendor verify the lock and checksums without selecting versions or writing the lock.
 
 ### Workspaces
 

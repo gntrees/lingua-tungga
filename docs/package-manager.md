@@ -77,6 +77,9 @@ Rules:
   other commands never run scripts implicitly. `lt add`/`remove`/`update` preserve
   `[scripts]` when rewriting `lt.toml`, and `lt publish` archives the manifest
   as-is. Older `lt` binaries ignore the unknown `[scripts]` table.
+- Project profiles may override `[build]`, `[dependencies]`, `[native]`,
+  `[scripts]`, and `[api]` for a run; `[profile] default` selects the root
+  default profile. See [Project profiles and pure-LT config](#project-profiles-and-pure-lt-config).
 - `[native]` is root-only executable provider configuration. Keys are
   `"<package>"` for a root native package or `"<dependency>/<package>"` for a
   direct dependency; target keys are `ts`, `py`, `go`, `c`, and `rs`; values
@@ -90,6 +93,52 @@ Rules:
   explicit name. From a workspace member, `lt add` updates that member's
   manifest; adding a key already declared in another workspace manifest is an
   error.
+
+## Project profiles and pure-LT config
+
+- A **Project profile** is a named layer declared inline under
+  `[profiles.<name>]`, in `lt.profiles/<name>.toml`, or in a pure-LT
+  `lt.profiles/<name>.lt` file. Each profile name has one definition per
+  manifest; duplicate definitions are errors.
+- Profiles may override `[build]`, `[dependencies]`, `[native]`, `[scripts]`,
+  and `[api]`. `[package]` and `[workspace]` are identity sections and cannot be
+  overridden or removed. Unknown fields are rejected.
+- `extends = [...]` composes profiles inside the same manifest (no cycles, no
+  cross-manifest extension). Maps deep-merge; scalars and arrays replace;
+  `remove = ["section.path"]` removes dotted paths after the layer merges.
+  Setting and removing the same path in one layer is an error.
+- Selection is repeatable `--profile <name>`, then comma-separated
+  `LT_PROFILE`, then root `[profile] default`; an explicit `--profile` replaces
+  the lower-precedence selection, and no selection uses base config. Explicit
+  CLI flags (`-t`, `--out`, `--no-ownership`) override merged config.
+- Profile-aware commands are `check`, `build`, `test`, `call`, `api`, `verify`,
+  `run`, `add`, `remove`, `update`, `vendor`, `publish`, `playground`, and `lsp`;
+  `migrate` follows the selected manifest config, while `fmt` and `init` remain
+  profile-agnostic. `lt run` reads `[scripts]` from effective config and exports
+  the active list as `LT_PROFILE` to child processes.
+- Workspace profile names are global across root and members. Root profiles
+  apply workspace-wide; a same-named member profile overrides only that member
+  manifest before the workspace merge. `extends` stays manifest-local, and only
+  the root may set `[profile] default`.
+- `lt add` and `lt remove` edit base config without a profile, edit an inline or
+  TOML profile with exactly one `--profile`, reject generated `.lt` profile
+  edits, and require `--base` when multiple profiles are selected.
+- `lt.config.lt` and `lt.profiles/<name>.lt` are optional **Config overlay**s:
+  pure, `std`-only LT functions `config`/`profile :: (ctx: ConfigContext) ->
+  ConfigOverlay`. `ConfigContext` carries `command`, `profiles`, `profile`,
+  `root`, and `vars` from repeatable `--config-var key=value` inputs. Overlays
+  cannot define profiles or change identity sections; unavailable imports and
+  impure std packages fail with file/line diagnostics. `lt check` type-checks all
+  config and profile `.lt` files even when unselected. Member overlays apply
+  before the workspace merge, and the root config overlay applies last
+  workspace-wide.
+- `lt check --all-profiles` checks every profile; `lt update --all` refreshes
+  every profile graph; `lt vendor --all-profiles` vendors every graph.
+  `lt publish` validates every profile and relevant command context, requires
+  registry-only dependencies in every profile, and archives `lt.toml`,
+  `lt.config.lt`, and `lt.profiles/**`.
+- See the [Project profiles guide](guide/profiles.md) and the
+  [Pure-LT config design](design/pure-lt-config.md).
 
 ## Workspaces
 
@@ -133,12 +182,22 @@ Rules:
   otherwise it errors with the repair command.
 - One version per source per build stays enforced.
 
-## Lock v2 (`lt.lock`)
+## Lock v3 (`lt.lock`)
 
 ```toml
-version = 2
+version = 3
 
-[[root]]
+[[graph]]
+profiles = []
+
+[[graph.root]]
+key = "money"
+id = "registry+https://registry.example/index#money@1.2.0"
+
+[[graph]]
+profiles = ["ci"]
+
+[[graph.root]]
 key = "money"
 id = "registry+https://registry.example/index#money@1.2.0"
 
@@ -166,14 +225,19 @@ registry = "https://registry.example/index" # only when different from parent
 
 Rules:
 
-- `version = 2` is required. Any other version (including lock v1) is rejected
-  with an error telling you to run `lt update --all`.
+- `version = 3` is required. Any other version (including lock v1 and v2) is
+  rejected with an error telling you to run `lt update --all`; there is no
+  migration path.
+- Each `[[graph]]` is keyed by its ordered effective profile stack
+  (`profiles = []` for base; for example `profiles = ["base", "ci"]`). Its
+  `[[graph.root]]` maps root dependency keys to node IDs. Package nodes are
+  shared across graphs when resolutions are identical.
 - Node IDs are stable:
   - `git+<canonical-source>#<commit>`
   - `registry+<canonical-index>#<package>@<version>`
   - `path+<relative-path>`
-- `[[root]]` maps root dependency keys to node IDs. Every dependency edge
-  points to an existing node ID; `id` is unique.
+- Every dependency edge points to an existing node ID; `id` is unique, and one
+  version per source applies within each graph.
 - Git nodes are content-addressed by commit. Registry nodes include the
   canonical index URL, package name, version, archive `checksum`, and optional
   `attestation` digest. `url` keeps the actual clone/download base URL while
@@ -253,6 +317,6 @@ transparency_checkpoint = "<seq:hash>" # optional
 
 Multi-version per source is not implemented. It remains conditional on real
 ecosystem demand: only semver-incompatible majors may coexist, output would
-live under `_deps/<key>/<major>/...`, and lock v2 node IDs already leave room
+live under `_deps/<key>/<major>/...`, and lock v3 node IDs already leave room
 for multiple nodes per source without another lock version bump. See the
 [decision ledger](design/dependency-v2.md) for details.

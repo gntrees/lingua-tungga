@@ -1,10 +1,12 @@
 # Portability matrix: LT backends beyond the current five
 
-Status: research note, updated 2026-12-30 from the 2026-12-06 note. The five
+Status: research note, updated 2027-01-01 from the 2026-12-30 note. The five
 shipped targets are TypeScript, Python, Go, C, and Rust
 ([backends](../backends/index.md)). This note scores the remaining 15 plus
 those five against current v6 language and contract semantics (v6 Exposure/Use
-syntax and RHS contract modifiers; see [spec.md](../spec.md)). Companion to the
+syntax and RHS contract modifiers; see [spec.md](../spec.md)). The 0.20.0
+Project profiles, pure-LT config overlays, and lock v3 baseline does not change
+the target semantics scored here. Companion to the
 `api` contract in [api-surface.md](api-surface.md), the target-native `api`
 mapping in [native-types.md](native-types.md), the low-level types in
 [low-level-types.md](low-level-types.md), and the type semantics in

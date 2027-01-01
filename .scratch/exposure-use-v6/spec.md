@@ -1,6 +1,6 @@
 # Exposure, Use, and RHS contract modifiers (v6)
 
-Status: ready-for-agent
+Status: complete
 ADRs: `docs/adr/0009-exposure-use-syntax-v6.md`
 
 ## Problem Statement

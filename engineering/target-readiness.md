@@ -1,21 +1,24 @@
 # Target readiness gate
 
 Status: source of truth for expanding Lingua Tungga beyond the current five
-targets. Last updated: 2026-12-31.
+targets. Last updated: 2027-01-01.
 
 ## Current scope: no target expansion planned
 
-Catch-up (`0.18.0`, docs sync, portability matrix, readiness gate) is complete,
-and the opt-in `api abi` C ABI v1 refinement shipped in `0.19.0`. No new target
-is planned, selected, or scheduled. The current targets remain TypeScript,
-Python, Go, C, and Rust. The five-target subset is the baseline for conformance
-and verification evidence.
+Catch-up (`0.18.0`, docs sync, portability matrix, readiness gate), the opt-in
+`api abi` C ABI v1 refinement (`0.19.0`), and the `0.20.0` baseline (v6
+Exposure/Use, Project profiles, pure-LT config overlays, and `lt.lock` v3) are
+complete. No new target is planned, selected, or scheduled. The current targets
+remain TypeScript, Python, Go, C, and Rust. The five-target subset is the
+baseline for conformance and verification evidence.
 
 Current baseline facts:
 
-- `0.19.0` is the release baseline: import v5 with explicit `std` packages,
-  native packages/plugins, v5 low-level types, target-native `api`, and the
-  opt-in `api abi` C ABI v1 refinement.
+- `0.20.0` is the release baseline: v6 **Exposure** and **Use declaration**s
+  with RHS contract modifiers, **Project profile**s and **Config overlay**s
+  (`lt.lock` v3), `lt run`/`lt call`, explicit `std` packages, native
+  packages/plugins, v5 low-level types, target-native `api`, and the opt-in
+  `api abi` C ABI v1 refinement.
 - The D12 verification pilot gate is complete: commit `2b0092d` in this repo and
   `gntrees-sql-builder` PR #60 (merged as `0a87a38`, evidence in that repo's
   `engineering/verify-pilot.md`).
@@ -54,6 +57,11 @@ All of these must hold and be recorded before a target addition may start:
 4. The portability matrix is current with the language semantics it scores.
 5. `api abi` is decided and merged as an opt-in C ABI v1 feature with its scope
    recorded (`0.19.0`).
+
+As of `0.20.0`, prerequisites 2–5 hold: the released surface is cut with no
+pending breaking redesign, repository and site docs are synced, the portability
+matrix matches current semantics, and `api abi` is merged. Only prerequisite 1
+(explicit owner target selection) remains for any future target addition.
 
 ## Future target definition of done
 

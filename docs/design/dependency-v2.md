@@ -1,5 +1,10 @@
 # LT dependency management v2 — decision ledger and plan
 
+> **Historical lock note:** This design records the `lt.lock` v2 format.
+> Project profiles (0.20.0) extended the lockfile to version 3 with a resolved
+> graph per effective profile stack; see [Project profiles](project-profiles.md)
+> and [ADR 0007](../adr/0007-project-profiles.md).
+>
 > **Status: in effect; Phases 1–4 shipped in 0.17.2, Phase 5 is not implemented.**
 > This document supersedes the dependency, manifest, and lock design in
 > [`docs/import-v3.md`](../import-v3.md). Current dependency-binding syntax is the

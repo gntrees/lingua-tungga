@@ -19,7 +19,7 @@ validation and never run `convert`/`trap` boundary conversion, and its
 `Option`/`Result`/handle/function-pointer values use explicit tags with no NULL
 niche.
 
-> **Historical scope note (current state: 0.19.x).** The `ApiTy` subset,
+> **Historical scope note (current state: 0.20.x).** The `ApiTy` subset,
 > `Int`/`Str` spellings, C-ABI shape rules, Go monomorphisation plan, and
 > `LtStr`/`lt_api.h` details below are the historical v2.2/v3 design record;
 > current `api` rules and target-native mappings are in spec §6.7 and the
