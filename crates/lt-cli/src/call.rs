@@ -1096,21 +1096,32 @@ impl TempBuildDir {
         for attempt in 0..100u128 {
             let nanos = start + attempt;
             let path = base.join(format!("lt-call-{target}-{pid}-{nanos}"));
+            if !keep {
+                // Install the handler before the directory becomes visible so
+                // an immediate SIGINT cannot race cleanup registration.
+                signals::register(&path);
+            }
             match create_private_temp_dir(&path) {
                 Ok(()) => {
-                    if !keep {
-                        signals::register(&path);
-                    } else {
+                    if keep {
                         eprintln!("lt: kept build at {}", path.display());
                     }
                     return Ok(Self { path, keep });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if !keep {
+                        signals::unregister();
+                    }
+                    continue;
+                }
                 Err(error) => {
+                    if !keep {
+                        signals::unregister();
+                    }
                     return Err(format!(
                         "cannot create temporary build directory `{}`: {error}",
                         path.display()
-                    ))
+                    ));
                 }
             }
         }
