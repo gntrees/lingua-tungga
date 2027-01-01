@@ -115,13 +115,16 @@ PairOf<T> :: Pair<T, T>
 UserId :: U64
 ```
 
-Aliases behave identically to their underlying type for checking, equality,
-ordering, layout, `lt api` manifests, and all five Targets; no runtime artifact is
-generated. Generic aliases require explicit arity, direct and indirect cycles
-(including across imported packages) are compile errors, and `api`/`api abi`
-modifiers are rejected on an alias. Aliases follow normal Exposure/Re-exposure
-rules and are distinct from Use and destructuring aliases. LSP hover, definition,
-and rename keep the alias name.
+Alias names are `PascalCase` with at least one lowercase letter (for example
+`Url`); uppercase-only names such as `URL` or `ID` are rejected with a diagnostic
+because they are reserved for `UPPER_SNAKE_CASE` bindings. Aliases behave
+identically to their underlying type for checking, equality, ordering, layout,
+`lt api` manifests, and all five Targets; no runtime artifact is generated.
+Generic aliases require explicit arity, direct and indirect cycles (including
+across imported packages) are compile errors, and `api`/`api abi` modifiers are
+rejected on an alias. Aliases follow normal Exposure/Re-exposure rules and are
+distinct from Use and destructuring aliases. LSP hover, definition, and rename
+keep the alias name.
 
 ## Fixed-scale Decimal
 
@@ -173,12 +176,16 @@ digits-only, no-underscore, and range rules (unsigned types reject `-`, includin
 only. `Utf8` also exposes `byte_len`, `utf16_len`, `find`, `lines`, `repeat`, and canonical
 `trim_indent` (Unicode White_Space rules; see the specification and ADR-0010).
 
-`hex` and `base64` are explicit `std` packages (receiver sugar `b.encode()`), both with
-`encode(Bytes) -> Utf8` and `decode(Utf8) -> Option<Bytes>`. Hex encoding is lowercase;
-decoding accepts lowercase/uppercase digits, `Some(empty)` for empty input, and rejects odd
-length, invalid characters, whitespace, and `0x`/`0X` prefixes. Base64 uses the standard
-RFC 4648 alphabet with canonical `=` padding and strict decoding (no whitespace, URL-safe
-characters, extra padding, or non-zero trailing padding bits).
+`hex` and `base64` are explicit `std` packages, both with `encode(Bytes) -> Utf8` and
+`decode(Utf8) -> Option<Bytes>`. Receiver sugar (`b.encode()`, `s.decode()`) resolves to
+`hex` or `base64` only when exactly one of those packages is used in the current package
+(aliases and item lists count); using both is an ambiguity compile error and using neither
+is a missing-use/no-method compile error. Explicit `hex.*`/`base64.*` calls remain
+available. Hex encoding is lowercase; decoding accepts lowercase/uppercase digits,
+`Some(empty)` for empty input, and rejects odd length, invalid characters, whitespace, and
+`0x`/`0X` prefixes. Base64 uses the standard RFC 4648 alphabet with canonical `=` padding
+and strict decoding (no whitespace, URL-safe characters, extra padding, or non-zero
+trailing padding bits).
 
 `NumError` is a core enum with no payload and deterministic structural `Display`:
 

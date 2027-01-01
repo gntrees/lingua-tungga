@@ -130,6 +130,11 @@ report :: package {
 - Using an alias still enables receiver sugar:
   `list as rows :: use "std"` enables `xs.map(f)`. Destructuring does not
   restrict which receiver functions are enabled once the package is used.
+- `Bytes.encode()` and `Utf8.decode()` resolve to `hex` or `base64` when exactly
+  one of those two packages is used in the current package (package aliases and
+  item lists count). Using both is an ambiguity compile error; using neither is
+  a missing-use/no-method compile error. Explicit `hex.encode`/`hex.decode` and
+  `base64.encode`/`base64.decode` calls remain available.
 - Missing the home package is a compile error with a suggested fix, e.g.
   `add list :: use "std" to this package`.
 - User receiver procedures on user types keep the same-package rule.
@@ -233,7 +238,7 @@ functions require `decimal :: use "std"` (or destructuring/qualification).
 | `round(d, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context |
 | `add_round(a, b, mode)`, `sub_round(a, b, mode)`, `mul_round(a, b, mode)`, `div_round(a, b, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context; distinct names avoid same-name overloading |
 | `from_<fixedint>(x)` | `Result<Decimal<S, W>, NumError>` for every fixed-width integer type; `S/W` from context |
-| `from_json_number(n)` | `Result<Decimal<S, W>, NumError>` exact-only from `JsonNumber`; `S/W` from context |
+| `from_json_number(n)` | `Option<Decimal<S, W>>` exact-only from `JsonNumber`; `S/W` from context; `None` when unrepresentable at the target `(S, W)` |
 
 `Decimal` arithmetic is exact-only and never rounds silently: `add`/`sub` use
 checked coefficients; `div` is exact at scale `S` (`DivisionByZero`,
@@ -261,12 +266,15 @@ functions or other error types.
 parameter. `NumError` has no payload or message function; `Display` is
 deterministic structural data.
 
-Comparisons `== != < <= > >=` always return `Bool` and are core sugar for
-`eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains).
-They accept plain values only; handle a `Result` operand first with `?` or
-`match`. Ordering accepts fixed-width integers of the same type, `Decimal` of the
-same `(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile
-error. The explicit `eq`/`ord` functions require using those packages.
+Comparisons `== != < <= > >=` are core sugar for `eq.eq`/`eq.ne` and
+`ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains). Plain operands return
+`Bool`. If any operand is `Result<T, NumError>`, operands evaluate left to right,
+the first `Err` is returned directly, and a successful comparison yields
+`Result<Bool, NumError>`; `&&`, `||`, `!`, and `if` conditions remain `Bool`.
+Ordering accepts fixed-width integers of the same type, `Decimal` of the same
+`(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile error.
+The explicit `eq`/`ord` functions accept plain values only and require using
+those packages.
 
 ## Text types and `utf8`, `ascii`, `utf16`, `utf32`
 
@@ -343,8 +351,14 @@ package) are valid under the same rules. `Bytes` is comparable and works as a
 
 ## `hex` and `base64`
 
-Both packages require `hex :: use "std"` / `base64 :: use "std"` and support
-receiver sugar (`b.encode()`, `s.decode()`).
+Both packages require `hex :: use "std"` / `base64 :: use "std"` for their
+qualified calls and support receiver sugar (`b.encode()`, `s.decode()`).
+Receiver sugar resolves to `hex` or `base64` only when exactly one of the two
+packages is used in the current package (aliases and item lists count): using
+both is an ambiguity compile error (`... is ambiguous: both std packages hex and
+base64 are imported`), and using neither reports a missing-use/no-method
+diagnostic. Explicit qualified calls (`hex.encode(b)`, `base64.decode(s)`)
+remain available.
 
 | Call | Result |
 |---|---|
@@ -538,10 +552,11 @@ use declaration. Explicit calls require `eq :: use "std"`. `ord.cmp(a, b)` requi
 `ord :: use "std"` and returns `Ordering`, an enum exported by `ord`;
 `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values.
 `ord.lt`/`le`/`gt`/`ge(a, b)` return `Bool` and back the comparison operators;
-explicit calls require `ord`. These operations accept plain values only, require
-the corresponding built-in trait (`Eq` or `Ord`), and go through `match`/`?`
-first when a value is a `Result`. `sort`, `Map`, and `Set` use the same
-`Ordering` type internally.
+explicit calls require `ord`. Explicit `eq`/`ord` calls accept plain values only and
+require the corresponding built-in trait (`Eq` or `Ord`). Comparison operators
+return `Bool` for plain operands and auto-propagate any `Result<T, NumError>`
+operand to `Result<Bool, NumError>`; other `Result` error types must go through
+`match`/`?` first. `sort`, `Map`, and `Set` use the same `Ordering` type internally.
 
 ## Enums: core vs imported
 

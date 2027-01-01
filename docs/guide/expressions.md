@@ -23,7 +23,9 @@ match total + pt_x {
 
 Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, NumError>`; fixed-width bitwise/shift operators return plain values. Arithmetic operators accept `T` or
 `Result<T, NumError>` operands at expression level, evaluating left to right and returning
-the first `Err` operand directly before computing. This auto-propagation is expression-level
+the first `Err` operand directly before computing. Comparisons also auto-propagate any
+`Result<T, NumError>` operand to `Result<Bool, NumError>` while plain operands return `Bool`;
+`&&`, `||`, `!`, and `if` conditions remain `Bool`. This auto-propagation is expression-level
 only; user functions and other error types do not auto-propagate.
 
 Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. Braces appear only as declaration, control-flow, branch, loop, test, or lambda bodies; there is no standalone block statement and `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
@@ -40,7 +42,6 @@ match role {
 }
 ```
 
-- Literal patterns match `Bool`, fixed-width integers (including negative literals), `Decimal`, `Utf8` strings, and `Bytes` literals. A complete `true`/`false` pair may close a Bool match; every other literal kind needs a catch-all or irrefutable arm.
 - Alternatives may share an arm with `|` when they bind the same names and types.
 - Guards use `pat if cond => …`, are evaluated after binding, and do not close exhaustiveness.
 - A struct pattern with only bindings and wildcards is irrefutable.

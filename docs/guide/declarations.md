@@ -15,8 +15,10 @@ inline: list exposed names in a trailing `expose { ... } [to ...]` block (§6.8 
 [specification](../spec.md)). **Use declarations** have their own source-first syntax
 inside the package block ([Packages and files](packages.md#use-declarations)). Types
 (`struct`, `enum`, `handle`, enum variants), type parameters, and use type aliases use
-`PascalCase`; functions, fields, parameters, locals, and use value aliases use
-`snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
+`PascalCase`; type alias declarations additionally require at least one lowercase letter
+(`Url`, not `URL` or `ID`, which stay reserved for `UPPER_SNAKE_CASE` bindings). Functions,
+fields, parameters, locals, and use value aliases use `snake_case`; package-level bindings
+use `UPPER_SNAKE_CASE`.
 
 ## Contract surface (`api`)
 
@@ -234,6 +236,16 @@ Role :: enum {
 - Enums have no fields. Behavior lives in package-level functions that take the enum as a parameter; receiver sugar works (`role.label()` ≡ `label(role)`).
 - Variants are referenced as `Role.Member(3)`, or with a qualifier from another package (`models.Role.Member(3)`).
 
+## Type aliases
+
+`Name [<Generics>] :: Type` declares a transparent **Type alias** (for example
+`PairOf<T> :: Pair<T, T>` or `Url :: Utf8`). Alias names are `PascalCase` with at least
+one lowercase letter; uppercase-only names such as `URL` or `ID` are rejected because they
+are reserved for `UPPER_SNAKE_CASE` bindings. Aliases behave identically to their
+underlying type, follow normal Exposure/Re-exposure, expand in `lt api` manifests and
+generated output, reject `api`/`api abi` modifiers, and cannot be recursive. See
+[Types](types.md#type-aliases) and the [specification](../spec.md) §5.0.
+
 ## Procedures and receivers
 
 Named procedures use the same `(...) -> Ret { ... }` form as procedure types;
@@ -258,7 +270,7 @@ identifiers now, not reserved words.)
 
 Rules:
 
-- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch. For stdlib receiver functions, the receiver type's home package must be used from `std` (for example `list` for `xs.map(f)`); using an alias still enables the sugar, and missing the home package is a compile error naming the missing use declaration.
+- The sugar `value.f(args)` applies only when a procedure `f` exists in the package where the value's type is declared. There is no dynamic dispatch. For stdlib receiver functions, the receiver type's home package must be used from `std` (for example `list` for `xs.map(f)`); using an alias still enables the sugar, and missing the home package is a compile error naming the missing use declaration. `Bytes.encode()`/`Utf8.decode()` resolve to `hex` or `base64` only when exactly one of those packages is used in the current package; using both is an ambiguity compile error and using neither is a missing-use/no-method error.
 - A receiver procedure must live in the same package as its receiver type.
 - Overloading is allowed only when the receiver type differs. Overloading by name or arity is forbidden.
 - Parameters have nominal or primitive types. No varargs and no default values.

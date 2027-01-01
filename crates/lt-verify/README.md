@@ -80,9 +80,13 @@ What remains on the AST evaluator in `src/runtime.rs` (and why):
 - The symbolic solver operates on the verifier AST/HIR by design; it is not an
   execution engine.
 
-IR constructs outside the supported subset (Decimal/Json/Bytes/array endian
-helpers, native calls, unsupported predicate forms) return explicit
+The shared IR interpreter supports host-only `Decimal`, `Bytes`, and
+`JsonNumber` values, `utf8.parse_decimal`, `hex`/`base64`, and the shared
+decimal/bytes/JSON helpers. IR constructs outside the supported subset (native
+calls, function values/handles, and unsupported predicate forms) return explicit
 `unknown: unsupported-construct` errors rather than silently falling back.
+Target-generated harnesses keep reporting explicit `unknown: unsupported-construct`
+for host-only constructs instead of diverging.
 
 The interpreter implements the verifier-fragment stdlib core over `Val`:
 
@@ -347,16 +351,18 @@ each toolchain only when it is installed.
 
 - Real `.lt` parsing/type-checking goes through `lt-syntax`/`lt-hir`
   (including package-qualified imports resolved from provided files). The
-  runtime interpreter supports structs/enums, Option/Result constructors,
-  fixed-width ints, `Utf8`, List/Map/Dict/Set literals and common methods
-  (`.len`, `.get`, `.insert`, `.map`, `.filter`, `.sort_by`, `.enumerate`,
-  `.zip`, text trim/slice/chars/split/parse_int/convert, …), lambdas, `if`/`while`/
-  `for`, `match` (guards, or-patterns, struct/variant patterns), `?`
-  propagation, destructuring `let`, indexing, and `let`/assign/return/break/
-  continue. Constructs outside the verifier fragment (`Decimal`/`JsonNumber`/
-  `Bytes`/`Utf16`/`Utf32`, bitwise/shift, handles, JSX, templates, generics,
-  unsupported types, etc.) are lowered to explicit unsupported nodes and
-  reported as `unknown: unsupported-construct` instead of failing to parse.
+  shared IR interpreter and AST fallback support structs/enums, Option/Result
+  constructors, fixed-width ints, `Utf8`, host-only `Decimal`/`Bytes`/
+  `JsonNumber` (including `utf8.parse_decimal` and `hex`/`base64`), List/Map/Dict/
+  Set literals and common methods (`.len`, `.get`, `.insert`, `.map`, `.filter`,
+  `.sort_by`, `.enumerate`, `.zip`, text trim/slice/chars/split/parse_int/convert,
+  …), lambdas, `if`/`while`/`for`, `match` (guards, or-patterns, struct/variant
+  patterns), `?` propagation, destructuring `let`, indexing, and
+  `let`/assign/return/break/continue. Constructs outside the supported fragment
+  (`Utf16`/`Utf32`, bitwise/shift, handles, JSX, templates, generics, unsupported
+  types, etc.) are lowered to explicit unsupported nodes and reported as
+  `unknown: unsupported-construct` instead of failing to parse; target-generated
+  harnesses likewise keep host-only constructs as explicit `unknown`.
 - The symbolic solver remains the linear fragment: symbolic list/map/dict/
   record/lambda/`if`/field expressions become `unknown` (not `proven`), while
   `match`, `?`, index, destructuring, `for`, `break`, and `continue` are

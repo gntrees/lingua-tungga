@@ -74,9 +74,9 @@ functions or other error types. Explicit rounding functions (`decimal.round`,
 `decimal.add_round`, `sub_round`, `mul_round`, `div_round`, after using `decimal`
 from `std`) also auto-propagate numeric `Result` arguments.
 
-Comparisons `== != < <= > >=` return `Bool` for plain operands and auto-propagate a
-numeric `Result<T, NumError>` operand exactly like arithmetic: operands evaluate left to
-right, the first `Err` is returned, and a successful comparison yields
+Comparisons `== != < <= > >=` return `Bool` for plain operands and auto-propagate any
+`Result<T, NumError>` operand exactly like arithmetic: operands evaluate left to right,
+the first `Err` is returned, and a successful comparison yields
 `Result<Bool, NumError>`. Other `Result` error types must be handled with `?` or `match`.
 `&&`, `||`, `!`, and `if` conditions remain `Bool`, so consume a propagated comparison
 with `?` or `match`.

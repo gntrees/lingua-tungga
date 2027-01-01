@@ -154,7 +154,9 @@ AudienceRef    = SoftName , [ "/" , SoftName ] ;
    Contract modifiers (`api`, `api abi`, `api(convert)`, `api(trap)`) are
    rejected on a Type alias; aliases follow normal exposure and cannot form
    direct or indirect cycles (including across packages). The name is
-   PascalCase with no collisions. *)
+   PascalCase with at least one lowercase letter (e.g. `Url`); uppercase-only
+   names such as `URL`/`ID` are reserved for `UPPER_SNAKE_CASE` bindings.
+   There are no collisions. *)
 TypeAliasDecl  = Identifier , [ Generics ] , "::" , Type ;
 
 StructDecl     = Identifier , [ Generics ] ,

@@ -7,7 +7,9 @@
 - **Wave 2 syntax, stdlib, interpreter, and verification parity.** Transparent
   erased **Type alias** declarations (`Name [<Generics>] :: Type`, including
   generic aliases, normal Exposure/Re-exposure, cycle and `api`-modifier
-  rejection, and source-tooling name preservation; see ADR-0011); literal `match`
+  rejection, and source-tooling name preservation; alias names require
+  `PascalCase` with at least one lowercase letter, rejecting uppercase-only
+  names such as `URL`/`ID`; see ADR-0011); literal `match`
   patterns for `Bool`, fixed-width integers (including negative literals),
   `Decimal`, `Utf8`, and `Bytes` with contextual typing, duplicate/redundant
   arm errors, and compile-time exhaustiveness (only a complete `true`/`false`
@@ -15,7 +17,9 @@
   `Result<T, NumError>` through `==`, `!=`, `<`, `<=`, `>`, `>=` (returning
   `Result<Bool, NumError>` left-to-right while plain comparisons stay `Bool`).
 - **Stdlib completion.** New `hex` and `base64` packages with strict
-  `encode(Bytes) -> Utf8` / `decode(Utf8) -> Option<Bytes>`; `option.ok_or`,
+  `encode(Bytes) -> Utf8` / `decode(Utf8) -> Option<Bytes>` and receiver sugar
+  (`Bytes.encode()`/`Utf8.decode()`) that resolves only when exactly one of the
+  two packages is used (using both is an ambiguity diagnostic); `option.ok_or`,
   `option.filter`, `option.or_else`, `result.or_else`, and
   `result.unwrap_or_else`; contextual `utf8.parse` for every fixed-width
   integer plus `utf8.parse_bool`; and `expect.some`/`none`/`ok`/`err` shape
@@ -27,7 +31,8 @@
   `utf8.parse_decimal`, and `hex`/`base64`. Canonical `--json` wire encoding is
   unchanged; default output uses structural `Display`. Pure-LT config overlay
   preflight accepts this host-only surface while still rejecting unavailable or
-  non-`std` packages and unsupported constructs.
+  non-`std` packages, `native` packages, and invalid overlay signatures before
+  evaluation.
 - **Verification helper and host-value parity.** Verification now uses one
   shared helper catalog (`lt-verify/src/support.rs`) for method arity, std
   module/alias/re-export resolution, and host-only classification. All portable
