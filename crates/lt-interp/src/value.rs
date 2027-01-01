@@ -2036,10 +2036,25 @@ pub fn call_method(
                     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
                         Ok(none())
                     } else {
-                        match body.parse::<i128>() {
-                            Ok(n) => Ok(some(int128(if neg { -n } else { n }))),
-                            Err(_) => Ok(none()),
-                        }
+                        let Ok(magnitude) = body.parse::<u128>() else {
+                            return Ok(none());
+                        };
+                        let value = if neg {
+                            if magnitude == (1u128 << 127) {
+                                Some(i128::MIN)
+                            } else if magnitude <= i128::MAX as u128 {
+                                Some(-(magnitude as i128))
+                            } else {
+                                None
+                            }
+                        } else if magnitude <= i128::MAX as u128 {
+                            Some(magnitude as i128)
+                        } else {
+                            None
+                        };
+                        Ok(value
+                            .map(|n| some(int128(n)))
+                            .unwrap_or_else(none))
                     }
                 }
                 _ => Err("parse() expects Utf8".to_string()),

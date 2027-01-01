@@ -18,6 +18,14 @@ wave2_parse_helpers :: package {
     parsed
   }
 
+  parse_i128 :: (s: Utf8) -> Option<I128> {
+    utf8.parse(s)
+  }
+
+  parse_i128_method :: (s: Utf8) -> Option<I128> {
+    s.parse()
+  }
+
   parse_decimal_fixed :: (s: Utf8) -> Option<Decimal<2, I64>> {
     utf8.parse_decimal(s)
   }
@@ -41,7 +49,14 @@ wave2_parse_helpers :: package {
     expect.eq(parse_u8("256"), None)
     expect.eq(parse_u16_method("\t12\n"), Some(12))
     expect.eq(parse_i64_annotated(" -9223372036854775808 "), Some(-9223372036854775808))
+    expect.eq(parse_i64_annotated("9223372036854775807"), Some(9223372036854775807))
     expect.eq(parse_i64_annotated("9223372036854775808"), None)
+    expect.eq(parse_i64_annotated("-9223372036854775809"), None)
+    expect.eq(parse_i128("-170141183460469231731687303715884105728"), Some(-170141183460469231731687303715884105728))
+    expect.eq(parse_i128("170141183460469231731687303715884105727"), Some(170141183460469231731687303715884105727))
+    expect.eq(parse_i128("170141183460469231731687303715884105728"), None)
+    expect.eq(parse_i128("-170141183460469231731687303715884105729"), None)
+    expect.eq(parse_i128_method(" -170141183460469231731687303715884105728 "), Some(-170141183460469231731687303715884105728))
     expect.eq(utf8.parse_int(" -42 "), Some(-42))
     expect.eq(parse_decimal_fixed("1.50"), Some(1.50))
     expect.eq(parse_decimal_fixed(" 1.50"), None)

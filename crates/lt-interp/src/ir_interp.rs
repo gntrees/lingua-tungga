@@ -96,26 +96,33 @@ fn parse_fixed_value(receiver: &Val, kind: FixedInt) -> EvalResult<Val> {
     if digits.len() > 39 {
         return Ok(none());
     }
+    let Ok(magnitude) = digits.parse::<u128>() else {
+        return Ok(none());
+    };
+    let ty = int_type_of(kind);
     if kind.signed() {
-        let Ok(magnitude) = digits.parse::<i128>() else {
-            return Ok(none());
-        };
-        let value = if negative { -magnitude } else { magnitude };
-        let (min, max) = if kind.bits() == 128 {
-            (i128::MIN, i128::MAX)
+        let max_magnitude = if kind.bits() == 128 {
+            1u128 << 127
         } else {
-            let half = 1i128 << (kind.bits() - 1);
-            (-half, half - 1)
+            1u128 << (kind.bits() - 1)
         };
-        if value < min || value > max {
-            return Ok(none());
-        }
-        let ty = int_type_of(kind);
+        let value = if negative {
+            if magnitude > max_magnitude {
+                return Ok(none());
+            }
+            if magnitude == (1u128 << 127) {
+                i128::MIN
+            } else {
+                -(magnitude as i128)
+            }
+        } else {
+            if magnitude >= max_magnitude {
+                return Ok(none());
+            }
+            magnitude as i128
+        };
         Ok(some(fixed(ty, crate::int::IntValue::Signed(value))))
     } else {
-        let Ok(magnitude) = digits.parse::<u128>() else {
-            return Ok(none());
-        };
         let max = if kind.bits() == 128 {
             u128::MAX
         } else {
@@ -124,8 +131,10 @@ fn parse_fixed_value(receiver: &Val, kind: FixedInt) -> EvalResult<Val> {
         if magnitude > max {
             return Ok(none());
         }
-        let ty = int_type_of(kind);
-        Ok(some(fixed(ty, crate::int::IntValue::Unsigned(magnitude))))
+        Ok(some(fixed(
+            ty,
+            crate::int::IntValue::Unsigned(magnitude),
+        )))
     }
 }
 

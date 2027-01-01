@@ -717,19 +717,26 @@ pub fn utf8_parse_i128(value: &Utf8, bits: u32) -> Option<i128> {
     if digits.len() > 39 {
         return None;
     }
-    let magnitude: i128 = digits.parse().ok()?;
-    let value = if negative { -magnitude } else { magnitude };
-    let (lo, hi) = if bits == 128 {
-        (i128::MIN, i128::MAX)
+    let magnitude: u128 = digits.parse().ok()?;
+    let max_magnitude = if bits == 128 {
+        1u128 << 127
     } else {
-        (1i128 << (bits - 1), 1i128 << (bits - 1))
+        1u128 << (bits - 1)
     };
-    let (lo, hi) = if bits == 128 {
-        (lo, hi)
+    if negative {
+        if magnitude > max_magnitude {
+            return None;
+        }
+        if magnitude == (1u128 << 127) {
+            Some(i128::MIN)
+        } else {
+            Some(-(magnitude as i128))
+        }
+    } else if magnitude < max_magnitude {
+        Some(magnitude as i128)
     } else {
-        (-lo, hi - 1)
-    };
-    (value >= lo && value <= hi).then_some(value)
+        None
+    }
 }
 
 pub fn utf8_parse_u128(value: &Utf8, bits: u32) -> Option<u128> {

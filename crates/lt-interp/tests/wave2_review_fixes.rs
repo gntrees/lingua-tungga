@@ -1,5 +1,12 @@
+use std::path::PathBuf;
+
+use lt_hir::{check_entries, MapLoader};
 use lt_interp::host::dec_div;
-use lt_interp::NumError;
+use lt_interp::{
+    fixed, invoke_fn, new_ctx, none, some, val_eq, IntType, IntValue, NumError, Val,
+};
+use lt_ir::{lower_program, IrProgram};
+
 
 #[test]
 fn decimal_division_is_exact_at_nonzero_base_scale() {
@@ -10,4 +17,109 @@ fn decimal_division_is_exact_at_nonzero_base_scale() {
     assert_eq!(dec_div((0, 2), (20, 1)), Ok((0, 2)));
     assert_eq!(dec_div((1, 1), (3, 1)), Err(NumError::NonTerminating));
     assert_eq!(dec_div((1, 0), (0, 0)), Err(NumError::DivisionByZero));
+}
+
+fn lower(files: &[(&str, &str)], entry: &str) -> IrProgram {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    ir
+}
+
+fn invoke(ir: &IrProgram, module_name: &str, name: &str, args: Vec<Val>) -> Val {
+    let module = ir
+        .modules
+        .iter()
+        .position(|module| module.name == module_name)
+        .expect("root module");
+    let mut ctx = new_ctx(100_000);
+    invoke_fn(ir, module, name, args, &mut ctx)
+        .unwrap_or_else(|error| panic!("invoke {name}: {error:?}"))
+}
+
+#[test]
+fn contextual_parse_accepts_signed_minima_and_rejects_overflow() {
+    let ir = lower(
+        &[(
+            "parse_fixed.lt",
+            r#"parse_fixed :: package {
+  utf8 :: use "std"
+  parse_i8 :: (s: Utf8) -> Option<I8> { utf8.parse(s) }
+  parse_i64 :: (s: Utf8) -> Option<I64> { utf8.parse(s) }
+  parse_i128 :: (s: Utf8) -> Option<I128> { s.parse() }
+  parse_u128 :: (s: Utf8) -> Option<U128> { utf8.parse(s) }
+
+  expose { parse_i8, parse_i64, parse_i128, parse_u128 }
+}"#,
+        )],
+        "parse_fixed.lt",
+    );
+    let text = |s: &str| Vec::from([Val::Str(s.to_string())]);
+    let i8_val = |n: i128| fixed(IntType::I8, IntValue::Signed(n));
+    let i64_val = |n: i128| fixed(IntType::I64, IntValue::Signed(n));
+    let i128_val = |n: i128| fixed(IntType::I128, IntValue::Signed(n));
+    let u128_val = |n: u128| fixed(IntType::U128, IntValue::Unsigned(n));
+
+    for (input, expected) in [
+        ("-128", some(i8_val(-128))),
+        ("127", some(i8_val(127))),
+        ("-0", some(i8_val(0))),
+        ("128", none()),
+        ("-129", none()),
+    ] {
+        let actual = invoke(&ir, "parse_fixed", "parse_i8", text(input));
+        assert!(val_eq(&actual, &expected), "parse_i8({input}): {actual:?}");
+    }
+    for (input, expected) in [
+        ("-9223372036854775808", some(i64_val(i64::MIN as i128))),
+        ("9223372036854775807", some(i64_val(i64::MAX as i128))),
+        ("9223372036854775808", none()),
+        ("-9223372036854775809", none()),
+    ] {
+        let actual = invoke(&ir, "parse_fixed", "parse_i64", text(input));
+        assert!(val_eq(&actual, &expected), "parse_i64({input}): {actual:?}");
+    }
+    for (input, expected) in [
+        (
+            "-170141183460469231731687303715884105728",
+            some(i128_val(i128::MIN)),
+        ),
+        (
+            "170141183460469231731687303715884105727",
+            some(i128_val(i128::MAX)),
+        ),
+        ("170141183460469231731687303715884105728", none()),
+        ("-170141183460469231731687303715884105729", none()),
+    ] {
+        let actual = invoke(&ir, "parse_fixed", "parse_i128", text(input));
+        assert!(
+            val_eq(&actual, &expected),
+            "parse_i128({input}): {actual:?}"
+        );
+    }
+    for (input, expected) in [
+        (
+            "340282366920938463463374607431768211455",
+            some(u128_val(u128::MAX)),
+        ),
+        ("340282366920938463463374607431768211456", none()),
+        ("-0", none()),
+    ] {
+        let actual = invoke(&ir, "parse_fixed", "parse_u128", text(input));
+        assert!(
+            val_eq(&actual, &expected),
+            "parse_u128({input}): {actual:?}"
+        );
+    }
 }
