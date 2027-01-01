@@ -2,10 +2,12 @@ lambda_case :: package {
   expect, list { List }, utf8 :: use "std"
 
   doubled :: (xs: List<I64>) -> List<I64> {
-    xs.map((x) => match x * 2 {
-      Ok(value) => value
-      Err(_) => 0
-    })
+    xs.map(
+      (x) => (match x * 2 {
+        Ok(value) => value
+        Err(_) => 0
+      }),
+    )
   }
 
   long_words :: (words: List<Utf8>) -> List<Utf8> {

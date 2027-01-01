@@ -12,10 +12,7 @@ recursive_generic_enum :: package {
   }
 
   recursive_generic_enum_check :: test {
-    expect.eq(
-      show_k(K.Next([K.Raw(7)])),
-      "K.Next(List(K.Raw(7)))",
-    )
+    expect.eq(show_k(K.Next([K.Raw(7)])), "K.Next(List(K.Raw(7)))")
   }
 
   expose { show_k }

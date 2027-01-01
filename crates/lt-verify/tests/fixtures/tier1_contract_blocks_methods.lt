@@ -1,14 +1,19 @@
 contract_methods :: package {
   list { List }, utf8 :: use "std"
+
   sample :: api (xs: List<I64>, s: Utf8) -> I64
     requires xs.len() <= 5
     requires s.len() <= 5
     ensures true
-  { 0 }
+  {
+    0
+  }
 
   helper :: (x: I64) -> I64
     ensures out == x
-  { x }
+  {
+    x
+  }
 
   add_spec :: spec (x: I64) -> I64
     requires x >= -100
@@ -27,14 +32,18 @@ contract_methods :: package {
       x
     })
   {
-    if x >= 0 { x } else { x }
+    if x >= 0 {
+      x
+    } else {
+      x
+    }
   }
 
   match_block :: api (o: Option<I64>) -> I64
-    requires (match o {
+    requires match o {
       Some(v) => v >= -100
       None => true
-    })
+    }
     ensures out == (match o {
       Some(v) => {
         doubled :: v
@@ -53,21 +62,25 @@ contract_methods :: package {
     requires x >= -100
     ensures out == add_spec(x)
     ensures out == helper(x)
-  { x }
+  {
+    x
+  }
 
   text_methods :: api (s: Utf8) -> Bool
     requires s.len() <= 5
     ensures s.trim().lower() == s.trim().lower()
     ensures s.chars().len() == s.len()
     ensures s.starts_with("") || !s.starts_with("")
-    ensures ("a,b".split(",").len() == 2)
-    ensures ("  hi  ".trim() == "hi")
-    ensures ("abc".slice(1, 3) == "bc")
-    ensures ("a".replace("a", "b") == "b")
-    ensures ("42".parse_int() == Some(42))
-    ensures ("ABC".lower() == "abc")
-    ensures ("abc".upper() == "ABC")
-  { true }
+    ensures "a,b".split(",").len() == 2
+    ensures "  hi  ".trim() == "hi"
+    ensures "abc".slice(1, 3) == "bc"
+    ensures "a".replace("a", "b") == "b"
+    ensures "42".parse_int() == Some(42)
+    ensures "ABC".lower() == "abc"
+    ensures "abc".upper() == "ABC"
+  {
+    true
+  }
 
   list_methods :: api (xs: List<I64>) -> Bool
     requires xs.len() <= 5
@@ -77,16 +90,20 @@ contract_methods :: package {
     ensures xs.any((v) => v == v) || xs.len() == 0
     ensures xs.all((v) => v == v)
     ensures xs.reverse().len() == xs.len()
-    ensures ([1, 2].concat([3]).len() == 3)
-    ensures (["a", "b"].join("-") == "a-b")
-    ensures ([3, 1].sort().len() == 2)
-    ensures (["aa", "b"].sort_by((s) => s.len()).len() == 2)
-  { true }
+    ensures [1, 2].concat([3]).len() == 3
+    ensures ["a", "b"].join("-") == "a-b"
+    ensures [3, 1].sort().len() == 2
+    ensures ["aa", "b"].sort_by((s) => s.len()).len() == 2
+  {
+    true
+  }
 
   bad_methods :: api (xs: List<I64>) -> I64
     requires xs.len() >= 1
     ensures xs.map((v) => v).len() == 99
-  { 0 }
+  {
+    0
+  }
 
   expose { bad_methods, blocks, helpers, list_methods, match_block, sample, text_methods }
 }

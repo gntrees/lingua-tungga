@@ -9,8 +9,13 @@ generic_struct_override :: package {
     `holder:${h.value}`
   }
 
-  text :: (h: Holder<I64>) -> Utf8 { `${h}` }
-  direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
+  text :: (h: Holder<I64>) -> Utf8 {
+    `${h}`
+  }
+
+  direct :: (h: Holder<I64>) -> Utf8 {
+    h.to_string()
+  }
 
   generic_struct_display_override :: test {
     h :: Holder(value: 7)
@@ -37,7 +42,9 @@ generic_enum_override :: package {
     }
   }
 
-  text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
+  text_enum :: (m: Maybe<I64>) -> Utf8 {
+    `${m}`
+  }
 
   generic_enum_display_override :: test {
     expect.eq(text_enum(Maybe.One(3)), "one:3")
@@ -56,7 +63,11 @@ override_display_bounds :: package {
   }
 
   to_string<T> :: (p: PairBox<T>) -> Utf8 {
-    if p.a == p.a { "eq" } else { "no" }
+    if p.a == p.a {
+      "eq"
+    } else {
+      "no"
+    }
   }
 
   show_pair<T> :: (p: PairBox<T>) -> Utf8 {

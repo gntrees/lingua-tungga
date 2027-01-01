@@ -2,7 +2,7 @@ audit_rs_unicode_trim :: package {
   expect, utf8 :: use "std"
 
   unicode_trim_indent :: test {
-    expect.eq("  a\n\u{3000}\n  b".trim_indent(), "a\n\nb")
-    expect.eq("\u{3000}a\n\u{3000}b".trim_indent(), "a\nb")
+    expect.eq("  a\n　\n  b".trim_indent(), "a\n\nb")
+    expect.eq("　a\n　b".trim_indent(), "a\nb")
   }
 }

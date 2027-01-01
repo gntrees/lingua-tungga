@@ -398,15 +398,20 @@ impl<'a> Parser<'a> {
         let mut packages = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
-            if self.at(&TokenKind::Import)
-                || self.at(&TokenKind::Use)
-                || (self.at(&TokenKind::Export)
-                    && matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use))
-            {
-                self.error_here(if self.at(&TokenKind::Use) {
-                    "use declarations must be declared inside a package, before the first non-use item"
+            let import_named_decl = self.at_contextual("import")
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq
+                );
+            let old_import_start = (self.at_contextual("import") && !import_named_decl)
+                || (self.at_contextual("export")
+                    && (is_contextual_word(&self.peek_at(1).kind, "import")
+                        || matches!(self.peek_at(1).kind, TokenKind::Use)));
+            if self.at(&TokenKind::Use) || old_import_start {
+                self.error_here(if self.at_contextual("import") || self.at_contextual("export") {
+                    "imports must be declared inside a package, before the first non-import item; the `import` keyword is now `use`"
                 } else {
-                    "imports must be declared inside a package, before the first non-import item"
+                    "use declarations must be declared inside a package, before the first non-use item"
                 });
                 self.skip_line();
             } else if self.at(&TokenKind::Expose) {
@@ -414,9 +419,9 @@ impl<'a> Parser<'a> {
                     "`expose` clauses must be declared inside a package, after its items",
                 );
                 self.skip_line();
-            } else if self.at(&TokenKind::Export) || self.at(&TokenKind::Api) {
+            } else if self.at(&TokenKind::Api) {
                 self.error_here(
-                    "package declarations take no `export` or `api` modifiers; write `name :: package { ... }`",
+                    "package declarations take no `api` modifiers; write `name :: package { ... }`",
                 );
                 self.skip_line();
             } else if self.at(&TokenKind::Abi) {
@@ -428,6 +433,11 @@ impl<'a> Parser<'a> {
                 if let Some(package) = self.parse_package() {
                     packages.push(package);
                 }
+            } else if self.at_contextual("export") {
+                self.error_here(
+                    "`export` was removed; expose package items in a trailing `expose { ... }` block",
+                );
+                self.skip_line();
             } else {
                 self.error_here(
                     "expected a package declaration: `name :: package { ... }` or `name :: native { ... }`",
@@ -619,10 +629,14 @@ impl<'a> Parser<'a> {
     /// also matched so the parser can reject it with a targeted diagnostic.
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
-        while matches!(
-            self.tokens.get(index).map(|t| &t.kind),
-            Some(TokenKind::Export) | Some(TokenKind::Api) | Some(TokenKind::Abi)
-        ) {
+        while self
+            .tokens
+            .get(index)
+            .is_some_and(|token| {
+                is_contextual_word(&token.kind, "export")
+                    || matches!(token.kind, TokenKind::Api | TokenKind::Abi)
+            })
+        {
             index += 1;
         }
         if !self
@@ -655,10 +669,9 @@ impl<'a> Parser<'a> {
         matches!(
             self.tokens.get(index).map(|t| &t.kind),
             Some(TokenKind::ColonColon) | Some(TokenKind::ColonEq)
-        ) && matches!(
-            self.tokens.get(index + 1).map(|t| &t.kind),
-            Some(TokenKind::Import | TokenKind::Use)
-        )
+        ) && self.tokens.get(index + 1).is_some_and(|token| {
+            matches!(token.kind, TokenKind::Use) || is_contextual_word(&token.kind, "import")
+        })
     }
 
     /// Advance past the optional `as binding` and optional `{ items }` of an
@@ -691,7 +704,8 @@ impl<'a> Parser<'a> {
     fn star_import_follows(&self) -> bool {
         matches!(self.peek().kind, TokenKind::Star)
             && matches!(self.peek_at(1).kind, TokenKind::ColonColon)
-            && matches!(self.peek_at(2).kind, TokenKind::Import | TokenKind::Use)
+            && (matches!(self.peek_at(2).kind, TokenKind::Use)
+                || is_contextual_word(&self.peek_at(2).kind, "import"))
     }
 
     fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
@@ -704,9 +718,11 @@ impl<'a> Parser<'a> {
         }
 
         loop {
-            if let Some(export) = self.eat(&TokenKind::Export) {
+            if self.at_contextual("export") {
+                let export = self.bump();
                 self.error(
-                    "`export` no longer prefixes an import declaration; mark each re-exported item inside the braces, e.g. `money { export P } :: import`".to_string(),
+                    "`export` was removed; re-expose imported bindings in the trailing `expose { ... }` block and use `:: use`"
+                        .to_string(),
                     export.span,
                     export.line,
                     export.col,
@@ -753,13 +769,21 @@ impl<'a> Parser<'a> {
                     }
                     let before = self.pos;
                     let item_start = self.peek().span.start;
-                    let mut item_export = false;
-                    if self.eat(&TokenKind::Export).is_some() {
-                        item_export = true;
+                    let item_export = false;
+                    if self.at_contextual("export") {
+                        let token = self.bump();
+                        self.error(
+                            "per-item `export` was removed; import the binding with `use` and list it in the trailing `expose { ... }` block"
+                                .to_string(),
+                            token.span,
+                            token.line,
+                            token.col,
+                        );
                         if self.at(&TokenKind::Star) {
                             let token = self.bump();
                             self.error(
-                                "`export *` is not supported in imports; list each exported item explicitly".to_string(),
+                                "wildcard exposure is not supported; list each exposed item explicitly"
+                                    .to_string(),
                                 token.span,
                                 token.line,
                                 token.col,
@@ -771,7 +795,7 @@ impl<'a> Parser<'a> {
                         }
                         if self.at(&TokenKind::RBrace) || self.at(&TokenKind::Comma) {
                             self.error_here(
-                                "`export` in an import item needs a name: write `export Name`",
+                                "`export` in a use item needs a name; list the binding in `expose { ... }`",
                             );
                             if self.eat(&TokenKind::Comma).is_some() {
                                 continue;
@@ -825,7 +849,7 @@ impl<'a> Parser<'a> {
                             )
                         } else {
                             format!(
-                                    "old import item alias `{first_name} :: {source}` is not supported; write `{source} as {first_name}`"
+                                    "old use item alias `{first_name} :: {source}` is not supported; write `{source} as {first_name}`"
                                 )
                         };
                         self.error(message, Span::new(item_start, self.last_end), line, col);
@@ -895,30 +919,34 @@ impl<'a> Parser<'a> {
         }
 
         if self.at(&TokenKind::ColonEq) {
-            self.error_here("`:=` is not allowed on imports; write `::`");
+            self.error_here("`:=` is not allowed on use declarations; write `::`");
             self.bump();
         } else if self.at(&TokenKind::ColonColon) {
             self.bump();
         } else {
-            self.error_here("expected `::` before `import` in an import declaration");
+            self.error_here("expected `::` before `use` in a use declaration");
             self.skip_line();
             return Vec::new();
         }
-        let is_use = match self.peek().kind {
+        match self.peek().kind.clone() {
             TokenKind::Use => {
                 self.bump();
-                true
             }
-            TokenKind::Import => {
-                self.bump();
-                false
+            _ if is_contextual_word(&self.peek().kind, "import") => {
+                let token = self.bump();
+                self.error(
+                    "`import` was replaced by `use`; write `:: use`".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
             }
             _ => {
                 self.error_here("expected `use` in a use declaration");
                 self.skip_line();
                 return Vec::new();
             }
-        };
+        }
 
         let import_line = self.last_end_line;
         let mut from = None;
@@ -940,7 +968,7 @@ impl<'a> Parser<'a> {
                 let (line, col) = self.position(at.start);
                 self.error(
                     format!(
-                        "`from` was removed from imports; write the dependency key directly after `import`, e.g. `:: import \"{value}\"`"
+                        "`from` was removed from use declarations; write the dependency key directly after `use`, e.g. `:: use \"{value}\"`"
                     ),
                     at,
                     line,
@@ -958,16 +986,16 @@ impl<'a> Parser<'a> {
                     .map(|spec| spec.1.clone().unwrap_or_else(|| spec.0.clone()))
                     .unwrap_or_else(|| "local".to_string());
                 let suggestion = if trailing == local {
-                    format!("{trailing} :: import")
+                    format!("{trailing} :: use")
                 } else {
-                    format!("{trailing} as {local} :: import")
+                    format!("{trailing} as {local} :: use")
                 };
                 let message = if trailing == "from" {
                     format!(
-                        "`from` is no longer part of import syntax; put the source package first and write the dependency key directly after `import`, e.g. `{suggestion} \"key\"`"
+                        "`from` is no longer part of use syntax; put the source package first and write the dependency key directly after `use`, e.g. `{suggestion} \"key\"`"
                     )
                 } else {
-                    format!("import source must come before `:: import`; write `{suggestion}`")
+                    format!("use source must come before `:: use`; write `{suggestion}`")
                 };
                 self.error(message, token.span, token.line, token.col);
                 self.skip_line();
@@ -1001,7 +1029,6 @@ impl<'a> Parser<'a> {
                 package,
                 alias,
                 items,
-                is_use,
                 from: from.clone(),
                 path: String::new(),
                 group,
@@ -1430,29 +1457,34 @@ impl<'a> Parser<'a> {
                 exposure_order_reported = true;
                 self.error_here("expose clauses must appear after all other package items");
             }
-            if self.at(&TokenKind::Import)
-                || self.at(&TokenKind::Use)
-                || (self.at(&TokenKind::Export)
-                    && matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use))
-            {
-                if self.at(&TokenKind::Export) {
+            let import_named_decl = self.at_contextual("import")
+                && matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq
+                );
+            let legacy_import_line = (self.at_contextual("import") && !import_named_decl)
+                || (self.at_contextual("export")
+                    && (is_contextual_word(&self.peek_at(1).kind, "import")
+                        || matches!(self.peek_at(1).kind, TokenKind::Use)));
+            if self.at(&TokenKind::Use) || legacy_import_line {
+                if self.at_contextual("import") {
                     self.error_here(
-                        "`export` no longer prefixes a use declaration; mark each re-exposed item inside the exposure block",
+                        "`import` was replaced by `use`; write `source as local :: use` or `source { items } :: use` inside the package",
                     );
-                } else if self.at(&TokenKind::Use) {
+                } else if self.at_contextual("export") {
                     self.error_here(
-                        "use declarations are inside the package: write `source as local :: use` or `source { items } :: use`; use groups are removed",
+                        "`export` prefix was removed; re-expose imported bindings in the trailing `expose { ... }` block and use `:: use`",
                     );
                 } else {
                     self.error_here(
-                        "imports are declarations inside the package: write `source as local :: use` or `source { items } :: use`; import groups are removed",
+                        "use declarations are inside the package: write `source as local :: use` or `source { items } :: use`; use groups are removed",
                     );
                 }
                 self.skip_line();
                 imports_closed = true;
             } else if self.at(&TokenKind::Star) && self.star_import_follows() {
                 self.error_here(
-                    "wildcard imports are not supported; name each imported package explicitly, e.g. `list :: import \"std\"`",
+                    "wildcard use declarations are not supported; name each used package explicitly, e.g. `list :: use \"std\"`",
                 );
                 self.skip_line();
                 imports_closed = true;
@@ -1470,7 +1502,7 @@ impl<'a> Parser<'a> {
                         None => (self.peek().span, self.peek().line, self.peek().col),
                     };
                     self.error(
-                        "imports must appear before the first non-import item in a package"
+                        "use declarations must appear before the first non-use item in a package"
                             .to_string(),
                         span,
                         line,
@@ -1509,9 +1541,10 @@ impl<'a> Parser<'a> {
             return;
         }
         if self.at(&TokenKind::ColonEq) {
-            let next_is_import = matches!(self.peek_at(1).kind, TokenKind::Import | TokenKind::Use);
-            self.error_here(if next_is_import {
-                "`:=` is not allowed on imports; write `::`"
+            let next_is_use = matches!(self.peek_at(1).kind, TokenKind::Use)
+                || is_contextual_word(&self.peek_at(1).kind, "import");
+            self.error_here(if next_is_use {
+                "`:=` is not allowed on use declarations; write `::`"
             } else {
                 "`:=` is only allowed for local declarations; package items are immutable, use `::`"
             });
@@ -1660,13 +1693,17 @@ impl<'a> Parser<'a> {
         let mut boundary_span = None;
 
         loop {
-            if self.at(&TokenKind::Export) {
-                if is_api || is_abi {
-                    self.error_here("`export` comes before `api`: write `export api Name :: …`");
-                } else if is_export {
-                    self.error_here("`export` must be written once: write `export api Name :: …`");
-                }
-                self.bump();
+            if self.at_contextual("export")
+                && !matches!(self.peek_at(1).kind, TokenKind::ColonColon | TokenKind::Colon)
+            {
+                let export = self.bump();
+                self.error(
+                    "`export` was removed; list exposed declarations in the trailing `expose { ... }` block"
+                        .to_string(),
+                    export.span,
+                    export.line,
+                    export.col,
+                );
                 is_export = true;
                 continue;
             }
@@ -1674,11 +1711,18 @@ impl<'a> Parser<'a> {
                 let token = self.peek().clone();
                 if is_api {
                     self.error_here(
-                        "`api` must be written once, after `export`: `export api Name :: …`",
+                        "`api` must be written once: write `Name :: api …`",
                     );
                 } else if is_abi {
-                    self.error_here("`abi` comes after `api`: write `api abi Name :: …`");
+                    self.error_here("`api` comes before `abi`: write `Name :: api abi …`");
                 }
+                self.error(
+                    "contract modifiers go after `::`: write `Name :: api ...`"
+                        .to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
                 self.bump();
                 is_api = true;
                 api_explicit = true;
@@ -1719,11 +1763,18 @@ impl<'a> Parser<'a> {
                 let token = self.peek().clone();
                 if is_abi {
                     self.error_here(
-                        "`abi` must be written once, after `api`: write `api abi Name :: …`",
+                        "`abi` must be written once, after `api`: write `Name :: api abi …`",
                     );
                 } else if abi_span.is_none() {
                     abi_span = Some(token.span);
                 }
+                self.error(
+                    "`abi` goes after `:: api`: write `Name :: api abi ...`"
+                        .to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                );
                 self.bump();
                 is_abi = true;
                 if self.at(&TokenKind::LParen) {
@@ -2005,7 +2056,7 @@ impl<'a> Parser<'a> {
                 );
             }
             if self.at(&TokenKind::LBrace) {
-                self.error_here("a handle has no fields; write `api Name :: handle`");
+                self.error_here("a handle has no fields; write `Name :: api handle`");
             }
             return Some(PackageItem::Handle(HandleDecl {
                 is_export,
@@ -2014,15 +2065,15 @@ impl<'a> Parser<'a> {
                 span: Span::new(start, self.last_end),
             }));
         }
-        if self.at(&TokenKind::Import) || self.at(&TokenKind::Use) {
-            self.error_here(if is_abi {
-                "`abi` does not apply to imports: an `abi` marker applies only to declarations"
+        if self.at(&TokenKind::Use) || self.at_contextual("import") {
+            self.error_here(if self.at_contextual("import") {
+                "`import` was replaced by `use`; write `source :: use` and keep it before the first non-use item"
+            } else if is_abi {
+                "`abi` does not apply to use declarations: an `abi` marker applies only to declarations"
             } else if api_explicit {
-                "`api` does not apply to imports: a facade package cannot re-export contract items"
-            } else if self.at(&TokenKind::Use) {
-                "use declarations must appear before the first non-use item in a package"
+                "`api` does not apply to use declarations: a facade package cannot re-expose contract items"
             } else {
-                "imports must appear before the first non-import item in a package"
+                "use declarations must appear before the first non-use item in a package"
             });
             return None;
         }

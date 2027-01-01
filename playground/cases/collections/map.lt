@@ -32,9 +32,7 @@ map_case :: package {
 
   sorted_keys_text :: api () -> Utf8 {
     empty: Map<Point, Utf8> :: map.empty()
-    filled :: empty
-      .insert(Point(x: 10, y: 0), "ten")
-      .insert(Point(x: 2, y: 0), "two")
+    filled :: empty.insert(Point(x: 10, y: 0), "ten").insert(Point(x: 2, y: 0), "two")
     filled.keys().map((point) => `${point.x}`).join(",")
   }
 

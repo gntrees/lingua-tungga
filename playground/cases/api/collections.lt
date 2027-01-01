@@ -21,13 +21,15 @@ api_collections :: package {
   }
 
   positive :: api (items: List<Item>) -> List<Item> {
-    items.filter((item) => item.count > 0).map((item) => {
-      count :: match item.count + 1 {
-        Ok(value) => value
-        Err(_) => item.count
-      }
-      Item(name: item.name, count: count)
-    })
+    items.filter((item) => item.count > 0).map(
+      (item) => {
+        count :: match item.count + 1 {
+          Ok(value) => value
+          Err(_) => item.count
+        }
+        Item(name: item.name, count: count)
+      },
+    )
   }
 
   open_status :: api () -> Status {

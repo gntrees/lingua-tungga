@@ -20,18 +20,17 @@ words :: package {
   }
 
   words_of :: (text: Utf8) -> List<Utf8> {
-    text
-      .lower()
-      .split(" ")
-      .filter((word) => word.len() > 0)
+    text.lower().split(" ").filter((word) => word.len() > 0)
   }
 
   ranked :: (text: Utf8) -> List<Pair<Utf8, I64>> {
     // Ties keep the dict's order; `sort_by` is stable.
-    count(text).entries().sort_by((entry) => match 0 - entry.second {
-      Ok(value) => value
-      Err(_) => 0
-    })
+    count(text).entries().sort_by(
+      (entry) => (match 0 - entry.second {
+        Ok(value) => value
+        Err(_) => 0
+      }),
+    )
   }
 
   report :: (text: Utf8, limit: I64) -> Utf8 {

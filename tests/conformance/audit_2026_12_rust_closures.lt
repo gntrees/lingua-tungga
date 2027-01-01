@@ -5,7 +5,6 @@ audit_2026_12_rust_closures :: package {
   // A lambda that assigns a captured `let mut` writes its snapshot; the
   // mutation must not leak out. The Rust emitter used to emit a plain
   // assignment inside a `Box<dyn Fn>` closure, which does not compile.
-
   snapshot_write :: () -> List<I64> {
     total: I64 := 1
     inc :: () => {

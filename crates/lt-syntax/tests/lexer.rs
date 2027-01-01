@@ -109,7 +109,7 @@ fn punctuation_and_arrows() {
 #[test]
 fn keywords() {
     assert_eq!(
-        kinds("package test enum return if else for in while match import true false None"),
+        kinds("package test enum return if else for in while match use expose api abi true false None"),
         vec![
             TokenKind::Package,
             TokenKind::Test,
@@ -121,7 +121,10 @@ fn keywords() {
             TokenKind::In,
             TokenKind::While,
             TokenKind::Match,
-            TokenKind::Import,
+            TokenKind::Use,
+            TokenKind::Expose,
+            TokenKind::Api,
+            TokenKind::Abi,
             TokenKind::True,
             TokenKind::False,
             TokenKind::NoneKw,
@@ -132,7 +135,7 @@ fn keywords() {
 #[test]
 fn freed_keywords_are_ordinary_identifiers() {
     assert_eq!(
-        kinds("let fn mut as class pub static self from"),
+        kinds("let fn mut as class pub static self from import export"),
         vec![
             TokenKind::Ident("let".into()),
             TokenKind::Ident("fn".into()),
@@ -143,6 +146,8 @@ fn freed_keywords_are_ordinary_identifiers() {
             TokenKind::Ident("static".into()),
             TokenKind::Ident("self".into()),
             TokenKind::Ident("from".into()),
+            TokenKind::Ident("import".into()),
+            TokenKind::Ident("export".into()),
         ]
     );
 }
@@ -578,8 +583,8 @@ fn a_long_run_of_unexpected_characters_does_not_overflow_the_stack() {
 #[test]
 fn abi_is_an_active_keyword() {
     assert_eq!(
-        kinds("abi api export"),
-        vec![TokenKind::Abi, TokenKind::Api, TokenKind::Export]
+        kinds("abi api expose use"),
+        vec![TokenKind::Abi, TokenKind::Api, TokenKind::Expose, TokenKind::Use]
     );
     assert_eq!(TokenKind::Abi.spelling(), "abi");
     assert!(TokenKind::Abi.is_keyword());

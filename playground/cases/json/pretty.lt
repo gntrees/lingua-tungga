@@ -20,7 +20,10 @@ json_pretty :: package {
   }
 
   pretty_output_uses_the_requested_indent :: test {
-    expect.eq(pretty(`{"a":1,"b":[2,true]}`, 2), "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    true\n  ]\n}")
+    expect.eq(
+      pretty(`{"a":1,"b":[2,true]}`, 2),
+      "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    true\n  ]\n}",
+    )
   }
 
   expose { compact, pretty }

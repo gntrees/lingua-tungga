@@ -28,7 +28,6 @@ audit_2026_12_rs :: package {
     expect.eq(`${s}`, "Set(Bytes(65, 66))")
   }
 
-
   PairBox<T> :: struct {
     a: T
   }
@@ -118,13 +117,33 @@ nine_arg_boundary :: package {
 host_names :: package {
   expect, list, map, ord, set :: use "std"
 
-  String :: struct { text: I64 }
-  Vec :: struct { n: I64 }
-  Box :: struct { n: I64 }
-  BTreeMap :: struct { n: I64 }
-  BTreeSet :: struct { n: I64 }
-  CmpOrdering :: struct { n: I64 }
-  Fn :: struct { n: I64 }
+  String :: struct {
+    text: I64
+  }
+
+  Vec :: struct {
+    n: I64
+  }
+
+  Box :: struct {
+    n: I64
+  }
+
+  BTreeMap :: struct {
+    n: I64
+  }
+
+  BTreeSet :: struct {
+    n: I64
+  }
+
+  CmpOrdering :: struct {
+    n: I64
+  }
+
+  Fn :: struct {
+    n: I64
+  }
 
   demo_host_names :: () -> Utf8 {
     s :: String(text: 1)
@@ -141,10 +160,7 @@ host_names :: package {
   }
 
   host_names_do_not_shadow_runtime_types :: test {
-    expect.eq(
-      demo_host_names(),
-      "1/2/3/4/5/6/2/Some(9)/1/Ok(2)/Ordering.Less",
-    )
+    expect.eq(demo_host_names(), "1/2/3/4/5/6/2/Some(9)/1/Ok(2)/Ordering.Less")
   }
 
   expose { BTreeMap, BTreeSet, Box, CmpOrdering, Fn, String, Vec, demo_host_names }

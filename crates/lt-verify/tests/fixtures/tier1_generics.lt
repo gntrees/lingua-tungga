@@ -17,44 +17,60 @@ tier1_generics :: package {
     requires b.value >= -100
     requires p.boxed.value >= -100
     ensures true
-  { 0 }
+  {
+    0
+  }
 
   box_echo :: api (b: Box<I64>) -> Box<I64>
     requires b.value >= -100
     ensures out == b
-  { b }
+  {
+    b
+  }
 
   maybe_echo :: api (m: Maybe<I64>) -> Maybe<I64>
     ensures out == m
-  { m }
+  {
+    m
+  }
 
   nested_echo :: api (p: PairBox) -> PairBox
     ensures out == p
-  { p }
+  {
+    p
+  }
 
   box_ctor :: api (x: I64) -> Box<I64>
     ensures out.value == x
-  { Box(value: x) }
+  {
+    Box(value: x)
+  }
 
   maybe_ctor :: api (x: I64) -> Maybe<I64>
-    ensures (match out {
+    ensures match out {
       Empty => false
       Item(v) => v == x
-    })
-  { Maybe.Item(x) }
+    }
+  {
+    Maybe.Item(x)
+  }
 
   bad_box :: api (b: Box<I64>) -> I64
     requires b.value >= 0
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
 
   bad_maybe :: api (m: Maybe<U8>) -> I64
-    requires (match m {
+    requires match m {
       Empty => true
       Item(v) => v >= 0
-    })
+    }
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
 
   expose {
     Box,

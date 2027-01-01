@@ -2,7 +2,6 @@ audit_2026_12_regressions :: package {
   expect, json, utf8 :: use "std"
 
   // Non-Float regressions from the 2026-12 Python audit that still apply.
-
   trailing_is_error :: () -> Bool {
     match json.parse("1 x") {
       Ok(_) => false

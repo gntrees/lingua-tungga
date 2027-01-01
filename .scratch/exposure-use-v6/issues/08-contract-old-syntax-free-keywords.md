@@ -4,11 +4,11 @@
 
 **Blocked by:** 05 — Migrate `.lt` corpus; 06 — Migrate frontend/CLI/verify tests; 07 — Migrate emitter/interp/playground tests
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Prefix `export`, prefix `api`/`abi`, `:: import`, `::{import}` item export, and other old v5 spellings are compile errors with diagnostics naming the v6 replacement.
-- [ ] `import` and `export` can be used as ordinary identifiers where identifier rules allow, including declarations/fields/parameters/expressions.
-- [ ] `expose`/`use`/`api`/`abi` active-keyword behavior and `to` contextual behavior are enforced; `from` remains unaffected.
-- [ ] Formatter only emits v6 canonical syntax and is idempotent on all repository `.lt` files.
-- [ ] No transitional dual-grammar path remains.
-- [ ] Full workspace tests and five-target conformance are green.
+- [x] Prefix `export`, prefix `api`/`abi`, `:: import`, `::{import}` item export, and other old v5 spellings are compile errors with diagnostics naming the v6 replacement.
+- [x] `import` and `export` can be used as ordinary identifiers where identifier rules allow, including declarations/fields/parameters/expressions.
+- [x] `expose`/`use`/`api`/`abi` active-keyword behavior and `to` contextual behavior are enforced; `from` remains unaffected.
+- [x] Formatter only emits v6 canonical syntax and is idempotent on all repository `.lt` files.
+- [x] No transitional dual-grammar path remains.
+- [x] Full workspace tests and five-target conformance are green.

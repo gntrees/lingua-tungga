@@ -2,19 +2,18 @@ result_and_then :: package {
   expect, result :: use "std"
 
   halve :: api (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
-    value.and_then((x) =>
-      match x % 2 {
+    value.and_then(
+      (x) => (match x % 2 {
         Err(_) => Err("numeric error")
-        Ok(remainder) =>
-          if remainder == 0 {
-            match x / 2 {
-              Ok(half) => Ok(half)
-              Err(_) => Err("numeric error")
-            }
-          } else {
-            Err("odd")
+        Ok(remainder) => if remainder == 0 {
+          match x / 2 {
+            Ok(half) => Ok(half)
+            Err(_) => Err("numeric error")
           }
-      }
+        } else {
+          Err("odd")
+        }
+      }),
     )
   }
 

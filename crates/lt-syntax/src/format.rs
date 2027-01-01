@@ -802,7 +802,7 @@ impl Formatter<'_> {
 
         if !file.imports.is_empty() {
             let imports: Vec<&ImportDecl> = file.imports.iter().collect();
-            self.import_block(&mut out, &imports, 0, true);
+            self.import_block(&mut out, &imports, 0, false);
         }
         if !file.imports.is_empty() && !file.packages.is_empty() {
             out.push('\n');
@@ -863,11 +863,7 @@ impl Formatter<'_> {
             .map(|spec| self.import_spec_text(spec, show_export))
             .collect::<Vec<_>>()
             .join(", ");
-        if declaration.first().is_some_and(|decl| decl.is_use) {
-            out.push_str(" :: use");
-        } else {
-            out.push_str(" :: import");
-        }
+        out.push_str(" :: use");
         if let Some(from) = declaration.first().and_then(|decl| decl.from.as_ref()) {
             out.push_str(" \"");
             out.push_str(&escape_string(from));
@@ -914,7 +910,7 @@ impl Formatter<'_> {
     fn package_text(&self, package: &PackageDecl) -> String {
         let head = format!("{} :: {}", package.name, package.kind.keyword());
 
-        let show_inline_export = package.exposures.is_empty();
+        let show_inline_export = false;
         let mut body = String::new();
         if !package.imports.is_empty() {
             let imports: Vec<&ImportDecl> = package.imports.iter().collect();

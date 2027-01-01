@@ -5,20 +5,54 @@ decimal_cases :: package {
     amount: Decimal<2>
   }
 
-  add :: () -> Result<Decimal<2>, NumError> { 1.50 + 2.50 }
-  sub :: () -> Result<Decimal<2>, NumError> { 5.00 - 1.25 }
-  mul :: () -> Result<Decimal<3>, NumError> { 1.5 * 2.50 }
-  div_ok :: () -> Result<Decimal<3>, NumError> { 1.000 / 8.000 }
-  div_scale_overflow :: () -> Result<Decimal<2>, NumError> { 1.00 / 8.00 }
-  div_nonterm :: () -> Result<Decimal<2>, NumError> { 1.00 / 3.00 }
-  div_zero :: () -> Result<Decimal<2>, NumError> { 1.00 / 0.00 }
-  rem_neg :: () -> Result<Decimal<2>, NumError> { -7.00 % 2.00 }
-  rem_zero :: () -> Result<Decimal<2>, NumError> { 1.00 % 0.00 }
+  add :: () -> Result<Decimal<2>, NumError> {
+    1.50 + 2.50
+  }
+
+  sub :: () -> Result<Decimal<2>, NumError> {
+    5.00 - 1.25
+  }
+
+  mul :: () -> Result<Decimal<3>, NumError> {
+    1.5 * 2.50
+  }
+
+  div_ok :: () -> Result<Decimal<3>, NumError> {
+    1.000 / 8.000
+  }
+
+  div_scale_overflow :: () -> Result<Decimal<2>, NumError> {
+    1.00 / 8.00
+  }
+
+  div_nonterm :: () -> Result<Decimal<2>, NumError> {
+    1.00 / 3.00
+  }
+
+  div_zero :: () -> Result<Decimal<2>, NumError> {
+    1.00 / 0.00
+  }
+
+  rem_neg :: () -> Result<Decimal<2>, NumError> {
+    -7.00 % 2.00
+  }
+
+  rem_zero :: () -> Result<Decimal<2>, NumError> {
+    1.00 % 0.00
+  }
+
   neg_min :: (x: Decimal<0, I64>) -> Result<Decimal<0, I64>, NumError> {
     decimal.neg(x)
   }
-  abs_val :: () -> Result<Decimal<2>, NumError> { decimal.abs(-1.25) }
-  neg_op :: (x: Decimal<2>) -> Result<Decimal<2>, NumError> { -x }
+
+  abs_val :: () -> Result<Decimal<2>, NumError> {
+    decimal.abs(-1.25)
+  }
+
+  neg_op :: (x: Decimal<2>) -> Result<Decimal<2>, NumError> {
+    -x
+  }
+
   add_i64_overflow :: () -> Result<Decimal<2, I64>, NumError> {
     92233720368547758.07 + 0.01
   }
@@ -26,49 +60,74 @@ decimal_cases :: package {
   round_even :: () -> Result<Decimal<0>, NumError> {
     decimal.round(2.5, decimal.Rounding.HalfEven)
   }
+
   round_even_neg :: () -> Result<Decimal<0>, NumError> {
     decimal.round(-2.5, decimal.Rounding.HalfEven)
   }
+
   round_up_neg :: () -> Result<Decimal<0>, NumError> {
     decimal.round(-2.5, decimal.Rounding.HalfUp)
   }
+
   round_trunc_neg :: () -> Result<Decimal<0>, NumError> {
     decimal.round(-2.9, decimal.Rounding.Trunc)
   }
+
   round_floor_neg :: () -> Result<Decimal<0>, NumError> {
     decimal.round(-2.1, decimal.Rounding.Floor)
   }
+
   round_ceil_neg :: () -> Result<Decimal<0>, NumError> {
     decimal.round(-2.9, decimal.Rounding.Ceil)
   }
+
   add_round :: () -> Result<Decimal<1>, NumError> {
     decimal.add_round(1.25, 1.25, decimal.Rounding.HalfUp)
   }
+
   sub_round :: () -> Result<Decimal<1>, NumError> {
     decimal.sub_round(5.55, 1.25, decimal.Rounding.Trunc)
   }
+
   mul_round :: () -> Result<Decimal<1>, NumError> {
     decimal.mul_round(1.50, 2.0, decimal.Rounding.HalfEven)
   }
+
   div_round :: () -> Result<Decimal<2>, NumError> {
     decimal.div_round(1.00, 3.00, decimal.Rounding.HalfEven)
   }
 
-  from_i64 :: () -> Result<Decimal<2>, NumError> { decimal.from_I64(-5) }
-  from_u64 :: () -> Result<Decimal<2>, NumError> { decimal.from_U64(42) }
-  from_u8 :: () -> Result<Decimal<1>, NumError> { decimal.from_U8(7) }
+  from_i64 :: () -> Result<Decimal<2>, NumError> {
+    decimal.from_I64(-5)
+  }
+
+  from_u64 :: () -> Result<Decimal<2>, NumError> {
+    decimal.from_U64(42)
+  }
+
+  from_u8 :: () -> Result<Decimal<1>, NumError> {
+    decimal.from_U8(7)
+  }
+
   from_i64_overflow :: () -> Result<Decimal<2, I64>, NumError> {
     decimal.from_I64(-9223372036854775808)
   }
 
-  parse_two :: (s: Utf8) -> Option<Decimal<2>> { utf8.parse_decimal(s) }
-  parse_zero :: (s: Utf8) -> Option<Decimal<0>> { utf8.parse_decimal(s) }
+  parse_two :: (s: Utf8) -> Option<Decimal<2>> {
+    utf8.parse_decimal(s)
+  }
+
+  parse_zero :: (s: Utf8) -> Option<Decimal<0>> {
+    utf8.parse_decimal(s)
+  }
+
   json_to_dec :: (s: Utf8) -> Option<Decimal<2>> {
     match json.number(s) {
       Some(n) => n.to_decimal()
       None => None
     }
   }
+
   json_via_decimal :: (s: Utf8) -> Option<Decimal<2>> {
     match json.number(s) {
       Some(n) => decimal.from_json_number(n)
@@ -76,14 +135,26 @@ decimal_cases :: package {
     }
   }
 
-  display_dec :: () -> Utf8 { `${1.50}` }
+  display_dec :: () -> Utf8 {
+    `${1.50}`
+  }
+
   display_zero_scale :: () -> Utf8 {
     zero: Decimal<0> :: 5.0
     `${zero}`
   }
-  display_struct :: () -> Utf8 { `${Money(amount: 1.50)}` }
-  compare_same :: () -> Bool { 1.50 < 2.50 }
-  equal_same :: () -> Bool { 1.50 == 1.50 }
+
+  display_struct :: () -> Utf8 {
+    `${Money(amount: 1.50)}`
+  }
+
+  compare_same :: () -> Bool {
+    1.50 < 2.50
+  }
+
+  equal_same :: () -> Bool {
+    1.50 == 1.50
+  }
 
   decimal_arithmetic :: test {
     expect.eq(add(), Ok(4.00))

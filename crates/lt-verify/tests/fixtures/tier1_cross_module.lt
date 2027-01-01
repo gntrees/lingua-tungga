@@ -9,29 +9,41 @@ xmod_probe :: package {
   sample :: api (p: dep.Point, w: Wrap, t: dep.Tag) -> I64
     requires p.x >= -100
     ensures true
-  { 0 }
+  {
+    0
+  }
 
   use_point :: api (p: dep.Point) -> dep.Point
     requires p.x >= -100
     ensures out == p
-  { dep.id_point(p) }
+  {
+    dep.id_point(p)
+  }
 
   wrap_echo :: api (w: Wrap) -> Wrap
     ensures out == w
-  { w }
+  {
+    w
+  }
 
   tag_echo :: api (t: dep.Tag) -> dep.Tag
     ensures out == t
-  { t }
+  {
+    t
+  }
 
   make_point :: api (x: I64, y: I64) -> dep.Point
     ensures out.x == x && out.y == y
-  { dep.Point(x: x, y: y) }
+  {
+    dep.Point(x: x, y: y)
+  }
 
   bad_point :: api (p: dep.Point) -> I64
     requires p.x >= 0
     ensures out == 99
-  { 0 }
+  {
+    0
+  }
 
   expose { Wrap, bad_point, make_point, sample, tag_echo, use_point, wrap_echo }
 }

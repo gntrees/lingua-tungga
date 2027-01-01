@@ -477,3 +477,45 @@ fn fmt_orders_exposure_clauses_and_keeps_to_usable_as_identifier() {
         .unwrap();
     assert!(check.status.success(), "{check:?}");
 }
+
+#[test]
+fn old_v5_syntax_is_rejected_with_v6_diagnostics() {
+    for (tag, source, needle) in [
+        (
+            "old-export",
+            "m :: package {\n  export f :: () -> I64 { 1 }\n}\n",
+            "`export` was removed",
+        ),
+        (
+            "old-api-prefix",
+            "m :: package {\n  api f :: () -> I64 { 1 }\n}\n",
+            "contract modifiers go after `::`",
+        ),
+        (
+            "old-abi-prefix",
+            "m :: package {\n  api abi f :: () -> I64 { 1 }\n}\n",
+            "contract modifiers go after `::`",
+        ),
+        (
+            "old-import",
+            "m :: package {\n  util :: import\n}\n",
+            "`import` was replaced by `use`",
+        ),
+        (
+            "old-item-export",
+            "m :: package {\n  util { export twice } :: use\n}\n",
+            "per-item `export` was removed",
+        ),
+    ] {
+        let (ok, stdout, stderr) = check_source(tag, source);
+        assert!(!ok, "expected old syntax error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
+    }
+}
+
+#[test]
+fn import_and_export_are_ordinary_identifiers() {
+    let source = "m :: package {\n  import :: () -> I64 { 1 }\n  export :: () -> I64 { 2 }\n\n  Range :: struct {\n    import: I64\n    export: I64\n  }\n\n  read_import :: (r: Range) -> I64 {\n    value :: r.import\n    value\n  }\n\n  read_export :: (r: Range) -> I64 {\n    r.export\n  }\n\n  call_import :: () -> I64 { import() }\n\n  expose { Range, call_import, export, import, read_export, read_import }\n}\n";
+    let (ok, stdout, stderr) = check_source("import-export-identifiers", source);
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+}

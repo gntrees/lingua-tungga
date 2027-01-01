@@ -1,12 +1,7 @@
 map_api :: package {
   expect, list { List }, map { Map } :: use "std"
 
-  make :: (
-    first_key: Utf8,
-    first_value: I64,
-    second_key: Utf8,
-    second_value: I64,
-  ) -> Map<Utf8, I64> {
+  make :: (first_key: Utf8, first_value: I64, second_key: Utf8, second_value: I64) -> Map<Utf8, I64> {
     empty: Map<Utf8, I64> :: map.empty()
     empty.insert(second_key, second_value).insert(first_key, first_value)
   }

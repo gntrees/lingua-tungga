@@ -46,7 +46,7 @@ canonical :: package {
     expect.eq(utf8.len("😀"), 1)
     expect.eq(utf8.slice("a😀b", 1, 2), "😀")
     expect.eq(utf8.chars("a😀"), ["a", "😀"])
-    expect.eq(utf8.len("e\u{301}"), 2)
+    expect.eq(utf8.len("é"), 2)
   }
 
   max_int :: () -> I64 {

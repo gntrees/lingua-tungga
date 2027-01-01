@@ -3,7 +3,11 @@ conformance :: package {
     requires n <= 10
     ensures out == x || out == 0
   {
-    if flag { x } else { 0 }
+    if flag {
+      x
+    } else {
+      0
+    }
   }
 
   expose { sample }

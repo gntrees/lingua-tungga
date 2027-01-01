@@ -2,11 +2,11 @@ option_map_case :: package {
   expect, option :: use "std"
 
   tripled :: api (value: Option<I64>) -> Option<I64> {
-    value.map((x) =>
-      match x * 3 {
+    value.map(
+      (x) => (match x * 3 {
         Ok(triple) => triple
         Err(_) => 0
-      }
+      }),
     )
   }
 

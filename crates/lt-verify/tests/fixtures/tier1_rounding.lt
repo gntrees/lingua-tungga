@@ -1,16 +1,23 @@
 rounding_probe :: package {
   decimal { Rounding } :: use "std"
+
   rounding_echo :: api (r: Rounding) -> Rounding
     ensures out == r
-  { r }
+  {
+    r
+  }
 
   rounding_const :: api () -> Rounding
     ensures out == Rounding.HalfEven
-  { Rounding.HalfEven }
+  {
+    Rounding.HalfEven
+  }
 
   rounding_result :: api (r: Result<I64, Rounding>) -> Result<I64, Rounding>
     ensures true
-  { r }
+  {
+    r
+  }
 
   expose { rounding_const, rounding_echo, rounding_result }
 }

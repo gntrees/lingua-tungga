@@ -3,13 +3,13 @@ short_circuit :: package {
 
   and_skips :: api () -> Result<Bool, NumError> {
     zero :: 0
-    result :: false && ((1 / zero)? == 0)
+    result :: false && (1 / zero)? == 0
     Ok(result)
   }
 
   or_skips :: api () -> Result<Bool, NumError> {
     zero :: 0
-    result :: true || ((1 / zero)? == 0)
+    result :: true || (1 / zero)? == 0
     Ok(result)
   }
 

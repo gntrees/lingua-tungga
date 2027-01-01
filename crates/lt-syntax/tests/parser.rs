@@ -755,7 +755,7 @@ fn error_import_groups_are_rejected() {
     assert!(
         out.diagnostics
             .iter()
-            .any(|d| d.message.contains("import groups are removed")),
+            .any(|d| d.message.contains("`import` was replaced by `use`")),
         "{:#?}",
         out.diagnostics
     );
@@ -767,7 +767,7 @@ fn error_import_after_item_is_rejected() {
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
-            .contains("imports must appear before the first non-import item")),
+            .contains("use declarations must appear before the first non-use item")),
         "{:#?}",
         out.diagnostics
     );
@@ -779,7 +779,7 @@ fn error_import_mutable_operator_is_rejected() {
     assert!(
         out.diagnostics
             .iter()
-            .any(|d| d.message.contains("`:=` is not allowed on imports")),
+            .any(|d| d.message.contains("`:=` is not allowed on use declarations")),
         "{:#?}",
         out.diagnostics
     );
@@ -982,7 +982,7 @@ fn prefix_export_on_import_is_rejected() {
     assert!(
         out.diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("no longer prefixes")),
+            .any(|diagnostic| diagnostic.message.contains("`export` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -1135,7 +1135,7 @@ fn package_declaration_rejects_old_syntax_modifiers_and_mutable_op() {
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
-            .contains("package declarations take no `export` or `api`")),
+            .contains("`export` was removed")),
         "{:#?}",
         out.diagnostics
     );
@@ -1311,7 +1311,7 @@ fn handle_declaration_rejects_fields_generics_and_boundary_modes() {
     let fields = parse("h :: package {\n  Store :: api handle {\n    a: I64\n  }\n}\n");
     assert!(fields.diagnostics.iter().any(|d| d
         .message
-        .contains("a handle has no fields; write `api Name :: handle`")));
+        .contains("a handle has no fields; write `Name :: api handle`")));
     let generics = parse("h :: package {\n  Store<T> :: api handle\n}\n");
     assert!(generics
         .diagnostics
@@ -2058,11 +2058,11 @@ fn old_import_spellings_are_rejected_with_new_form_examples() {
     let cases = [
         (
             "a :: package {\n  arr :: import list\n}\n",
-            "list as arr :: import",
+            "use source must come before `:: use`",
         ),
         (
             "a :: package {\n  json :: import from \"wallet\"\n}\n",
-            "`from` was removed",
+            "`from` was removed from use declarations",
         ),
         (
             "a :: package {\n  cash { P :: Price } :: import money\n}\n",
@@ -2070,7 +2070,7 @@ fn old_import_spellings_are_rejected_with_new_form_examples() {
         ),
         (
             "a :: package {\n  export money { Price } :: import\n}\n",
-            "export P",
+            "`export` was removed",
         ),
         (
             "a :: package {\n  f :: (p: Point) {\n    Point { horizontal :: x } :: p\n  }\n}\n",
@@ -2092,7 +2092,7 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
     for (src, needle) in [
         (
             "a :: package {\n  * :: use \"std\"\n}\n",
-            "wildcard imports are not supported",
+            "wildcard use declarations are not supported",
         ),
         (
             "a :: package {\n  list { * } :: use \"std\"\n}\n",
@@ -2100,7 +2100,7 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
         ),
         (
             "a :: package {\n  list { export * } :: use \"std\"\n}\n",
-            "`export *` is not supported",
+            "per-item `export` was removed",
         ),
         (
             "a :: package {\n  list { export } :: use \"std\"\n}\n",
@@ -2280,7 +2280,7 @@ fn abi_modifier_errors_and_recovery() {
         ),
         (
             "a :: package {\n  x :: abi use\n}\n",
-            "`abi` does not apply to imports",
+            "`abi` does not apply to use declarations",
         ),
         (
             "a :: package {\n  x :: abi 1\n}\n",

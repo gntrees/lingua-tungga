@@ -12,7 +12,6 @@ pub enum TokenKind {
 
     // Keywords
     Package,
-    Export,
     Expose,
     Api,
     Abi,
@@ -118,7 +117,6 @@ impl TokenKind {
         match self {
             TokenKind::Int | TokenKind::Decimal => "",
             TokenKind::Package => "package",
-            TokenKind::Export => "export",
             TokenKind::Expose => "expose",
             TokenKind::Api => "api",
             TokenKind::Abi => "abi",
@@ -134,7 +132,6 @@ impl TokenKind {
             TokenKind::In => "in",
             TokenKind::While => "while",
             TokenKind::Match => "match",
-            TokenKind::Import => "import",
             TokenKind::Use => "use",
             TokenKind::True => "true",
             TokenKind::False => "false",
@@ -186,7 +183,6 @@ impl TokenKind {
         matches!(
             self,
             TokenKind::Package
-                | TokenKind::Export
                 | TokenKind::Expose
                 | TokenKind::Api
                 | TokenKind::Abi
@@ -202,7 +198,6 @@ impl TokenKind {
                 | TokenKind::In
                 | TokenKind::While
                 | TokenKind::Match
-                | TokenKind::Import
                 | TokenKind::Use
                 | TokenKind::True
                 | TokenKind::False

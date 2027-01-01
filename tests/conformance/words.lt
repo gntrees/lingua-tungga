@@ -20,10 +20,7 @@ words_case :: package {
   }
 
   words_of :: (text: Utf8) -> List<Utf8> {
-    text
-      .lower()
-      .split(" ")
-      .filter((word) => word.len() > 0)
+    text.lower().split(" ").filter((word) => word.len() > 0)
   }
 
   ranked :: (text: Utf8) -> List<Pair<Utf8, I64>> {

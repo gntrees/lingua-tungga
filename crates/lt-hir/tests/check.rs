@@ -4087,16 +4087,16 @@ expose { same }
 #[test]
 fn old_import_and_destructuring_forms_are_rejected() {
     let cases = [
-        ("arr :: import list", "source must come before `:: import`"),
+        ("arr :: import list", "use source must come before `:: use`"),
         (
             "models { User } :: import from \"dep\"",
-            "`from` was removed from imports",
+            "`from` was removed from use declarations",
         ),
-        ("* :: import \"std\"", "wildcard imports are not supported"),
-        ("money { P :: Price } :: import", "old import item alias"),
+        ("* :: import \"std\"", "wildcard use declarations are not supported"),
+        ("money { P :: Price } :: import", "old use item alias"),
         (
             "export money { P } :: import",
-            "no longer prefixes an import declaration",
+            "`export` was removed",
         ),
     ];
     for (import, needle) in cases {

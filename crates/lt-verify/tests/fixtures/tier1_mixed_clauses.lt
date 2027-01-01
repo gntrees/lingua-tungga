@@ -2,12 +2,16 @@ mixed_clauses :: package {
   mixed_ensures :: api (x: I64) -> I64
     ensures out == x
     ensures out != x
-  { x }
+  {
+    x
+  }
 
   mixed_requires :: api (x: I64) -> I64
     requires true
     requires x > 100 && x < 50
-  { 1 }
+  {
+    1
+  }
 
   expose { mixed_ensures, mixed_requires }
 }

@@ -10,11 +10,11 @@ and_then :: package {
   }
 
   chain :: api (x: I64) -> Option<I64> {
-    positive(x).and_then((n) =>
-      match n + 1 {
+    positive(x).and_then(
+      (n) => (match n + 1 {
         Ok(next) => positive(next)
         Err(_) => None
-      }
+      }),
     )
   }
 

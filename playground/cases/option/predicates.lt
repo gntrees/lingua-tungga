@@ -10,11 +10,11 @@ option_predicates :: package {
   }
 
   doubled :: api (value: Option<I64>) -> Option<I64> {
-    value.map((x) =>
-      match x * 2 {
+    value.map(
+      (x) => (match x * 2 {
         Ok(double) => double
         Err(_) => 0
-      }
+      }),
     )
   }
 

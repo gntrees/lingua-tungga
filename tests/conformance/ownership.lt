@@ -53,7 +53,7 @@ ownership :: package {
     other.len()
   }
 
-  alias_then_fresh:: (k: I64) -> Result<U64, NumError> {
+  alias_then_fresh :: (k: I64) -> Result<U64, NumError> {
     xs: List<I64> := []
     other := xs
     xs = xs.push(k)

@@ -2,17 +2,21 @@ list_transform :: package {
   expect, list { List } :: use "std"
 
   doubled :: (xs: List<I64>) -> List<I64> {
-    xs.map((x) => match x * 2 {
-      Ok(value) => value
-      Err(_) => 0
-    })
+    xs.map(
+      (x) => (match x * 2 {
+        Ok(value) => value
+        Err(_) => 0
+      }),
+    )
   }
 
   evens :: (xs: List<I64>) -> List<I64> {
-    xs.filter((x) => match x % 2 {
-      Ok(rem) => rem == 0
-      Err(_) => false
-    })
+    xs.filter(
+      (x) => (match x % 2 {
+        Ok(rem) => rem == 0
+        Err(_) => false
+      }),
+    )
   }
 
   appended :: (xs: List<I64>, x: I64) -> List<I64> {

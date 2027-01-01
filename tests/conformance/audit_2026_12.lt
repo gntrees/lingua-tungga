@@ -3,7 +3,6 @@ audit_2026_12 :: package {
 
   // Regressions for the 2026-12 audit (units lt-ir, lt-emit-go, lt-emit-py).
   // Every case here produced wrong output or did not compile before the fix.
-
   Color :: enum {
     Red
     Blue
@@ -44,24 +43,38 @@ audit_2026_12 :: package {
   }
 
   widen_block :: (d: Derived) -> Base {
-    apply(() => { return d })
+    apply(
+      () => {
+        return d
+      },
+    )
   }
 
   snapshot_block :: () -> List<I64> {
     total: I64 := 1
-    add :: (x: I64) => { result.unwrap_or(x + total, 0) }
+    add :: (x: I64) => {
+      result.unwrap_or(x + total, 0)
+    }
     total = 100
     [add(1), add(2)]
   }
 
   if_condition :: () -> I64 {
     offset: I64 :: 10
-    if ((x: I64) => result.unwrap_or(x + offset, 0))(1) == 11 { 1 } else { 2 }
+    if ((x: I64) => result.unwrap_or(x + offset, 0))(1) == 11 {
+      1
+    } else {
+      2
+    }
   }
 
   match_scrutinee :: () -> I64 {
     offset :: 1
-    match (() => if offset > 0 { Wrap.Two } else { Wrap.One(Color.Red) })() {
+    match (() => (if offset > 0 {
+      Wrap.Two
+    } else {
+      Wrap.One(Color.Red)
+    }))() {
       Wrap.One(_) => 1
       Wrap.Two => 2
     }
@@ -69,9 +82,15 @@ audit_2026_12 :: package {
 
   while_condition :: () -> I64 {
     n: I64 := 0
-    while (if n < 2 { true } else { false }) {
+    while if n < 2 {
+      true
+    } else {
+      false
+    } {
       n = result.unwrap_or(n + 1, n)
-      if n > 5 { break }
+      if n > 5 {
+        break
+      }
     }
     n
   }
@@ -83,7 +102,11 @@ audit_2026_12 :: package {
   else_if :: (b: Bool) -> I64 {
     if b {
       1
-    } else if (if b { 2 } else { 3 }) > 10 {
+    } else if (if b {
+      2
+    } else {
+      3
+    }) > 10 {
       4
     } else {
       5
@@ -121,7 +144,12 @@ audit_2026_12 :: package {
   }
 
   FLAG: Bool :: true
-  PICKED: I64 :: if FLAG { 1 } else { 2 }
+
+  PICKED: I64 :: if FLAG {
+    1
+  } else {
+    2
+  }
 
   Holder<T> :: struct {
     inner: Option<T>
@@ -364,6 +392,7 @@ wave3_ir :: package {
   }
 
   A: Result<I64, NumError> :: B + 1
+
   B: Result<I64, NumError> :: base() * 2
 
   base :: () -> I64 {

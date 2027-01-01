@@ -102,10 +102,12 @@ bench :: package {
     expect.eq(list_push_loop(2000), 2000)
     expect.eq(map_insert_loop(1000), 1000)
     expect.eq(map_insert_loop(2000), 2000)
-    expect.true(match sort_and_json(500) {
-      Ok(value) => value > 0
-      Err(_) => false
-    })
+    expect.true(
+      match sort_and_json(500) {
+        Ok(value) => value > 0
+        Err(_) => false
+      },
+    )
   }
 
   expose { dict_round_trip, fill, list_push_loop, lookups, map_insert_loop, sort_and_json }

@@ -716,7 +716,6 @@ impl<'a> Lexer<'a> {
         let text = &self.src[mark.pos..self.pos];
         let kind = match text {
             "package" => TokenKind::Package,
-            "export" => TokenKind::Export,
             "expose" => TokenKind::Expose,
             "api" => TokenKind::Api,
             "abi" => TokenKind::Abi,
@@ -732,7 +731,6 @@ impl<'a> Lexer<'a> {
             "in" => TokenKind::In,
             "while" => TokenKind::While,
             "match" => TokenKind::Match,
-            "import" => TokenKind::Import,
             "use" => TokenKind::Use,
             "true" => TokenKind::True,
             "false" => TokenKind::False,

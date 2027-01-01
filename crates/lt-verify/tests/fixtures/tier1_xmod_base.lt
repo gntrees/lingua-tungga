@@ -12,7 +12,9 @@ xmod_base :: package {
   id_point :: api (p: Point) -> Point
     requires p.x >= -100
     ensures out == p
-  { p }
+  {
+    p
+  }
 
   expose { Point, Tag, id_point }
 }
