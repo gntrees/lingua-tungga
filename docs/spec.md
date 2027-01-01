@@ -107,11 +107,16 @@ without fear of cycles.
   continue onto the next line only if it is inside `(`, `[`, `<`, `{`, after a binary operator, or
   before a postfix `.` or `?`. A binding, destructuring, or assignment value must begin on the
   same line as its `::`, `:=`, or `=` operator.
-- Number literals: decimal integers (`1_000_000`) and decimal literals (`1.5`, `1_000.50`); `_` may be used as a separator inside digit runs. No hex/octal/binary and no exponent literal (`1e3` is rejected). `1.` is field access, not a decimal literal; `.5` is invalid. Integer literals are contextually typed: a literal takes the fixed-width integer type expected by its context and must be in range for it (an out-of-range literal is a compile error); unconstrained integer literals default to `I64`. Decimal literals are contextually typed as `Decimal<S, W>`: unconstrained, `S` is the written fractional digit count (excess trailing zeros may be trimmed minimally) and `W` defaults to `I128`; a non-zero digit beyond `S` is a compile error and is never rounded. A leading `-` on a numeric literal is folded into that literal (`-1` defaults to `I64`, `-1.5` to `Decimal<1>`, and `-128` fits `I8`); it is not a `Result`-returning negation. Unary `-` on a non-literal operand is checked and returns `Result`.
+- Number literals: decimal integers (`1_000_000`), hexadecimal (`0x1f`, `0xFF`), binary (`0b1010`), and octal (`0o755`) integers, plus decimal literals (`1.5`, `1_000.50`); `_` may be used only between digits. Radix prefixes are lowercase (`0x`, `0b`, `0o`); hex digits are case-insensitive, `_` cannot follow the prefix or end the literal, and a prefix without digits or an invalid digit is an error. There is no leading-zero octal form and no exponent literal (`1e3` is rejected). `1.` is field access, not a decimal literal; `.5` is invalid. Integer literals are contextually typed: a literal takes the fixed-width integer type expected by its context and must be in range for it (an out-of-range literal is a compile error); unconstrained integer literals default to `I64`. Radix literals follow the same width, leading-minus, and range rules as decimal integers, and formatters preserve the source radix while target emitters normalize to numeric values. Decimal literals are contextually typed as `Decimal<S, W>`: unconstrained, `S` is the written fractional digit count (excess trailing zeros may be trimmed minimally) and `W` defaults to `I128`; a non-zero digit beyond `S` is a compile error and is never rounded. A leading `-` on a numeric literal is folded into that literal (`-1` defaults to `I64`, `-1.5` to `Decimal<1>`, and `-128` fits `I8`); it is not a `Result`-returning negation. Unary `-` on a non-literal operand is checked and returns `Result`.
 - Boolean: `true`, `false`.
 - `None` is a literal keyword, not an identifier.
 - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Any other escape =
   compile error. String literals produce `Utf8`; `\u{0}` is allowed.
+- Bytes literals: `b"..."` produces core `Bytes` without a Use declaration. They accept
+  printable ASCII (`0x20..=0x7E`) and the escapes `\\`, `\"`, `\n`, `\r`, `\t`, and
+  `\xHH`; raw non-ASCII characters, `\u{...}`, and other escapes are rejected. Formatters
+  emit printable ASCII as-is, standard escapes for control characters, and lowercase
+  `\xhh` for other bytes. There is no `Ascii` literal.
 - Punctuation/operator tokens include `:` (type annotation), `::` (immutable definition/binding), `:=` (mutable local declaration), `=` (assignment only), `->` (procedure/function result), `=>` (lambda body/match arm), arithmetic `+ - * / %`, bitwise/shift `& | ^ ~ << >>`, comparison `== != < <= > >=`, and logical `&& || !`. `:` / `::` / `:=` lex by longest match. Operator precedence is specified in §8 and `grammar.ebnf`.
 - Indentation has no syntactic meaning.
 - Statements are separated by newlines: two statements on the same line are a compile error.
@@ -200,7 +205,9 @@ The formatter (`lt fmt`) produces the canonical form:
 - One blank line between package items; enum variants are written tightly.
 - **Use declarations** are sorted at the top of the package, preserving blank-line
   subgroups; one use declaration per line (comma multi-import stays on one line, not
-  exploded). Specs within a declaration are separated by `, ` and sorted alphabetically
+  exploded). A trailing comma is accepted in a Use item list, matching Exposure item
+  lists; audience `to` lists do not accept a trailing comma, and the formatter omits
+  redundant trailing commas in its one-line Use output. Specs within a declaration are separated by `, ` and sorted alphabetically
   by source package name. Item order inside `{ ... }` is preserved; each item renders as
   `name as alias` with `alias` only when different. Comments attach at the start of a
   declaration line only; comments between comma specs or between items are rejected.
@@ -247,7 +254,7 @@ The formatter (`lt fmt`) produces the canonical form:
 | `Utf8` | Immutable **valid UTF-8** text (Unicode scalar values); U+0000 is allowed. Full text operations live on `Utf8` in the `utf8` package; string literals, templates, `Display`, JSON strings, and `Dict` keys use `Utf8`. |
 | `Utf16` | Immutable sequence of 16-bit code units; unpaired surrogates are allowed. |
 | `Utf32` | Immutable sequence of Unicode scalar values; lone surrogates are rejected. |
-| `Bytes` | Immutable byte sequence with no encoding or NUL invariant and no literal syntax; the `bytes` package `len(b)` counts bytes, equality/ordering compare unsigned bytes lexicographically, and `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is not JSON data. |
+| `Bytes` | Immutable byte sequence with no encoding or NUL invariant; the literal form is `b"..."` (printable ASCII and `\\`, `\"`, `\n`, `\r`, `\t`, `\xHH` escapes). The `bytes` package `len(b)` counts bytes, equality/ordering compare unsigned bytes lexicographically, and `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is not JSON data. |
 
 Core types are `Bool`, `U8`–`U128`, `I8`–`I128`, `Decimal<S, W>`, `Ascii`, `Utf8`,
 `Utf16`, `Utf32`, `Bytes`, fixed-size arrays `T[N]`, `Option<T>`, `Result<T, E>`,
@@ -1095,7 +1102,10 @@ the `:=` form makes the local bindings mutable. Shorthand `Point { x, y } :: p` 
 unchanged. `::` and `:=` after the braces remain the binding mode, not alias syntax.
 `match` struct patterns are unchanged and keep `field: pattern` (`Point { x: px }`,
 `Tagged { point: Point { x, y } }`) because the right side is a subpattern, not merely
-an alias. `::` bindings cannot be assigned. `:=` is legal only for local declarations
+an alias. Statement destructuring also supports recursive nested struct fields with an
+explicit nested type path: `Tagged { point: Point { x as px, y }, label } :: t` (and
+`:=`); the source expression is evaluated once, `as` applies at leaf bindings, and
+nested fields are irrefutable struct projections. `::` bindings cannot be assigned. `:=` is legal only for local declarations
 and is rejected at package scope, on package items, on use declarations, and on package
 declarations. `=` remains assignment only.
 
@@ -1154,7 +1164,7 @@ resolution.
 
 ## 8. Operator Semantics
 
-Precedence from lowest to highest: `||`, `&&`, `|`, `^`, `&`, `== !=`, `< <= > >=`,
+Precedence from lowest to highest: `||`, `&&`, `== !=`, `< <= > >=`, `|`, `^`, `&`,
 `<< >>`, `+ -`, `* / %`, unary `! - ~`, postfix (`.`, call, index, `?`). `|` also separates
 match-arm alternatives; the parser disambiguates by position.
 
@@ -1336,8 +1346,8 @@ app :: package {
   that dependency key. `:: use "std"` selects the built-in stdlib dependency key. Local and
   external dependencies, or two different dependency keys, need separate declarations.
 - **No wildcard.** `*` is not a valid source package and `* :: use ...` is a compile error. An
-  empty item list `{}`, a leading `export` in a use item, and trailing commas in use item lists
-  are compile errors. A use item alias is `source as alias`; old `alias :: source` item syntax
+  empty item list `{}`, a leading `export` in a use item, and trailing commas in `to`
+  audience lists are compile errors; a Use item list accepts one trailing comma. A use item alias is `source as alias`; old `alias :: source` item syntax
   is rejected with a diagnostic naming the v6 form.
 - **Item names and aliases.** Use item names include the keyword-named `true`/`false` functions
   exported by the standard `expect` package. Use binding/alias casing follows the bound
@@ -1504,7 +1514,7 @@ ts = ["node", "native/fs-plugin.mjs"]
 - Profiles compose with `extends` inside the same manifest (no cycles or cross-manifest extension). Maps deep-merge, scalars and arrays replace, and `remove = ["section.path"]` removes dotted paths after the layer applies; setting and removing the same path in one layer is an error. Profiles may override `[build]`, `[dependencies]`, `[native]`, `[scripts]`, and `[api]`; `[package]` and `[workspace]` are identity sections and cannot be overridden or removed. Unknown profile fields are errors.
 - Selection is repeatable `--profile <name>`, then comma-separated `LT_PROFILE`, then root `[profile] default`; an explicit `--profile` replaces the lower-precedence selection, and no selection uses base config. Explicit CLI flags (`-t`, `--out`, `--no-ownership`) override merged config. Manifest-aware commands accept profile selection; `fmt` and `init` remain profile-agnostic, and `migrate` follows the selected manifest config. `lt run` reads `[scripts]` from effective config and exports the active profile list as `LT_PROFILE` to child processes.
 - Workspace profile names are global across root and members. Root profiles apply workspace-wide; a same-named member profile overrides only that member manifest before the workspace merge. Only the root may set `[profile] default`.
-- `lt.config.lt` and profile `.lt` files are optional **Config overlay**s: pure, `std`-only LT packages exporting `config` or `profile` of type `(ctx: ConfigContext) -> ConfigOverlay`. They have no filesystem, IO, network, or environment access. `ConfigContext` carries `command`, `profiles`, `profile`, absolute `root`, and `vars` from repeatable `--config-var key=value` inputs. An overlay cannot define profiles or change identity sections. `lt check` type-checks all config and profile `.lt` files even when unselected; evaluation is deterministic for identical context. Member overlays apply before the workspace merge and the root config overlay applies last workspace-wide.
+- `lt.config.lt` and profile `.lt` files are optional **Config overlay**s: pure, `std`-only LT packages exporting `config` or `profile` of type `(ctx: ConfigContext) -> ConfigOverlay`. They have no filesystem, IO, network, or environment access. `ConfigContext` carries `command`, `profiles`, `profile`, absolute `root`, and `vars` from repeatable `--config-var key=value` inputs. An overlay cannot define profiles or change identity sections. `lt check` type-checks all config and profile `.lt` files even when unselected; before evaluation, configs are preflighted against the pure interpreter capability surface: `Decimal`, `Bytes`, `JsonNumber`, JSON/Decimal/Bytes operations, and `utf8.parse_decimal` are rejected with clear file/line diagnostics, so any accepted overlay is evaluable and deterministic for identical context. Member overlays apply before the workspace merge and the root config overlay applies last workspace-wide.
 - `lt add` and `lt remove` edit the base manifest without a profile, edit an inline or TOML profile with exactly one `--profile`, reject generated `.lt` profile edits, and require `--base` when multiple profiles are selected. `lt update --all` refreshes every profile graph and `lt vendor --all-profiles` vendors every graph. `lt publish` validates every profile and relevant command context, requires registry-only dependencies in every profile, and archives `lt.toml`, `lt.config.lt`, and `lt.profiles/**`.
 
 ### Dependency resolution
@@ -1539,11 +1549,14 @@ ts = ["node", "native/fs-plugin.mjs"]
   underscores to spaces (`formats with currency`); identifiers and functions keep the source
   identifier. CLI target-specific title-slug collision validation is not needed.
 - Assertions only through the `expect` package from `std`: `expect.eq(a, b)`,
-  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`. The package must use
-  `expect :: use "std"`, and `expect.*` is valid only inside a `test` block. When
-  exactly one operand of `expect.eq`/`expect.not_equal` has type
-  `Result<T, NumError>`, it is unwrapped; an `Err` fails the test. If both operands are
-  `Result<T, NumError>`, they are compared as values.
+  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`, and
+  `expect.contains(haystack, needle)`. The package must use `expect :: use "std"`, and
+  `expect.*` is valid only inside a `test` block. When exactly one operand of
+  `expect.eq`/`expect.not_equal` has type `Result<T, NumError>`, it is unwrapped; an
+  `Err` fails the test. If both operands are `Result<T, NumError>`, they are compared as
+  values. `expect.contains` supports `Utf8` substrings, `List<T>`/`Set<T>` membership with
+  `Eq`, and `Map`/`Dict` key presence, returning no result and failing with a deterministic
+  message naming the missing value.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
   deterministic and pure.
 - A target passes only if the **entire** conformance suite passes on that target.
@@ -1741,24 +1754,24 @@ as `name as alias`, and rejects comments inside comma/item lists.
 | Surface | Contents |
 |---|---|
 | `display` | `to_string(value) -> Utf8` for every value with `Display`; user receiver `to_string` wins, including in interpolation; requires `display` except for a user override |
-| `int` | `add`/`sub`/`mul`/`div`/`rem`/`neg` for fixed-width operand types `T`, returning `Result<T, NumError>`; checked with no wrapping. Conversion receivers `x.to_<T>()` (low-bit wrap/truncate) and `x.try_to_<T>() -> Option<T>` (range-checked) are core |
+| `int` | `add`/`sub`/`mul`/`div`/`rem`/`neg`/`abs` for fixed-width operand types `T`, returning `Result<T, NumError>`; checked with no wrapping, unsigned `abs` returns `Ok(x)`, signed minimum returns `Err(Overflow)`. Conversion receivers `x.to_<T>()` (low-bit wrap/truncate) and `x.try_to_<T>() -> Option<T>` (range-checked) are core |
 | `decimal` | Exports `Rounding`. `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` → `Result<Decimal<S, W>, NumError>`; `round(d, mode)`, `add_round`/`sub_round`/`mul_round`/`div_round(a, b, mode)` → `Result<Decimal<S, W>, NumError>` with target `S/W` from context; `from_<fixedint>(x) -> Result<Decimal<S, W>, NumError>`; `from_json_number(n) -> Result<Decimal<S, W>, NumError>` |
-| `utf8` | Home for `Utf8`. `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `utf8` | Home for `Utf8`. `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
 | `ascii` | Home for `Ascii`. `len`, `get`, `slice`, `chars` |
 | `utf16` | Home for `Utf16`. `len`, `get`, `slice`, `chars` |
 | `utf32` | Home for `Utf32`. `len`, `get`, `slice`, `chars` |
 | `bytes` | Home for `Bytes`. `empty() -> Bytes`, `from_utf8(Utf8) -> Bytes`, `from_ascii`, `from_utf16_le`/`_be`, `from_utf32_le`/`_be`, `to_utf8(Bytes) -> Option<Utf8>`, `to_ascii`/`to_utf16_*`/`to_utf32_*`, `len(Bytes) -> U64`, `get(Bytes, U64) -> Option<U8>`, `slice(Bytes, U64, U64) -> Bytes`, `concat(Bytes, Bytes) -> Bytes`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
 | `list` | Exports `List<T>`, home for `List<T>`. `len -> U64`, `get(U64) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<U64, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of -> Option<U64>`, `join(Utf8) -> Utf8` (only `List<Utf8>`) |
 | `map` | Exports `Map<K, V>`, `Entry<K, V>`, home for `Map<K, V>`. `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
-| `dict` | Exports `Dict<V>`, home for `Dict<V>`. `len`, `get(Utf8) -> V?`, `insert(Utf8, V)`, `remove(Utf8)`, `keys() -> List<Utf8>`, `values() -> List<V>`, `entries() -> List<Pair<Utf8, V>>`, `contains_key(Utf8)`; built from the literal `["k": v]` |
-| `set` | Exports `Set<T>`, home for `Set<T>`. `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
+| `dict` | Exports `Dict<V>`, home for `Dict<V>`. `empty()`, `len`, `get(Utf8) -> V?`, `insert(Utf8, V)`, `remove(Utf8)`, `keys() -> List<Utf8>`, `values() -> List<V>`, `entries() -> List<Pair<Utf8, V>>`, `contains_key(Utf8)`; also built from the literal `["k": v]` |
+| `set` | Exports `Set<T>`, home for `Set<T>`. `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
 | `array` | Home for fixed-size arrays `T[N]`. `len -> U64`, `get(U64) -> T?` (fixed-size arrays; indexing also works) |
 | `option` | Home for `Option<T>`. `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | Home for `Result<T, E>`. `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | `eq(A, A) -> Bool`, `ne(A, A) -> Bool` (generic, requires `Eq`) |
 | `ord` | Exports `Ordering`. `cmp(A, A) -> Ordering` (generic, requires `Ord`); `lt`/`le`/`gt`/`ge(A, A) -> Bool` for same-type fixed-width integers, same-type `Decimal<S,W>`, text types, and `Bytes` |
 | `json` | Exports `Value`, `JsonNumber`. `parse(Utf8) -> Result<Value, Utf8>`, `stringify(Value) -> Utf8`, `pretty(Value, U64) -> Utf8`, `number(Utf8) -> Option<JsonNumber>` |
-| `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`, requires importing `expect`) |
+| `expect` | `eq`, `not_equal`, `true`, `false`, `contains` (only valid inside a `test`, requires importing `expect`) |
 
 `Value` is exposed by `json`: `Null`, `Bool(Bool)`, `Int(I64)`, `Number(JsonNumber)`,
 `Str(Utf8)`, `Array(List<Value>)`, `Object(Dict<Value>)`. Core enum `NumError` is always
@@ -1801,11 +1814,19 @@ parameter. Conversion between Decimal scales/widths is explicit: widening is che
 overflow, narrowing is exact-only, and rounding goes through the explicit rounding functions.
 
 `utf8.parse_decimal(s) -> Option<Decimal<S, W>>` (requires importing `utf8`) accepts an
-optional sign, digits, a fraction, and an optional exponent, with no underscore separators.
-It rejects invalid syntax, coefficient overflow, and values unrepresentable at the
-contextually expected `(S, W)`, and never rounds: excess trailing zeros are trimmed
-minimally, while any non-zero digit beyond `S` gives `None`. `JsonNumber` (from `json`) to
-`Decimal<S, W>` follows the same exact-only rules. `utf8.parse_int(s) -> Option<I64>`.
+optional sign, digits, a fraction, and an optional exponent, with no underscore separators
+and no surrounding whitespace. It rejects invalid syntax, coefficient overflow, and values
+unrepresentable at the contextually expected `(S, W)`, and never rounds: excess trailing
+zeros are trimmed minimally, while any non-zero digit beyond `S` gives `None`. `JsonNumber`
+(from `json`) to `Decimal<S, W>` follows the same exact-only rules. `utf8.parse_int(s) ->
+Option<I64>` trims only ASCII whitespace (space, tab, LF, CR), accepts an optional leading
+`+`/`-`, ASCII digits only, no underscores, and leading zeros/`-0`; malformed or out-of-range
+input returns `None`. `utf8.trim` also trims only that ASCII whitespace set. `utf8.lower` and
+`utf8.upper` perform ASCII-only case mapping; non-ASCII scalar values are unchanged (a
+portable Unicode case-mapping design is deferred). `utf8.trim_indent` uses Unicode
+White_Space: split on LF, drop one leading empty line and trailing whitespace-only lines,
+remove the minimum leading White_Space scalar count across remaining non-blank lines from
+each remaining line, and preserve trailing spaces on content lines (see ADR-0010).
 
 Comparisons `== != < <= > >=` are core sugar for `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/
 `ord.gt`/`ord.ge` and always return `Bool`; explicit calls require importing `eq`/`ord`.
@@ -1825,8 +1846,14 @@ in the `utf8` package (import `utf8` from `std`); the other text types use `asci
 `utf16`, and `utf32` packages for unit-level operations plus explicit core conversions.
 Encoding conversions return `Option`/`Result` and never substitute or round invalid input.
 
-`utf8.len` returns a `U64` scalar-value count; `slice` and list/index lengths and indices use
-`U64`; byte values use `U8`; code points use `U32`. `utf8.chars` returns `List<Utf8>`.
+`utf8.len` returns a `U64` scalar-value count; `utf8.byte_len` returns the UTF-8 byte count
+and `utf8.utf16_len` returns the UTF-16 code-unit count (astral scalar = 2), both counting
+U+0000; `slice` and list/index lengths and indices use `U64`; byte values use `U8`; code
+points use `U32`. `utf8.chars` returns `List<Utf8>`; `utf8.find(s, needle) ->
+Option<U64>` returns the first scalar-value index (`Some(0)` for an empty needle);
+`utf8.lines(s) -> List<Utf8>` splits on LF, strips one trailing CR per line, drops a final
+empty element when the input ends with LF, and maps empty input to `[]`; `utf8.repeat(s,
+n) -> Utf8` repeats `s` `n` times (`n = 0` gives empty).
 `bytes.from_utf8`/`bytes.to_utf8` (requiring `bytes :: use "std"`) replace the old
 `from_str`/`to_str`; `to_utf8` returns `Some` only for valid UTF-8 and preserves NUL. C
 `const char *` interop is limited to boundary helpers (`utf8_to_cstr`, `utf8_from_cstr`),

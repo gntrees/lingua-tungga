@@ -771,7 +771,12 @@ impl<'a> Lexer<'a> {
                             break;
                         }
                     }
-                    self.validate_radix_digits(mark, &self.src[digits_start..self.pos], radix, label);
+                    self.validate_radix_digits(
+                        mark,
+                        &self.src[digits_start..self.pos],
+                        radix,
+                        label,
+                    );
                     return self.emit(TokenKind::Int, mark);
                 }
             }

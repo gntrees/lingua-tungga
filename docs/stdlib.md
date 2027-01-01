@@ -63,24 +63,24 @@ receiver functions it enables.
 | `std` package | Home for | Exported types | Exported functions |
 |---|---|---|---|
 | `display` | — | — | `to_string(value)` |
-| `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg` on fixed-width integers |
+| `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` on fixed-width integers |
 | `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>`, `from_json_number` |
-| `utf8` | `Utf8` | — | `len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `utf8` | `Utf8` | — | `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
 | `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
 | `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
 | `utf32` | `Utf32` | — | `len`, `get`, `slice`, `chars` |
 | `bytes` | `Bytes` | — | `empty`, `from_utf8`, `from_ascii`, `from_utf16_le`, `from_utf16_be`, `from_utf32_le`, `from_utf32_be`, `to_utf8`, `to_ascii`, `to_utf16_le`, `to_utf16_be`, `to_utf32_le`, `to_utf32_be`, `len`, `get`, `slice`, `concat`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
 | `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join` |
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
-| `dict` | `Dict<V>` | `Dict<V>` | `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
-| `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
+| `dict` | `Dict<V>` | `Dict<V>` | `empty`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
+| `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
 | `array` | `T[N]` (core syntax) | — | `len`, `get` |
 | `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | — | — | `eq`, `ne` |
 | `ord` | — | `Ordering` | `cmp`, `lt`, `le`, `gt`, `ge` |
 | `json` | — | `Value`, `JsonNumber` | `parse`, `stringify`, `pretty`, `number` |
-| `expect` | — | — | `eq`, `not_equal`, `true`, `false` (valid only in tests) |
+| `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains` (valid only in tests) |
 
 ## Receiver sugar
 
@@ -260,16 +260,21 @@ The table below requires using `utf8` from `std` (as a qualifier, `utf8 :: use "
 | Method (`utf8.*`) | Result |
 |---|---|
 | `len(s)` | `U64`, number of Unicode scalar values |
+| `byte_len(s)` | `U64`, number of UTF-8 bytes (NUL counts) |
+| `utf16_len(s)` | `U64`, number of UTF-16 code units (astral scalar = 2) |
 | `get(s, i)` | `Option<Utf8>`, one Unicode scalar value at index `U64` |
-| `trim(s)`, `trim_indent(s)` | `Utf8` |
-| `lower(s)`, `upper(s)` | `Utf8` |
-| `split(s, sep)` | `List<Utf8>` |
+| `trim(s)` | `Utf8`, trims only ASCII whitespace `' '`, `\t`, `\n`, `\r` |
+| `trim_indent(s)` | `Utf8`, canonical Unicode White_Space dedent: drop one leading empty line and trailing whitespace-only lines, then remove the minimum leading White_Space scalar count from each remaining line; content-line trailing spaces are preserved |
+| `lower(s)`, `upper(s)` | `Utf8`, ASCII-only case mapping; non-ASCII scalar values unchanged |
+| `split(s, sep)`, `lines(s)` | `List<Utf8>`; `lines` splits on LF, strips one trailing CR per line, drops a final empty element for LF-terminated input, and maps empty input to `[]` |
 | `starts_with(s, prefix)`, `ends_with(s, suffix)`, `contains(s, needle)` | `Bool` |
+| `find(s, needle)` | `Option<U64>`, first scalar-value index; empty needle is `Some(0)` |
+| `repeat(s, n)` | `Utf8`, `n` copies; `n = 0` is empty |
 | `replace(s, from, to)` | `Utf8` |
 | `slice(s, start, end)` | `Utf8`, scalar-value indices |
 | `chars(s)` | `List<Utf8>` |
-| `parse_int(s)` | `Option<I64>` |
-| `parse_decimal(s)` | `Option<Decimal<S, W>>`: optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above; target `S/W` from context |
+| `parse_int(s)` | `Option<I64>`: ASCII whitespace trim, optional sign, ASCII digits only, no underscores, leading zeros/`-0`; out-of-range or malformed is `None` |
+| `parse_decimal(s)` | `Option<Decimal<S, W>>`: no surrounding whitespace, optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above; target `S/W` from context |
 
 The other text packages expose unit-level operations after using them from
 `std`:
@@ -383,6 +388,8 @@ or qualify `map.Entry` after using `map`). It is not a prelude type.
 | `remove(s, value)` | `Set<T>` |
 | `contains(s, value)` | `Bool` |
 | `union(a, b)`, `intersect(a, b)`, `difference(a, b)` | `Set<T>` |
+| `is_subset(a, b)`, `is_superset(a, b)` | `Bool` |
+| `symmetric_difference(a, b)` | `Set<T>` |
 
 ## `Dict<V>` (`dict`)
 
@@ -392,6 +399,7 @@ built from a core literal: `["a": 1, "b": 2]`, or `[:]` for empty.
 
 | Method (`dict.*`) | Result |
 |---|---|
+| `empty()` | `Dict<V>`, element type from context |
 | `len(d)` | `U64` |
 | `get(d, key)` | `V?` |
 | `insert(d, key, value)` | `Dict<V>` |
@@ -512,6 +520,7 @@ Only valid inside a `test` block, and the package must use `expect :: use "std"`
 | `expect.not_equal(a, b)` | values differ; same `Result<T, NumError>` operand rule as `expect.eq` |
 | `expect.true(x)` | value is `true` |
 | `expect.false(x)` | value is `false` |
+| `expect.contains(haystack, needle)` | `List<T>`/`Set<T>` membership (Eq), `Utf8` substring, or `Map`/`Dict` key presence; failure message names the missing value |
 
 ## Reserved names
 

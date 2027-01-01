@@ -12,7 +12,7 @@
 | `Utf8` | Immutable valid UTF-8 text (Unicode scalar values); U+0000 is allowed. String literals, templates, `Display`, JSON strings, and `Dict` keys use `Utf8`. |
 | `Utf16` | Immutable sequence of 16-bit code units; unpaired surrogates are allowed. |
 | `Utf32` | Immutable sequence of Unicode scalar values; lone surrogates are rejected. |
-| `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant and no literal syntax. |
+| `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant; literal `b"..."` accepts printable ASCII and `\\`, `\"`, `\n`, `\r`, `\t`, `\xHH`. |
 
 `Int`, `Str`, and dynamic `Decimal` are gone; there are no compatibility aliases. `Float`
 and `math` remain removed: there is no binary floating-point primitive and no exponent
@@ -145,6 +145,12 @@ conversion from `JsonNumber` (from `json`) to `Decimal<S, W>` are exact-only. Th
 an optional sign, digits, a fraction, and an optional exponent (no underscores), trim
 excess trailing zeros minimally, never round, and return `None` on invalid syntax,
 overflow, or any non-zero digit beyond `S`.
+`utf8.parse_decimal` rejects surrounding whitespace. `utf8.parse_int(s) -> Option<I64>` trims
+ASCII whitespace only, accepts an optional sign and ASCII digits, rejects underscores, and
+maps malformed/out-of-range input to `None`. `utf8.lower`/`upper` are ASCII-only, and
+`utf8.trim` trims ASCII whitespace only. `Utf8` also exposes `byte_len`, `utf16_len`,
+`find`, `lines`, `repeat`, and canonical `trim_indent` (Unicode White_Space rules; see the
+specification and ADR-0010).
 
 `NumError` is a core enum with no payload and deterministic structural `Display`:
 

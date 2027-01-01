@@ -1,5 +1,5 @@
 wave1_syntax :: package {
-  expect, utf8, :: use "std"
+  expect, utf8 { len, } :: use "std"
 
   precedence_and_radix :: test {
     a :: 0b1010
@@ -17,5 +17,6 @@ wave1_syntax :: package {
     expect.true(1 < 2 == true)
     small: U8 :: 0xFF
     expect.eq(small, 255)
+    expect.eq(utf8.len("ab"), 2)
   }
 }

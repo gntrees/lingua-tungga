@@ -821,7 +821,9 @@ fn is_blank_line(line: &str) -> bool {
 }
 
 fn leading_whitespace_count(line: &str) -> usize {
-    line.chars().take_while(|ch| is_unicode_whitespace(*ch)).count()
+    line.chars()
+        .take_while(|ch| is_unicode_whitespace(*ch))
+        .count()
 }
 
 fn trim_ascii_whitespace(value: &str) -> &str {
@@ -1072,12 +1074,15 @@ pub fn call_method(
             expect_arg(args, 1, method)?;
             match (base, &args[0]) {
                 (Val::Set(left), Val::Set(right)) => match method {
-                    "is_subset" => Ok(bool_(left
-                        .iter()
-                        .all(|item| right.iter().any(|other| val_eq(item, other))))),
-                    "is_superset" => Ok(bool_(right
-                        .iter()
-                        .all(|item| left.iter().any(|other| val_eq(item, other))))),
+                    "is_subset" => Ok(bool_(
+                        left.iter()
+                            .all(|item| right.iter().any(|other| val_eq(item, other))),
+                    )),
+                    "is_superset" => Ok(bool_(
+                        right
+                            .iter()
+                            .all(|item| left.iter().any(|other| val_eq(item, other))),
+                    )),
                     _ => {
                         let mut out: Vec<Val> = left
                             .iter()
@@ -1319,11 +1324,10 @@ pub fn call_method(
         "utf16_len" => {
             expect_arg(args, 0, "utf16_len")?;
             match base {
-                Val::Str(s) => Ok(int(
-                    s.chars()
-                        .map(|ch| if (ch as u32) > 0xffff { 2 } else { 1 })
-                        .sum::<i64>(),
-                )),
+                Val::Str(s) => Ok(int(s
+                    .chars()
+                    .map(|ch| if (ch as u32) > 0xffff { 2 } else { 1 })
+                    .sum::<i64>())),
                 _ => Err("utf16_len() expects Utf8".to_string()),
             }
         }
@@ -1339,9 +1343,7 @@ pub fn call_method(
                         return Ok(some(int(0)));
                     }
                     match s.find(&needle) {
-                        Some(byte_index) => Ok(some(int(
-                            s[..byte_index].chars().count() as i64,
-                        ))),
+                        Some(byte_index) => Ok(some(int(s[..byte_index].chars().count() as i64))),
                         None => Ok(none()),
                     }
                 }

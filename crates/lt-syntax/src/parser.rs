@@ -3078,7 +3078,11 @@ impl<'a> Parser<'a> {
             let (first, first_span) = self.expect_any_name("as a field to destructure")?;
             let field_start = first_span.start;
             if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
-                let op = if self.at(&TokenKind::ColonEq) { ":=" } else { "::" };
+                let op = if self.at(&TokenKind::ColonEq) {
+                    ":="
+                } else {
+                    "::"
+                };
                 self.bump();
                 let (source, _) = self.expect_any_name("after the alias operator")?;
                 let (line, col) = self.position(first_span.start);

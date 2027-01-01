@@ -2452,7 +2452,13 @@ a :: package {
         panic!("expected comparison, got {:?}", stmts[0]);
     };
     assert_eq!(*op, BinOp::Eq);
-    assert!(matches!(lhs.as_ref(), Expr::Binary { op: BinOp::BitAnd, .. }));
+    assert!(matches!(
+        lhs.as_ref(),
+        Expr::Binary {
+            op: BinOp::BitAnd,
+            ..
+        }
+    ));
     assert!(matches!(rhs.as_ref(), Expr::Ident { name, .. } if name == "c"));
 }
 

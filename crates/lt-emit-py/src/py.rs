@@ -3726,8 +3726,12 @@ impl<'a> Emitter<'a> {
                 if name == "contains" {
                     let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
                     let cond = match &hay_ty {
-                        Ty::Text(_) => format!("_lt.utf8_contains({}, {})", rendered[0], rendered[1]),
-                        Ty::List(_) => format!("_lt.list_contains({}, {})", rendered[0], rendered[1]),
+                        Ty::Text(_) => {
+                            format!("_lt.utf8_contains({}, {})", rendered[0], rendered[1])
+                        }
+                        Ty::List(_) => {
+                            format!("_lt.list_contains({}, {})", rendered[0], rendered[1])
+                        }
                         Ty::Set(inner) => {
                             if self.native_key(inner) {
                                 format!("_lt.set_contains({}, {})", rendered[0], rendered[1])
@@ -3742,7 +3746,9 @@ impl<'a> Emitter<'a> {
                                 format!("{}.contains_key({})", rendered[0], rendered[1])
                             }
                         }
-                        Ty::Dict(_) => format!("_lt.dict_contains_key({}, {})", rendered[0], rendered[1]),
+                        Ty::Dict(_) => {
+                            format!("_lt.dict_contains_key({}, {})", rendered[0], rendered[1])
+                        }
                         _ => "False".to_string(),
                     };
                     return Frag {

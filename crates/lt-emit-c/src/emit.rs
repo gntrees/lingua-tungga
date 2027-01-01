@@ -1438,26 +1438,26 @@ impl<'a> Ctx<'a> {
                         Ty::Set(inner) => {
                             let elem = self.type_ref(inner);
                             let has = self.temp("has");
-                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "set");
+                            let src =
+                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "set");
                             let arg = self.addr_temp(&mut prelude, inner, &rendered[1]);
-                            prelude.push(format!(
-                                "bool {has} = lt_set_contains(&{src}, &{arg});"
-                            ));
+                            prelude.push(format!("bool {has} = lt_set_contains(&{src}, &{arg});"));
                             let _ = elem;
                             has
                         }
                         Ty::Map(key, _) => {
                             let has = self.temp("has");
-                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "map");
+                            let src =
+                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "map");
                             let arg = self.addr_temp(&mut prelude, key, &rendered[1]);
-                            prelude.push(format!(
-                                "bool {has} = lt_map_get(&{src}, &{arg}) != NULL;"
-                            ));
+                            prelude
+                                .push(format!("bool {has} = lt_map_get(&{src}, &{arg}) != NULL;"));
                             has
                         }
                         Ty::Dict(_) => {
                             let has = self.temp("has");
-                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "dict");
+                            let src =
+                                self.container_temp(&mut prelude, &rendered[0], &hay_ty, "dict");
                             prelude.push(format!(
                                 "bool {has} = lt_dict_get(&{src}, {}) != NULL;",
                                 rendered[1]
@@ -3185,7 +3185,10 @@ impl<'a> Ctx<'a> {
             Builtin::StrLines => {
                 let value = self.temp("lines");
                 prelude.push(format!("lt_list {value} = lt_utf8_lines({});", recv.code));
-                Frag { prelude, code: value }
+                Frag {
+                    prelude,
+                    code: value,
+                }
             }
             Builtin::StrRepeat => {
                 let value = self.temp("rep");
@@ -3193,7 +3196,10 @@ impl<'a> Ctx<'a> {
                     "lt_utf8 {value} = lt_utf8_repeat({}, {});",
                     recv.code, rendered[0]
                 ));
-                Frag { prelude, code: value }
+                Frag {
+                    prelude,
+                    code: value,
+                }
             }
             Builtin::StrTrim => {
                 let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);

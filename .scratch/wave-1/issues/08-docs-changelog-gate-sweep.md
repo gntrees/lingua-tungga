@@ -4,10 +4,10 @@
 
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Spec, grammar, stdlib docs, and guides describe every accepted Wave 1 syntax/helper behavior and the updated portable helper contracts.
-- [ ] `CHANGELOG.md` has an `## Unreleased` entry covering Wave 1 changes.
-- [ ] Playground/editor/test fixtures compile and format with the new syntax and no stale examples remain.
-- [ ] Five-target conformance and workspace tests pass, including the new edge cases.
-- [ ] `./scripts/check.sh --full` passes or its exact remaining blocker is reported without papering over it.
+- [x] Spec, grammar, stdlib docs, and guides describe every accepted Wave 1 syntax/helper behavior and the updated portable helper contracts.
+- [x] `CHANGELOG.md` has an `## Unreleased` entry covering Wave 1 changes.
+- [x] Playground/editor/test fixtures compile and format with the new syntax and no stale examples remain.
+- [x] Five-target conformance and workspace tests pass, including the new edge cases.
+- [x] `./scripts/check.sh --full` passes or its exact remaining blocker is reported without papering over it.

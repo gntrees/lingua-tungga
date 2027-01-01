@@ -2793,7 +2793,7 @@ impl<'a> Emitter<'a> {
                             .join(", ")
                     )
                 }
-            },
+            }
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
                 let code = ident(name);
@@ -3043,14 +3043,12 @@ impl<'a> Emitter<'a> {
                         ),
                         Ty::List(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
                         Ty::Set(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
-                        Ty::Map(_, _) => format!(
-                            "({}).contains_key(&({}))",
-                            rendered[0], rendered[1]
-                        ),
-                        Ty::Dict(_) => format!(
-                            "({}).get(&({})).is_some()",
-                            rendered[0], rendered[1]
-                        ),
+                        Ty::Map(_, _) => {
+                            format!("({}).contains_key(&({}))", rendered[0], rendered[1])
+                        }
+                        Ty::Dict(_) => {
+                            format!("({}).get(&({})).is_some()", rendered[0], rendered[1])
+                        }
                         _ => "false".to_string(),
                     };
                     let disp = self.display_code(&needle_ty, &rendered[1]);
@@ -3406,8 +3404,16 @@ impl<'a> Emitter<'a> {
             | DictContainsKey => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
-            SetInsert | SetRemove | SetContains | SetUnion | SetIntersect | SetDifference
-            | SetIsSubset | SetIsSuperset | SetSymmetricDifference | SetItems => {
+            SetInsert
+            | SetRemove
+            | SetContains
+            | SetUnion
+            | SetIntersect
+            | SetDifference
+            | SetIsSubset
+            | SetIsSuperset
+            | SetSymmetricDifference
+            | SetItems => {
                 if let Ty::Set(inner) = recv_ty {
                     self.require_ty_bound(inner, "std::cmp::Ord");
                 }

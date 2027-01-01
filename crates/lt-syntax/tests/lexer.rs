@@ -653,34 +653,63 @@ fn abi_is_an_active_keyword() {
 
 #[test]
 fn radix_integer_literals_lex_as_integers() {
-    assert_eq!(kinds("0x1f 0b1010_0011 0o755 0xFF_FF"), vec![TokenKind::Int; 4]);
+    assert_eq!(
+        kinds("0x1f 0b1010_0011 0o755 0xFF_FF"),
+        vec![TokenKind::Int; 4]
+    );
     for src in ["0x", "0b", "0o"] {
         let (_, errors) = tokenize(src);
         assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(errors[0].message.contains("missing digits"), "{src}: {:?}", errors[0]);
+        assert!(
+            errors[0].message.contains("missing digits"),
+            "{src}: {:?}",
+            errors[0]
+        );
     }
     for src in ["0xG", "0b102", "0o8"] {
         let (_, errors) = tokenize(src);
         assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(errors[0].message.contains("invalid digit"), "{src}: {:?}", errors[0]);
+        assert!(
+            errors[0].message.contains("invalid digit"),
+            "{src}: {:?}",
+            errors[0]
+        );
     }
     for src in ["0x_1", "0x1_", "0b1__0"] {
         let (_, errors) = tokenize(src);
         assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(errors[0].message.contains("may not start, end, or repeat `_`"), "{src}: {:?}", errors[0]);
+        assert!(
+            errors[0]
+                .message
+                .contains("may not start, end, or repeat `_`"),
+            "{src}: {:?}",
+            errors[0]
+        );
     }
     let (_, errors) = tokenize("0X1");
     assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(errors[0].message.contains("lowercase `0X`"), "{:?}", errors[0]);
+    assert!(
+        errors[0].message.contains("lowercase `0X`"),
+        "{:?}",
+        errors[0]
+    );
 }
 
 #[test]
 fn bytes_literals_lex_printable_ascii_and_escapes() {
     assert_eq!(
         kinds(r#"b"A\n\\\"\t\r\x00\xff""#),
-        vec![TokenKind::Bytes(vec![b'A', b'\n', b'\\', b'"', b'\t', b'\r', 0, 255])]
+        vec![TokenKind::Bytes(vec![
+            b'A', b'\n', b'\\', b'"', b'\t', b'\r', 0, 255
+        ])]
     );
-    for src in [r#"b"é""#, r#"b"\u{41}""#, r#"b"\q""#, r#"b"\xG0""#, r#"b"\x1""#] {
+    for src in [
+        r#"b"é""#,
+        r#"b"\u{41}""#,
+        r#"b"\q""#,
+        r#"b"\xG0""#,
+        r#"b"\x1""#,
+    ] {
         let (_, errors) = tokenize(src);
         assert!(!errors.is_empty(), "{src}: expected an error");
     }

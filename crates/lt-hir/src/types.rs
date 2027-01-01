@@ -353,7 +353,9 @@ pub fn parse_integer_magnitude(raw: &str) -> Result<u128, String> {
         }
         previous_underscore = false;
         let Some(digit) = ch.to_digit(radix) else {
-            return Err(format!("invalid digit `{ch}` for base-{radix} integer literal"));
+            return Err(format!(
+                "invalid digit `{ch}` for base-{radix} integer literal"
+            ));
         };
         magnitude = magnitude
             .checked_mul(radix as u128)

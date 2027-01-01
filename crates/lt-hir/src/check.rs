@@ -12,8 +12,9 @@ use crate::program::{
 };
 use crate::types::{
     contains_fnptr, contains_function, fixed_int_for, mentions_any_generic,
-    parse_decimal_literal_for, parse_endian_helper, parse_integer_magnitude, parse_signed_decimal_literal, substitute,
-    DecimalWidth, FixedInt, Refs, Subst, TextType, Ty, TypeName, TypeTable,
+    parse_decimal_literal_for, parse_endian_helper, parse_integer_magnitude,
+    parse_signed_decimal_literal, substitute, DecimalWidth, FixedInt, Refs, Subst, TextType, Ty,
+    TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -7757,7 +7758,11 @@ impl<'a> Checker<'a> {
                                 })
                                 .unwrap_or_default();
                             self.check_destructure_fields(
-                                &nested_name, &nested_subst, nested, mutable, *nested_span,
+                                &nested_name,
+                                &nested_subst,
+                                nested,
+                                mutable,
+                                *nested_span,
                             );
                         }
                         Ty::Error => {}

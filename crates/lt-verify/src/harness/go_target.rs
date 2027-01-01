@@ -2302,7 +2302,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("package verifytests\n\n");
     body.push_str("import (\n");
     body.push_str(
-        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"unicode\"\n",
+        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
     );
     body.push_str("\tlt \"linguatungga/lt\"\n");
     body.push_str(&imports);

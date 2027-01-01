@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
-    parse_integer_magnitude, parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
-    EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo, StructInfo, TextType, Ty, TypeName,
-    TypeTable,
+    parse_integer_magnitude, parse_signed_decimal_literal, types::substitute, BindingInfo,
+    BoundaryMode, DecimalWidth, EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo,
+    StructInfo, TextType, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -1712,13 +1712,10 @@ impl<'a> Lowerer<'a> {
                 _ => one(Ty::Text(TextType::Utf8)),
             },
             (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
-            (
-                SetUnion | SetIntersect | SetDifference | SetSymmetricDifference,
-                Ty::Set(inner),
-            ) => one(Ty::set((**inner).clone())),
-            (SetIsSubset | SetIsSuperset, Ty::Set(inner)) => {
+            (SetUnion | SetIntersect | SetDifference | SetSymmetricDifference, Ty::Set(inner)) => {
                 one(Ty::set((**inner).clone()))
             }
+            (SetIsSubset | SetIsSuperset, Ty::Set(inner)) => one(Ty::set((**inner).clone())),
             (MapGet | MapRemove | MapContainsKey, Ty::Map(key, _)) => one((**key).clone()),
             (MapInsert, Ty::Map(key, value)) => {
                 vec![Some((**key).clone()), Some((**value).clone())]
@@ -2641,9 +2638,7 @@ impl<'a> Lowerer<'a> {
         for field in fields {
             match field {
                 ast::DestructureField::Binding {
-                    field: name,
-                    alias,
-                    ..
+                    field: name, alias, ..
                 } => {
                     let binding = alias.clone().unwrap_or_else(|| name.clone());
                     let ty = self.field_type(base_ty, name);

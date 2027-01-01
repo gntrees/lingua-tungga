@@ -684,7 +684,6 @@ fn decode_named_map<'a>(value: &'a Val, what: &str) -> Result<BTreeMap<String, &
     Ok(out)
 }
 
-
 fn validate_supported_config_types(
     path: &Path,
     source: &str,
@@ -729,9 +728,7 @@ fn validate_supported_config_types(
 fn unsupported_config_ty(program: &Program, ty: &Ty) -> Option<String> {
     match ty {
         Ty::Decimal => Some("Decimal".to_string()),
-        Ty::DecimalFixed { scale, width } => {
-            Some(format!("Decimal<{scale}, {}>", width.name()))
-        }
+        Ty::DecimalFixed { scale, width } => Some(format!("Decimal<{scale}, {}>", width.name())),
         Ty::Bytes => Some("Bytes".to_string()),
         Ty::JsonNumber => Some("JsonNumber".to_string()),
         Ty::List(inner)
@@ -762,7 +759,10 @@ fn unsupported_config_ty(program: &Program, ty: &Ty) -> Option<String> {
     }
 }
 
-fn collect_unsupported_ast_spans(package: &ast::PackageDecl, out: &mut Vec<(usize, usize, String)>) {
+fn collect_unsupported_ast_spans(
+    package: &ast::PackageDecl,
+    out: &mut Vec<(usize, usize, String)>,
+) {
     let add_type = |ty: &ast::Type, out: &mut Vec<(usize, usize, String)>| {
         collect_unsupported_type(ty, out);
     };
@@ -873,7 +873,9 @@ fn collect_stmt_types(stmt: &ast::Stmt, out: &mut Vec<(usize, usize, String)>) {
         }
         ast::Stmt::LetDestructure { value, .. } => collect_expr_types(value, out),
         ast::Stmt::Assign { value, .. } => collect_expr_types(value, out),
-        ast::Stmt::Return { value: Some(value), .. } => collect_expr_types(value, out),
+        ast::Stmt::Return {
+            value: Some(value), ..
+        } => collect_expr_types(value, out),
         ast::Stmt::Return { value: None, .. }
         | ast::Stmt::Break { .. }
         | ast::Stmt::Continue { .. } => {}

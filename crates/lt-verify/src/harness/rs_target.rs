@@ -793,8 +793,8 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                             .collect();
                         return ltvStr(out.join("\n"));
                     }
-                    "lower" => return ltvStr(text.chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c }).collect()),
-                    "upper" => return ltvStr(text.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c }).collect()),
+                    "lower" => return ltvStr(text.chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c }).collect::<String>()),
+                    "upper" => return ltvStr(text.chars().map(|c| if c.is_ascii_lowercase() { c.to_ascii_uppercase() } else { c }).collect::<String>()),
                     "chars" => return ltvList(text.chars().map(|c| ltvStr(c.to_string())).collect()),
                     "split" if args.len() == 1 => {
                         let sep = match &args[0] { LVal::Str(s) => s.clone(), _ => panic!("split expects Utf8") };

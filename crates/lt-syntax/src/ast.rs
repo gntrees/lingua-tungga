@@ -427,8 +427,7 @@ pub enum DestructureField {
 impl DestructureField {
     pub fn span(&self) -> Span {
         match self {
-            DestructureField::Binding { span, .. }
-            | DestructureField::Nested { span, .. } => *span,
+            DestructureField::Binding { span, .. } | DestructureField::Nested { span, .. } => *span,
         }
     }
 }
