@@ -328,6 +328,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::FixedDiv(_)
                 | Builtin::FixedRem(_)
                 | Builtin::FixedNeg(_)
+                | Builtin::FixedAbs(_)
                 | Builtin::FixedBitAnd(_)
                 | Builtin::FixedBitOr(_)
                 | Builtin::FixedBitXor(_)
@@ -421,6 +422,9 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::SetUnion
                 | Builtin::SetIntersect
                 | Builtin::SetDifference
+                | Builtin::SetIsSubset
+                | Builtin::SetIsSuperset
+                | Builtin::SetSymmetricDifference
                 | Builtin::SetItems => d.set = true,
                 Builtin::OptionIsSome
                 | Builtin::OptionIsNone

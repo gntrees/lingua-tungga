@@ -145,6 +145,7 @@ __all__ = [
     "fixed_div",
     "fixed_rem",
     "fixed_neg",
+    "fixed_abs",
     "fixed_bit_and",
     "fixed_bit_or",
     "fixed_bit_xor",
@@ -225,6 +226,12 @@ def fixed_neg(a: int, bits: int, signed: bool) -> Res[int, NumError]:
     if not signed:
         return Ok(0) if a == 0 else Err(NumError.overflow)
     return _fixed_check(-a, bits, signed)
+
+
+def fixed_abs(a: int, bits: int, signed: bool) -> Res[int, NumError]:
+    if not signed:
+        return Ok(a)
+    return _fixed_check(-a if a < 0 else a, bits, signed)
 
 
 def fixed_bit_and(a: int, b: int, bits: int, signed: bool) -> int:

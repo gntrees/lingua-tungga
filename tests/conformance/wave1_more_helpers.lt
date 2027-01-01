@@ -1,0 +1,33 @@
+wave1_more_helpers :: package {
+  dict { Dict }, expect, int, map { Map }, set { Set } :: use "std"
+
+  abs_i8 :: (x: I8) -> Result<I8, NumError> {
+    int.abs(x)
+  }
+
+  helpers_work :: test {
+    empty: Dict<I64> :: dict.empty()
+    expect.eq(empty, [:])
+    expect.eq(empty.insert("a", 1).len(), 1)
+
+    a: Set<I64> :: set.empty().insert(1).insert(2)
+    b: Set<I64> :: set.empty().insert(2).insert(3)
+    expect.true(a.is_subset(a))
+    expect.false(a.is_subset(b))
+    expect.true(a.is_superset(set.empty().insert(1)))
+    expect.eq(a.symmetric_difference(b), set.empty().insert(1).insert(3))
+
+    n: I64 :: -5
+    expect.eq(int.abs(n), Ok(5))
+    min_i8: I8 :: -128
+    expect.eq(abs_i8(min_i8), Err(NumError.Overflow))
+    u: U8 :: 255
+    expect.eq(int.abs(u), Ok(255))
+
+    expect.contains([1, 2, 3], 2)
+    expect.contains("hello", "ell")
+    expect.contains(map.empty().insert("k", 1), "k")
+    expect.contains(["a": 1], "a")
+    expect.contains(set.empty().insert(7), 7)
+  }
+}

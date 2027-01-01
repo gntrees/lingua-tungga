@@ -26,3 +26,9 @@ func ExpectFalse(value bool) {
 		panic("assertion failed: expected false")
 	}
 }
+
+func ExpectContains(ok bool, needle any) {
+	if !ok {
+		panic("assertion failed: expected container to contain " + Disp(needle))
+	}
+}

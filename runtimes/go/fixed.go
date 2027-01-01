@@ -92,6 +92,21 @@ func FixedNegSigned[T SignedFixed](a T, bits uint) Variant {
 	return Ok(T(-x))
 }
 
+func FixedAbsSigned[T SignedFixed](a T, bits uint) Variant {
+	x := int64(a)
+	if x < 0 {
+		lo, _ := fixedSignedBounds(bits)
+		if x == lo { return Err(NumErrorOverflow) }
+		return Ok(T(-x))
+	}
+	return Ok(a)
+}
+
+func FixedAbsUnsigned[T UnsignedFixed](a T, bits uint) Variant {
+	_ = bits
+	return Ok(a)
+}
+
 func FixedAddUnsigned[T UnsignedFixed](a, b T, bits uint) Variant {
 	x, y := uint64(a), uint64(b)
 	if x > fixedUnsignedMax(bits)-y {
@@ -431,6 +446,13 @@ func U128Neg(a U128) Variant {
 	}
 	return Err(NumErrorOverflow)
 }
+
+func I128Abs(a I128) Variant {
+	if a.Hi>>63 == 0 { return Ok(a) }
+	return I128Neg(a)
+}
+
+func U128Abs(a U128) Variant { return Ok(a) }
 
 func I128Add(a, b I128) Variant {
 	lo, carry := bits.Add64(a.Lo, b.Lo, 0)

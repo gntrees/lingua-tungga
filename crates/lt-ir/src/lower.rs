@@ -1303,18 +1303,17 @@ impl<'a> Lowerer<'a> {
                 let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
                 self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Fixed(fixed))
             }
-            "neg" => {
+            "neg" | "abs" => {
                 let Some(item) = items.first() else {
                     return IrExpr::Var("undefined".to_string());
                 };
                 let operands = vec![lower_value(self, item)];
-                self.numeric_result_builtin(
-                    Builtin::FixedNeg(fixed),
-                    &operands,
-                    &[],
-                    ty,
-                    &Ty::Fixed(fixed),
-                )
+                let kind = if name == "neg" {
+                    Builtin::FixedNeg(fixed)
+                } else {
+                    Builtin::FixedAbs(fixed)
+                };
+                self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Fixed(fixed))
             }
             _ => self.unsupported(span, format!("unsupported builtin call `int.{name}`")),
         }
@@ -1713,7 +1712,11 @@ impl<'a> Lowerer<'a> {
                 _ => one(Ty::Text(TextType::Utf8)),
             },
             (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
-            (SetUnion | SetIntersect | SetDifference, Ty::Set(inner)) => {
+            (
+                SetUnion | SetIntersect | SetDifference | SetSymmetricDifference,
+                Ty::Set(inner),
+            ) => one(Ty::set((**inner).clone())),
+            (SetIsSubset | SetIsSuperset, Ty::Set(inner)) => {
                 one(Ty::set((**inner).clone()))
             }
             (MapGet | MapRemove | MapContainsKey, Ty::Map(key, _)) => one((**key).clone()),
@@ -3943,7 +3946,7 @@ impl<'a> Lowerer<'a> {
                 prelude,
             };
         }
-        if (pkg == "map" || pkg == "set" || pkg == "bytes") && name == "empty" {
+        if (pkg == "map" || pkg == "set" || pkg == "dict" || pkg == "bytes") && name == "empty" {
             let Some(items) = self.positional(args, span) else {
                 return IrExpr::Var("undefined".to_string());
             };

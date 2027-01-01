@@ -115,3 +115,12 @@ boundary_fn!(A, B, C, D, E, F, G, H, I, J);
 boundary_fn!(A, B, C, D, E, F, G, H, I, J, K);
 boundary_fn!(A, B, C, D, E, F, G, H, I, J, K, L);
 impl LtBoundary for String { fn lt_boundary(self) -> Self { self } }
+
+pub fn expect_contains<S: AsRef<str>>(ok: bool, needle: S) {
+    if !ok {
+        panic!(
+            "assertion failed: expected container to contain {}",
+            needle.as_ref()
+        );
+    }
+}

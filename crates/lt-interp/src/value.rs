@@ -651,7 +651,16 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
         ),
         Val::Set(_) => matches!(
             method,
-            "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
+            "len"
+                | "insert"
+                | "remove"
+                | "contains"
+                | "union"
+                | "intersect"
+                | "difference"
+                | "is_subset"
+                | "is_superset"
+                | "symmetric_difference"
         ),
         Val::Str(_) => matches!(
             method,
@@ -735,7 +744,16 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
         ),
         Val::Set(_) => matches!(
             method,
-            "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
+            "len"
+                | "insert"
+                | "remove"
+                | "contains"
+                | "union"
+                | "intersect"
+                | "difference"
+                | "is_subset"
+                | "is_superset"
+                | "symmetric_difference"
         ),
         Val::Str(_) => matches!(
             method,
@@ -1047,6 +1065,36 @@ pub fn call_method(
                     }
                     Ok(Val::Set(out))
                 }
+                _ => Err(format!("{}() expects Set", method)),
+            }
+        }
+        "is_subset" | "is_superset" | "symmetric_difference" => {
+            expect_arg(args, 1, method)?;
+            match (base, &args[0]) {
+                (Val::Set(left), Val::Set(right)) => match method {
+                    "is_subset" => Ok(bool_(left
+                        .iter()
+                        .all(|item| right.iter().any(|other| val_eq(item, other))))),
+                    "is_superset" => Ok(bool_(right
+                        .iter()
+                        .all(|item| left.iter().any(|other| val_eq(item, other))))),
+                    _ => {
+                        let mut out: Vec<Val> = left
+                            .iter()
+                            .filter(|item| !right.iter().any(|other| val_eq(item, other)))
+                            .cloned()
+                            .collect();
+                        out.extend(
+                            right
+                                .iter()
+                                .filter(|item| !left.iter().any(|other| val_eq(item, other)))
+                                .cloned(),
+                        );
+                        out.sort_by(|a, b| val_cmp_with_ir(a, b, ir));
+                        out.dedup_by(|a, b| val_eq(a, b));
+                        Ok(Val::Set(out))
+                    }
+                },
                 _ => Err(format!("{}() expects Set", method)),
             }
         }

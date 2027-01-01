@@ -225,6 +225,22 @@ fn eval_fixed_neg(kind: FixedInt, receiver: Val, ty: &Ty) -> EvalResult<Val> {
     wrap_arith_result(ty, checked_neg(target, a).map(|v| fixed(target, v)))
 }
 
+fn eval_fixed_abs(kind: FixedInt, receiver: Val, ty: &Ty) -> EvalResult<Val> {
+    let target = int_type_of(kind);
+    let a = fixed_operand(&receiver, target)?;
+    let result = match a {
+        IntValue::Signed(n) => {
+            if n == target.min_i128() {
+                Err(NumError::Overflow)
+            } else {
+                Ok(IntValue::Signed(n.abs()))
+            }
+        }
+        IntValue::Unsigned(u) => Ok(IntValue::Unsigned(u)),
+    };
+    wrap_arith_result(ty, result.map(|v| fixed(target, v)))
+}
+
 fn eval_int_bin(op: BinOp, a: Val, b: Val, ty: &Ty) -> EvalResult<Val> {
     let x = match a {
         Val::Int(v) => v,
@@ -551,6 +567,32 @@ pub fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
                     name,
                     val_kind_local(other)
                 )),
+            }
+        }
+        "contains" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "expect.contains expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            let found = match &args[0] {
+                Val::Str(text) => matches!(&args[1], Val::Str(needle) if text.contains(needle)),
+                Val::List(items) | Val::Set(items) => {
+                    items.iter().any(|item| val_eq(item, &args[1]))
+                }
+                Val::Map(entries) | Val::Dict(entries) => {
+                    entries.iter().any(|(key, _)| val_eq(key, &args[1]))
+                }
+                _ => return Err("expect.contains expects a container or Utf8 haystack".to_string()),
+            };
+            if found {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: container does not contain {}",
+                    pretty(&args[1])
+                ))
             }
         }
         other => Err(unsupported(format!("expect.{}", other))),
@@ -1816,6 +1858,7 @@ fn eval_builtin(
         Builtin::FixedDiv(k) => eval_fixed_bin(BinOp::Div, *k, receiver, &args, ty),
         Builtin::FixedRem(k) => eval_fixed_bin(BinOp::Rem, *k, receiver, &args, ty),
         Builtin::FixedNeg(k) => eval_fixed_neg(*k, receiver, ty),
+        Builtin::FixedAbs(k) => eval_fixed_abs(*k, receiver, ty),
         Builtin::IntAdd | Builtin::IntSub | Builtin::IntMul | Builtin::IntDiv | Builtin::IntRem => {
             let op = match kind {
                 Builtin::IntAdd => BinOp::Add,
@@ -2169,6 +2212,11 @@ fn eval_builtin_method(
         SetUnion => call_method_named(rt, receiver, "union", &args, ctx),
         SetIntersect => call_method_named(rt, receiver, "intersect", &args, ctx),
         SetDifference => call_method_named(rt, receiver, "difference", &args, ctx),
+        SetIsSubset => call_method_named(rt, receiver, "is_subset", &args, ctx),
+        SetIsSuperset => call_method_named(rt, receiver, "is_superset", &args, ctx),
+        SetSymmetricDifference => {
+            call_method_named(rt, receiver, "symmetric_difference", &args, ctx)
+        }
         OptionIsSome => call_method_named(rt, receiver, "is_some", &args, ctx),
         OptionIsNone => call_method_named(rt, receiver, "is_none", &args, ctx),
         OptionUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),

@@ -3708,7 +3708,7 @@ impl<'a> Emitter<'a> {
                 };
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3718,6 +3718,33 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("lt.Utf8Contains({}, {})", rendered[0], rendered[1]),
+                        Ty::List(_) => format!("lt.ListContains({}, {})", rendered[0], rendered[1]),
+                        Ty::Set(inner) => {
+                            if self.native_key(inner) {
+                                format!("lt.SetContains({}, {})", rendered[0], rendered[1])
+                            } else {
+                                format!("{}.Contains({})", rendered[0], rendered[1])
+                            }
+                        }
+                        Ty::Map(key, _) => {
+                            if self.native_key(key) {
+                                format!("lt.MapContainsKey({}, {})", rendered[0], rendered[1])
+                            } else {
+                                format!("{}.ContainsKey({})", rendered[0], rendered[1])
+                            }
+                        }
+                        Ty::Dict(_) => format!("{}.ContainsKey({})", rendered[0], rendered[1]),
+                        _ => "false".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("lt.ExpectContains({cond}, {})", rendered[1]),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "ExpectEqual",
                     "not_equal" => "ExpectNotEqual",
@@ -4341,6 +4368,7 @@ impl<'a> Emitter<'a> {
             Builtin::StrFind => format!("lt.Utf8Find({recv}, {})", args.join(", ")),
             Builtin::StrLines => format!("lt.Utf8Lines({recv})"),
             Builtin::StrRepeat => format!("lt.Utf8Repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => go_fixed_abs(k, recv),
             Builtin::IntAdd => format!("lt.IntAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.IntSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.IntMul({recv}, {})", args.join(", ")),
@@ -4663,6 +4691,27 @@ impl<'a> Emitter<'a> {
                     format!("lt.SetDifference({recv}, {})", args.join(", "))
                 } else {
                     format!("{recv}.Difference({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSubset => {
+                if set_native {
+                    format!("lt.SetIsSubset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.IsSubset({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSuperset => {
+                if set_native {
+                    format!("lt.SetIsSuperset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.IsSuperset({})", args.join(", "))
+                }
+            }
+            Builtin::SetSymmetricDifference => {
+                if set_native {
+                    format!("lt.SetSymmetricDifference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.SymmetricDifference({})", args.join(", "))
                 }
             }
             Builtin::MapLen => {
@@ -5219,6 +5268,16 @@ fn go_fixed_neg(kind: FixedInt, recv: &str) -> String {
     } else {
         let prefix = if kind.signed() { "I128" } else { "U128" };
         format!("lt.{prefix}Neg({recv})")
+    }
+}
+
+fn go_fixed_abs(kind: FixedInt, recv: &str) -> String {
+    if kind.bits() <= 64 {
+        let sign = if kind.signed() { "Signed" } else { "Unsigned" };
+        format!("lt.FixedAbs{sign}({recv}, {})", kind.bits())
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}Abs({recv})")
     }
 }
 

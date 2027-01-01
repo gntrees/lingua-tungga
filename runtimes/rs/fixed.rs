@@ -38,6 +38,9 @@ macro_rules! fixed_signed_module {
             pub fn neg(a: $ty) -> Result<$ty, NumError> {
                 a.checked_neg().ok_or(NumError::Overflow)
             }
+            pub fn abs(a: $ty) -> Result<$ty, NumError> {
+                if a == <$ty>::MIN { Err(NumError::Overflow) } else if a < 0 { Ok(-a) } else { Ok(a) }
+            }
             pub fn bit_and(a: $ty, b: $ty) -> $ty { a & b }
             pub fn bit_or(a: $ty, b: $ty) -> $ty { a | b }
             pub fn bit_xor(a: $ty, b: $ty) -> $ty { a ^ b }
@@ -81,6 +84,9 @@ macro_rules! fixed_unsigned_module {
             }
             pub fn neg(a: $ty) -> Result<$ty, NumError> {
                 if a == 0 { Ok(0) } else { Err(NumError::Overflow) }
+            }
+            pub fn abs(a: $ty) -> Result<$ty, NumError> {
+                Ok(a)
             }
             pub fn bit_and(a: $ty, b: $ty) -> $ty { a & b }
             pub fn bit_or(a: $ty, b: $ty) -> $ty { a | b }

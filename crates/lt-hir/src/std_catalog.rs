@@ -21,7 +21,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "int",
         types: &[],
-        functions: &["add", "sub", "mul", "div", "rem", "neg"],
+        functions: &["add", "sub", "mul", "div", "rem", "neg", "abs"],
     },
     StdPackage {
         name: "decimal",
@@ -150,6 +150,7 @@ pub const PACKAGES: &[StdPackage] = &[
         name: "dict",
         types: &["Dict"],
         functions: &[
+            "empty",
             "len",
             "get",
             "insert",
@@ -172,6 +173,9 @@ pub const PACKAGES: &[StdPackage] = &[
             "union",
             "intersect",
             "difference",
+            "is_subset",
+            "is_superset",
+            "symmetric_difference",
         ],
     },
     StdPackage {
@@ -207,7 +211,7 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "expect",
         types: &[],
-        functions: &["eq", "not_equal", "true", "false"],
+        functions: &["eq", "not_equal", "true", "false", "contains"],
     },
 ];
 

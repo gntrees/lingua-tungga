@@ -42,6 +42,18 @@ def set_difference(left: set[T], right: set[T]) -> set[T]:
     return left - right
 
 
+def set_is_subset(left: set[T], right: set[T]) -> bool:
+    return left <= right
+
+
+def set_is_superset(left: set[T], right: set[T]) -> bool:
+    return left >= right
+
+
+def set_symmetric_difference(left: set[T], right: set[T]) -> set[T]:
+    return left ^ right
+
+
 def set_items(value: set[T]) -> list[T]:
     return sorted(value, key=cmp_key())
 
@@ -90,6 +102,18 @@ class LSet(Generic[T]):
     def difference(self, other: "LSet[T]") -> "LSet[T]":
         return self._from(item for item in self.items if not other.contains(item))
 
+    def is_subset(self, other: "LSet[T]") -> bool:
+        return all(other.contains(item) for item in self.items)
+
+    def is_superset(self, other: "LSet[T]") -> bool:
+        return other.is_subset(self)
+
+    def symmetric_difference(self, other: "LSet[T]") -> "LSet[T]":
+        return self._from(
+            [item for item in self.items if not other.contains(item)]
+            + [item for item in other.items if not self.contains(item)]
+        )
+
     def lt_eq(self, other: Any) -> bool:
         if not isinstance(other, LSet) or len(other.items) != len(self.items):
             return False
@@ -120,6 +144,9 @@ __all__ = [
     'LSet',
     'set_contains',
     'set_difference',
+    'set_is_subset',
+    'set_is_superset',
+    'set_symmetric_difference',
     'set_items',
     'set_insert',
     'set_intersect',

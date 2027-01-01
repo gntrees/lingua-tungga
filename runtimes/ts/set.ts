@@ -171,6 +171,34 @@ export function setDifference<T>(
   return left.difference(right);
 }
 
+export function setIsSubset<T>(left: Set<T> | LSet<T>, right: Set<T> | LSet<T>): boolean {
+  return setItems(left).every((item) => setContains(right, item));
+}
+
+export function setIsSuperset<T>(left: Set<T> | LSet<T>, right: Set<T> | LSet<T>): boolean {
+  return setIsSubset(right, left);
+}
+
+export function setSymmetricDifference<T>(left: Set<T>, right: Set<T> | LSet<T>): Set<T>;
+export function setSymmetricDifference<T>(left: LSet<T>, right: Set<T> | LSet<T>): LSet<T>;
+export function setSymmetricDifference<T>(
+  left: Set<T> | LSet<T>,
+  right: Set<T> | LSet<T>,
+): Set<T> | LSet<T> {
+  if (left instanceof Set) {
+    const rightHas = (item: T) => (right instanceof Set ? right.has(item) : right.contains(item));
+    const out = new Set<T>();
+    for (const item of left.values()) if (!rightHas(item)) out.add(item);
+    const rightItems = right instanceof Set ? [...right.values()] : right.items;
+    for (const item of rightItems) if (!left.has(item)) out.add(item);
+    return sortedSet(out);
+  }
+  const rightItems = right instanceof Set ? [...right.values()] : right.items;
+  const leftOnly = left.items.filter((item) => !setContains(right, item));
+  const rightOnly = rightItems.filter((item) => !left.contains(item));
+  return new LSet([...leftOnly, ...rightOnly]);
+}
+
 export function setItems<T>(value: Set<T> | LSet<T>): readonly T[] {
   if (value instanceof Set) return list(sortedValues(value));
   return list(value.items);

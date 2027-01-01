@@ -45,4 +45,10 @@ def expect_false(value: bool) -> None:
     if value:
         raise AssertionError("assertion failed: expected false")
 
-__all__ = ['expect_equal', 'expect_false', 'expect_not_equal', 'expect_true']
+def expect_contains(ok: bool, needle: Any) -> None:
+    if not ok:
+        raise AssertionError(
+            f"assertion failed: expected container to contain {disp(needle)}"
+        )
+
+__all__ = ['expect_contains', 'expect_equal', 'expect_false', 'expect_not_equal', 'expect_true']

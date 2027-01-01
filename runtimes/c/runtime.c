@@ -312,6 +312,15 @@ void lt_expect_false(bool value, const char *where) {
     if (value) lt_fail(where);
 }
 
+void lt_expect_contains(bool ok, lt_utf8 needle, const char *where) {
+    if (!ok) {
+        lt_failures++;
+        fprintf(stderr, "FAIL %s: expected container to contain ", where);
+        if (needle.len > 0) fwrite(needle.data, 1, needle.len, stderr);
+        fputc('\n', stderr);
+    }
+}
+
 int lt_test_failures(void) {
     return lt_failures;
 }
@@ -1166,6 +1175,24 @@ lt_set lt_set_difference(lt_set a, lt_set b) {
     out.data = data;
     out.len = n;
     return out;
+}
+
+bool lt_set_is_subset(lt_set a, lt_set b) {
+    size_t es = a.elem_size;
+    for (size_t i = 0; i < a.len; i++) {
+        if (!lt_set_contains(&b, a.data + i * es)) return false;
+    }
+    return true;
+}
+
+bool lt_set_is_superset(lt_set a, lt_set b) {
+    return lt_set_is_subset(b, a);
+}
+
+lt_set lt_set_symmetric_difference(lt_set a, lt_set b) {
+    lt_set left = lt_set_difference(a, b);
+    lt_set right = lt_set_difference(b, a);
+    return lt_set_union(left, right);
 }
 
 bool lt_set_eq(lt_set *a, lt_set *b) {

@@ -3031,8 +3031,33 @@ impl<'a> Emitter<'a> {
                 self.require_builtin_bounds(*kind, recv_ty, ty, &arg_tys);
                 self.builtin(*kind, receiver, recv_ty, &rendered, ty)
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg)).collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let needle_ty = tys.get(1).cloned().unwrap_or(Ty::Error);
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!(
+                            "crate::lt::utf8_contains(&({}), &({}))",
+                            rendered[0], rendered[1]
+                        ),
+                        Ty::List(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
+                        Ty::Set(_) => format!("({}).contains(&({}))", rendered[0], rendered[1]),
+                        Ty::Map(_, _) => format!(
+                            "({}).contains_key(&({}))",
+                            rendered[0], rendered[1]
+                        ),
+                        Ty::Dict(_) => format!(
+                            "({}).get(&({})).is_some()",
+                            rendered[0], rendered[1]
+                        ),
+                        _ => "false".to_string(),
+                    };
+                    let disp = self.display_code(&needle_ty, &rendered[1]);
+                    return format!(
+                        "{{ if !({cond}) {{ panic!(\"assertion failed: expected container to contain {{}}\", {disp}); }} }}"
+                    );
+                }
                 match name.as_str() {
                     "true" => format!("assert!({})", rendered[0]),
                     "false" => format!("assert!(!({}))", rendered[0]),
@@ -3382,7 +3407,7 @@ impl<'a> Emitter<'a> {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
             SetInsert | SetRemove | SetContains | SetUnion | SetIntersect | SetDifference
-            | SetItems => {
+            | SetIsSubset | SetIsSuperset | SetSymmetricDifference | SetItems => {
                 if let Ty::Set(inner) = recv_ty {
                     self.require_ty_bound(inner, "std::cmp::Ord");
                 }
@@ -3654,6 +3679,7 @@ impl<'a> Emitter<'a> {
                 arg(0)
             ),
             Builtin::FixedNeg(k) => format!("crate::lt::fixed::{}::neg({recv})", fixed_module(k)),
+            Builtin::FixedAbs(k) => format!("crate::lt::fixed::{}::abs({recv})", fixed_module(k)),
             Builtin::FixedBitAnd(k) => format!(
                 "crate::lt::fixed::{}::bit_and({recv}, {})",
                 fixed_module(k),
@@ -4122,6 +4148,12 @@ impl<'a> Emitter<'a> {
                     arg(0)
                 )
             }
+            Builtin::SetIsSubset => format!("({recv}).is_subset(&{})", arg(0)),
+            Builtin::SetIsSuperset => format!("({recv}).is_superset(&{})", arg(0)),
+            Builtin::SetSymmetricDifference => format!(
+                "({recv}).symmetric_difference(&{}).cloned().collect::<std::collections::BTreeSet<_>>()",
+                arg(0)
+            ),
             Builtin::SetItems => format!("({recv}).iter().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::MapEntries | Builtin::DictEntries => {
                 let entry = list_elem(result_ty);

@@ -152,6 +152,11 @@ const fixedRemRaw = (a: bigint, b: bigint, bits: number, signed: boolean): Res<b
   }
   return Ok<bigint, NumError>(a % b);
 };
+const fixedAbsRaw = (a: bigint, bits: number, signed: boolean): Res<bigint, NumError> => {
+  if (!signed) return Ok<bigint, NumError>(a);
+  return fixedChecked(a < 0n ? -a : a, bits, signed);
+};
+
 const fixedNegRaw = (a: bigint, bits: number, signed: boolean): Res<bigint, NumError> => {
   if (!signed) return a === 0n ? Ok<bigint, NumError>(0n) : Err<bigint, NumError>(NumError.Overflow);
   return fixedChecked(-a, bits, signed);
@@ -163,6 +168,7 @@ export const fixedMulSmall = (bits: number, signed: boolean, a: number, b: numbe
 export const fixedDivSmall = (bits: number, signed: boolean, a: number, b: number): FixedResult<number> => fixedSmall(fixedDivRaw(BigInt(a), BigInt(b), bits, signed));
 export const fixedRemSmall = (bits: number, signed: boolean, a: number, b: number): FixedResult<number> => fixedSmall(fixedRemRaw(BigInt(a), BigInt(b), bits, signed));
 export const fixedNegSmall = (bits: number, signed: boolean, a: number): FixedResult<number> => fixedSmall(fixedNegRaw(BigInt(a), bits, signed));
+export const fixedAbsSmall = (bits: number, signed: boolean, a: number): FixedResult<number> => fixedSmall(fixedAbsRaw(BigInt(a), bits, signed));
 
 export const fixedAddBig = (bits: number, signed: boolean, a: bigint, b: bigint): FixedResult<bigint> => fixedAddRaw(a, b, bits, signed);
 export const fixedSubBig = (bits: number, signed: boolean, a: bigint, b: bigint): FixedResult<bigint> => fixedSubRaw(a, b, bits, signed);
@@ -170,6 +176,7 @@ export const fixedMulBig = (bits: number, signed: boolean, a: bigint, b: bigint)
 export const fixedDivBig = (bits: number, signed: boolean, a: bigint, b: bigint): FixedResult<bigint> => fixedDivRaw(a, b, bits, signed);
 export const fixedRemBig = (bits: number, signed: boolean, a: bigint, b: bigint): FixedResult<bigint> => fixedRemRaw(a, b, bits, signed);
 export const fixedNegBig = (bits: number, signed: boolean, a: bigint): FixedResult<bigint> => fixedNegRaw(a, bits, signed);
+export const fixedAbsBig = (bits: number, signed: boolean, a: bigint): FixedResult<bigint> => fixedAbsRaw(a, bits, signed);
 
 const bitAndRaw = (a: bigint, b: bigint, bits: number, signed: boolean) => fixedNormalize(a & b, bits, signed);
 const bitOrRaw = (a: bigint, b: bigint, bits: number, signed: boolean) => fixedNormalize(a | b, bits, signed);

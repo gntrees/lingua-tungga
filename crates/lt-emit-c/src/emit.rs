@@ -1411,6 +1411,71 @@ impl<'a> Ctx<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = self.resolve(&tys.first().cloned().unwrap_or(Ty::Error));
+                    let needle_ty = tys.get(1).cloned().unwrap_or(Ty::Error);
+                    let cond = match &hay_ty {
+                        Ty::Text(kind) => format!(
+                            "lt_{}_contains({}, {})",
+                            crate::c_text_name(*kind),
+                            rendered[0],
+                            rendered[1]
+                        ),
+                        Ty::List(inner) => {
+                            let eq = self.meta_name(inner, MetaKind::Eq);
+                            let elem = self.type_ref(inner);
+                            let has = self.temp("has");
+                            let index = self.temp("i");
+                            let src = self.temp("src");
+                            prelude.push(format!("lt_list {src} = {};", rendered[0]));
+                            prelude.push(format!("bool {has} = false;"));
+                            prelude.push(format!(
+                                "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {has} = true; break; }} }}",
+                                rendered[1]
+                            ));
+                            has
+                        }
+                        Ty::Set(inner) => {
+                            let elem = self.type_ref(inner);
+                            let has = self.temp("has");
+                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "set");
+                            let arg = self.addr_temp(&mut prelude, inner, &rendered[1]);
+                            prelude.push(format!(
+                                "bool {has} = lt_set_contains(&{src}, &{arg});"
+                            ));
+                            let _ = elem;
+                            has
+                        }
+                        Ty::Map(key, _) => {
+                            let has = self.temp("has");
+                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "map");
+                            let arg = self.addr_temp(&mut prelude, key, &rendered[1]);
+                            prelude.push(format!(
+                                "bool {has} = lt_map_get(&{src}, &{arg}) != NULL;"
+                            ));
+                            has
+                        }
+                        Ty::Dict(_) => {
+                            let has = self.temp("has");
+                            let src = self.container_temp(&mut prelude, &rendered[0], &hay_ty, "dict");
+                            prelude.push(format!(
+                                "bool {has} = lt_dict_get(&{src}, {}) != NULL;",
+                                rendered[1]
+                            ));
+                            has
+                        }
+                        _ => "false".to_string(),
+                    };
+                    let disp = self.meta_name(&needle_ty, MetaKind::Disp);
+                    return Frag {
+                        prelude,
+                        code: format!(
+                            "lt_expect_contains({cond}, {disp}({}), {})",
+                            rendered[1],
+                            c_string("test")
+                        ),
+                    };
+                }
                 if matches!(name.as_str(), "eq" | "not_equal")
                     && tys
                         .first()
@@ -2835,6 +2900,15 @@ impl<'a> Ctx<'a> {
                 ),
                 &result_ty,
             ),
+            Builtin::FixedAbs(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_abs({}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code
+                ),
+                &result_ty,
+            ),
             Builtin::FixedBitAnd(k) => Frag {
                 prelude,
                 code: format!(
@@ -3962,6 +4036,22 @@ impl<'a> Ctx<'a> {
                 let out = self.temp("set");
                 prelude.push(format!(
                     "lt_set {out} = {function}({}, {});",
+                    recv.code, rendered[0]
+                ));
+                Frag { prelude, code: out }
+            }
+            Builtin::SetIsSubset => Frag {
+                prelude,
+                code: format!("lt_set_is_subset({}, {})", recv.code, rendered[0]),
+            },
+            Builtin::SetIsSuperset => Frag {
+                prelude,
+                code: format!("lt_set_is_superset({}, {})", recv.code, rendered[0]),
+            },
+            Builtin::SetSymmetricDifference => {
+                let out = self.temp("set");
+                prelude.push(format!(
+                    "lt_set {out} = lt_set_symmetric_difference({}, {});",
                     recv.code, rendered[0]
                 ));
                 Frag { prelude, code: out }

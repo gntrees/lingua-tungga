@@ -11,6 +11,7 @@
     bool lt_fixed_##NAME##_div(T a, T b, T *out, lt_num_error *err); \
     bool lt_fixed_##NAME##_rem(T a, T b, T *out, lt_num_error *err); \
     bool lt_fixed_##NAME##_neg(T a, T *out, lt_num_error *err); \
+    bool lt_fixed_##NAME##_abs(T a, T *out, lt_num_error *err); \
     T lt_fixed_##NAME##_and(T a, T b); \
     T lt_fixed_##NAME##_or(T a, T b); \
     T lt_fixed_##NAME##_xor(T a, T b); \

@@ -3713,7 +3713,7 @@ impl<'a> Emitter<'a> {
                 let code = self.with_named_type_metadata(ty, built);
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3723,6 +3723,33 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("_lt.utf8_contains({}, {})", rendered[0], rendered[1]),
+                        Ty::List(_) => format!("_lt.list_contains({}, {})", rendered[0], rendered[1]),
+                        Ty::Set(inner) => {
+                            if self.native_key(inner) {
+                                format!("_lt.set_contains({}, {})", rendered[0], rendered[1])
+                            } else {
+                                format!("{}.contains({})", rendered[0], rendered[1])
+                            }
+                        }
+                        Ty::Map(key, _) => {
+                            if self.native_key(key) {
+                                format!("_lt.map_contains_key({}, {})", rendered[0], rendered[1])
+                            } else {
+                                format!("{}.contains_key({})", rendered[0], rendered[1])
+                            }
+                        }
+                        Ty::Dict(_) => format!("_lt.dict_contains_key({}, {})", rendered[0], rendered[1]),
+                        _ => "False".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("_lt.expect_contains({cond}, {})", rendered[1]),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "expect_equal",
                     "not_equal" => "expect_not_equal",
@@ -4307,6 +4334,7 @@ impl<'a> Emitter<'a> {
             Builtin::StrFind => format!("_lt.utf8_find({recv}, {})", args.join(", ")),
             Builtin::StrLines => format!("_lt.utf8_lines({recv})"),
             Builtin::StrRepeat => format!("_lt.utf8_repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => format!("_lt.fixed_abs({recv}, {})", fixed_meta(k)),
             Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("_lt.int_mul({recv}, {})", args.join(", ")),
@@ -4541,6 +4569,27 @@ impl<'a> Emitter<'a> {
                     format!("_lt.set_difference({recv}, {})", args.join(", "))
                 } else {
                     format!("{recv}.difference({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSubset => {
+                if set_native {
+                    format!("_lt.set_is_subset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.is_subset({})", args.join(", "))
+                }
+            }
+            Builtin::SetIsSuperset => {
+                if set_native {
+                    format!("_lt.set_is_superset({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.is_superset({})", args.join(", "))
+                }
+            }
+            Builtin::SetSymmetricDifference => {
+                if set_native {
+                    format!("_lt.set_symmetric_difference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.symmetric_difference({})", args.join(", "))
                 }
             }
             Builtin::MapLen => {

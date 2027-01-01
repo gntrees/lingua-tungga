@@ -8879,7 +8879,7 @@ impl<'a> Checker<'a> {
                 }
                 return Ty::Error;
             }
-            "map" | "set" if name == "empty" => {
+            "map" | "set" | "dict" if name == "empty" => {
                 let Some(items) = self.positional(args, span, name) else {
                     return Ty::Error;
                 };
@@ -8901,6 +8901,12 @@ impl<'a> Checker<'a> {
                         return Ty::map(*key, *value);
                     }
                     return Ty::map(self.fresh(), self.fresh());
+                }
+                if owner == "dict" {
+                    if let Some(Ty::Dict(value)) = expected {
+                        return Ty::dict(*value);
+                    }
+                    return Ty::dict(self.fresh());
                 }
                 if let Some(Ty::Set(inner)) = expected {
                     if self.type_contains_fnptr(&inner) {
@@ -9720,7 +9726,7 @@ impl<'a> Checker<'a> {
                 }
                 Ty::result(first, self.num_error_ty())
             }
-            "neg" => {
+            "neg" | "abs" => {
                 if !check_count(self, 1) {
                     return Ty::Error;
                 }
@@ -10267,6 +10273,49 @@ impl<'a> Checker<'a> {
                 self.expect(items[0].span(), &Ty::Bool, &ty, " in this assertion");
                 Ty::Unit
             }
+            "contains" => {
+                if items.len() != 2 {
+                    self.diag(span, "`expect.contains` expects 2 arguments");
+                    return Ty::Error;
+                }
+                let haystack = self.check_expr(items[0], None);
+                let haystack = self.resolve_deep(&haystack);
+                let needle_expected = match &haystack {
+                    Ty::Text(TextType::Utf8) => Some(Ty::Text(TextType::Utf8)),
+                    Ty::List(element) | Ty::Set(element) => Some(*(*element).clone()),
+                    Ty::Map(key, _) => Some(*(*key).clone()),
+                    Ty::Dict(_) => Some(Ty::Text(TextType::Utf8)),
+                    Ty::Error => return Ty::Error,
+                    other => {
+                        let shown = self.display_ty(other);
+                        self.diag(
+                            items[0].span(),
+                            format!(
+                                "`expect.contains` needs a List, Utf8, Map, Dict, or Set haystack, found `{shown}`"
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                };
+                if self.type_contains_fnptr(&needle_expected.clone().unwrap_or(Ty::Error)) {
+                    self.diag(
+                        items[1].span(),
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                if let Some(expected) = needle_expected {
+                    let ty = self.check_expr(items[1], Some(&expected));
+                    self.expect(
+                        items[1].span(),
+                        &expected,
+                        &ty,
+                        " as the `expect.contains` needle",
+                    );
+                }
+                Ty::Unit
+            }
             _ => {
                 self.diag(span, format!("`expect` has no function `{name}`"));
                 Ty::Error
@@ -10674,6 +10723,7 @@ impl<'a> Checker<'a> {
                     "len" => 0,
                     "insert" | "remove" | "contains" => 1,
                     "union" | "intersect" | "difference" => 1,
+                    "is_subset" | "is_superset" | "symmetric_difference" => 1,
                     _ => {
                         self.diag(span, format!("`Set` has no method `{name}`"));
                         return Ty::Error;
@@ -10704,7 +10754,15 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 }
                 let set_ty = Ty::set(*element.clone());
-                let expected = if matches!(name, "union" | "intersect" | "difference") {
+                let expected = if matches!(
+                    name,
+                    "union"
+                        | "intersect"
+                        | "difference"
+                        | "is_subset"
+                        | "is_superset"
+                        | "symmetric_difference"
+                ) {
                     set_ty.clone()
                 } else {
                     *element.clone()
@@ -10722,7 +10780,7 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Error;
                 }
-                if name == "contains" {
+                if matches!(name, "contains" | "is_subset" | "is_superset") {
                     Ty::Bool
                 } else {
                     set_ty

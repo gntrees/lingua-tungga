@@ -3492,7 +3492,7 @@ impl<'a> Emitter<'a> {
                 let code = self.builtin(*kind, &recv.code, recv_ty, &rendered, ty);
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args, .. } => {
+            IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
@@ -3502,6 +3502,25 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if name == "contains" {
+                    let hay_ty = tys.first().cloned().unwrap_or(Ty::Error);
+                    let cond = match &hay_ty {
+                        Ty::Text(_) => format!("lt.utf8Contains({}, {})", rendered[0], rendered[1]),
+                        Ty::List(_) => format!("lt.listContains({}, {})", rendered[0], rendered[1]),
+                        Ty::Set(_) => format!("lt.setContains({}, {})", rendered[0], rendered[1]),
+                        Ty::Map(_, _) => {
+                            format!("lt.mapContainsKey({}, {})", rendered[0], rendered[1])
+                        }
+                        Ty::Dict(_) => {
+                            format!("lt.dictContainsKey({}, {})", rendered[0], rendered[1])
+                        }
+                        _ => "false".to_string(),
+                    };
+                    return Frag {
+                        prelude,
+                        code: format!("lt.expectContains({cond}, {})", rendered[1]),
+                    };
+                }
                 let function = match name.as_str() {
                     "eq" | "equal" => "expectEqual",
                     "not_equal" => "expectNotEqual",
@@ -4020,6 +4039,7 @@ impl<'a> Emitter<'a> {
             Builtin::StrFind => format!("lt.utf8Find({recv}, {})", args.join(", ")),
             Builtin::StrLines => format!("lt.utf8Lines({recv})"),
             Builtin::StrRepeat => format!("lt.utf8Repeat({recv}, {})", args.join(", ")),
+            Builtin::FixedAbs(k) => format!("lt.{}", ts_fixed_un("fixedAbs", k, recv)),
             Builtin::IntAdd => format!("lt.intAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.intSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.intMul({recv}, {})", args.join(", ")),
@@ -4206,6 +4226,11 @@ impl<'a> Emitter<'a> {
             Builtin::SetUnion => format!("lt.setUnion({recv}, {})", args.join(", ")),
             Builtin::SetIntersect => format!("lt.setIntersect({recv}, {})", args.join(", ")),
             Builtin::SetDifference => format!("lt.setDifference({recv}, {})", args.join(", ")),
+            Builtin::SetIsSubset => format!("lt.setIsSubset({recv}, {})", args.join(", ")),
+            Builtin::SetIsSuperset => format!("lt.setIsSuperset({recv}, {})", args.join(", ")),
+            Builtin::SetSymmetricDifference => {
+                format!("lt.setSymmetricDifference({recv}, {})", args.join(", "))
+            }
             Builtin::MapLen => format!("lt.mapLen({recv})"),
             Builtin::MapGet => format!("lt.mapGet({recv}, {})", args.join(", ")),
             Builtin::MapInsert => format!("lt.mapInsert({recv}, {})", args.join(", ")),
