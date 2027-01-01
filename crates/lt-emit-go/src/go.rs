@@ -3848,6 +3848,10 @@ impl<'a> Emitter<'a> {
                     "not_equal" => "ExpectNotEqual",
                     "true" => "ExpectTrue",
                     "false" => "ExpectFalse",
+                    "some" => "ExpectSome",
+                    "none" => "ExpectNone",
+                    "ok" => "ExpectOk",
+                    "err" => "ExpectErr",
                     other => other,
                 };
                 Frag {
@@ -4461,6 +4465,16 @@ impl<'a> Emitter<'a> {
                 }
                 format!("lt.DecimalParse(string({recv}))")
             }
+            Builtin::StrParseBool => format!("lt.Utf8ParseBool({recv})"),
+            Builtin::StrParseFixed(kind) => format!(
+                "lt.Utf8ParseFixed({recv}, {}, {})",
+                kind.bits(),
+                if kind.signed() { "true" } else { "false" }
+            ),
+            Builtin::HexEncode => format!("lt.HexEncode({recv})"),
+            Builtin::HexDecode => format!("lt.HexDecode({recv})"),
+            Builtin::Base64Encode => format!("lt.Base64Encode({recv})"),
+            Builtin::Base64Decode => format!("lt.Base64Decode({recv})"),
             Builtin::StrByteLen => format!("lt.Utf8ByteLen({recv})"),
             Builtin::StrUtf16Len => format!("lt.Utf8Utf16Len({recv})"),
             Builtin::StrFind => format!("lt.Utf8Find({recv}, {})", args.join(", ")),
@@ -4902,6 +4916,19 @@ impl<'a> Emitter<'a> {
                 let to = self.type_ref(&option_result());
                 format!("lt.OptAndThen[{from}, {to}]({recv}, {})", args.join(", "))
             }
+            Builtin::OptionOkOr => {
+                let from = self.type_ref(&option_inner());
+                let err = self.type_ref(&result_mapped_err());
+                format!("lt.OptOkOr[{from}, {err}]({recv}, {})", args.join(", "))
+            }
+            Builtin::OptionFilter => {
+                let from = self.type_ref(&option_inner());
+                format!("lt.OptFilter[{from}]({recv}, {})", args.join(", "))
+            }
+            Builtin::OptionOrElse => {
+                let from = self.type_ref(&option_inner());
+                format!("lt.OptOrElse[{from}]({recv}, {})", args.join(", "))
+            }
             Builtin::ResultIsOk => format!("lt.ResIsOk({recv})"),
             Builtin::ResultIsErr => format!("lt.ResIsErr({recv})"),
             Builtin::ResultUnwrapOr => {
@@ -4933,6 +4960,23 @@ impl<'a> Emitter<'a> {
                 let err = self.type_ref(&result_err());
                 format!(
                     "lt.ResAndThen[{ok}, {mapped}, {err}]({recv}, {})",
+                    args.join(", ")
+                )
+            }
+            Builtin::ResultOrElse => {
+                let ok = self.type_ref(&result_ok());
+                let err = self.type_ref(&result_err());
+                let out_err = self.type_ref(&result_mapped_err());
+                format!(
+                    "lt.ResOrElse[{ok}, {err}, {out_err}]({recv}, {})",
+                    args.join(", ")
+                )
+            }
+            Builtin::ResultUnwrapOrElse => {
+                let ok = self.type_ref(result_ty);
+                let err = self.type_ref(&result_err());
+                format!(
+                    "lt.ResUnwrapOrElse[{ok}, {err}]({recv}, {})",
                     args.join(", ")
                 )
             }

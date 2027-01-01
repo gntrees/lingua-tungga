@@ -51,4 +51,24 @@ def expect_contains(ok: bool, needle: Any) -> None:
             f"assertion failed: expected container to contain {disp(needle)}"
         )
 
-__all__ = ['expect_contains', 'expect_equal', 'expect_false', 'expect_not_equal', 'expect_true']
+__all__ = ['expect_contains', 'expect_equal', 'expect_err', 'expect_false', 'expect_none', 'expect_not_equal', 'expect_ok', 'expect_some', 'expect_true']
+
+
+def expect_some(value: Any) -> None:
+    if getattr(value, "tag", None) != "some":
+        raise AssertionError(f"assertion failed: expected Some(_), got {disp(value)}")
+
+
+def expect_none(value: Any) -> None:
+    if getattr(value, "tag", None) != "none":
+        raise AssertionError(f"assertion failed: expected None, got {disp(value)}")
+
+
+def expect_ok(value: Any) -> None:
+    if getattr(value, "tag", None) != "ok":
+        raise AssertionError(f"assertion failed: expected Ok(_), got {disp(value)}")
+
+
+def expect_err(value: Any) -> None:
+    if getattr(value, "tag", None) != "err":
+        raise AssertionError(f"assertion failed: expected Err(_), got {disp(value)}")

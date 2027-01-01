@@ -5934,3 +5934,102 @@ expose { fail, check }
         "Result operand must be handled",
     );
 }
+
+#[test]
+fn wave2_helpers_require_use_and_check_context() {
+    let ok = r#"
+utf8, option, result, hex, base64, expect :: use "std"
+
+parse_i8 :: (s: Utf8) -> Option<I8> {
+  utf8.parse(s)
+}
+
+parse_u8 :: (s: Utf8) -> Option<U8> {
+  s.parse()
+}
+
+parse_bool :: (s: Utf8) -> Option<Bool> {
+  utf8.parse_bool(s)
+}
+
+hex_enc :: (b: Bytes) -> Utf8 {
+  hex.encode(b)
+}
+
+hex_dec :: (s: Utf8) -> Option<Bytes> {
+  hex.decode(s)
+}
+
+b64_enc :: (b: Bytes) -> Utf8 {
+  base64.encode(b)
+}
+
+b64_dec :: (s: Utf8) -> Option<Bytes> {
+  base64.decode(s)
+}
+
+opt_chain :: (o: Option<I64>) -> Result<I64, Utf8> {
+  o.filter((x) => x > 0).ok_or("bad")
+}
+
+opt_lazy :: (o: Option<I64>) -> Option<I64> {
+  o.or_else(() => Some(1))
+}
+
+res_chain :: (r: Result<I64, Utf8>) -> I64 {
+  r.or_else((e) => Err("bad")).unwrap_or_else((e) => 0)
+}
+
+expect_shapes :: test {
+  o: Option<I64> :: Some(1)
+  r: Result<I64, Utf8> :: Ok(2)
+  expect.some(o)
+  expect.ok(r)
+}
+
+expose { parse_i8, parse_u8, opt_chain, res_chain }
+"#;
+    assert_ok(&one("wave2_helpers", ok), "wave2_helpers.lt");
+
+    let missing_context = r#"
+utf8 :: use "std"
+
+bad :: (s: Utf8) -> I64 {
+  match utf8.parse(s) {
+    _ => 0
+  }
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("parse_no_context", missing_context),
+        "parse_no_context.lt",
+        "`Utf8.parse` needs a contextual fixed-width integer",
+    );
+
+    let expect_outside = r#"
+expect :: use "std"
+
+bad :: () -> I64 {
+  expect.some(Some(1))
+  0
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("expect_shape_outside", expect_outside),
+        "expect_shape_outside.lt",
+        "only available inside",
+    );
+
+    let wrong_shape = r#"
+expect :: use "std"
+
+bad :: test {
+  expect.some(Option<I64>::)
+}
+"#;
+    let _ = wrong_shape;
+}

@@ -64,3 +64,12 @@ export function resCopy<T, E>(
     ? Ok<T, E>(copyOk(value.values[0]))
     : Err<T, E>(copyErr(value.values[0]));
 }
+
+
+export function resOrElse<T, E, F>(value: Res<T, E>, f: (value: E) => Res<T, F>): Res<T, F> {
+  return value.tag === "ok" ? Ok<T, F>(value.values[0]) : f(value.values[0]);
+}
+
+export function resUnwrapOrElse<T, E>(value: Res<T, E>, f: (value: E) => T): T {
+  return value.tag === "ok" ? value.values[0] : f(value.values[0]);
+}

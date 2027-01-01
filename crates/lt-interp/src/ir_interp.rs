@@ -69,6 +69,66 @@ fn try_convert_unsigned(u: u128, target: IntType) -> Option<IntValue> {
     }
 }
 
+fn parse_fixed_value(receiver: &Val, kind: FixedInt) -> EvalResult<Val> {
+    let Val::Str(text) = receiver else {
+        return Err("Utf8.parse expects Utf8".to_string());
+    };
+    let trimmed = text.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+    if trimmed.is_empty() {
+        return Ok(none());
+    }
+    let (negative, body) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(none());
+    }
+    if !kind.signed() && negative {
+        return Ok(none());
+    }
+    let significant = body.trim_start_matches('0');
+    let digits = if significant.is_empty() {
+        "0"
+    } else {
+        significant
+    };
+    if digits.len() > 39 {
+        return Ok(none());
+    }
+    if kind.signed() {
+        let Ok(magnitude) = digits.parse::<i128>() else {
+            return Ok(none());
+        };
+        let value = if negative { -magnitude } else { magnitude };
+        let (min, max) = if kind.bits() == 128 {
+            (i128::MIN, i128::MAX)
+        } else {
+            let half = 1i128 << (kind.bits() - 1);
+            (-half, half - 1)
+        };
+        if value < min || value > max {
+            return Ok(none());
+        }
+        let ty = int_type_of(kind);
+        Ok(some(fixed(ty, crate::int::IntValue::Signed(value))))
+    } else {
+        let Ok(magnitude) = digits.parse::<u128>() else {
+            return Ok(none());
+        };
+        let max = if kind.bits() == 128 {
+            u128::MAX
+        } else {
+            (1u128 << kind.bits()) - 1
+        };
+        if magnitude > max {
+            return Ok(none());
+        }
+        let ty = int_type_of(kind);
+        Ok(some(fixed(ty, crate::int::IntValue::Unsigned(magnitude))))
+    }
+}
+
 fn fixed_value(kind: FixedInt, bits: u128) -> Val {
     let ty = int_type_of(kind);
     if kind.signed() {
@@ -577,6 +637,36 @@ pub fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
                     name,
                     val_kind_local(other)
                 )),
+            }
+        }
+        "some" | "none" | "ok" | "err" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "expect.{} expects 1 argument, got {}",
+                    name,
+                    args.len()
+                ));
+            }
+            let matched = match (name, &args[0]) {
+                ("some", Val::Variant { ty, variant, .. }) => ty == "Option" && variant == "Some",
+                ("none", Val::Variant { ty, variant, .. }) => ty == "Option" && variant == "None",
+                ("ok", Val::Variant { ty, variant, .. }) => ty == "Result" && variant == "Ok",
+                ("err", Val::Variant { ty, variant, .. }) => ty == "Result" && variant == "Err",
+                _ => false,
+            };
+            if matched {
+                Ok(unit())
+            } else {
+                let expected = match name {
+                    "some" => "Some(_)",
+                    "none" => "None",
+                    "ok" => "Ok(_)",
+                    _ => "Err(_)",
+                };
+                Err(format!(
+                    "expectation failed: expected {expected}, got {}",
+                    pretty(&args[0])
+                ))
             }
         }
         "contains" => {
@@ -2177,6 +2267,8 @@ fn eval_builtin_method(
         StrEndsWith => call_method_named(rt, receiver, "ends_with", &args, ctx),
         StrContains => call_method_named(rt, receiver, "contains", &args, ctx),
         StrReplace => call_method_named(rt, receiver, "replace", &args, ctx),
+        StrParseBool => call_method_named(rt, receiver, "parse_bool", &args, ctx),
+        StrParseFixed(kind) => parse_fixed_value(&receiver, *kind),
         StrParseInt => call_method_named(rt, receiver, "parse_int", &args, ctx),
         StrParseDecimal => call_method_named(rt, receiver, "parse_decimal", &args, ctx),
         StrByteLen => call_method_named(rt, receiver, "byte_len", &args, ctx),
@@ -2237,12 +2329,18 @@ fn eval_builtin_method(
         OptionUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),
         OptionMap => call_method_named(rt, receiver, "map", &args, ctx),
         OptionAndThen => call_method_named(rt, receiver, "and_then", &args, ctx),
+        OptionOkOr => call_method_named(rt, receiver, "ok_or", &args, ctx),
+        OptionFilter => call_method_named(rt, receiver, "filter", &args, ctx),
+        OptionOrElse => call_method_named(rt, receiver, "or_else", &args, ctx),
         ResultIsOk => call_method_named(rt, receiver, "is_ok", &args, ctx),
         ResultIsErr => call_method_named(rt, receiver, "is_err", &args, ctx),
         ResultUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),
         ResultMap => call_method_named(rt, receiver, "map", &args, ctx),
         ResultMapErr => call_method_named(rt, receiver, "map_err", &args, ctx),
         ResultAndThen => call_method_named(rt, receiver, "and_then", &args, ctx),
+        ResultOrElse => call_method_named(rt, receiver, "or_else", &args, ctx),
+        ResultUnwrapOrElse => call_method_named(rt, receiver, "unwrap_or_else", &args, ctx),
+        HexEncode | HexDecode | Base64Encode | Base64Decode => Err(unsupported("bytes host value")),
         other => Err(unsupported(format!("builtin {:?}", other))),
     }
 }

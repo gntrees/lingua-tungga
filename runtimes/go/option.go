@@ -55,3 +55,25 @@ func OptAndThen[T any, U any](value Variant, f func(T) Variant) Variant {
 	}
 	return None()
 }
+
+
+func OptOkOr[T any, E any](value Variant, err E) Variant {
+	if value.Tag == "some" {
+		return Ok(value.Values[0].(T))
+	}
+	return Err(err)
+}
+
+func OptFilter[T any](value Variant, f func(T) bool) Variant {
+	if value.Tag == "some" && f(value.Values[0].(T)) {
+		return value
+	}
+	return None()
+}
+
+func OptOrElse[T any](value Variant, f func() Variant) Variant {
+	if value.Tag == "some" {
+		return value
+	}
+	return f()
+}

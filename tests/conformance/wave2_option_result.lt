@@ -1,0 +1,30 @@
+wave2_option_result :: package {
+  expect, option, result :: use "std"
+
+  option_combinators :: test {
+    missing: Option<I64> :: None
+    expect.eq(option.ok_or(Some(2), "missing"), Ok(2))
+    expect.eq(option.ok_or(missing, "missing"), Err("missing"))
+    expect.eq(option.filter(Some(4), (x) => x > 2), Some(4))
+    expect.eq(option.filter(Some(1), (x) => x > 2), None)
+    absent: Option<I64> :: None
+    expect.eq(option.filter(absent, (x) => x > 2), None)
+    expect.eq(option.or_else(Some(1), () => Some(9)), Some(1))
+    expect.eq(option.or_else(absent, () => Some(9)), Some(9))
+    expect.eq(Some(3).ok_or("bad"), Ok(3))
+    expect.eq(Some(5).filter((x) => x > 1), Some(5))
+    expect.eq(absent.or_else(() => Some(7)), Some(7))
+  }
+
+  result_combinators :: test {
+    ok_res: Result<I64, Utf8> :: Ok(5)
+    err_res: Result<I64, Utf8> :: Err("bad")
+    expect.eq(result.or_else(ok_res, (e) => Err(e)), Ok(5))
+    expect.eq(result.or_else(err_res, (e) => Err("worse")), Err("worse"))
+    expect.eq(ok_res.unwrap_or_else((e) => 99), 5)
+    expect.eq(err_res.unwrap_or_else((e) => 99), 99)
+    ok_res2: Result<I64, Utf8> :: Ok(8)
+    err_res2: Result<I64, Utf8> :: Err("x")
+    expect.eq(ok_res2.or_else((e) => err_res2), Ok(8))
+  }
+}

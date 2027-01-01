@@ -1,0 +1,58 @@
+wave2_parse_helpers :: package {
+  expect, utf8 :: use "std"
+
+  parse_i8 :: (s: Utf8) -> Option<I8> {
+    utf8.parse(s)
+  }
+
+  parse_u8 :: (s: Utf8) -> Option<U8> {
+    utf8.parse(s)
+  }
+
+  parse_u16_method :: (s: Utf8) -> Option<U16> {
+    s.parse()
+  }
+
+  parse_i64_annotated :: (s: Utf8) -> Option<I64> {
+    parsed: Option<I64> :: utf8.parse(s)
+    parsed
+  }
+
+  parse_decimal_fixed :: (s: Utf8) -> Option<Decimal<2, I64>> {
+    utf8.parse_decimal(s)
+  }
+
+  parse_rules :: test {
+    expect.eq(parse_i8(" 42 "), Some(42))
+    expect.eq(parse_i8("+42"), Some(42))
+    expect.eq(parse_i8("-0"), Some(0))
+    expect.eq(parse_i8("-128"), Some(-128))
+    expect.eq(parse_i8("127"), Some(127))
+    expect.eq(parse_i8("128"), None)
+    expect.eq(parse_i8("-129"), None)
+    expect.eq(parse_i8("1_0"), None)
+    expect.eq(parse_i8("0x10"), None)
+    expect.eq(parse_i8(""), None)
+    expect.eq(parse_i8("  "), None)
+    expect.eq(parse_u8("255"), Some(255))
+    expect.eq(parse_u8("+1"), Some(1))
+    expect.eq(parse_u8("-0"), None)
+    expect.eq(parse_u8("-1"), None)
+    expect.eq(parse_u8("256"), None)
+    expect.eq(parse_u16_method("\t12\n"), Some(12))
+    expect.eq(parse_i64_annotated(" -9223372036854775808 "), Some(-9223372036854775808))
+    expect.eq(parse_i64_annotated("9223372036854775808"), None)
+    expect.eq(utf8.parse_int(" -42 "), Some(-42))
+    expect.eq(parse_decimal_fixed("1.50"), Some(1.50))
+    expect.eq(parse_decimal_fixed(" 1.50"), None)
+    expect.eq(parse_decimal_fixed("1.505"), None)
+  }
+
+  bool_rules :: test {
+    expect.eq(utf8.parse_bool("true"), Some(true))
+    expect.eq(utf8.parse_bool(" false "), Some(false))
+    expect.eq(utf8.parse_bool("TRUE"), None)
+    expect.eq(utf8.parse_bool("1"), None)
+    expect.eq(utf8.parse_bool(""), None)
+  }
+}

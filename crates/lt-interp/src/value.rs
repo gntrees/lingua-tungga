@@ -696,12 +696,26 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,
-                "is_some" | "is_none" | "unwrap_or" | "map" | "and_then"
+                "is_some"
+                    | "is_none"
+                    | "unwrap_or"
+                    | "map"
+                    | "and_then"
+                    | "ok_or"
+                    | "filter"
+                    | "or_else"
             )
         }
         Val::Variant { ty, .. } if ty == "Result" => matches!(
             method,
-            "is_ok" | "is_err" | "unwrap_or" | "map" | "map_err" | "and_then"
+            "is_ok"
+                | "is_err"
+                | "unwrap_or"
+                | "map"
+                | "map_err"
+                | "and_then"
+                | "or_else"
+                | "unwrap_or_else"
         ),
         _ => false,
     }
@@ -771,6 +785,7 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "replace"
                 | "slice"
                 | "parse_int"
+                | "parse_bool"
                 | "byte_len"
                 | "utf16_len"
                 | "find"
@@ -784,12 +799,26 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,
-                "is_some" | "is_none" | "unwrap_or" | "map" | "and_then"
+                "is_some"
+                    | "is_none"
+                    | "unwrap_or"
+                    | "map"
+                    | "and_then"
+                    | "ok_or"
+                    | "filter"
+                    | "or_else"
             )
         }
         Val::Variant { ty, .. } if ty == "Result" => matches!(
             method,
-            "is_ok" | "is_err" | "unwrap_or" | "map" | "map_err" | "and_then"
+            "is_ok"
+                | "is_err"
+                | "unwrap_or"
+                | "map"
+                | "map_err"
+                | "and_then"
+                | "or_else"
+                | "unwrap_or_else"
         ),
         _ => false,
     }
@@ -1456,7 +1485,7 @@ pub fn call_method(
                 _ => Err("map() expects List, Option, or Result".to_string()),
             }
         }
-        "filter" => {
+        "filter" if matches!(&base, Val::List(_)) => {
             expect_arg(args, 1, "filter")?;
             let f = match &args[0] {
                 Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
@@ -1646,6 +1675,132 @@ pub fn call_method(
                 )),
                 other @ Val::Variant { .. } => Ok(other),
                 _ => Err("map_err() expects Result".to_string()),
+            }
+        }
+        "ok_or" => {
+            expect_arg(args, 1, "ok_or")?;
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(ok(payload[0].clone()))
+                }
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    Ok(err(args[0].clone()))
+                }
+                _ => Err("ok_or() expects Option".to_string()),
+            }
+        }
+        "filter" if matches!(&base, Val::Variant { ty, .. } if ty == "Option") => {
+            expect_arg(args, 1, "filter")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("filter() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    match call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)? {
+                        Val::Bool(true) => Ok(Val::Variant {
+                            ty,
+                            variant,
+                            payload,
+                        }),
+                        Val::Bool(false) => Ok(none()),
+                        _ => Err("Option.filter predicate must return Bool".to_string()),
+                    }
+                }
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    Ok(Val::Variant {
+                        ty,
+                        variant,
+                        payload: Vec::new(),
+                    })
+                }
+                _ => Err("filter() expects Option".to_string()),
+            }
+        }
+        "or_else" => {
+            expect_arg(args, 1, "or_else")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("or_else() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" => Ok(Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                }),
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    call_callable(&f, Vec::new(), ir, rt, ctx)
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Ok" => Ok(Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                }),
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)
+                }
+                _ => Err("or_else() expects Option/Result".to_string()),
+            }
+        }
+        "unwrap_or_else" => {
+            expect_arg(args, 1, "unwrap_or_else")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("unwrap_or_else() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)
+                }
+                _ => Err("unwrap_or_else() expects Result".to_string()),
+            }
+        }
+        "parse_bool" => {
+            expect_arg(args, 0, "parse_bool")?;
+            match base {
+                Val::Str(s) => {
+                    let trimmed = trim_ascii_whitespace(&s);
+                    if trimmed == "true" {
+                        Ok(some(bool_(true)))
+                    } else if trimmed == "false" {
+                        Ok(some(bool_(false)))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                _ => Err("parse_bool() expects Utf8".to_string()),
             }
         }
         _ => {

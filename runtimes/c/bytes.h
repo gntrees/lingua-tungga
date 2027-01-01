@@ -12,6 +12,10 @@ lt_bytes lt_bytes_concat(lt_bytes left, lt_bytes right);
 bool lt_bytes_eq(lt_bytes left, lt_bytes right);
 int lt_bytes_cmp(lt_bytes left, lt_bytes right);
 lt_utf8 lt_disp_bytes(lt_bytes value);
+lt_utf8 lt_hex_encode(lt_bytes value);
+bool lt_hex_decode(lt_utf8 value, lt_bytes *out);
+lt_utf8 lt_base64_encode(lt_bytes value);
+bool lt_base64_decode(lt_utf8 value, lt_bytes *out);
 
 bool lt_ascii_to_bytes(lt_ascii value, lt_bytes *out);
 bool lt_utf8_to_bytes(lt_utf8 value, lt_bytes *out);

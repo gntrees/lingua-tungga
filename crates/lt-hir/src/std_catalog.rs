@@ -61,6 +61,8 @@ pub const PACKAGES: &[StdPackage] = &[
             "chars",
             "parse_int",
             "parse_decimal",
+            "parse",
+            "parse_bool",
             "byte_len",
             "utf16_len",
             "find",
@@ -105,6 +107,16 @@ pub const PACKAGES: &[StdPackage] = &[
             "slice",
             "concat",
         ],
+    },
+    StdPackage {
+        name: "hex",
+        types: &[],
+        functions: &["encode", "decode"],
+    },
+    StdPackage {
+        name: "base64",
+        types: &[],
+        functions: &["encode", "decode"],
     },
     StdPackage {
         name: "list",
@@ -186,12 +198,30 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "option",
         types: &[],
-        functions: &["is_some", "is_none", "unwrap_or", "map", "and_then"],
+        functions: &[
+            "is_some",
+            "is_none",
+            "unwrap_or",
+            "map",
+            "and_then",
+            "ok_or",
+            "filter",
+            "or_else",
+        ],
     },
     StdPackage {
         name: "result",
         types: &[],
-        functions: &["is_ok", "is_err", "unwrap_or", "map", "map_err", "and_then"],
+        functions: &[
+            "is_ok",
+            "is_err",
+            "unwrap_or",
+            "map",
+            "map_err",
+            "and_then",
+            "or_else",
+            "unwrap_or_else",
+        ],
     },
     StdPackage {
         name: "eq",
@@ -211,7 +241,17 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "expect",
         types: &[],
-        functions: &["eq", "not_equal", "true", "false", "contains"],
+        functions: &[
+            "eq",
+            "not_equal",
+            "true",
+            "false",
+            "contains",
+            "some",
+            "none",
+            "ok",
+            "err",
+        ],
     },
 ];
 

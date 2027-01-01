@@ -3817,6 +3817,10 @@ impl<'a> Emitter<'a> {
                     "not_equal" => "expect_not_equal",
                     "true" => "expect_true",
                     "false" => "expect_false",
+                    "some" => "expect_some",
+                    "none" => "expect_none",
+                    "ok" => "expect_ok",
+                    "err" => "expect_err",
                     other => other,
                 };
                 Frag {
@@ -4391,6 +4395,16 @@ impl<'a> Emitter<'a> {
                 }
                 format!("_lt.decimal_parse({recv})")
             }
+            Builtin::StrParseBool => format!("_lt.utf8_parse_bool({recv})"),
+            Builtin::StrParseFixed(kind) => format!(
+                "_lt.utf8_parse_fixed({recv}, {}, {})",
+                kind.bits(),
+                if kind.signed() { "True" } else { "False" }
+            ),
+            Builtin::HexEncode => format!("_lt.hex_encode({recv})"),
+            Builtin::HexDecode => format!("_lt.hex_decode({recv})"),
+            Builtin::Base64Encode => format!("_lt.base64_encode({recv})"),
+            Builtin::Base64Decode => format!("_lt.base64_decode({recv})"),
             Builtin::StrByteLen => format!("_lt.utf8_byte_len({recv})"),
             Builtin::StrUtf16Len => format!("_lt.utf8_utf16_len({recv})"),
             Builtin::StrFind => format!("_lt.utf8_find({recv}, {})", args.join(", ")),
@@ -4733,12 +4747,19 @@ impl<'a> Emitter<'a> {
             Builtin::OptionUnwrapOr => format!("_lt.opt_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::OptionMap => format!("_lt.opt_map({recv}, {})", args.join(", ")),
             Builtin::OptionAndThen => format!("_lt.opt_and_then({recv}, {})", args.join(", ")),
+            Builtin::OptionOkOr => format!("_lt.opt_ok_or({recv}, {})", args.join(", ")),
+            Builtin::OptionFilter => format!("_lt.opt_filter({recv}, {})", args.join(", ")),
+            Builtin::OptionOrElse => format!("_lt.opt_or_else({recv}, {})", args.join(", ")),
             Builtin::ResultIsOk => format!("_lt.res_is_ok({recv})"),
             Builtin::ResultIsErr => format!("_lt.res_is_err({recv})"),
             Builtin::ResultUnwrapOr => format!("_lt.res_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::ResultMap => format!("_lt.res_map({recv}, {})", args.join(", ")),
             Builtin::ResultMapErr => format!("_lt.res_map_err({recv}, {})", args.join(", ")),
             Builtin::ResultAndThen => format!("_lt.res_and_then({recv}, {})", args.join(", ")),
+            Builtin::ResultOrElse => format!("_lt.res_or_else({recv}, {})", args.join(", ")),
+            Builtin::ResultUnwrapOrElse => {
+                format!("_lt.res_unwrap_or_else({recv}, {})", args.join(", "))
+            }
         }
     }
 }

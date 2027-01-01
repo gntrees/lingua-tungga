@@ -3,6 +3,7 @@ package lt
 
 import (
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -604,3 +605,96 @@ func JoinUtf8List(items []Utf8, separator Utf8) Utf8 {
 }
 
 func Utf8Debug(value Utf8) string { return fmt.Sprint(string(value)) }
+
+
+func Utf8ParseBool(value Utf8) Variant {
+	text := TrimAsciiWhitespace(string(value))
+	switch text {
+	case "true":
+		return Some(true)
+	case "false":
+		return Some(false)
+	}
+	return None()
+}
+
+func Utf8ParseFixed(value Utf8, bitCount uint, signed bool) Variant {
+	text := TrimAsciiWhitespace(string(value))
+	if text == "" {
+		return None()
+	}
+	negative := false
+	body := text
+	if body[0] == '+' || body[0] == '-' {
+		negative = body[0] == '-'
+		body = body[1:]
+	}
+	if body == "" || !signed && negative {
+		return None()
+	}
+	for _, ch := range body {
+		if ch < '0' || ch > '9' {
+			return None()
+		}
+	}
+	significant := strings.TrimLeft(body, "0")
+	if significant == "" {
+		significant = "0"
+	}
+	n := new(big.Int)
+	if _, ok := n.SetString(significant, 10); !ok {
+		return None()
+	}
+	if negative {
+		n.Neg(n)
+	}
+	one := big.NewInt(1)
+	limit := new(big.Int).Lsh(one, bitCount)
+	if signed {
+		half := new(big.Int).Lsh(one, bitCount-1)
+		min := new(big.Int).Neg(new(big.Int).Set(half))
+		max := new(big.Int).Sub(half, one)
+		if n.Cmp(min) < 0 || n.Cmp(max) > 0 {
+			return None()
+		}
+		if bitCount <= 64 {
+			v := n.Int64()
+			switch bitCount {
+			case 8:
+				return Some(int8(v))
+			case 16:
+				return Some(int16(v))
+			case 32:
+				return Some(int32(v))
+			default:
+				return Some(v)
+			}
+		}
+		twos := new(big.Int).Mod(n, limit)
+		hi := new(big.Int).Rsh(twos, 64).Uint64()
+		loMask := new(big.Int).Sub(new(big.Int).Lsh(one, 64), one)
+		lo := new(big.Int).And(twos, loMask).Uint64()
+		return Some(I128{Hi: hi, Lo: lo})
+	}
+	max := new(big.Int).Sub(limit, one)
+	if n.Sign() < 0 || n.Cmp(max) > 0 {
+		return None()
+	}
+	if bitCount <= 64 {
+		v := n.Uint64()
+		switch bitCount {
+		case 8:
+			return Some(uint8(v))
+		case 16:
+			return Some(uint16(v))
+		case 32:
+			return Some(uint32(v))
+		default:
+			return Some(v)
+		}
+	}
+	hi := new(big.Int).Rsh(n, 64).Uint64()
+	loMask := new(big.Int).Sub(new(big.Int).Lsh(one, 64), one)
+	lo := new(big.Int).And(n, loMask).Uint64()
+	return Some(U128{Hi: hi, Lo: lo})
+}

@@ -283,6 +283,8 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrChars
                 | Builtin::StrParseInt
                 | Builtin::StrParseDecimal
+                | Builtin::StrParseBool
+                | Builtin::StrParseFixed(_)
                 | Builtin::StrByteLen
                 | Builtin::StrUtf16Len
                 | Builtin::StrFind
@@ -297,6 +299,9 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                     }
                     if matches!(kind, Builtin::StrParseDecimal) {
                         d.decimal = true;
+                    }
+                    if matches!(kind, Builtin::StrParseFixed(_)) {
+                        d.fixed = true;
                     }
                 }
                 Builtin::TextLen
@@ -374,7 +379,14 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::BytesLen
                 | Builtin::BytesGet
                 | Builtin::BytesSlice
-                | Builtin::BytesConcat => d.bytes = true,
+                | Builtin::BytesConcat
+                | Builtin::HexEncode
+                | Builtin::HexDecode
+                | Builtin::Base64Encode
+                | Builtin::Base64Decode => {
+                    d.bytes = true;
+                    d.text = true;
+                }
                 Builtin::ListLen
                 | Builtin::ListGet
                 | Builtin::ListPush
@@ -430,13 +442,21 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::OptionIsNone
                 | Builtin::OptionUnwrapOr
                 | Builtin::OptionMap
-                | Builtin::OptionAndThen => d.option = true,
+                | Builtin::OptionAndThen
+                | Builtin::OptionFilter
+                | Builtin::OptionOrElse => d.option = true,
+                Builtin::OptionOkOr => {
+                    d.option = true;
+                    d.result = true;
+                }
                 Builtin::ResultIsOk
                 | Builtin::ResultIsErr
                 | Builtin::ResultUnwrapOr
                 | Builtin::ResultMap
                 | Builtin::ResultMapErr
-                | Builtin::ResultAndThen => d.result = true,
+                | Builtin::ResultAndThen
+                | Builtin::ResultOrElse
+                | Builtin::ResultUnwrapOrElse => d.result = true,
             }
             visit_ty(recv_ty, d);
             visit_ty(ty, d);

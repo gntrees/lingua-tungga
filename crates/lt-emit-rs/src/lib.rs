@@ -3057,6 +3057,20 @@ impl<'a> Emitter<'a> {
                     "false" => format!("assert!(!({}))", rendered[0]),
                     "eq" => format!("assert_eq!({}, {})", rendered[0], rendered[1]),
                     "not_equal" => format!("assert_ne!({}, {})", rendered[0], rendered[1]),
+                    "some" | "none" | "ok" | "err" => {
+                        let (method, expected) = match name.as_str() {
+                            "some" => ("is_some", "Some(_)"),
+                            "none" => ("is_none", "None"),
+                            "ok" => ("is_ok", "Ok(_)"),
+                            _ => ("is_err", "Err(_)"),
+                        };
+                        let ty = tys.first().cloned().unwrap_or(Ty::Error);
+                        let shown = self.display_code(&ty, "value");
+                        format!(
+                            "{{ let value = &({}); if !value.{method}() {{ panic!(\"assertion failed: expected {expected}, got {{}}\", {shown}); }} }}",
+                            rendered[0]
+                        )
+                    }
                     other => format!("panic!(\"unknown expect {other}\")"),
                 }
             }
@@ -3145,11 +3159,14 @@ impl<'a> Emitter<'a> {
                     let saved_vars = self.vars.clone();
                     let mut pattern = self.pattern(&arm.pattern, &scrut_ty);
                     let mut literal_guard: Option<String> = None;
-                    if let IrPattern::Literal { value: lit, .. } = &arm.pattern {
-                        let local = self.helper_local("lit");
-                        let lit_code = self.expr(lit);
-                        literal_guard = Some(format!("({local} == {lit_code})"));
-                        pattern = local;
+                    if let IrPattern::Literal { value: lit, ty } = &arm.pattern {
+                        let primitive = matches!(ty, Ty::Bool | Ty::Int | Ty::Fixed(_));
+                        if !primitive {
+                            let local = self.helper_local("lit");
+                            let lit_code = self.expr(lit);
+                            literal_guard = Some(format!("({local} == {lit_code})"));
+                            pattern = local;
+                        }
                     }
                     let arm_guard = arm.guard.as_ref().map(|guard| self.expr(guard));
                     let guard_condition = match (literal_guard, arm_guard) {
@@ -3656,6 +3673,25 @@ impl<'a> Emitter<'a> {
                     format!("crate::lt::decimal_parse(&({recv}))")
                 }
             }
+            Builtin::StrParseBool => format!("crate::lt::utf8_parse_bool(&({recv}))"),
+            Builtin::StrParseFixed(kind) => {
+                let ty = fixed_module(kind);
+                if kind.signed() {
+                    format!(
+                        "crate::lt::utf8_parse_i128(&({recv}), {}).map(|v| v as {ty})",
+                        kind.bits()
+                    )
+                } else {
+                    format!(
+                        "crate::lt::utf8_parse_u128(&({recv}), {}).map(|v| v as {ty})",
+                        kind.bits()
+                    )
+                }
+            }
+            Builtin::HexEncode => format!("crate::lt::hex_encode(&({recv}))"),
+            Builtin::HexDecode => format!("crate::lt::hex_decode(&({recv}))"),
+            Builtin::Base64Encode => format!("crate::lt::base64_encode(&({recv}))"),
+            Builtin::Base64Decode => format!("crate::lt::base64_decode(&({recv}))"),
             Builtin::StrByteLen => format!("crate::lt::utf8_byte_len(&({recv}))"),
             Builtin::StrUtf16Len => format!("crate::lt::utf8_utf16_len(&({recv}))"),
             Builtin::StrFind => format!("crate::lt::utf8_find(&({recv}), &({}))", arg(0)),
@@ -4212,6 +4248,24 @@ impl<'a> Emitter<'a> {
                     arg(0)
                 )
             }
+            Builtin::OptionOkOr => format!("({recv}).ok_or({})", arg(0)),
+            Builtin::OptionFilter => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                let inner = match recv_ty {
+                    Ty::Option(inner) => (**inner).clone(),
+                    _ => Ty::Error,
+                };
+                self.require_ty_bound(&inner, "std::clone::Clone");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).filter(|{item}| {callback}(({item}).clone())) }}",
+                    arg(0)
+                )
+            }
+            Builtin::OptionOrElse => {
+                let callback = self.helper_local("callback");
+                format!("{{ let {callback} = {}; ({recv}).or_else(|| {callback}()) }}", arg(0))
+            }
             Builtin::ResultIsOk => {
                 format!("({recv}).is_ok()")
             }
@@ -4242,6 +4296,22 @@ impl<'a> Emitter<'a> {
                 let item = self.helper_local("item");
                 format!(
                     "{{ let {callback} = {}; ({recv}).and_then(|{item}| {callback}({item})) }}",
+                    arg(0)
+                )
+            }
+            Builtin::ResultOrElse => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).or_else(|{item}| {callback}({item})) }}",
+                    arg(0)
+                )
+            }
+            Builtin::ResultUnwrapOrElse => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).unwrap_or_else(|{item}| {callback}({item})) }}",
                     arg(0)
                 )
             }

@@ -9570,6 +9570,42 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            "hex" | "base64" => {
+                if !matches!(name, "encode" | "decode") {
+                    self.diag(span, format!("`{owner}` has no function `{name}`"));
+                    return Ty::Error;
+                }
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(
+                        span,
+                        format!("`{owner}.{name}` expects 1 argument, found {}", items.len()),
+                    );
+                    return Ty::Error;
+                }
+                if name == "encode" {
+                    let ty = self.check_expr(items[0], Some(&Ty::Bytes));
+                    self.expect(
+                        items[0].span(),
+                        &Ty::Bytes,
+                        &ty,
+                        &format!(" in `{owner}.encode`"),
+                    );
+                    return Ty::Text(TextType::Utf8);
+                } else {
+                    let text = Ty::Text(TextType::Utf8);
+                    let ty = self.check_expr(items[0], Some(&text));
+                    self.expect(
+                        items[0].span(),
+                        &text,
+                        &ty,
+                        &format!(" in `{owner}.decode`"),
+                    );
+                    return Ty::option(Ty::Bytes);
+                }
+            }
             _ => {}
         }
         Ty::Error
@@ -10784,6 +10820,31 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Unit
             }
+            "some" | "none" | "ok" | "err" => {
+                if items.len() != 1 {
+                    self.diag(span, format!("`expect.{name}` expects 1 argument"));
+                    return Ty::Error;
+                }
+                let ty = self.check_expr(items[0], None);
+                let resolved = self.resolve_deep(&ty);
+                let expected = match name {
+                    "some" | "none" => "Option",
+                    _ => "Result",
+                };
+                match &resolved {
+                    Ty::Option(_) if matches!(name, "some" | "none") => {}
+                    Ty::Result(_, _) if matches!(name, "ok" | "err") => {}
+                    Ty::Error => {}
+                    other => {
+                        let shown = self.display_ty(other);
+                        self.diag(
+                            items[0].span(),
+                            format!("`expect.{name}` needs an `{expected}` value, found `{shown}`"),
+                        );
+                    }
+                }
+                Ty::Unit
+            }
             _ => {
                 self.diag(span, format!("`expect` has no function `{name}`"));
                 Ty::Error
@@ -10853,7 +10914,7 @@ impl<'a> Checker<'a> {
             // canonical `U64` count/index type and return `Utf8`.
             let arity = match name {
                 "len" | "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
-                "parse_int" | "parse_decimal" => 0,
+                "parse_int" | "parse_decimal" | "parse" | "parse_bool" => 0,
                 "byte_len" | "utf16_len" | "lines" => 0,
                 "find" | "repeat" => 1,
                 "split" | "starts_with" | "ends_with" | "contains" => 1,
@@ -10921,6 +10982,29 @@ impl<'a> Checker<'a> {
                 "len" | "byte_len" | "utf16_len" => Ty::Fixed(FixedInt::U64),
                 "chars" | "lines" => Ty::list(this),
                 "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
+                "parse_bool" => Ty::option(Ty::Bool),
+                "parse" => {
+                    let target = expected
+                        .map(|ty| self.resolve_deep(ty))
+                        .and_then(|ty| match ty {
+                            Ty::Option(inner) => match self.resolve_deep(&inner) {
+                                Ty::Fixed(kind) => Some(kind),
+                                _ => None,
+                            },
+                            _ => None,
+                        });
+                    match target {
+                        Some(kind) => Ty::option(Ty::Fixed(kind)),
+                        None => {
+                            self.diag(
+                                span,
+                                "`Utf8.parse` needs a contextual fixed-width integer `Option<T>` target"
+                                    .to_string(),
+                            );
+                            Ty::Error
+                        }
+                    }
+                }
                 "parse_decimal" => {
                     if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {
                         Ty::option(Ty::decimal_fixed(scale, width))
@@ -11418,6 +11502,78 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    "ok_or" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.ok_or` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let result_expected =
+                            expected
+                                .map(|ty| self.resolve_deep(ty))
+                                .and_then(|ty| match ty {
+                                    Ty::Result(ok, err) if self.resolve_deep(&ok) == inner => {
+                                        Some(*err)
+                                    }
+                                    _ => None,
+                                });
+                        let err_ty = self.check_expr(items[0], result_expected.as_ref());
+                        Ty::result(inner, err_ty)
+                    }
+                    "filter" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.filter` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(items[0], &[inner.clone()], "filter")
+                        else {
+                            return Ty::Error;
+                        };
+                        let result = self.resolve_deep(&result);
+                        if !matches!(result, Ty::Bool) {
+                            let shown = self.display_ty(&result);
+                            self.diag(
+                                items[0].span(),
+                                format!(
+                                    "`filter` needs a lambda returning `Bool`, found `{shown}`"
+                                ),
+                            );
+                        }
+                        Ty::option(inner)
+                    }
+                    "or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.or_else` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(items[0], &[], "or_else") else {
+                            return Ty::Error;
+                        };
+                        match self.resolve_deep(&result) {
+                            Ty::Option(got) => {
+                                let _ = self.unify(&inner, &got);
+                                Ty::option(inner)
+                            }
+                            other => {
+                                let shown = self.display_ty(&other);
+                                self.diag(
+                                    items[0].span(),
+                                    format!(
+                                        "`or_else` needs a lambda returning `Option`, found `{shown}`"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
                     _ => {
                         self.diag(span, format!("`Option` has no method `{name}`"));
                         Ty::Error
@@ -11492,6 +11648,62 @@ impl<'a> Checker<'a> {
                                 Ty::Error
                             }
                         }
+                    }
+                    "or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Result.or_else` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(items[0], &[err], "or_else") else {
+                            return Ty::Error;
+                        };
+                        match self.resolve_deep(&result) {
+                            Ty::Result(got_ok, got_err) => {
+                                let _ = self.unify(&ok, &got_ok);
+                                Ty::result(ok.clone(), *got_err)
+                            }
+                            other => {
+                                let shown = self.display_ty(&other);
+                                self.diag(
+                                    items[0].span(),
+                                    format!(
+                                        "`or_else` needs a lambda returning `Result`, found `{shown}`"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
+                    "unwrap_or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(
+                                span,
+                                "`Result.unwrap_or_else` expects 1 argument".to_string(),
+                            );
+                            return Ty::Error;
+                        }
+                        let Some(result) =
+                            self.check_lambda(items[0], &[err.clone()], "unwrap_or_else")
+                        else {
+                            return Ty::Error;
+                        };
+                        let resolved = self.resolve_deep(&result);
+                        if !self.unify(&ok, &resolved) {
+                            let shown = self.display_ty(&resolved);
+                            self.diag(
+                                items[0].span(),
+                                format!(
+                                    "`unwrap_or_else` needs a lambda returning `{ok}`, found `{shown}`"
+                                ),
+                            );
+                        }
+                        ok
                     }
                     _ => {
                         self.diag(span, format!("`Result` has no method `{name}`"));

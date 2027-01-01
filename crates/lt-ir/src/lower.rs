@@ -922,7 +922,7 @@ impl<'a> Lowerer<'a> {
                 };
                 return IrExpr::NewVariant {
                     target: VariantRef::Result,
-                    variant: runtime_tag(result_ty, "Ok"),
+                    variant: "Ok".to_string(),
                     args: vec![comparison],
                     ty: result_ty.clone(),
                 };
@@ -1729,7 +1729,7 @@ impl<'a> Lowerer<'a> {
 
     /// Expected argument types for builtins whose checker calls `expect`.
     /// Lambda slots are omitted: functions are never widened.
-    fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty) -> Vec<Option<Ty>> {
+    fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty, result_ty: &Ty) -> Vec<Option<Ty>> {
         use Builtin::*;
         let one = |ty: Ty| vec![Some(ty)];
         let u64_ty = Ty::Fixed(FixedInt::U64);
@@ -1780,6 +1780,10 @@ impl<'a> Lowerer<'a> {
                 vec![Some(Ty::Text(TextType::Utf8)), Some((**value).clone())]
             }
             (OptionUnwrapOr, Ty::Option(inner)) => one((**inner).clone()),
+            (OptionOkOr, _) => match result_ty {
+                Ty::Result(_, err) => one((**err).clone()),
+                _ => Vec::new(),
+            },
             (ResultUnwrapOr, Ty::Result(ok, _)) => one((**ok).clone()),
             _ => Vec::new(),
         }
@@ -3956,10 +3960,23 @@ impl<'a> Lowerer<'a> {
                         };
                     }
                 }
+                if matches!(&receiver_ty, Ty::Text(TextType::Utf8)) && name == "parse" {
+                    if let Ty::Option(inner) = &ty {
+                        if let Ty::Fixed(kind) = inner.as_ref() {
+                            return IrExpr::Builtin {
+                                kind: Builtin::StrParseFixed(*kind),
+                                receiver: Box::new(receiver),
+                                recv_ty: receiver_ty,
+                                args: Vec::new(),
+                                ty,
+                            };
+                        }
+                    }
+                }
                 if let Some(kind) = Builtin::from_method(&receiver_ty, name) {
                     let first_ty = items.first().map(|item| self.ty_of(item));
                     let lambda_params = kind.lambda_params(&receiver_ty, first_ty.as_ref());
-                    let expected = self.builtin_arg_types(kind, &receiver_ty);
+                    let expected = self.builtin_arg_types(kind, &receiver_ty, &ty);
                     let lowered: Vec<IrExpr> = items
                         .iter()
                         .enumerate()
@@ -4249,6 +4266,37 @@ impl<'a> Lowerer<'a> {
                 return self.comparison_bin(op, items[0], items[1], ty);
             }
         }
+        if pkg == "hex" || pkg == "base64" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() != 1 {
+                self.diag(
+                    span,
+                    format!("`{pkg}.{name}` expects 1 argument, found {}", items.len()),
+                );
+                return IrExpr::Var("undefined".to_string());
+            }
+            let receiver_ty = self.ty_of(items[0]);
+            let receiver = self.expr(items[0]);
+            let kind = match (pkg, name) {
+                ("hex", "encode") => Builtin::HexEncode,
+                ("hex", "decode") => Builtin::HexDecode,
+                ("base64", "encode") => Builtin::Base64Encode,
+                ("base64", "decode") => Builtin::Base64Decode,
+                _ => {
+                    self.diag(span, format!("`{pkg}` has no function `{name}`"));
+                    return IrExpr::Var("undefined".to_string());
+                }
+            };
+            return IrExpr::Builtin {
+                kind,
+                receiver: Box::new(receiver),
+                recv_ty: receiver_ty,
+                args: Vec::new(),
+                ty,
+            };
+        }
         if matches!(
             pkg,
             "str"
@@ -4289,13 +4337,26 @@ impl<'a> Lowerer<'a> {
         };
         let recv_ty = self.ty_of(first);
         let receiver = self.expr(first);
+        if matches!(&recv_ty, Ty::Text(TextType::Utf8)) && name == "parse" {
+            if let Ty::Option(inner) = &ty {
+                if let Ty::Fixed(kind) = inner.as_ref() {
+                    return IrExpr::Builtin {
+                        kind: Builtin::StrParseFixed(*kind),
+                        receiver: Box::new(receiver),
+                        recv_ty,
+                        args: Vec::new(),
+                        ty,
+                    };
+                }
+            }
+        }
         let Some(kind) = Builtin::from_method(&recv_ty, name) else {
             self.unsupported(span, format!("unsupported builtin call `{name}`"));
             return IrExpr::Var("undefined".to_string());
         };
         let first_ty = rest.first().map(|item| self.ty_of(item));
         let lambda_params = kind.lambda_params(&recv_ty, first_ty.as_ref());
-        let expected = self.builtin_arg_types(kind, &recv_ty);
+        let expected = self.builtin_arg_types(kind, &recv_ty, &ty);
         let lowered: Vec<IrExpr> = rest
             .iter()
             .enumerate()

@@ -665,6 +665,8 @@ pub enum Builtin {
     StrChars,
     StrParseInt,
     StrParseDecimal,
+    StrParseBool,
+    StrParseFixed(FixedInt),
     StrByteLen,
     StrUtf16Len,
     StrFind,
@@ -821,6 +823,10 @@ pub enum Builtin {
     BytesGet,
     BytesSlice,
     BytesConcat,
+    HexEncode,
+    HexDecode,
+    Base64Encode,
+    Base64Decode,
     ListLen,
     ListGet,
     ArrayLen,
@@ -882,12 +888,17 @@ pub enum Builtin {
     OptionUnwrapOr,
     OptionMap,
     OptionAndThen,
+    OptionOkOr,
+    OptionFilter,
+    OptionOrElse,
     ResultIsOk,
     ResultIsErr,
     ResultUnwrapOr,
     ResultMap,
     ResultMapErr,
     ResultAndThen,
+    ResultOrElse,
+    ResultUnwrapOrElse,
 }
 
 impl Builtin {
@@ -931,6 +942,7 @@ impl Builtin {
                 | Builtin::StrFind
                 | Builtin::StrLines
                 | Builtin::StrRepeat
+                | Builtin::StrParseFixed(_)
                 | Builtin::JsonNumber
         )
     }
@@ -1034,6 +1046,7 @@ impl Builtin {
                     "chars" => Some(StrChars),
                     "parse_int" => Some(StrParseInt),
                     "parse_decimal" => Some(StrParseDecimal),
+                    "parse_bool" => Some(StrParseBool),
                     "byte_len" => Some(StrByteLen),
                     "utf16_len" => Some(StrUtf16Len),
                     "find" => Some(StrFind),
@@ -1175,12 +1188,17 @@ impl Builtin {
             (Ty::Option(_), "unwrap_or") => OptionUnwrapOr,
             (Ty::Option(_), "map") => OptionMap,
             (Ty::Option(_), "and_then") => OptionAndThen,
+            (Ty::Option(_), "ok_or") => OptionOkOr,
+            (Ty::Option(_), "filter") => OptionFilter,
+            (Ty::Option(_), "or_else") => OptionOrElse,
             (Ty::Result(_, _), "is_ok") => ResultIsOk,
             (Ty::Result(_, _), "is_err") => ResultIsErr,
             (Ty::Result(_, _), "unwrap_or") => ResultUnwrapOr,
             (Ty::Result(_, _), "map") => ResultMap,
             (Ty::Result(_, _), "map_err") => ResultMapErr,
             (Ty::Result(_, _), "and_then") => ResultAndThen,
+            (Ty::Result(_, _), "or_else") => ResultOrElse,
+            (Ty::Result(_, _), "unwrap_or_else") => ResultUnwrapOrElse,
             _ => return None,
         })
     }
@@ -1197,9 +1215,10 @@ impl Builtin {
         Some(match self {
             ListMap | ListFilter | ListAny | ListAll | ListSortBy => vec![inner],
             ListFold => vec![first_arg_ty.cloned().unwrap_or(Ty::Error), inner],
-            OptionMap | OptionAndThen => vec![ok],
+            OptionMap | OptionAndThen | OptionFilter => vec![ok],
+            OptionOrElse => Vec::new(),
             ResultMap | ResultAndThen => vec![ok],
-            ResultMapErr => vec![err],
+            ResultMapErr | ResultOrElse | ResultUnwrapOrElse => vec![err],
             _ => return None,
         })
     }

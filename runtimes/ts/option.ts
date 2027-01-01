@@ -1,6 +1,7 @@
 // Lingua Tungga runtime (option domain).
 import { disp, order } from "./core";
-import type { Opt, VariantMeta } from "./core";
+import type { Opt, Res, VariantMeta } from "./core";
+import { Err, Ok } from "./result";
 
 // --- Option ----------------------------------------------------------------
 const noneDisplay = (value: any): string =>
@@ -60,4 +61,16 @@ export function optAndThen<T, U>(value: Opt<T>, f: (value: T) => Opt<U>): Opt<U>
 
 export function optCopy<T>(value: Opt<T>, copy: (value: T) => T): Opt<T> {
   return value.tag === "some" ? Some(copy(value.values[0])) : None<T>();
+}
+
+export function optOkOr<T, E>(value: Opt<T>, err: E): Res<T, E> {
+  return value.tag === "some" ? Ok<T, E>(value.values[0]) : Err<T, E>(err);
+}
+
+export function optFilter<T>(value: Opt<T>, f: (value: T) => boolean): Opt<T> {
+  return value.tag === "some" && f(value.values[0]) ? value : None<T>();
+}
+
+export function optOrElse<T>(value: Opt<T>, f: () => Opt<T>): Opt<T> {
+  return value.tag === "some" ? value : f();
 }
