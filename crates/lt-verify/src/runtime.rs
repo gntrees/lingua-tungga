@@ -1170,23 +1170,55 @@ fn is_wave1_helper_pair(pkg: &str, name: &str) -> bool {
     )
 }
 
+fn resolves_import_item_to_wave1(
+    pkg: &Package,
+    item: &str,
+    seen: &mut Vec<*const Package>,
+) -> bool {
+    let ptr = pkg as *const Package;
+    if seen.contains(&ptr) {
+        return false;
+    }
+    seen.push(ptr);
+    if pkg.functions.iter().any(|function| function.name == item)
+        || pkg.bindings.iter().any(|binding| binding.name == item)
+    {
+        return false;
+    }
+    let Some((_, dep, original)) = pkg
+        .imported_bindings
+        .iter()
+        .find(|(local, _, _)| local == item)
+    else {
+        return false;
+    };
+    if is_wave1_helper_pair(dep.name.as_str(), original) {
+        return true;
+    }
+    resolves_import_item_to_wave1(dep, original, seen)
+}
+
 /// Wave 1 helper additions are explicitly unsupported in the verifier's
 /// contract/spec evaluator. They must surface as `unknown: unsupported-construct`
 /// instead of being evaluated through the shared interpreter dispatcher or
-/// failing with a misleading arity/runtime error. Resolve package aliases and
-/// selective imports before classifying.
+/// failing with a misleading arity/runtime error. Resolve package aliases,
+/// selective imports, and re-export facades before classifying.
 pub(crate) fn is_unsupported_wave1_module_call(pkg: &Package, parts: &[String]) -> bool {
     match parts {
-        [binding, item] => pkg
-            .imports
-            .iter()
-            .find(|(local, _)| local == binding)
-            .is_some_and(|(_, dep)| is_wave1_helper_pair(dep.name.as_str(), item)),
-        [local] => pkg
-            .imported_bindings
-            .iter()
-            .find(|(name, _, _)| name == local)
-            .is_some_and(|(_, dep, original)| is_wave1_helper_pair(dep.name.as_str(), original)),
+        [binding, item] => {
+            let Some((_, dep)) = pkg.imports.iter().find(|(local, _)| local == binding) else {
+                return false;
+            };
+            if is_wave1_helper_pair(dep.name.as_str(), item) {
+                return true;
+            }
+            let mut seen = Vec::new();
+            resolves_import_item_to_wave1(dep, item, &mut seen)
+        }
+        [local] => {
+            let mut seen = Vec::new();
+            resolves_import_item_to_wave1(pkg, local, &mut seen)
+        }
         _ => false,
     }
 }

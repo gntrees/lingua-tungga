@@ -1497,3 +1497,68 @@ fn solver_method_forms_report_unsupported_construct_before_strings() {
         );
     }
 }
+
+#[test]
+fn wave1_helper_reexports_are_classified_unsupported() {
+    let dir = temp_dir("wave1-reexport");
+    let facade = write(
+        &dir,
+        "facade_pkg.lt",
+        r#"facade_pkg :: package {
+  utf8 { byte_len as byte_size } :: use "std"
+
+  expose { byte_size }
+}
+"#,
+    );
+    let app = write(
+        &dir,
+        "app_pkg.lt",
+        r#"app_pkg :: package {
+  facade_pkg { byte_size as bs } :: use
+
+  item_call :: api (s: Utf8) -> Bool
+    requires true
+    ensures bs(s) == 0
+  { true }
+
+  expose { item_call }
+}
+"#,
+    );
+    let files = parse_files(&[facade, app]).expect("strict wave1 re-export parse");
+    let app_pkg = files
+        .iter()
+        .find(|file| file.pkg.name == "app_pkg")
+        .expect("app package");
+
+    let mut rt = Runtime::new(&app_pkg.pkg);
+    let opts = tier1_options(Some(20), false, "ts");
+    let outcome = verify_contracts(&app_pkg.pkg, &mut rt, "app_pkg.lt", &opts);
+    let ensures: Vec<_> = outcome
+        .obligations
+        .iter()
+        .filter(|o| o.id.contains("#ensures"))
+        .collect();
+    assert_eq!(ensures.len(), 1);
+    for ob in ensures {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+
+    let smt = Verifier::new(&app_pkg.pkg, "app_pkg.lt").verify_all_smts();
+    for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
+        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            ob.id
+        );
+    }
+}
