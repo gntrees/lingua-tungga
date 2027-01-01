@@ -373,7 +373,7 @@ eldoc echo-area rendering itself, as opposed to the string its hook returns.
   25.07.1 and Emacs 30.1 were driven headless as recorded above; no VS Code or
   Zed binary exists on this machine, so their *Verify* lines remain checklists.
 - Helix 25.07 draws an empty hover popup for generic types (`Dict<I64>`,
-  `List<Utf8>`) because it renders hover text as markdown and drops `<!…>` as
+  `List<Utf8>`) because it renders hover text as markdown and drops generic `<...>` text as
   inline HTML. Plain types work. The fix belongs in Helix's hover renderer or
   in a client capability the server can honour without hurting Neovim/Eglot.
 - `lt lsp` analyses the graph reachable from the file the editor opened. A file

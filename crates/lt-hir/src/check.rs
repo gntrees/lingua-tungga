@@ -3234,10 +3234,12 @@ fn check_exposure_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diag
         }
         let self_identity = module_identity(program, module_id);
         for exposure in &module.ast.exposures {
+            let mut seen_ids: Vec<(String, String)> = Vec::new();
+            let mut seen_raw: Vec<(Option<String>, String)> = Vec::new();
             for audience in &exposure.audiences {
-                if audience.dependency.is_some()
-                    && audience_identity(program, module_id, audience) == self_identity
-                {
+                let id = audience_identity(program, module_id, audience);
+                let raw = (audience.dependency.clone(), audience.package.clone());
+                if audience.dependency.is_some() && id == self_identity {
                     gdiag(
                         diagnostics,
                         module_id,
@@ -3248,7 +3250,22 @@ fn check_exposure_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diag
                             audience.package
                         ),
                     );
+                } else if seen_ids.contains(&id) && !seen_raw.contains(&raw) {
+                    gdiag(
+                        diagnostics,
+                        module_id,
+                        &module.source,
+                        audience.span,
+                        format!(
+                            "audience package `{}` is listed more than once",
+                            audience.package
+                        ),
+                    );
                 }
+                if !seen_ids.contains(&id) {
+                    seen_ids.push(id);
+                }
+                seen_raw.push(raw);
             }
         }
         for exposure in &module.ast.exposures {

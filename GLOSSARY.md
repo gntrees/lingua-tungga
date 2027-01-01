@@ -46,7 +46,7 @@ The **Audience** of a declaration's original **Exposure**; a public exposure has
 _Avoid_: propagated visibility, re-export audience
 
 **Originating package**:
-The **Package** that declares an item; a **Re-export** does not change it or transfer ownership.
+The **Package** that declares an item; a **Re-exposure** does not change it or transfer ownership.
 _Avoid_: owner package, source module
 
 **Re-exposure**:

@@ -29,8 +29,12 @@
 (use_item name: (identifier) @variable.import)
 (use_item alias: (identifier) @variable.import)
 (exposure_item name: (identifier) @variable.import)
+(exposure_item name: "in" @variable.import)
+(use_item name: "in" @variable.import)
 (audience_ref dependency: (identifier) @variable.import)
 (audience_ref package: (identifier) @variable.import)
+(audience_ref dependency: "in" @variable.import)
+(audience_ref package: "in" @variable.import)
 
 (struct_declaration name: (identifier) @type)
 (enum_declaration name: (identifier) @type)

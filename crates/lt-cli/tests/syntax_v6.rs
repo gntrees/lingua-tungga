@@ -682,3 +682,95 @@ fn migrate_split_preserves_re_exports() {
     assert!(app.contains("util { value as P } :: use"), "{app}");
     assert!(app.contains("expose { P }"), "{app}");
 }
+
+#[test]
+fn export_named_items_can_be_used_and_aliased() {
+    let dir = temp_dir("export-item-name");
+    std::fs::write(
+        dir.join("a.lt"),
+        "a :: package {\n  export :: () -> I64 { 1 }\n\n  expose { export }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("b.lt"),
+        "b :: package {\n  a { export } :: use\n\n  read :: () -> I64 { export() }\n\n  expose { read }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("c.lt"),
+        "c :: package {\n  a { export as e } :: use\n\n  read :: () -> I64 { e() }\n\n  expose { read }\n}\n",
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = run_check(&dir, "b.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let (ok, stdout, stderr) = run_check(&dir, "c.lt");
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+}
+
+#[test]
+fn expose_audiences_allow_newlines_and_formatter_wraps_long_lists() {
+    let source = "m :: package {\n  A :: struct { x: I64 }\n\n  expose { A } to\n    billing,\n    wallet/audit\n}\n";
+    let (ok, stdout, stderr) = check_source("expose-newline-audience", source);
+    assert!(ok, "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    let dir = temp_dir("expose-wrap-audiences");
+    let file = dir.join("main.lt");
+    let audiences = [
+        "alpha_package",
+        "beta_package",
+        "gamma_package",
+        "delta_package",
+        "epsilon_package",
+        "zeta_package",
+        "eta_package",
+        "theta_package",
+    ];
+    std::fs::write(
+        &file,
+        format!(
+            "m :: package {{\n  A :: struct {{ x: I64 }}\n\n  expose {{ A }} to {}\n}}\n",
+            audiences.join(", ")
+        ),
+    )
+    .unwrap();
+    let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let formatted = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        formatted.contains("  } to\n    alpha_package,\n"),
+        "{formatted}"
+    );
+    assert!(formatted.ends_with("    zeta_package\n}\n"), "{formatted}");
+    let check = Command::new(bin())
+        .arg("fmt")
+        .arg("--check")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
+}
+
+#[test]
+fn duplicate_audience_is_rejected_across_shorthand_and_qualified_spelling() {
+    let dir = temp_dir("duplicate-audience-identity");
+    std::fs::create_dir_all(dir.join("dep")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\ndep = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("dep/lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("dep/a.lt"),
+        "a :: package {\n  x :: () -> I64 { 1 }\n\n  expose { x } to rootapp, b, dep/b\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("rootapp.lt"),
+        "rootapp :: package {\n  a { x } :: use \"dep\"\n\n  read :: () -> I64 { x() }\n\n  expose { read }\n}\n",
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_check(&dir, "rootapp.lt");
+    assert!(!ok);
+    assert!(stderr.contains("listed more than once"), "{stderr}");
+}

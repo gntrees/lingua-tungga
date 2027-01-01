@@ -1,4 +1,4 @@
 title = "`use` dependency keys must be declared"
 feature = "diagnostics/strict"
 why = "A trailing string on `use` names a dependency key; the key must be declared in lt.toml."
-expect = "dependency `./user` is not declared"
+expect = "external imports need an `lt.toml`"

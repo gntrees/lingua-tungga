@@ -785,7 +785,16 @@ impl<'a> Parser<'a> {
                     }
                     let before = self.pos;
                     let item_start = self.peek().span.start;
-                    if self.at_contextual("export") {
+                    let legacy_item_export = self.at_contextual("export")
+                        && !matches!(
+                            self.peek_at(1).kind,
+                            TokenKind::RBrace
+                                | TokenKind::Comma
+                                | TokenKind::ColonColon
+                                | TokenKind::ColonEq
+                        )
+                        && !is_contextual_word(&self.peek_at(1).kind, "as");
+                    if legacy_item_export {
                         let token = self.bump();
                         self.error(
                             "per-item `export` was removed; import the binding with `use` and list it in the trailing `expose { ... }` block"
@@ -1186,13 +1195,15 @@ impl<'a> Parser<'a> {
             );
         }
         let mut audiences = Vec::new();
-        if self.at_contextual("to") && self.peek().line == close.line {
-            let to_token = self.bump();
+        let to_follows = self.at_contextual("to")
+            && !matches!(
+                self.peek_at(1).kind,
+                TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
+            );
+        if to_follows {
+            self.bump(); // `to`
             loop {
-                if self.at_eof()
-                    || self.peek().line != to_token.line
-                    || !is_soft_name_token(&self.peek().kind)
-                {
+                if self.at_eof() || !is_soft_name_token(&self.peek().kind) {
                     self.error_here("expected an audience package after `to`");
                     break;
                 }
@@ -1214,7 +1225,7 @@ impl<'a> Parser<'a> {
                     span: Span::new(audience_start, self.last_end),
                 });
                 if self.eat(&TokenKind::Comma).is_some() {
-                    if self.at_eof() || self.peek().line != to_token.line {
+                    if self.at_eof() || !is_soft_name_token(&self.peek().kind) {
                         self.error_here("expected an audience package after `,` in a `to` list");
                         break;
                     }

@@ -76,15 +76,18 @@ module.exports = grammar({
     use_items: ($) =>
       seq(
         "{",
-        optional(seq($.use_item, repeat(seq(",", $.use_item)))),
+        $.use_item,
+        repeat(seq(",", $.use_item)),
         "}",
       ),
 
     use_item: ($) =>
       seq(
-        field("name", choice($.identifier, "true", "false")),
+        field("name", choice($.soft_name, "true", "false")),
         optional(seq("as", field("alias", $.identifier))),
       ),
+
+    soft_name: ($) => choice($.identifier, "in"),
 
     // --------------------------------------------------------- exposures
     // Trailing visibility block at the end of a package/native block:
@@ -94,17 +97,19 @@ module.exports = grammar({
       seq(
         "expose",
         "{",
-        commaSep($.exposure_item),
+        $.exposure_item,
+        repeat(seq(",", $.exposure_item)),
+        optional(","),
         "}",
-        optional(seq("to", commaSep1($.audience_ref))),
+        optional(seq("to", $.audience_ref, repeat(seq(",", $.audience_ref)))),
       ),
 
-    exposure_item: ($) => field("name", $.identifier),
+    exposure_item: ($) => field("name", $.soft_name),
 
     audience_ref: ($) =>
       choice(
-        seq(field("dependency", $.identifier), "/", field("package", $.identifier)),
-        field("package", $.identifier),
+        seq(field("dependency", $.soft_name), "/", field("package", $.soft_name)),
+        field("package", $.soft_name),
       ),
 
     // --------------------------------------------------------------- packages

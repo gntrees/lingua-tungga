@@ -2103,10 +2103,6 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
             "per-item `export` was removed",
         ),
         (
-            "a :: package {\n  list { export } :: use \"std\"\n}\n",
-            "needs a name",
-        ),
-        (
             "a :: package {\n  list { } :: use \"std\"\n}\n",
             "empty import list",
         ),
@@ -2118,6 +2114,11 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
             out.diagnostics
         );
     }
+    let file = parse_ok("a :: package {\n  list { export, export as e } :: use \"std\"\n}\n");
+    let imports = &file.packages[0].imports;
+    assert_eq!(imports[0].items[0].name, "export");
+    assert_eq!(imports[0].items[1].name, "export");
+    assert_eq!(imports[0].items[1].alias.as_deref(), Some("e"));
 }
 
 #[test]

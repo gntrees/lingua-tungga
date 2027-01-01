@@ -962,17 +962,17 @@ impl Formatter<'_> {
                 audience.package.as_str(),
             )
         });
-        let suffix = if audiences.is_empty() {
+        let rendered_audiences: Vec<String> = audiences
+            .iter()
+            .map(|audience| match &audience.dependency {
+                Some(dependency) => format!("{dependency}/{}", audience.package),
+                None => audience.package.clone(),
+            })
+            .collect();
+        let suffix = if rendered_audiences.is_empty() {
             String::new()
         } else {
-            let rendered: Vec<String> = audiences
-                .iter()
-                .map(|audience| match &audience.dependency {
-                    Some(dependency) => format!("{dependency}/{}", audience.package),
-                    None => audience.package.clone(),
-                })
-                .collect();
-            format!(" to {}", rendered.join(", "))
+            format!(" to {}", rendered_audiences.join(", "))
         };
         let single = format!("expose {{ {} }}{suffix}", names.join(", "));
         if fits_at(indent, &single) {
@@ -986,7 +986,20 @@ impl Formatter<'_> {
         }
         out.push_str(&pad(indent));
         out.push('}');
-        out.push_str(&suffix);
+        if !suffix.is_empty() {
+            if fits_at(indent, &format!("}}{suffix}")) {
+                out.push_str(&suffix);
+            } else {
+                out.push_str(" to\n");
+                for (index, audience) in rendered_audiences.iter().enumerate() {
+                    out.push_str(&pad(indent + 1));
+                    out.push_str(audience);
+                    if index + 1 < rendered_audiences.len() {
+                        out.push_str(",\n");
+                    }
+                }
+            }
+        }
         out
     }
 
