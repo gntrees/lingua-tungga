@@ -27,8 +27,8 @@ code; **opinion** = author recommendation; **speculation** = not verified.
   small, human-readable, comment-friendly, statically parseable data manifest
   for package/dependency metadata, with executable build logic kept in a
   separate, explicit escape hatch. Primary rationale: TOML's own goals and
-  comparison with JSON/YAML/INI (comments, unambiguous hash mapping, easy
-  parsing), and PEP 518's explicit TOML choice ("human-usable", flexible,
+  comparison with JSON, YAML, and legacy key-value formats (comments,
+  unambiguous hash mapping, easy parsing), and PEP 518's explicit TOML choice ("human-usable", flexible,
   standardized, "not overly complex" unlike YAML).
 - **Profiles, explicit inheritance, defaults, and overrides are the common
   structural pattern**, not executable config: Cargo profiles (`inherits`,
@@ -191,8 +191,9 @@ Facts:
   (unlike JSON), ... flexible enough (unlike configparser), stems from a
   standard (also unlike configparser), and ... not overly complex (unlike
   YAML)" ([PEP 518 §Specification (File Format)](https://peps.python.org/pep-0518/#file-format)).
-- **tox** supports TOML and deprecated INI, with discovery precedence across
-  `tox.ini`, `setup.cfg`, `pyproject.toml` (`[tool.tox]`), and `tox.toml`
+- **tox** supports TOML and a deprecated key-value format, with discovery
+  precedence across its legacy config file, `setup.cfg`, `pyproject.toml`
+  (`[tool.tox]`), and `tox.toml`
   ([tox Docs: Configuration §Discovery and file types, §tox.toml](https://tox.wiki/en/latest/reference/config.html)).
 - **nox** is executable Python: it looks for `noxfile.py` by default and
   defines sessions with Python functions and `@nox.session`
@@ -270,7 +271,8 @@ Notes on format pitfalls from primary specs:
   surface area.
 - **TOML:** explicitly "not intended for serializing arbitrary data
   structures"; top-level must be a table; unlike JSON it allows comments,
-  unlike YAML it keeps simpler syntax, and unlike INI it has a standard and
+  unlike YAML it keeps simpler syntax, and unlike legacy key-value formats it
+  has a standard and
   handles nesting
   ([TOML README §Objectives, §Comparison with Other Formats](https://github.com/toml-lang/toml#objectives)).
 
