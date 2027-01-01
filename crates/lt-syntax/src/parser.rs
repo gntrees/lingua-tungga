@@ -391,8 +391,8 @@ impl<'a> Parser<'a> {
         self.bracket_depth > 0 || line == self.last_end_line
     }
 
-    /// Binding, destructuring, and assignment values start on the same line as
-    /// their operator; a newline there starts a new statement.
+    /// Binding, destructuring, and assignment values must start on the same
+    /// line as their operator.
     fn require_same_line(&mut self, op: &str) {
         if !self.at_eof() && self.peek().line != self.last_end_line {
             let token = self.peek().clone();
@@ -1584,10 +1584,10 @@ impl<'a> Parser<'a> {
     }
 
     /// Package-scope definition operator: `::` only. `:=` is only for locals.
-    fn expect_package_def_op(&mut self) {
+    fn expect_package_def_op(&mut self) -> Option<&'static str> {
         if self.at(&TokenKind::ColonColon) {
             self.bump();
-            return;
+            return Some("::");
         }
         if self.at(&TokenKind::ColonEq) {
             let next_is_use = matches!(self.peek_at(1).kind, TokenKind::Use)
@@ -1598,7 +1598,7 @@ impl<'a> Parser<'a> {
                 "`:=` is only allowed for local declarations; package items are immutable, use `::`"
             });
             self.bump();
-            return;
+            return Some(":=");
         }
         let token = self.peek().clone();
         self.error(
@@ -1607,6 +1607,7 @@ impl<'a> Parser<'a> {
             token.line,
             token.col,
         );
+        None
     }
 
     fn parse_rhs_contract_modifiers(
@@ -1921,7 +1922,7 @@ impl<'a> Parser<'a> {
                     None
                 }
             } else {
-                self.expect_package_def_op();
+                let def_op = self.expect_package_def_op();
                 self.parse_rhs_contract_modifiers(
                     &mut is_api,
                     &mut api_explicit,
@@ -1939,7 +1940,9 @@ impl<'a> Parser<'a> {
                         "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
                     );
                 }
-                self.require_same_line("::");
+                if let Some(op) = def_op {
+                    self.require_same_line(op);
+                }
                 Some(self.parse_expr()?)
             };
             return Some(PackageItem::Binding(BindingDecl {
@@ -1951,7 +1954,7 @@ impl<'a> Parser<'a> {
             }));
         }
 
-        self.expect_package_def_op();
+        let def_op = self.expect_package_def_op();
         self.parse_rhs_contract_modifiers(
             &mut is_api,
             &mut api_explicit,
@@ -2176,7 +2179,9 @@ impl<'a> Parser<'a> {
                 "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
             );
         }
-        self.require_same_line("::");
+        if let Some(op) = def_op {
+            self.require_same_line(op);
+        }
         let value = self.parse_expr()?;
         if is_native {
             let (line, col) = self.position(name_span.start);

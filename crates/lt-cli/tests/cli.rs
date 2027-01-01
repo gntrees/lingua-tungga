@@ -135,7 +135,7 @@ fn check_accepts_multiline_postfix_continuations() {
     let file = dir.join("postfix.lt");
     std::fs::write(
         &file,
-        "a :: package {\n  list { List } :: use \"std\"\n  f :: (xs: List<I64>, maybe: Option<I64>) -> Option<I64> {\n    n :: xs\n      .len()\n    Some(maybe\n      ?)\n  }\n}\n",
+        "a :: package {\n  list { List } :: use \"std\"\n  f :: (xs: List<I64>, maybe: Option<I64>) -> Option<I64> {\n    n :: xs\n      .len()\n    m := maybe\n      ?\n    Some(if n == 0 { 0 } else { m })\n  }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -166,6 +166,14 @@ fn check_rejects_newline_before_binding_or_assignment_value() {
         (
             "destructure.lt",
             "a :: package {\n  P :: struct { x: I64 }\n  f :: (p: P) -> I64 {\n    P { x } ::\n      p\n    x\n  }\n}\n",
+        ),
+        (
+            "destructure_mutable.lt",
+            "a :: package {\n  P :: struct { x: I64 }\n  f :: (p: P) -> I64 {\n    P { x } :=\n      p\n    x\n  }\n}\n",
+        ),
+        (
+            "comment_before_value.lt",
+            "a :: package {\n  VALUE :: // note\n    1\n}\n",
         ),
         (
             "local_typed.lt",
