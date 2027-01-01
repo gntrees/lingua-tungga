@@ -119,7 +119,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
         IrPattern::Struct { fields, .. } => {
             fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
         }
-        IrPattern::Variant { .. } => false,
+        IrPattern::Variant { .. } | IrPattern::Literal { .. } => false,
     }
 }
 
@@ -131,7 +131,7 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
             .map(|(_, _, pattern)| pattern_depth(pattern))
             .max()
             .unwrap_or(0),
-        _ => 0,
+        IrPattern::Literal { .. } | IrPattern::Wildcard | IrPattern::Binding { .. } => 0,
     }
 }
 
@@ -3055,8 +3055,8 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     IrPattern::Wildcard => {}
-                    IrPattern::Struct { .. } => {
-                        unreachable!("simple match arm cannot be a struct")
+                    IrPattern::Struct { .. } | IrPattern::Literal { .. } => {
+                        unreachable!("simple match arm cannot be a struct or literal")
                     }
                 }
                 lines.extend(self.block_lines(&arm.body, body_level, tail));
@@ -3171,6 +3171,37 @@ impl<'a> Emitter<'a> {
                     if !scope.uses(name) {
                         lines.push(format!("{}_ = {}", indent(level + 1), local));
                     }
+                    if let Some(guard) = &arm.guard {
+                        let frag = self.expr(guard, level + 2);
+                        lines.extend(frag.prelude);
+                        lines.push(format!("{}if {} {{", indent(level + 2), frag.code));
+                        lines.extend(self.block_lines(&arm.body, level + 3, tail));
+                        if !matches!(tail, Tail::Return) {
+                            lines.push(format!("{}{done} = true", indent(level + 3)));
+                        }
+                        lines.push(format!("{}}}", indent(level + 2)));
+                    } else {
+                        lines.extend(self.block_lines(&arm.body, level + 2, tail));
+                        if !matches!(tail, Tail::Return) {
+                            lines.push(format!("{}{done} = true", indent(level + 2)));
+                        }
+                    }
+                    lines.push(format!("{pad}}}"));
+                }
+                IrPattern::Literal { value: lit, ty } => {
+                    let lit_frag = self.expr(lit, level);
+                    let code = if go_scalar_eq(&Some(ty.clone())) {
+                        format!("({binding} == {})", lit_frag.code)
+                    } else {
+                        format!("lt.Eq({binding}, {})", lit_frag.code)
+                    };
+                    lines.push(format!("{pad}if !{done} && {code} {{"));
+                    lines.extend(
+                        lit_frag
+                            .prelude
+                            .into_iter()
+                            .map(|line| format!("{}{line}", indent(level + 1))),
+                    );
                     if let Some(guard) = &arm.guard {
                         let frag = self.expr(guard, level + 2);
                         lines.extend(frag.prelude);
@@ -3306,6 +3337,29 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 lines.extend(inner);
+                lines.push(format!("{pad}}}"));
+                lines
+            }
+            IrPattern::Literal { value: lit, ty } => {
+                let lit_frag = self.expr(lit, level);
+                let scrutinee = if from_any {
+                    self.cast(ty, value)
+                } else {
+                    value.to_string()
+                };
+                let code = if go_scalar_eq(&Some(ty.clone())) {
+                    format!("({scrutinee} == {})", lit_frag.code)
+                } else {
+                    format!("lt.Eq({scrutinee}, {})", lit_frag.code)
+                };
+                let mut lines = vec![format!("{pad}if {code} {{")];
+                lines.extend(
+                    lit_frag
+                        .prelude
+                        .into_iter()
+                        .map(|line| format!("{}{line}", indent(level + 1))),
+                );
+                lines.extend(core);
                 lines.push(format!("{pad}}}"));
                 lines
             }
@@ -4902,7 +4956,7 @@ fn pattern_binds(pattern: &IrPattern, name: &str) -> bool {
             .iter()
             .any(|(_, _, pattern)| pattern_binds(pattern, name)),
         IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_binds(arg, name)),
-        IrPattern::Wildcard => false,
+        IrPattern::Literal { .. } | IrPattern::Wildcard => false,
     }
 }
 

@@ -742,7 +742,7 @@ impl<'a> Emitter<'a> {
                     self.declare_pattern(field);
                 }
             }
-            IrPattern::Wildcard => {}
+            IrPattern::Literal { .. } | IrPattern::Wildcard => {}
         }
     }
 
@@ -2888,8 +2888,8 @@ impl<'a> Emitter<'a> {
                             inner,
                         );
                     }
-                    IrPattern::Struct { .. } => {
-                        unreachable!("a simple match arm cannot be a struct")
+                    IrPattern::Struct { .. } | IrPattern::Literal { .. } => {
+                        unreachable!("a simple match arm cannot be a struct or literal")
                     }
                 }
                 lines.extend(inner);
@@ -2972,11 +2972,29 @@ impl<'a> Emitter<'a> {
                         inner,
                     );
                 }
-                IrPattern::Binding { .. } | IrPattern::Wildcard => {}
+                IrPattern::Binding { .. } | IrPattern::Wildcard | IrPattern::Literal { .. } => {}
             }
             let condition = match &arm.pattern {
                 IrPattern::Variant { variant, .. } => {
                     format!("!{done} && {binding}.tag === {}", quote(variant))
+                }
+                IrPattern::Literal { value: lit, ty } => {
+                    let lit_code = self.expr(lit, level).code;
+                    let equal = if matches!(
+                        ty,
+                        Ty::Bool
+                            | Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                            | Ty::Str
+                            | Ty::Text(_)
+                    ) {
+                        format!("{binding} === {lit_code}")
+                    } else {
+                        format!("lt.eq({binding}, {lit_code})")
+                    };
+                    format!("!{done} && {equal}")
                 }
                 _ => format!("!{done}"),
             };
@@ -3070,6 +3088,27 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 lines.extend(inner);
+                lines.push(format!("{pad}}}"));
+                lines
+            }
+            IrPattern::Literal { value: lit, ty } => {
+                let lit_code = self.expr(lit, level).code;
+                let equal = if matches!(
+                    ty,
+                    Ty::Bool
+                        | Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                        | Ty::Str
+                        | Ty::Text(_)
+                ) {
+                    format!("{value} === {lit_code}")
+                } else {
+                    format!("lt.eq({value}, {lit_code})")
+                };
+                let mut lines = vec![format!("{pad}if ({equal}) {{")];
+                lines.extend(core);
                 lines.push(format!("{pad}}}"));
                 lines
             }

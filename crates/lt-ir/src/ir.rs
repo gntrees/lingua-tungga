@@ -625,6 +625,12 @@ pub enum IrPattern {
         /// Payload patterns, positionally. A `Binding` here binds one payload.
         args: Vec<IrPattern>,
     },
+    /// A literal value pattern; `value` is one of the literal `IrExpr` forms
+    /// and `ty` is the scrutinee type used for equality and range rules.
+    Literal {
+        value: IrExpr,
+        ty: Ty,
+    },
 }
 
 impl IrPattern {
@@ -638,7 +644,7 @@ impl IrPattern {
             IrPattern::Variant { args, .. } => args
                 .iter()
                 .all(|arg| matches!(arg, IrPattern::Wildcard | IrPattern::Binding { .. })),
-            IrPattern::Struct { .. } => false,
+            IrPattern::Struct { .. } | IrPattern::Literal { .. } => false,
         }
     }
 }

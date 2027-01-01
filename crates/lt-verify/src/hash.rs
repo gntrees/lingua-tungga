@@ -359,6 +359,11 @@ fn put_pattern(out: &mut String, pattern: &Pattern) {
     match pattern {
         Pattern::Wildcard => out.push_str("(p-wild)"),
         Pattern::NoneLit => out.push_str("(p-none)"),
+        Pattern::Literal(expr) => {
+            out.push_str("(p-lit ");
+            put_expr(out, expr);
+            out.push(')');
+        }
         Pattern::Struct { path, fields } => {
             out.push_str("(p-struct (");
             for (i, p) in path.iter().enumerate() {

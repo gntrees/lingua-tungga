@@ -2553,3 +2553,40 @@ fn type_alias_rejects_api_modifiers() {
         );
     }
 }
+
+#[test]
+fn literal_patterns_parse_and_format() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  pick :: (x: I64) -> Utf8 {
+    match x {
+      true => "t"
+      -5 => "neg"
+      0x10 => "hex"
+      1.50 => "dec"
+      "hi" => "str"
+      b"\x00\xff" => "bytes"
+      _ => "other"
+    }
+  }
+
+  expose { pick }
+}
+"#,
+    );
+    let formatted = format_file(&file);
+    for needle in [
+        "true => \"t\"",
+        "-5 => \"neg\"",
+        "0x10 => \"hex\"",
+        "1.50 => \"dec\"",
+        "\"hi\" => \"str\"",
+        "b\"\\x00\\xff\" => \"bytes\"",
+    ] {
+        assert!(
+            formatted.contains(needle),
+            "missing {needle:?}:\n{formatted}"
+        );
+    }
+}

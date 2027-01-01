@@ -106,6 +106,7 @@ pub enum MatchBody {
 pub enum Pattern {
     Wildcard,
     NoneLit,
+    Literal(Box<Expr>),
     Struct {
         path: Vec<String>,
         fields: Vec<(String, Pattern)>,

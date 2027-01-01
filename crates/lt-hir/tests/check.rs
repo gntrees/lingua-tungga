@@ -5702,3 +5702,189 @@ fn type_alias_follows_exposure_and_re_exposure() {
     ];
     assert_ok(&exported, "c.lt");
 }
+
+#[test]
+fn literal_pattern_bool_exhaustiveness_and_guards() {
+    let ok = r#"
+label :: (b: Bool) -> Utf8 {
+  match b {
+    true => "yes"
+    false => "no"
+  }
+}
+
+expose { label }
+"#;
+    assert_ok(&one("lit_bool_ok", ok), "lit_bool_ok.lt");
+
+    let missing = r#"
+label :: (b: Bool) -> Utf8 {
+  match b {
+    true => "yes"
+  }
+}
+
+expose { label }
+"#;
+    assert_has(
+        &one("lit_bool_missing", missing),
+        "lit_bool_missing.lt",
+        "not exhaustive",
+    );
+
+    let guarded = r#"
+label :: (b: Bool, flag: Bool) -> Utf8 {
+  match b {
+    true if flag => "yes"
+    false => "no"
+  }
+}
+
+expose { label }
+"#;
+    assert_has(
+        &one("lit_bool_guarded", guarded),
+        "lit_bool_guarded.lt",
+        "not exhaustive",
+    );
+}
+
+#[test]
+fn literal_patterns_are_contextually_typed_and_checked() {
+    let ok = r#"
+pick :: (n: I8) -> Utf8 {
+  match n {
+    -128 => "min"
+    -1 => "neg"
+    0 => "zero"
+    127 => "max"
+    _ => "other"
+  }
+}
+
+money :: (d: Decimal<2, I64>) -> Utf8 {
+  match d {
+    1.50 => "one-fifty"
+    -0.25 => "neg"
+    _ => "other"
+  }
+}
+
+bytes_kind :: (b: Bytes) -> Utf8 {
+  match b {
+    b"\x00\xff" => "magic"
+    _ => "other"
+  }
+}
+
+text_kind :: (s: Utf8) -> Utf8 {
+  match s {
+    "hello" => "greeting"
+    _ => "other"
+  }
+}
+
+expose { pick, money, bytes_kind, text_kind }
+"#;
+    assert_ok(&one("lit_typed_ok", ok), "lit_typed_ok.lt");
+
+    let out_of_range = r#"
+pick :: (n: U8) -> Utf8 {
+  match n {
+    256 => "bad"
+    _ => "ok"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_range", out_of_range),
+        "lit_range.lt",
+        "does not fit in `U8`",
+    );
+
+    let mismatch = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    "text" => "bad"
+    _ => "ok"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_mismatch", mismatch),
+        "lit_mismatch.lt",
+        "cannot match",
+    );
+
+    let decimal_scale = r#"
+money :: (d: Decimal<2, I64>) -> Utf8 {
+  match d {
+    1.505 => "bad"
+    _ => "ok"
+  }
+}
+
+expose { money }
+"#;
+    assert_has(
+        &one("lit_decimal_scale", decimal_scale),
+        "lit_decimal_scale.lt",
+        "scale",
+    );
+}
+
+#[test]
+fn literal_patterns_reject_duplicates_and_unreachable_arms() {
+    let duplicate = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    1 => "one"
+    1 => "uno"
+    _ => "other"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_duplicate", duplicate),
+        "lit_duplicate.lt",
+        "duplicate literal pattern",
+    );
+
+    let unreachable = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    _ => "other"
+    1 => "one"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_unreachable", unreachable),
+        "lit_unreachable.lt",
+        "unreachable",
+    );
+
+    let or_duplicate = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    1 | 1 => "one"
+    _ => "other"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_or_duplicate", or_duplicate),
+        "lit_or_duplicate.lt",
+        "duplicate literal pattern",
+    );
+}

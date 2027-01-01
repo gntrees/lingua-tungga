@@ -4486,7 +4486,9 @@ impl IdentScan {
 
     fn pattern(&mut self, pattern: &ast::Pattern, names: &mut Vec<String>) {
         match pattern {
-            ast::Pattern::Wildcard { .. } | ast::Pattern::NoneLit { .. } => {}
+            ast::Pattern::Wildcard { .. }
+            | ast::Pattern::NoneLit { .. }
+            | ast::Pattern::Literal { .. } => {}
             ast::Pattern::Or { patterns, .. } => {
                 for pattern in patterns {
                     self.pattern(pattern, names);
@@ -7376,6 +7378,10 @@ impl<'a> Checker<'a> {
 
     fn constructors_of(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match self.resolve_deep(ty) {
+            Ty::Bool => Some(vec![
+                ("true".to_string(), Vec::new()),
+                ("false".to_string(), Vec::new()),
+            ]),
             Ty::Option(inner) => Some(vec![
                 ("Some".to_string(), vec![*inner]),
                 ("None".to_string(), Vec::new()),
@@ -7432,6 +7438,18 @@ impl<'a> Checker<'a> {
         match pattern {
             Pattern::Wildcard { .. } => vec![ExPat::Wild],
             Pattern::NoneLit { .. } => vec![ExPat::Ctor("None".to_string(), Vec::new())],
+            Pattern::Literal { value, .. } => match value.as_ref() {
+                ast::Expr::Bool { value, .. } => {
+                    vec![ExPat::Ctor(value.to_string(), Vec::new())]
+                }
+                _ => vec![ExPat::Ctor(
+                    format!(
+                        "__lit:{}",
+                        literal_pattern_key(value, &self.resolve_deep(ty)).unwrap_or_default()
+                    ),
+                    Vec::new(),
+                )],
+            },
             Pattern::Or { patterns, .. } => patterns
                 .iter()
                 .flat_map(|inner| self.normalize_patterns(inner, ty))
@@ -7609,15 +7627,19 @@ impl<'a> Checker<'a> {
 
         let variants = self.variants_of(&scrutinee_ty);
         if variants.is_none() {
-            // A struct can still be matched with field patterns; anything else
-            // has nothing to dispatch on.
-            let structural = matches!(scrutinee_ty, Ty::Named(..))
+            // A struct can still be matched with field patterns, and a scalar
+            // with literal patterns; anything else has nothing to dispatch on.
+            let has_literal = arms
+                .iter()
+                .any(|arm| pattern_contains_literal(&arm.pattern));
+            let structural = (matches!(scrutinee_ty, Ty::Named(..))
                 && arms.iter().all(|arm| {
                     matches!(
                         arm.pattern,
                         Pattern::Struct { .. } | Pattern::Variant { .. } | Pattern::Wildcard { .. }
                     )
-                });
+                }))
+                || has_literal;
             if !structural {
                 let shown = self.display_ty(&scrutinee_ty);
                 self.diag(
@@ -7629,18 +7651,41 @@ impl<'a> Checker<'a> {
         }
         let mut unguarded_patterns: Vec<Pattern> = Vec::new();
         let mut result: Option<Ty> = None;
+        let mut seen_literals: HashMap<String, Span> = HashMap::new();
+        let mut saw_irrefutable = false;
 
         for arm in arms {
+            for (literal, literal_span) in literal_pattern_alternatives(&arm.pattern) {
+                if let Some(key) = literal_pattern_key(literal, &scrutinee_ty) {
+                    if seen_literals.contains_key(&key) {
+                        self.diag(
+                            literal_span,
+                            "duplicate literal pattern in this `match`".to_string(),
+                        );
+                    } else {
+                        seen_literals.insert(key, literal_span);
+                    }
+                }
+                if saw_irrefutable {
+                    self.diag(
+                        literal_span,
+                        "match arm is unreachable after an earlier irrefutable pattern".to_string(),
+                    );
+                }
+            }
             // A guarded arm cannot close the match: the guard may be false.
             let mut ignored_covered: Vec<String> = Vec::new();
             let mut bindings = Vec::new();
-            let _ = self.bind_pattern(
+            let irrefutable = self.bind_pattern(
                 &arm.pattern,
                 &scrutinee_ty,
                 &mut bindings,
                 &mut ignored_covered,
             );
             if arm.guard.is_none() {
+                if irrefutable {
+                    saw_irrefutable = true;
+                }
                 unguarded_patterns.push(arm.pattern.clone());
             }
 
@@ -7710,6 +7755,87 @@ impl<'a> Checker<'a> {
         }
 
         result.unwrap_or_else(|| expected.cloned().unwrap_or(Ty::Unit))
+    }
+
+    fn check_literal_pattern(&mut self, expr: &ast::Expr, ty: &Ty, span: Span) {
+        let resolved = self.resolve_deep(ty);
+        if resolved.is_error() {
+            return;
+        }
+        let mismatch = |checker: &mut Self, expected: &str| {
+            let shown = checker.display_ty(&resolved);
+            checker.diag(
+                span,
+                format!("literal pattern of type `{expected}` cannot match `{shown}`"),
+            );
+        };
+        match expr {
+            ast::Expr::Bool { .. } => {
+                if !matches!(resolved, Ty::Bool) {
+                    mismatch(self, "Bool");
+                }
+            }
+            ast::Expr::Int { raw, .. } => match resolved {
+                Ty::Fixed(kind) => {
+                    if let Err(message) = kind.parse_literal(raw, false) {
+                        self.diag(span, message);
+                    }
+                }
+                _ => mismatch(self, "fixed-width integer"),
+            },
+            ast::Expr::Unary {
+                op: UnOp::Neg,
+                value,
+                ..
+            } => match value.as_ref() {
+                ast::Expr::Int { raw, .. } => match resolved {
+                    Ty::Fixed(kind) => {
+                        if let Err(message) = kind.parse_literal(raw, true) {
+                            self.diag(span, message);
+                        }
+                    }
+                    _ => mismatch(self, "fixed-width integer"),
+                },
+                ast::Expr::Decimal { raw, .. } => match resolved {
+                    Ty::DecimalFixed { scale, width } => {
+                        if let Err(message) = parse_decimal_literal_for(raw, true, scale, width) {
+                            self.diag(span, message);
+                        }
+                    }
+                    Ty::Decimal => {
+                        if let Err(message) = parse_signed_decimal_literal(raw, true) {
+                            self.diag(span, message);
+                        }
+                    }
+                    _ => mismatch(self, "Decimal"),
+                },
+                _ => self.diag(span, "expected a literal pattern".to_string()),
+            },
+            ast::Expr::Decimal { raw, .. } => match resolved {
+                Ty::DecimalFixed { scale, width } => {
+                    if let Err(message) = parse_decimal_literal_for(raw, false, scale, width) {
+                        self.diag(span, message);
+                    }
+                }
+                Ty::Decimal => {
+                    if let Err(message) = parse_signed_decimal_literal(raw, false) {
+                        self.diag(span, message);
+                    }
+                }
+                _ => mismatch(self, "Decimal"),
+            },
+            ast::Expr::Str { .. } => {
+                if !matches!(resolved, Ty::Text(TextType::Utf8) | Ty::Str) {
+                    mismatch(self, "Utf8");
+                }
+            }
+            ast::Expr::Bytes { .. } => {
+                if !matches!(resolved, Ty::Bytes) {
+                    mismatch(self, "Bytes");
+                }
+            }
+            _ => self.diag(span, "expected a literal pattern".to_string()),
+        }
     }
 
     /// Bind a pattern, returning true when it is a catch-all.
@@ -7792,6 +7918,10 @@ impl<'a> Checker<'a> {
             }
             Pattern::NoneLit { .. } => {
                 covered.push("None".to_string());
+                false
+            }
+            Pattern::Literal { value, span } => {
+                self.check_literal_pattern(value, ty, *span);
                 false
             }
             Pattern::Variant { path, args, span } => {
@@ -11795,5 +11925,92 @@ fn destructure_binding_names(fields: &[ast::DestructureField], out: &mut Vec<Str
                 destructure_binding_names(fields, out);
             }
         }
+    }
+}
+
+fn pattern_contains_literal(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Literal { .. } => true,
+        Pattern::Or { patterns, .. } => patterns.iter().any(pattern_contains_literal),
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, pattern)| pattern_contains_literal(pattern)),
+        Pattern::Variant { args, .. } => args.iter().any(pattern_contains_literal),
+        Pattern::Wildcard { .. } | Pattern::NoneLit { .. } => false,
+    }
+}
+
+fn literal_pattern_alternatives(pattern: &Pattern) -> Vec<(&ast::Expr, Span)> {
+    match pattern {
+        Pattern::Literal { value, span } => vec![(value.as_ref(), *span)],
+        Pattern::Or { patterns, .. } => patterns
+            .iter()
+            .flat_map(literal_pattern_alternatives)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Canonical duplicate key for a literal pattern under a known scrutinee type.
+fn literal_pattern_key(expr: &ast::Expr, ty: &Ty) -> Option<String> {
+    let resolved = match ty {
+        Ty::Var(_) => return None,
+        other => other,
+    };
+    match expr {
+        ast::Expr::Bool { value, .. } => Some(format!("bool:{value}")),
+        ast::Expr::Str { value, .. } => Some(format!("str:{value}")),
+        ast::Expr::Bytes { value, .. } => Some(format!("bytes:{value:?}")),
+        ast::Expr::Int { raw, .. } => match resolved {
+            Ty::Fixed(kind) => kind
+                .parse_literal(raw, false)
+                .ok()
+                .map(|bits| format!("fixed:{}:{bits}", kind.name())),
+            _ => parse_integer_magnitude(raw)
+                .ok()
+                .map(|value| format!("int:{value}")),
+        },
+        ast::Expr::Decimal { raw, .. } => match resolved {
+            Ty::DecimalFixed { scale, width } => {
+                parse_decimal_literal_for(raw, false, *scale, *width)
+                    .ok()
+                    .map(|lit| format!("dec:{scale}:{:?}:{}", width.name(), lit.coef))
+            }
+            Ty::Decimal => parse_signed_decimal_literal(raw, false)
+                .ok()
+                .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+            _ => parse_signed_decimal_literal(raw, false)
+                .ok()
+                .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+        },
+        ast::Expr::Unary {
+            op: UnOp::Neg,
+            value,
+            ..
+        } => match value.as_ref() {
+            ast::Expr::Int { raw, .. } => match resolved {
+                Ty::Fixed(kind) => kind
+                    .parse_literal(raw, true)
+                    .ok()
+                    .map(|bits| format!("fixed:{}:{bits}", kind.name())),
+                _ => parse_integer_magnitude(raw)
+                    .ok()
+                    .map(|magnitude| (magnitude as i128).checked_neg())
+                    .flatten()
+                    .map(|value| format!("int:{value}")),
+            },
+            ast::Expr::Decimal { raw, .. } => match resolved {
+                Ty::DecimalFixed { scale, width } => {
+                    parse_decimal_literal_for(raw, true, *scale, *width)
+                        .ok()
+                        .map(|lit| format!("dec:{scale}:{:?}:{}", width.name(), lit.coef))
+                }
+                _ => parse_signed_decimal_literal(raw, true)
+                    .ok()
+                    .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+            },
+            _ => None,
+        },
+        _ => None,
     }
 }

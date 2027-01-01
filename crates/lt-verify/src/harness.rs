@@ -725,6 +725,13 @@ fn call_args_match_fields(args: &[crate::ast::CallArg], fields: &[String]) -> bo
 fn pattern_supported(p: &crate::ast::Pattern) -> bool {
     match p {
         crate::ast::Pattern::Wildcard | crate::ast::Pattern::NoneLit => true,
+        crate::ast::Pattern::Literal(expr) => matches!(
+            expr.kind,
+            crate::ast::ExprKind::Bool(_)
+                | crate::ast::ExprKind::Str(_)
+                | crate::ast::ExprKind::Num(_)
+                | crate::ast::ExprKind::Un { .. }
+        ),
         crate::ast::Pattern::Struct { fields, .. } => {
             fields.iter().all(|(_, inner)| pattern_supported(inner))
         }
@@ -735,7 +742,9 @@ fn pattern_supported(p: &crate::ast::Pattern) -> bool {
 
 fn pattern_bindings(p: &crate::ast::Pattern, out: &mut BTreeSet<String>) {
     match p {
-        crate::ast::Pattern::Wildcard | crate::ast::Pattern::NoneLit => {}
+        crate::ast::Pattern::Wildcard
+        | crate::ast::Pattern::NoneLit
+        | crate::ast::Pattern::Literal(_) => {}
         crate::ast::Pattern::Struct { fields, .. } => {
             for (_, inner) in fields {
                 pattern_bindings(inner, out);
@@ -1902,6 +1911,27 @@ fn compile_pattern(
             cond: syntax.bool_lit(true),
             bindings: Vec::new(),
         },
+        Pattern::Literal(expr) => {
+            let literal = match &expr.kind {
+                crate::ast::ExprKind::Bool(value) => syntax.bool_lit(*value),
+                crate::ast::ExprKind::Str(value) => syntax.str_lit(value),
+                crate::ast::ExprKind::Num(value) => {
+                    format!("ltvIntS({})", syntax.quote(&value.to_string()))
+                }
+                crate::ast::ExprKind::Un { op, e } if op == "-" => {
+                    if let crate::ast::ExprKind::Num(value) = &e.kind {
+                        format!("ltvIntS({})", syntax.quote(&format!("-{value}")))
+                    } else {
+                        syntax.bool_lit(false)
+                    }
+                }
+                _ => syntax.bool_lit(false),
+            };
+            CompiledPattern {
+                cond: format!("ltvEq({base}, {literal})"),
+                bindings: Vec::new(),
+            }
+        }
         Pattern::NoneLit => CompiledPattern {
             cond: format!("ltvPatNone({})", base),
             bindings: Vec::new(),

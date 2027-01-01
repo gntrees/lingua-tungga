@@ -420,6 +420,7 @@ fn pattern_mentions(pattern: &IrPattern, module: ModuleId) -> bool {
             .iter()
             .any(|(_, ty, pattern)| type_mentions(ty, module) || pattern_mentions(pattern, module)),
         IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_mentions(arg, module)),
+        IrPattern::Literal { ty, .. } => type_mentions(ty, module),
         IrPattern::Wildcard => false,
     }
 }

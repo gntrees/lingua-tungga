@@ -729,6 +729,30 @@ fn match_pattern(
 ) -> bool {
     match pattern {
         Pattern::Wildcard => true,
+        Pattern::Literal(literal) => match &literal.kind {
+            ExprKind::Bool(expected) => matches!(value, Val::Bool(actual) if actual == expected),
+            ExprKind::Str(expected) => matches!(value, Val::Str(actual) if actual == expected),
+            ExprKind::Num(expected) => {
+                if let Some(n) = expected.to_i128() {
+                    val_eq(value, &int128(n))
+                } else if let Some(u) = expected.to_u128() {
+                    val_eq(value, &fixed(IntType::U128, IntValue::Unsigned(u)))
+                } else {
+                    false
+                }
+            }
+            ExprKind::Un { op, e } if op == "-" => {
+                if let ExprKind::Num(inner) = &e.kind {
+                    if let Some(neg) = inner.negate() {
+                        if let Some(n) = neg.to_i128() {
+                            return val_eq(value, &int128(n));
+                        }
+                    }
+                }
+                false
+            }
+            _ => false,
+        },
         Pattern::NoneLit => matches!(
             value,
             Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None"

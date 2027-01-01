@@ -913,6 +913,9 @@ impl<'a> LowerCtx<'a> {
         match pattern {
             sast::Pattern::Wildcard { .. } => Pattern::Wildcard,
             sast::Pattern::NoneLit { .. } => Pattern::NoneLit,
+            sast::Pattern::Literal { value, .. } => {
+                Pattern::Literal(Box::new(self.convert_expr(value)))
+            }
             sast::Pattern::Struct { path, fields, .. } => Pattern::Struct {
                 path: path.clone(),
                 fields: fields

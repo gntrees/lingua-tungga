@@ -3143,11 +3143,23 @@ impl<'a> Emitter<'a> {
                 let mut out = format!("match {scrutinee} {{\n");
                 for arm in arms {
                     let saved_vars = self.vars.clone();
-                    let pattern = self.pattern(&arm.pattern, &scrut_ty);
-                    let guard = arm
-                        .guard
-                        .as_ref()
-                        .map(|guard| format!(" if {}", self.expr(guard)))
+                    let mut pattern = self.pattern(&arm.pattern, &scrut_ty);
+                    let mut literal_guard: Option<String> = None;
+                    if let IrPattern::Literal { value: lit, .. } = &arm.pattern {
+                        let local = self.helper_local("lit");
+                        let lit_code = self.expr(lit);
+                        literal_guard = Some(format!("({local} == {lit_code})"));
+                        pattern = local;
+                    }
+                    let arm_guard = arm.guard.as_ref().map(|guard| self.expr(guard));
+                    let guard_condition = match (literal_guard, arm_guard) {
+                        (Some(literal), Some(extra)) => Some(format!("({literal}) && ({extra})")),
+                        (Some(literal), None) => Some(literal),
+                        (None, Some(extra)) => Some(extra),
+                        (None, None) => None,
+                    };
+                    let guard = guard_condition
+                        .map(|guard| format!(" if {guard}"))
                         .unwrap_or_default();
                     let inline = match arm.body.stmts.as_slice() {
                         [IrStmt::Expr(expr)]
@@ -4377,6 +4389,12 @@ impl<'a> Emitter<'a> {
     fn pattern(&mut self, pattern: &IrPattern, ty: &Ty) -> String {
         match pattern {
             IrPattern::Wildcard => "_".to_string(),
+            IrPattern::Literal { value, .. } => match value {
+                IrExpr::Bool(value) => value.to_string(),
+                IrExpr::Int(value) => int_literal(*value),
+                IrExpr::FixedInt { ty, bits } => fixed_literal(*ty, *bits),
+                _ => "_".to_string(),
+            },
             IrPattern::Binding { name, ty } => {
                 self.vars.insert(name.clone(), ty.clone());
                 ident(name)

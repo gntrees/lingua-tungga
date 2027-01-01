@@ -1205,6 +1205,7 @@ fn private_usage_pattern(module: &lt_ir::IrModule, pattern: &IrPattern) -> Optio
                     .find_map(|arg| private_usage_pattern(module, arg))
             })
         }
+        IrPattern::Literal { ty, .. } => private_usage_ty(module, ty),
     }
 }
 

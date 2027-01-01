@@ -4416,11 +4416,133 @@ impl<'a> Lowerer<'a> {
                         collect(arg, out);
                     }
                 }
-                IrPattern::Wildcard => {}
+                IrPattern::Literal { .. } | IrPattern::Wildcard => {}
             }
         }
         collect(pattern, &mut out);
         out
+    }
+
+    fn pattern_literal_expr(&mut self, expr: &ast::Expr, ty: &Ty, span: Span) -> IrExpr {
+        match expr {
+            ast::Expr::Bool { value, .. } => IrExpr::Bool(*value),
+            ast::Expr::Str { value, .. } => IrExpr::Str {
+                value: value.clone(),
+                ty: ty.clone(),
+            },
+            ast::Expr::Bytes { value, .. } => IrExpr::Bytes {
+                value: value.clone(),
+                ty: ty.clone(),
+            },
+            ast::Expr::Int { raw, span } => {
+                if let Ty::Fixed(kind) = ty {
+                    match kind.parse_literal(raw, false) {
+                        Ok(bits) => IrExpr::FixedInt { ty: *kind, bits },
+                        Err(message) => {
+                            self.diag(*span, message);
+                            IrExpr::FixedInt { ty: *kind, bits: 0 }
+                        }
+                    }
+                } else {
+                    let value = parse_integer_magnitude(raw)
+                        .ok()
+                        .and_then(|magnitude| i64::try_from(magnitude).ok())
+                        .unwrap_or(0);
+                    IrExpr::Int(value)
+                }
+            }
+            ast::Expr::Decimal { raw, span } => {
+                let literal = match ty {
+                    Ty::DecimalFixed { scale, width } => {
+                        parse_decimal_literal_for(raw, false, *scale, *width)
+                    }
+                    _ => parse_decimal_literal(raw),
+                };
+                let fixed = matches!(ty, Ty::DecimalFixed { .. });
+                match literal {
+                    Ok(value) if fixed => IrExpr::DecimalFixed {
+                        value,
+                        ty: ty.clone(),
+                    },
+                    Ok(value) => IrExpr::Decimal(value),
+                    Err(message) => {
+                        self.diag(*span, message);
+                        let scale = decimal_fixed_info(ty).map(|(scale, _)| scale).unwrap_or(0);
+                        let value = lt_hir::DecimalLit { coef: 0, scale };
+                        if fixed {
+                            IrExpr::DecimalFixed {
+                                value,
+                                ty: ty.clone(),
+                            }
+                        } else {
+                            IrExpr::Decimal(value)
+                        }
+                    }
+                }
+            }
+            ast::Expr::Unary {
+                op: AstUnOp::Neg,
+                value,
+                ..
+            } => match value.as_ref() {
+                ast::Expr::Int { raw, span } => {
+                    if let Ty::Fixed(kind) = ty {
+                        match kind.parse_literal(raw, true) {
+                            Ok(bits) => IrExpr::FixedInt { ty: *kind, bits },
+                            Err(message) => {
+                                self.diag(*span, message);
+                                IrExpr::FixedInt { ty: *kind, bits: 0 }
+                            }
+                        }
+                    } else {
+                        let magnitude = parse_integer_magnitude(raw).ok().unwrap_or(0);
+                        let value = if magnitude == (i64::MAX as u128) + 1 {
+                            i64::MIN
+                        } else {
+                            -(magnitude as i64)
+                        };
+                        IrExpr::Int(value)
+                    }
+                }
+                ast::Expr::Decimal { raw, span } => {
+                    let literal = match ty {
+                        Ty::DecimalFixed { scale, width } => {
+                            parse_decimal_literal_for(raw, true, *scale, *width)
+                        }
+                        _ => parse_signed_decimal_literal(raw, true),
+                    };
+                    let fixed = matches!(ty, Ty::DecimalFixed { .. });
+                    match literal {
+                        Ok(value) if fixed => IrExpr::DecimalFixed {
+                            value,
+                            ty: ty.clone(),
+                        },
+                        Ok(value) => IrExpr::Decimal(value),
+                        Err(message) => {
+                            self.diag(*span, message);
+                            let scale = decimal_fixed_info(ty).map(|(scale, _)| scale).unwrap_or(0);
+                            let value = lt_hir::DecimalLit { coef: 0, scale };
+                            if fixed {
+                                IrExpr::DecimalFixed {
+                                    value,
+                                    ty: ty.clone(),
+                                }
+                            } else {
+                                IrExpr::Decimal(value)
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    self.diag(span, "expected a literal pattern".to_string());
+                    IrExpr::Bool(false)
+                }
+            },
+            _ => {
+                self.diag(span, "expected a literal pattern".to_string());
+                IrExpr::Bool(false)
+            }
+        }
     }
 
     fn pattern(
@@ -4481,6 +4603,10 @@ impl<'a> Lowerer<'a> {
                 enum_ty: None,
                 args: Vec::new(),
             },
+            Pattern::Literal { value, span } => IrPattern::Literal {
+                value: self.pattern_literal_expr(value, scrutinee_ty, *span),
+                ty: scrutinee_ty.clone(),
+            },
             Pattern::Variant { path, args, span } => {
                 let name = path.last().cloned().unwrap_or_default();
                 if let Some((_, payload)) = variants.iter().find(|(variant, _)| *variant == name) {
@@ -4500,6 +4626,10 @@ impl<'a> Lowerer<'a> {
                                     &self.variants_of(payload_ty).unwrap_or_default(),
                                 ),
                                 [] => IrPattern::Wildcard,
+                            },
+                            Pattern::Literal { value, span } => IrPattern::Literal {
+                                value: self.pattern_literal_expr(value, payload_ty, *span),
+                                ty: payload_ty.clone(),
                             },
                             Pattern::NoneLit { .. } => IrPattern::Variant {
                                 variant: match payload_ty {

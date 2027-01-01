@@ -548,5 +548,6 @@ fn visit_pattern(pattern: &IrPattern, d: &mut Domains) {
                 visit_pattern(arg, d);
             }
         }
+        IrPattern::Literal { ty, .. } => visit_ty(ty, d),
     }
 }

@@ -330,7 +330,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
         IrPattern::Struct { fields, .. } => {
             fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
         }
-        IrPattern::Variant { .. } => false,
+        IrPattern::Variant { .. } | IrPattern::Literal { .. } => false,
     }
 }
 
@@ -489,7 +489,7 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
             .iter()
             .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
             .collect(),
-        IrPattern::Wildcard => Vec::new(),
+        IrPattern::Wildcard | IrPattern::Literal { .. } => Vec::new(),
     }
 }
 
@@ -3106,6 +3106,40 @@ impl<'a> Emitter<'a> {
                     }
                     lines.extend(inner);
                 }
+                IrPattern::Literal { value: lit, ty } => {
+                    let lit_frag = self.expr(lit, level);
+                    let equal = if matches!(
+                        ty,
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    ) {
+                        format!("{binding} == {}", lit_frag.code)
+                    } else {
+                        format!("_lt.eq({binding}, {})", lit_frag.code)
+                    };
+                    lines.push(format!("{pad}if not {done} and {equal}:"));
+                    lines.extend(
+                        lit_frag
+                            .prelude
+                            .into_iter()
+                            .map(|line| format!("{}{line}", indent(level + 1))),
+                    );
+                    if let Some(guard) = &arm.guard {
+                        let frag = self.expr(guard, level + 1);
+                        lines.extend(frag.prelude);
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
+                        lines.extend(self.indented_block(&arm.body, level + 2, tail));
+                        lines.push(format!("{}{} = True", indent(level + 2), done));
+                    } else {
+                        lines.extend(self.indented_block(&arm.body, level + 1, tail));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
+                    }
+                }
                 IrPattern::Binding { name, ty } => {
                     catch_all = arm.guard.is_none();
                     let declared = self.type_ref(ty);
@@ -3226,6 +3260,29 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{}pass", indent(level + 1)));
                 }
                 lines.extend(inner);
+                lines
+            }
+            IrPattern::Literal { value: lit, ty } => {
+                let lit_frag = self.expr(lit, level);
+                let equal = if matches!(
+                    ty,
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Bool
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                ) {
+                    format!("{value} == {}", lit_frag.code)
+                } else {
+                    format!("_lt.eq({value}, {})", lit_frag.code)
+                };
+                let mut lines = vec![format!("{pad}if {equal}:")];
+                if core.is_empty() {
+                    lines.push(format!("{}pass", indent(level + 1)));
+                }
+                lines.extend(core);
                 lines
             }
         }

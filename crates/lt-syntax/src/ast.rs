@@ -696,6 +696,11 @@ pub enum Pattern {
     NoneLit {
         span: Span,
     },
+    /// `true`, `-5`, `1.50`, `"text"`, `b"bytes"` — a literal value pattern.
+    Literal {
+        value: Box<Expr>,
+        span: Span,
+    },
     Variant {
         path: Vec<String>,
         args: Vec<Pattern>,
@@ -707,7 +712,8 @@ impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Pattern::Wildcard { span } | Pattern::NoneLit { span } => *span,
-            Pattern::Or { span, .. }
+            Pattern::Literal { span, .. }
+            | Pattern::Or { span, .. }
             | Pattern::Variant { span, .. }
             | Pattern::Struct { span, .. } => *span,
         }

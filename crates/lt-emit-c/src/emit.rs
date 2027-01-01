@@ -2136,6 +2136,18 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match pattern {
             IrPattern::Wildcard => {}
+            IrPattern::Literal {
+                value: lit,
+                ty: lit_ty,
+            } => {
+                let resolved = self.resolve(lit_ty);
+                if !matches!(resolved, Ty::Fixed(_) | Ty::Bool | Ty::Bytes) {
+                    let _ = self.meta_name(&resolved, MetaKind::Eq);
+                }
+                let lit_frag = self.expr(lit, 0);
+                let cond = self.binary(BinOp::Eq, value, &lit_frag.code, &resolved);
+                conds.push(cond);
+            }
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
                 if self.is_unit_ty(&ty) {
@@ -6017,7 +6029,9 @@ fn substitute(ty: &Ty, subst: &HashMap<String, Ty>) -> Ty {
 
 fn pattern_ty(pattern: &IrPattern) -> Ty {
     match pattern {
-        IrPattern::Binding { ty, .. } | IrPattern::Struct { ty, .. } => ty.clone(),
+        IrPattern::Binding { ty, .. }
+        | IrPattern::Struct { ty, .. }
+        | IrPattern::Literal { ty, .. } => ty.clone(),
         _ => Ty::Error,
     }
 }
@@ -6203,6 +6217,7 @@ fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<String>) {
                 collect_pattern_bindings(pattern, bound);
             }
         }
+        IrPattern::Literal { .. } => {}
     }
 }
 

@@ -3875,6 +3875,85 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Some(Pattern::NoneLit { span: token.span })
             }
+            TokenKind::True | TokenKind::False => {
+                let value = matches!(token.kind, TokenKind::True);
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Bool {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Int => {
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Int {
+                        raw: token.span.text(self.src).to_string(),
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Decimal => {
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Decimal {
+                        raw: token.span.text(self.src).to_string(),
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Str(ref value) => {
+                let value = value.clone();
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Str {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Bytes(ref value) => {
+                let value = value.clone();
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Bytes {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Minus
+                if matches!(self.peek_at(1).kind, TokenKind::Int | TokenKind::Decimal)
+                    && self.peek_at(1).line == token.line =>
+            {
+                self.bump();
+                let literal = self.bump();
+                let inner = match literal.kind {
+                    TokenKind::Int => Expr::Int {
+                        raw: literal.span.text(self.src).to_string(),
+                        span: literal.span,
+                    },
+                    _ => Expr::Decimal {
+                        raw: literal.span.text(self.src).to_string(),
+                        span: literal.span,
+                    },
+                };
+                let span = Span::new(token.span.start, literal.span.end);
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Unary {
+                        op: UnOp::Neg,
+                        value: Box::new(inner),
+                        span,
+                    }),
+                    span,
+                })
+            }
             ref kind if is_soft_name_token(kind) => {
                 let (name, _) = self.expect_soft_name("in a pattern")?;
                 let mut path = vec![name];

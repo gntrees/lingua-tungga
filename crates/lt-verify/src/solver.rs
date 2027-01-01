@@ -1715,6 +1715,7 @@ fn match_pattern_sym(
 ) -> UR<F> {
     match pattern {
         Pattern::Wildcard => Ok(f_const(true)),
+        Pattern::Literal(_) => Err(Unknown::new("unsupported-construct")),
         Pattern::NoneLit => match value {
             SV::Option { some, .. } => Ok(f_not(some.clone())),
             SV::Enum { ty, variant, .. } if ty == "Option" => Ok(f_const(variant == "None")),

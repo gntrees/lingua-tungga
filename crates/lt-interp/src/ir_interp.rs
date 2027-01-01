@@ -366,6 +366,16 @@ fn match_pattern(pattern: &IrPattern, value: &Val, bindings: &mut Vec<(String, V
             }
             true
         }
+        IrPattern::Literal { value: lit, .. } => {
+            let expected = match lit {
+                IrExpr::Bool(value) => bool_(*value),
+                IrExpr::Int(value) => Val::Int(*value as i128),
+                IrExpr::FixedInt { ty, bits } => fixed_value(*ty, *bits),
+                IrExpr::Str { value, .. } => str_(value),
+                _ => return false,
+            };
+            val_eq(value, &expected)
+        }
     }
 }
 

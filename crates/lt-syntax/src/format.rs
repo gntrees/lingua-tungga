@@ -1860,6 +1860,21 @@ fn binop_symbol(op: BinOp) -> &'static str {
     }
 }
 
+fn literal_pattern_text(expr: &Expr) -> String {
+    match expr {
+        Expr::Int { raw, .. } | Expr::Decimal { raw, .. } => raw.clone(),
+        Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
+        Expr::Bytes { value, .. } => format!("b\"{}\"", escape_bytes(value)),
+        Expr::Bool { value, .. } => value.to_string(),
+        Expr::Unary {
+            op: UnOp::Neg,
+            value,
+            ..
+        } => format!("-{}", literal_pattern_text(value)),
+        _ => String::new(),
+    }
+}
+
 fn pattern_text(pattern: &Pattern) -> String {
     match pattern {
         Pattern::Wildcard { .. } => "_".to_string(),
@@ -1881,6 +1896,7 @@ fn pattern_text(pattern: &Pattern) -> String {
                 .collect();
             format!("{} {{ {} }}", path.join("."), rendered.join(", "))
         }
+        Pattern::Literal { value, .. } => literal_pattern_text(value),
         Pattern::Or { patterns, .. } => patterns
             .iter()
             .map(pattern_text)
