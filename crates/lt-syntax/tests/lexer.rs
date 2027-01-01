@@ -584,7 +584,12 @@ fn a_long_run_of_unexpected_characters_does_not_overflow_the_stack() {
 fn abi_is_an_active_keyword() {
     assert_eq!(
         kinds("abi api expose use"),
-        vec![TokenKind::Abi, TokenKind::Api, TokenKind::Expose, TokenKind::Use]
+        vec![
+            TokenKind::Abi,
+            TokenKind::Api,
+            TokenKind::Expose,
+            TokenKind::Use
+        ]
     );
     assert_eq!(TokenKind::Abi.spelling(), "abi");
     assert!(TokenKind::Abi.is_keyword());

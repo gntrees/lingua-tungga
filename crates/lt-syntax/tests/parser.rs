@@ -777,9 +777,9 @@ fn error_import_after_item_is_rejected() {
 fn error_import_mutable_operator_is_rejected() {
     let out = parse("a :: package {\n  b := import\n}\n");
     assert!(
-        out.diagnostics
-            .iter()
-            .any(|d| d.message.contains("`:=` is not allowed on use declarations")),
+        out.diagnostics.iter().any(|d| d
+            .message
+            .contains("`:=` is not allowed on use declarations")),
         "{:#?}",
         out.diagnostics
     );
@@ -1133,9 +1133,9 @@ fn package_declaration_rejects_old_syntax_modifiers_and_mutable_op() {
     );
     let out = parse("export a :: package {}\n");
     assert!(
-        out.diagnostics.iter().any(|d| d
-            .message
-            .contains("`export` was removed")),
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("`export` was removed")),
         "{:#?}",
         out.diagnostics
     );

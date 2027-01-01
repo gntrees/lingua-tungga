@@ -4906,7 +4906,9 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
         // Top-level legacy import: `[export] import …`.
         let is_export = matches!(&tokens[index].kind, TokenKind::Ident(name) if name == "export");
         let import_index = if is_export { index + 1 } else { index };
-        if import_index < tokens.len() && matches!(&tokens[import_index].kind, TokenKind::Ident(name) if name == "import") {
+        if import_index < tokens.len()
+            && matches!(&tokens[import_index].kind, TokenKind::Ident(name) if name == "import")
+        {
             saw_legacy = true;
             let prefix_start = tokens[index].span.start;
             let mut pos = import_index + 1;

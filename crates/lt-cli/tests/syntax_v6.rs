@@ -508,8 +508,14 @@ fn old_v5_syntax_is_rejected_with_v6_diagnostics() {
         ),
     ] {
         let (ok, stdout, stderr) = check_source(tag, source);
-        assert!(!ok, "expected old syntax error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
+        assert!(
+            !ok,
+            "expected old syntax error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(needle),
+            "{tag}: expected {needle:?} in:\n{stderr}"
+        );
     }
 }
 

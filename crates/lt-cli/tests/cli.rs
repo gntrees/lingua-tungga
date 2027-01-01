@@ -882,7 +882,9 @@ fn init_creates_a_package_that_checks_and_builds() {
     let source = std::fs::read_to_string(dir.join("src/demo.lt")).unwrap();
     assert!(source.contains("demo :: package {"), "{source}");
     assert!(
-        source.contains("greet :: (name: Utf8) -> Utf8 {\n    `Hello, ${name}!`\n  }\n\n  expose { greet }\n"),
+        source.contains(
+            "greet :: (name: Utf8) -> Utf8 {\n    `Hello, ${name}!`\n  }\n\n  expose { greet }\n"
+        ),
         "{source}"
     );
 

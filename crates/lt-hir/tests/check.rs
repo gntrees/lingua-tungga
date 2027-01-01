@@ -4092,12 +4092,12 @@ fn old_import_and_destructuring_forms_are_rejected() {
             "models { User } :: import from \"dep\"",
             "`from` was removed from use declarations",
         ),
-        ("* :: import \"std\"", "wildcard use declarations are not supported"),
-        ("money { P :: Price } :: import", "old use item alias"),
         (
-            "export money { P } :: import",
-            "`export` was removed",
+            "* :: import \"std\"",
+            "wildcard use declarations are not supported",
         ),
+        ("money { P :: Price } :: import", "old use item alias"),
+        ("export money { P } :: import", "`export` was removed"),
     ];
     for (import, needle) in cases {
         let body = format!("{import}\n\nf :: () -> I64 {{ 1 }}\n\nexpose {{ f }}\n");

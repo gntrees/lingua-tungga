@@ -3156,7 +3156,12 @@ fn audience_identity(
     (dependency, audience.package.clone())
 }
 
-pub(crate) fn visible_to(program: &Program, source_module: ModuleId, name: &str, viewer: ModuleId) -> bool {
+pub(crate) fn visible_to(
+    program: &Program,
+    source_module: ModuleId,
+    name: &str,
+    viewer: ModuleId,
+) -> bool {
     if source_module == viewer {
         return true;
     }
@@ -3165,9 +3170,9 @@ pub(crate) fn visible_to(program: &Program, source_module: ModuleId, name: &str,
         DeclaredVisibility::Public => true,
         DeclaredVisibility::Qualified(audiences) => {
             let viewer_identity = module_identity(program, viewer);
-            audiences
-                .iter()
-                .any(|audience| audience_identity(program, source_module, audience) == viewer_identity)
+            audiences.iter().any(|audience| {
+                audience_identity(program, source_module, audience) == viewer_identity
+            })
         }
     }
 }
@@ -3812,47 +3817,52 @@ fn check_imports(
                     }
                     continue;
                 }
-                let is_type = find_public_struct(program, module_id, import.module, &item.name).is_some()
+                let is_type = find_public_struct(program, module_id, import.module, &item.name)
+                    .is_some()
                     || find_public_enum(program, module_id, import.module, &item.name).is_some()
                     || find_public_handle(program, module_id, import.module, &item.name).is_some()
                     || find_public_refine(program, module_id, import.module, &item.name).is_some();
                 let is_value = !is_type
                     && (find_public_fn(program, module_id, import.module, &item.name).is_some()
-                        || find_public_ghost_fn(program, module_id, import.module, &item.name).is_some()
-                        || find_public_binding(program, module_id, import.module, &item.name).is_some()
-                        || find_public_model(program, module_id, import.module, &item.name).is_some());
+                        || find_public_ghost_fn(program, module_id, import.module, &item.name)
+                            .is_some()
+                        || find_public_binding(program, module_id, import.module, &item.name)
+                            .is_some()
+                        || find_public_model(program, module_id, import.module, &item.name)
+                            .is_some());
 
                 if is_type || is_value {
-                    let declaration = find_public_struct(program, module_id, import.module, &item.name)
-                        .map(|(module, decl)| (module, decl.span))
-                        .or_else(|| {
-                            find_public_enum(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_handle(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_fn(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_refine(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_ghost_fn(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_binding(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        })
-                        .or_else(|| {
-                            find_public_model(program, module_id, import.module, &item.name)
-                                .map(|(module, decl)| (module, decl.span))
-                        });
+                    let declaration =
+                        find_public_struct(program, module_id, import.module, &item.name)
+                            .map(|(module, decl)| (module, decl.span))
+                            .or_else(|| {
+                                find_public_enum(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_handle(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_fn(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_refine(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_ghost_fn(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_binding(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_model(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            });
                     if let Some((decl_module, declaration_span)) = declaration {
                         let name_span = if item.alias.is_some() {
                             Span::new(item.span.start, item.span.start + item.name.len())
@@ -4464,7 +4474,8 @@ fn check_bindings(
             let Some(dep_module) = checker.package_ref(&qualifier) else {
                 continue;
             };
-            let Some((owner, info)) = find_public_binding(program, module, dep_module, &member) else {
+            let Some((owner, info)) = find_public_binding(program, module, dep_module, &member)
+            else {
                 continue;
             };
             let Some(dep_slot) = nodes.iter().position(|&(m, i)| {
@@ -5720,7 +5731,9 @@ impl<'a> Checker<'a> {
             ));
         }
         if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-            if let Some((owner, decl)) = find_public_struct(program, self.module, module, &target_name) {
+            if let Some((owner, decl)) =
+                find_public_struct(program, self.module, module, &target_name)
+            {
                 return Some((
                     decl,
                     TypeName {
@@ -5748,7 +5761,8 @@ impl<'a> Checker<'a> {
         }
         if name == "Pair" {
             if let Some(module) = program.prelude() {
-                if let Some((owner, decl)) = find_public_struct(program, self.module, module, name) {
+                if let Some((owner, decl)) = find_public_struct(program, self.module, module, name)
+                {
                     return Some((
                         decl,
                         TypeName {
@@ -5768,7 +5782,8 @@ impl<'a> Checker<'a> {
             return Some(decl);
         }
         if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-            if let Some((_, decl)) = find_public_handle(program, self.module, module, &target_name) {
+            if let Some((_, decl)) = find_public_handle(program, self.module, module, &target_name)
+            {
                 return Some(decl);
             }
         }
@@ -5792,7 +5807,9 @@ impl<'a> Checker<'a> {
             ));
         }
         if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-            if let Some((owner, decl)) = find_public_enum(program, self.module, module, &target_name) {
+            if let Some((owner, decl)) =
+                find_public_enum(program, self.module, module, &target_name)
+            {
                 return Some((
                     decl,
                     TypeName {
@@ -5841,7 +5858,8 @@ impl<'a> Checker<'a> {
             return Some((self.module, decl));
         }
         if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-            if let Some((owner, decl)) = find_public_fn(program, self.module, module, &target_name) {
+            if let Some((owner, decl)) = find_public_fn(program, self.module, module, &target_name)
+            {
                 return Some((owner, decl));
             }
         }
@@ -5850,7 +5868,9 @@ impl<'a> Checker<'a> {
                 return Some((self.module, decl));
             }
             if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-                if let Some((owner, decl)) = find_public_ghost_fn(program, self.module, module, &target_name) {
+                if let Some((owner, decl)) =
+                    find_public_ghost_fn(program, self.module, module, &target_name)
+                {
                     return Some((owner, decl));
                 }
             }
@@ -5864,7 +5884,9 @@ impl<'a> Checker<'a> {
             return Some((self.module, decl));
         }
         if let Some((module, target_name)) = destructured_import(program, self.module, name) {
-            if let Some((owner, decl)) = find_public_binding(program, self.module, module, &target_name) {
+            if let Some((owner, decl)) =
+                find_public_binding(program, self.module, module, &target_name)
+            {
                 return Some((owner, decl));
             }
         }
@@ -8490,7 +8512,9 @@ impl<'a> Checker<'a> {
             );
         }
         if self.in_spec {
-            if let Some((owner, decl)) = find_public_ghost_fn(self.program, self.module, module, name) {
+            if let Some((owner, decl)) =
+                find_public_ghost_fn(self.program, self.module, module, name)
+            {
                 let decl = decl.clone();
                 return self.call_fn(
                     owner,

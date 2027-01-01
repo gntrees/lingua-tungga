@@ -629,14 +629,10 @@ impl<'a> Parser<'a> {
     /// also matched so the parser can reject it with a targeted diagnostic.
     fn starts_import_decl(&self) -> bool {
         let mut index = self.pos;
-        while self
-            .tokens
-            .get(index)
-            .is_some_and(|token| {
-                is_contextual_word(&token.kind, "export")
-                    || matches!(token.kind, TokenKind::Api | TokenKind::Abi)
-            })
-        {
+        while self.tokens.get(index).is_some_and(|token| {
+            is_contextual_word(&token.kind, "export")
+                || matches!(token.kind, TokenKind::Api | TokenKind::Abi)
+        }) {
             index += 1;
         }
         if !self
@@ -1119,9 +1115,7 @@ impl<'a> Parser<'a> {
             }
             let item_start = self.peek().span.start;
             let Some((name, name_span)) = self.expect_soft_name("as an exposed name") else {
-                while !self.at_eof()
-                    && !self.at(&TokenKind::Comma)
-                    && !self.at(&TokenKind::RBrace)
+                while !self.at_eof() && !self.at(&TokenKind::Comma) && !self.at(&TokenKind::RBrace)
                 {
                     self.bump();
                 }
@@ -1152,9 +1146,7 @@ impl<'a> Parser<'a> {
             }
             if !self.at(&TokenKind::RBrace) {
                 self.error_here("expected `,` or `}` in an exposure list");
-                while !self.at_eof()
-                    && !self.at(&TokenKind::Comma)
-                    && !self.at(&TokenKind::RBrace)
+                while !self.at_eof() && !self.at(&TokenKind::Comma) && !self.at(&TokenKind::RBrace)
                 {
                     self.bump();
                 }
@@ -1609,10 +1601,12 @@ impl<'a> Parser<'a> {
                             self.bump();
                         }
                     }
-                    if self.expect(TokenKind::RParen, "to close api boundary mode").is_some() {
-                        if boundary.is_some() {
-                            *boundary_span = Some(Span::new(token.span.start, self.last_end));
-                        }
+                    if self
+                        .expect(TokenKind::RParen, "to close api boundary mode")
+                        .is_some()
+                        && boundary.is_some()
+                    {
+                        *boundary_span = Some(Span::new(token.span.start, self.last_end));
                     }
                 }
                 continue;
@@ -1638,7 +1632,10 @@ impl<'a> Parser<'a> {
                     while !self.at(&TokenKind::RParen) && !self.at_eof() {
                         self.bump();
                     }
-                    if self.expect(TokenKind::RParen, "to close `abi` mode").is_some() {
+                    if self
+                        .expect(TokenKind::RParen, "to close `abi` mode")
+                        .is_some()
+                    {
                         let span = Span::new(mode_start, self.last_end);
                         let (line, col) = self.position(span.start);
                         self.error(
@@ -1694,7 +1691,10 @@ impl<'a> Parser<'a> {
 
         loop {
             if self.at_contextual("export")
-                && !matches!(self.peek_at(1).kind, TokenKind::ColonColon | TokenKind::Colon)
+                && !matches!(
+                    self.peek_at(1).kind,
+                    TokenKind::ColonColon | TokenKind::Colon
+                )
             {
                 let export = self.bump();
                 self.error(
@@ -1710,15 +1710,12 @@ impl<'a> Parser<'a> {
             if self.at(&TokenKind::Api) {
                 let token = self.peek().clone();
                 if is_api {
-                    self.error_here(
-                        "`api` must be written once: write `Name :: api …`",
-                    );
+                    self.error_here("`api` must be written once: write `Name :: api …`");
                 } else if is_abi {
                     self.error_here("`api` comes before `abi`: write `Name :: api abi …`");
                 }
                 self.error(
-                    "contract modifiers go after `::`: write `Name :: api ...`"
-                        .to_string(),
+                    "contract modifiers go after `::`: write `Name :: api ...`".to_string(),
                     token.span,
                     token.line,
                     token.col,
@@ -1769,8 +1766,7 @@ impl<'a> Parser<'a> {
                     abi_span = Some(token.span);
                 }
                 self.error(
-                    "`abi` goes after `:: api`: write `Name :: api abi ...`"
-                        .to_string(),
+                    "`abi` goes after `:: api`: write `Name :: api abi ...`".to_string(),
                     token.span,
                     token.line,
                     token.col,
