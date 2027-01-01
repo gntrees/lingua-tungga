@@ -27,6 +27,7 @@ module.exports = grammar({
       $.struct_declaration,
       $.enum_declaration,
       $.handle_declaration,
+      $.type_alias_declaration,
       $.function_declaration,
       $.binding_declaration,
       $.test_declaration,
@@ -37,6 +38,8 @@ module.exports = grammar({
     [$._primary, $.lambda_parameter],
     [$._primary, $.type_path],
     [$.parameter, $.lambda_parameter],
+    [$.type_path, $.lambda_parameter],
+    [$.type_path, $._primary, $.lambda_parameter],
   ],
 
   rules: {
@@ -126,11 +129,20 @@ module.exports = grammar({
         "}",
       ),
 
+    type_alias_declaration: ($) =>
+      seq(
+        field("name", $.identifier),
+        optional($.generics),
+        "::",
+        field("type", $._type),
+      ),
+
     _package_item: ($) =>
       choice(
         $.struct_declaration,
         $.enum_declaration,
         $.handle_declaration,
+        $.type_alias_declaration,
         $.function_declaration,
         $.binding_declaration,
         $.test_declaration,
@@ -557,7 +569,10 @@ module.exports = grammar({
         $.none,
         $.boolean,
         $.integer,
+        $.decimal,
+        $.bytes,
         $.string,
+        seq("-", choice($.integer, $.decimal)),
         $.struct_pattern,
         $.variant_pattern,
       ),

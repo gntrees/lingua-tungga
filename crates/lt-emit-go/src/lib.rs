@@ -130,6 +130,18 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         if selected.contains("dict") {
             selected.insert("map");
         }
+        if selected.contains("option") {
+            // `OptOkOr` constructs Result values; fixed helpers return Result.
+            selected.insert("result");
+        }
+        if selected.contains("fixed") {
+            selected.insert("result");
+            selected.insert("num_error");
+        }
+        if selected.contains("utf8") {
+            // `Utf8ParseFixed` returns 128-bit fixed values.
+            selected.insert("fixed");
+        }
         if selected.len() == before {
             break;
         }

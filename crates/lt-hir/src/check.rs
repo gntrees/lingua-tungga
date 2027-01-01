@@ -7728,13 +7728,15 @@ impl<'a> Checker<'a> {
         for arm in arms {
             for (literal, literal_span) in literal_pattern_alternatives(&arm.pattern) {
                 if let Some(key) = literal_pattern_key(literal, &scrutinee_ty) {
-                    if seen_literals.contains_key(&key) {
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        seen_literals.entry(key)
+                    {
+                        entry.insert(literal_span);
+                    } else {
                         self.diag(
                             literal_span,
                             "duplicate literal pattern in this `match`".to_string(),
                         );
-                    } else {
-                        seen_literals.insert(key, literal_span);
                     }
                 }
                 if saw_irrefutable {
@@ -11530,7 +11532,8 @@ impl<'a> Checker<'a> {
                             self.diag(span, "`Option.filter` expects 1 argument".to_string());
                             return Ty::Error;
                         }
-                        let Some(result) = self.check_lambda(items[0], &[inner.clone()], "filter")
+                        let Some(result) =
+                            self.check_lambda(items[0], std::slice::from_ref(&inner), "filter")
                         else {
                             return Ty::Error;
                         };
@@ -11688,9 +11691,11 @@ impl<'a> Checker<'a> {
                             );
                             return Ty::Error;
                         }
-                        let Some(result) =
-                            self.check_lambda(items[0], &[err.clone()], "unwrap_or_else")
-                        else {
+                        let Some(result) = self.check_lambda(
+                            items[0],
+                            std::slice::from_ref(&err),
+                            "unwrap_or_else",
+                        ) else {
                             return Ty::Error;
                         };
                         let resolved = self.resolve_deep(&result);
@@ -12278,8 +12283,7 @@ fn literal_pattern_key(expr: &ast::Expr, ty: &Ty) -> Option<String> {
                     .map(|bits| format!("fixed:{}:{bits}", kind.name())),
                 _ => parse_integer_magnitude(raw)
                     .ok()
-                    .map(|magnitude| (magnitude as i128).checked_neg())
-                    .flatten()
+                    .and_then(|magnitude| (magnitude as i128).checked_neg())
                     .map(|value| format!("int:{value}")),
             },
             ast::Expr::Decimal { raw, .. } => match resolved {

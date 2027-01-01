@@ -10,18 +10,15 @@ wave2_literal_patterns :: package {
 
   pick_i8 :: (n: I8) -> Utf8 {
     match n {
-      -128 => "min"
-      -1 => "neg"
-      0 => "zero"
-      127 => "max"
+      127 | -128 => "extreme"
+      0 | -1 => "small"
       _ => "other"
     }
   }
 
   pick_decimal :: (d: Decimal<2, I64>) -> Utf8 {
     match d {
-      1.50 => "one-fifty"
-      -0.25 => "negative"
+      1.50 | -0.25 => "known"
       _ => "other"
     }
   }
@@ -45,13 +42,13 @@ wave2_literal_patterns :: package {
   literal_patterns :: test {
     expect.eq(pick_bool(true), "yes")
     expect.eq(pick_bool(false), "no")
-    expect.eq(pick_i8(-128), "min")
-    expect.eq(pick_i8(-1), "neg")
-    expect.eq(pick_i8(0), "zero")
-    expect.eq(pick_i8(127), "max")
+    expect.eq(pick_i8(-128), "extreme")
+    expect.eq(pick_i8(-1), "small")
+    expect.eq(pick_i8(0), "small")
+    expect.eq(pick_i8(127), "extreme")
     expect.eq(pick_i8(5), "other")
-    expect.eq(pick_decimal(1.50), "one-fifty")
-    expect.eq(pick_decimal(-0.25), "negative")
+    expect.eq(pick_decimal(1.50), "known")
+    expect.eq(pick_decimal(-0.25), "known")
     expect.eq(pick_decimal(2.00), "other")
     expect.eq(pick_text(""), "empty")
     expect.eq(pick_text("hello"), "greeting")

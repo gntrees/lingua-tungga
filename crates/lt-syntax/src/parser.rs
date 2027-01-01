@@ -573,6 +573,53 @@ impl<'a> Parser<'a> {
         self.procedure_decl_follows_at(self.pos)
     }
 
+    /// Distinguish a procedure declaration with a body/contract from a Type
+    /// alias whose target is a function type: `Name :: () -> Ret { ... }` vs
+    /// `Name :: (A) -> Ret`.
+    fn procedure_with_body_follows(&self) -> bool {
+        let Some(close) = self.matching_delimiters.get(self.pos).copied().flatten() else {
+            return false;
+        };
+        let Some(next) = self.tokens.get(close + 1) else {
+            return false;
+        };
+        if same_kind(&next.kind, &TokenKind::LBrace) {
+            return true;
+        }
+        if matches!(
+            &next.kind,
+            TokenKind::Ident(word)
+                if matches!(
+                    word.as_str(),
+                    "requires" | "ensures" | "assume" | "decreases"
+                )
+        ) {
+            return true;
+        }
+        if !same_kind(&next.kind, &TokenKind::Arrow) {
+            return false;
+        }
+        let signature_line = next.line;
+        let mut index = close + 2;
+        while let Some(token) = self.tokens.get(index) {
+            if same_kind(&token.kind, &TokenKind::LBrace) {
+                return true;
+            }
+            if token.line > signature_line {
+                return matches!(
+                    &token.kind,
+                    TokenKind::Ident(word)
+                        if matches!(
+                            word.as_str(),
+                            "requires" | "ensures" | "assume" | "decreases"
+                        )
+                );
+            }
+            index += 1;
+        }
+        false
+    }
+
     fn procedure_decl_follows_at(&self, paren_index: usize) -> bool {
         let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
             return false;
@@ -2082,13 +2129,17 @@ impl<'a> Parser<'a> {
         // rule (PascalCase with at least one lowercase letter) keeps this
         // unambiguous against UPPER_SNAKE_CASE bindings whose initializer is a
         // bare identifier.
+        let alias_target_start = match &self.peek().kind {
+            TokenKind::Ident(_) => !is_contextual_word(&self.peek().kind, "handle"),
+            TokenKind::LParen => !self.procedure_with_body_follows(),
+            _ => false,
+        };
         let alias_candidate = name
             .chars()
             .next()
             .is_some_and(|ch| ch.is_ascii_uppercase())
             && name.chars().any(|ch| ch.is_ascii_lowercase())
-            && matches!(self.peek().kind, TokenKind::Ident(_) | TokenKind::LParen)
-            && !(is_api && is_contextual_word(&self.peek().kind, "handle"));
+            && alias_target_start;
         if alias_candidate {
             if is_abi {
                 let (line, col) = self.position(name_span.start);

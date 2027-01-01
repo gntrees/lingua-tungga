@@ -94,6 +94,11 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.expect {
         selected.insert("expect");
     }
+    // The option runtime's `opt_ok_or` imports `Ok`/`Err` lazily from result,
+    // so stage result whenever option is present.
+    if selected.contains("option") {
+        selected.insert("result");
+    }
     let modules = [
         ("core", RUNTIME_CORE),
         ("display", RUNTIME_DISPLAY),

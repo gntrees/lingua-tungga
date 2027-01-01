@@ -1,6 +1,6 @@
 # Wave 2 — Syntax ergonomics, stdlib completion, and host-only interpreter/verifier parity
 
-Status: ready-for-agent
+Status: complete
 
 ## Problem Statement
 

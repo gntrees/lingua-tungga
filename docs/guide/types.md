@@ -105,6 +105,24 @@ rounds invalid input: no lossy text substitution happens inside the language.
 `to_str`/`from_str` names. C `const char *` interop is boundary helpers only
 (`utf8_to_cstr`, `utf8_from_cstr`), not a language type.
 
+## Type aliases
+
+A **Type alias** is a transparent package-level name for another type:
+`Name [<Generics>] :: Type`. For example:
+
+```lt
+PairOf<T> :: Pair<T, T>
+UserId :: U64
+```
+
+Aliases behave identically to their underlying type for checking, equality,
+ordering, layout, `lt api` manifests, and all five Targets; no runtime artifact is
+generated. Generic aliases require explicit arity, direct and indirect cycles
+(including across imported packages) are compile errors, and `api`/`api abi`
+modifiers are rejected on an alias. Aliases follow normal Exposure/Re-exposure
+rules and are distinct from Use and destructuring aliases. LSP hover, definition,
+and rename keep the alias name.
+
 ## Fixed-scale Decimal
 
 Only `Decimal<S, W>` exists. `S` is a compile-time scale in `0..=28` and `W` is a signed
@@ -147,10 +165,20 @@ excess trailing zeros minimally, never round, and return `None` on invalid synta
 overflow, or any non-zero digit beyond `S`.
 `utf8.parse_decimal` rejects surrounding whitespace. `utf8.parse_int(s) -> Option<I64>` trims
 ASCII whitespace only, accepts an optional sign and ASCII digits, rejects underscores, and
-maps malformed/out-of-range input to `None`. `utf8.lower`/`upper` are ASCII-only, and
-`utf8.trim` trims ASCII whitespace only. `Utf8` also exposes `byte_len`, `utf16_len`,
-`find`, `lines`, `repeat`, and canonical `trim_indent` (Unicode White_Space rules; see the
-specification and ADR-0010).
+maps malformed/out-of-range input to `None`. `utf8.parse(s) -> Option<T>` parses into any
+contextually expected fixed-width integer `T` with the same ASCII whitespace, optional sign,
+digits-only, no-underscore, and range rules (unsigned types reject `-`, including `-0`).
+`utf8.parse_bool(s) -> Option<Bool>` trims ASCII whitespace and accepts only lowercase
+`true`/`false`. `utf8.lower`/`upper` are ASCII-only, and `utf8.trim` trims ASCII whitespace
+only. `Utf8` also exposes `byte_len`, `utf16_len`, `find`, `lines`, `repeat`, and canonical
+`trim_indent` (Unicode White_Space rules; see the specification and ADR-0010).
+
+`hex` and `base64` are explicit `std` packages (receiver sugar `b.encode()`), both with
+`encode(Bytes) -> Utf8` and `decode(Utf8) -> Option<Bytes>`. Hex encoding is lowercase;
+decoding accepts lowercase/uppercase digits, `Some(empty)` for empty input, and rejects odd
+length, invalid characters, whitespace, and `0x`/`0X` prefixes. Base64 uses the standard
+RFC 4648 alphabet with canonical `=` padding and strict decoding (no whitespace, URL-safe
+characters, extra padding, or non-zero trailing padding bits).
 
 `NumError` is a core enum with no payload and deterministic structural `Display`:
 

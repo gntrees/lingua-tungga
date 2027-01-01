@@ -434,7 +434,7 @@ fn host_call_parity_and_host_only_types() {
                 r#"{"d": 2.50}"#
             ]
         ),
-        "\"2.50\"\n"
+        "2.50\n"
     );
     assert_eq!(
         expect_ok(

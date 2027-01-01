@@ -3295,7 +3295,7 @@ expose { f }
     assert_has(
         &wrong_error,
         "dec_bad_result.lt",
-        "Result operand must be handled",
+        "expected `Bool` as the function result, found `Result<Bool, NumError>`",
     );
 
     let wrong_round = one(
@@ -3424,8 +3424,11 @@ expose { f }
 
 #[test]
 fn result_operands_are_rejected_in_comparisons() {
-    let cases = [
-        ("cmp_eq", "f :: () -> Bool { (1 + 2) == (2 + 1) }\n\nexpose { f }\n"),
+    let operator_cases = [
+        (
+            "cmp_eq",
+            "f :: () -> Bool { (1 + 2) == (2 + 1) }\n\nexpose { f }\n",
+        ),
         (
             "cmp_ne",
             "f :: (a: I64, b: I64) -> Bool { (a + b) != 0 }\n\nexpose { f }\n",
@@ -3434,6 +3437,16 @@ fn result_operands_are_rejected_in_comparisons() {
             "cmp_lt",
             "f :: (a: I64, b: I64) -> Bool { (a + b) < b }\n\nexpose { f }\n",
         ),
+    ];
+    for (name, body) in operator_cases {
+        let files = one(name, body);
+        assert_has(
+            &files,
+            &format!("{name}.lt"),
+            "expected `Bool` as the function result, found `Result<Bool, NumError>`",
+        );
+    }
+    let explicit_cases = [
         (
             "eq_eq",
             "f :: (r: Result<I64, NumError>, p: I64) -> Bool { eq.eq(r, p) }\n\nexpose { f }\n",
@@ -3459,13 +3472,11 @@ fn result_operands_are_rejected_in_comparisons() {
             "f :: (r: Result<I64, NumError>) -> Bool { ord.ge(r, 1.5) }\n\nexpose { f }\n",
         ),
     ];
-    for (name, body) in cases {
+    for (name, body) in explicit_cases {
         let prefix = if body.contains("ord.") {
             "ord { Ordering } :: use \"std\"\n\n"
-        } else if body.contains("eq.") {
-            "eq :: use \"std\"\n\n"
         } else {
-            ""
+            "eq :: use \"std\"\n\n"
         };
         let files = one(name, &format!("{prefix}{body}"));
         assert_has(

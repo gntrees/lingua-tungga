@@ -17,8 +17,10 @@ catalog :: package {
 ```
 
 `Option` and its constructors are core. The helper functions `option.is_some`, `option.is_none`,
-`option.unwrap_or`, `option.map`, and `option.and_then` (and their receiver sugar
-`o.is_some()` etc.) require `option :: use "std"`.
+`option.unwrap_or`, `option.map`, `option.and_then`, `option.ok_or`, `option.filter`, and
+`option.or_else` (and their receiver sugar `o.is_some()` etc.) require
+`option :: use "std"`. `or_else` takes a lazy `() -> Option<T>` fallback; `ok_or` takes
+an eager error value and returns a `Result`.
 
 There is no `option.unwrap`; handle `None` with `match`, `?`, or `unwrap_or`.
 
@@ -40,8 +42,9 @@ numbers :: package {
 ```
 
 `Result` and its constructors are core. The helper functions `result.is_ok`, `result.is_err`,
-`result.unwrap_or`, `result.map`, `result.map_err`, and `result.and_then` (and their
-receiver sugar) require `result :: use "std"`.
+`result.unwrap_or`, `result.map`, `result.map_err`, `result.and_then`, `result.or_else`,
+and `result.unwrap_or_else` (and their receiver sugar) require `result :: use "std"`.
+`or_else` and `unwrap_or_else` take closures so the fallback is evaluated only on `Err`.
 
 There is no `result.unwrap`; handle `Err` with `match`, `?`, or `unwrap_or`.
 
@@ -71,8 +74,12 @@ functions or other error types. Explicit rounding functions (`decimal.round`,
 `decimal.add_round`, `sub_round`, `mul_round`, `div_round`, after using `decimal`
 from `std`) also auto-propagate numeric `Result` arguments.
 
-Comparisons `== != < <= > >=` always return `Bool` and accept plain values only; handle a
-`Result` operand with `?` or `match` first.
+Comparisons `== != < <= > >=` return `Bool` for plain operands and auto-propagate a
+numeric `Result<T, NumError>` operand exactly like arithmetic: operands evaluate left to
+right, the first `Err` is returned, and a successful comparison yields
+`Result<Bool, NumError>`. Other `Result` error types must be handled with `?` or `match`.
+`&&`, `||`, `!`, and `if` conditions remain `Bool`, so consume a propagated comparison
+with `?` or `match`.
 
 ## The `?` operator
 

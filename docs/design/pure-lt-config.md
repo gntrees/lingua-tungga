@@ -108,13 +108,16 @@ lt_config :: package {
 
 ## Preflight against interpreter capabilities
 
-Before evaluation, config and profile overlays are preflighted against the pure
-interpreter's supported surface. `Decimal`, `Bytes`, `JsonNumber`, JSON/Decimal/Bytes
-packages or operations, and `utf8.parse_decimal` are rejected with file/line diagnostics
-rather than type-checking and then failing at runtime. `map`, `list`, `utf8` (except
-`parse_decimal`), `option`, and `result` helpers and the config prelude types
-remain available. Any overlay that
-passes preflight is evaluable deterministically by the same interpreter.
+The config and profile overlay preflight checks the pure interpreter's supported
+surface. The shared interpreter now evaluates host-only `Decimal<S, W>`, `Bytes`,
+and `JsonNumber` values, including `decimal.*`, `bytes.*` (endian helpers and text
+conversions), `json.*`, `utf8.parse_decimal`, and `hex`/`base64`, together with all
+Wave 1 and Wave 2 helpers. Config overlays may import and use these `std` packages;
+canonical JSON and structural `Display` behavior matches `lt call`. Unsupported or
+unavailable packages (for example `std.fs`, `std.net`, and `std.env`) and
+non-`std` imports remain file/line preflight diagnostics before evaluation. Any
+overlay that passes preflight is evaluable deterministically by the same
+interpreter.
 
 ## Purity and validation
 

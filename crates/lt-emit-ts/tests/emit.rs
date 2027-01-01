@@ -785,7 +785,7 @@ fn runtime_type_only_imports_use_import_type() {
     );
     let option = find(&files, "_lingua_rt/option.ts");
     assert!(
-        option.contains("import { disp, order } from \"./core\";\nimport type { Opt, VariantMeta } from \"./core\";"),
+        option.contains("import { disp, order } from \"./core\";\nimport type { Opt, Res, VariantMeta } from \"./core\";"),
         "{option}"
     );
     let result = find(&files, "_lingua_rt/result.ts");

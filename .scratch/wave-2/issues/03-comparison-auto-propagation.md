@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Any comparison with a `Result<T, NumError>` operand returns `Result<Bool, NumError>`, evaluates operands left to right, and returns the first `Err` directly.
-- [ ] Comparisons with only plain operands keep returning `Bool` with unchanged semantics.
-- [ ] `&&`, `||`, `!`, and `if` conditions remain `Bool`; callers consume the propagated comparison with `?` or `match`.
-- [ ] Auto-propagation applies only to the existing `NumError` rule, not arbitrary `Result<T, E>` or user functions.
-- [ ] Behavior is identical across all five Targets, the interpreter, and verifier evaluation; spec and conformance/crate tests cover it at the approved seams.
+- [x] Any comparison with a `Result<T, NumError>` operand returns `Result<Bool, NumError>`, evaluates operands left to right, and returns the first `Err` directly.
+- [x] Comparisons with only plain operands keep returning `Bool` with unchanged semantics.
+- [x] `&&`, `||`, `!`, and `if` conditions remain `Bool`; callers consume the propagated comparison with `?` or `match`.
+- [x] Auto-propagation applies only to the existing `NumError` rule, not arbitrary `Result<T, E>` or user functions.
+- [x] Behavior is identical across all five Targets, the interpreter, and verifier evaluation; spec and conformance/crate tests cover it at the approved seams.

@@ -5,6 +5,7 @@ Every package item is name-first with `::`, and contract modifiers follow `::`:
 ```lt
 Name [<Generics>] :: [api [abi] | api(convert) | api(trap)] <struct|enum|handle|binding|procedure|test>
 Name [<Generics>] :: api abi <struct|enum|handle|procedure>   // C ABI v1 refinement
+Name [<Generics>] :: Type                                    // transparent Type alias
 ```
 
 `api` and `api abi` are the canonical contract modifiers after `::`, with `api` before
