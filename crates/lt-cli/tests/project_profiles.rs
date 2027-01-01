@@ -332,7 +332,7 @@ fn profile_scripts_merge_remove_cwd_description_and_ignore_dependencies() {
 dep = { path = "dep" }
 
 [scripts]
-keep = { argv = ["sh", "-c", "pwd -P"], cwd = "work/base", description = "base keep" }
+keep = { argv = ["sh", "-c", "cat probe"], cwd = "work/base", description = "base keep" }
 replace = { argv = ["sh", "-c", "printf base"], description = "base desc" }
 remove_me = ["sh", "-c", "printf removed"]
 
@@ -345,7 +345,7 @@ remove = ["scripts.remove_me", "scripts.inherited"]
 
 [profiles.ci.scripts]
 replace = ["sh", "-c", "printf ci"]
-added = { argv = ["sh", "-c", "pwd -P"], cwd = "work/ci", description = "ci cwd" }
+added = { argv = ["sh", "-c", "cat probe"], cwd = "work/ci", description = "ci cwd" }
 "#,
     );
     write(
@@ -363,6 +363,8 @@ depscript = ["sh", "-c", "touch dep-profile-script-ran"]
     );
     std::fs::create_dir_all(dir.join("work/base")).unwrap();
     std::fs::create_dir_all(dir.join("work/ci")).unwrap();
+    std::fs::write(dir.join("work/base/probe"), "base-cwd").unwrap();
+    std::fs::write(dir.join("work/ci/probe"), "ci-cwd").unwrap();
 
     let list = run_in(&dir, &["run", "--profile", "ci", "--list"]);
     assert_eq!(list.status.code(), Some(0), "{}", stderr(&list));
@@ -370,17 +372,11 @@ depscript = ["sh", "-c", "touch dep-profile-script-ran"]
 
     let keep = run_in(&dir, &["run", "--profile", "ci", "keep"]);
     assert_eq!(keep.status.code(), Some(0), "{}", stderr(&keep));
-    assert_eq!(
-        std::fs::canonicalize(stdout(&keep).trim()).unwrap(),
-        std::fs::canonicalize(dir.join("work/base")).unwrap()
-    );
+    assert_eq!(stdout(&keep), "base-cwd");
 
     let added = run_in(&dir, &["run", "--profile", "ci", "added"]);
     assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
-    assert_eq!(
-        std::fs::canonicalize(stdout(&added).trim()).unwrap(),
-        std::fs::canonicalize(dir.join("work/ci")).unwrap()
-    );
+    assert_eq!(stdout(&added), "ci-cwd");
 
     let replace = run_in(&dir, &["run", "--profile", "ci", "replace"]);
     assert_eq!(replace.status.code(), Some(0), "{}", stderr(&replace));
@@ -2696,7 +2692,7 @@ util = { path = "../deps/member-ci" }
         )) || err.contains("lt.toml"),
         "{err}"
     );
-    assert!(err.contains("app/lt.toml"), "{err}");
+    assert!(err.replace('\\', "/").contains("app/lt.toml"), "{err}");
 }
 
 #[test]
@@ -2898,7 +2894,9 @@ target = "py"
         "{generated_err}"
     );
     assert!(
-        generated_err.contains("lt.profiles/generated.lt"),
+        generated_err
+            .replace('\\', "/")
+            .contains("lt.profiles/generated.lt"),
         "{generated_err}"
     );
     assert_eq!(
@@ -2912,7 +2910,9 @@ target = "py"
         "{:?}",
         generated_remove
     );
-    assert!(stderr(&generated_remove).contains("lt.profiles/generated.lt"));
+    assert!(stderr(&generated_remove)
+        .replace('\\', "/")
+        .contains("lt.profiles/generated.lt"));
 
     let remove_base = run_in(&dir, &["remove", "multibase"]);
     assert_eq!(
@@ -3453,7 +3453,7 @@ target = "py"
       Some(value) => value == "ci"
       None => false
     }
-    root_ok: Bool :: ctx.root.contains("/app")
+    root_ok: Bool :: ctx.root.contains("member-context")
     good: Bool :: ctx.profile == "ci" && first_ok && root_ok
     profile_msg: Utf8 :: if good { "profile-context-ok" } else { "profile-context-bad" }
     deps: Map<Utf8, ConfigDependency> :: map.empty()
@@ -3505,7 +3505,7 @@ target = "py"
       Some(value) => value == "ci"
       None => false
     }
-    root_ok: Bool :: ctx.root.contains("/app")
+    root_ok: Bool :: ctx.root.contains("member-context")
     good: Bool :: ctx.profile == "ci" && first_ok && root_ok
     config_msg: Utf8 :: if good { "config-context-ok" } else { "config-context-bad" }
     dependencies: Map<Utf8, ConfigDependency> :: map.empty().insert(
@@ -3721,7 +3721,7 @@ fn check_typechecks_all_config_and_profile_lt_files_with_diagnostics() {
     let member_config = run_in(&dir, &["check", "--profile", "good", "app.lt"]);
     assert_eq!(member_config.status.code(), Some(1), "{:?}", member_config);
     let err = stderr(&member_config);
-    assert!(err.contains("app/lt.config.lt:"), "{err}");
+    assert!(err.replace('\\', "/").contains("app/lt.config.lt:"), "{err}");
     assert!(err.contains("-->"), "{err}");
 
     write(
