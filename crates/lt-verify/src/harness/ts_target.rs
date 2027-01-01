@@ -412,6 +412,34 @@ const ltvWsCount = (line: string): number => {
   }
   return count;
 };
+const ltvParseFixed = (base: LVal, bits: number, signed: boolean): LVal => {
+  if (base.k !== "str" || base.s === undefined) throw new Error("parse expects Utf8");
+  const t = ltvTrimAscii(base.s);
+  if (t.length === 0) return ltvNone();
+  let neg = false;
+  let body = t;
+  if (body[0] === "+" || body[0] === "-") {
+    neg = body[0] === "-";
+    body = body.slice(1);
+  }
+  if (body.length === 0 || !/^[0-9]+$/.test(body)) return ltvNone();
+  if (!signed && neg) return ltvNone();
+  const sig = body.replace(/^0+/, "") || "0";
+  if (sig.length > 39) return ltvNone();
+  const mag = BigInt(sig);
+  if (signed) {
+    const limit = 1n << BigInt(bits - 1);
+    if (neg) {
+      if (mag > limit) return ltvNone();
+      return ltvSome({ k: "int", n: -mag });
+    }
+    if (mag >= limit) return ltvNone();
+    return ltvSome({ k: "int", n: mag });
+  }
+  const max = (1n << BigInt(bits)) - 1n;
+  if (mag > max) return ltvNone();
+  return ltvSome({ k: "int", n: mag });
+};
 const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (argList.k !== "list") throw new Error("expected method args");
   const args = argList.items;
@@ -644,14 +672,6 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
       if (t === "true") return ltvSome(ltvBool(true));
       if (t === "false") return ltvSome(ltvBool(false));
       return ltvNone();
-    }
-    if (name === "parse" && args.length === 0) {
-      const t = ltvTrimAscii(base.s);
-      let neg = false, body = t;
-      if (body.startsWith("+") || body.startsWith("-")) { neg = body[0] === "-"; body = body.slice(1); }
-      if (body.length === 0 || !/^[0-9]+$/.test(body)) return ltvNone();
-      const n = BigInt(body);
-      return ltvSome({ k: "int", n: neg ? -n : n });
     }
   }
   throw new Error("unsupported method " + name);

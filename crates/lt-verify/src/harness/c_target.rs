@@ -834,6 +834,42 @@ static size_t ltvLineIndentChars(const char *s, size_t start, size_t end) {
     }
     return lead;
 }
+static LVal ltvParseFixed(LVal base, int bits, bool is_signed) {
+    if (base.k != LTV_K_STR) { fprintf(stderr, "parse expects Utf8\n"); exit(2); }
+    const char *text = base.s;
+    size_t a = 0, b = base.slen;
+    while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+    while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
+    if (a >= b) return ltvNone();
+    bool neg = false;
+    size_t i = a;
+    if (text[i] == '+' || text[i] == '-') { neg = text[i] == '-'; i++; }
+    if (i >= b) return ltvNone();
+    if (!is_signed && neg) return ltvNone();
+    size_t sig = i;
+    while (sig < b && text[sig] == '0') sig++;
+    if (b - sig > 39) return ltvNone();
+    ltv_u128 mag = 0;
+    for (size_t j = sig; j < b; j++) {
+        if (text[j] < '0' || text[j] > '9') return ltvNone();
+        ltv_u128 d = (ltv_u128)(text[j] - '0');
+        ltv_u128 max = ~((ltv_u128)0);
+        if (mag > (max - d) / 10) return ltvNone();
+        mag = mag * 10 + d;
+    }
+    if (is_signed) {
+        ltv_u128 limit = ((ltv_u128)1) << (bits - 1);
+        if (neg) {
+            if (mag > limit) return ltvNone();
+            return ltvSome(ltvIntV(ltvIntFromMag(true, mag)));
+        }
+        if (mag >= limit) return ltvNone();
+        return ltvSome(ltvIntV(ltvIntFromMag(false, mag)));
+    }
+    ltv_u128 max = bits >= 128 ? ~((ltv_u128)0) : ((((ltv_u128)1) << bits) - 1);
+    if (mag > max) return ltvNone();
+    return ltvSome(ltvIntV(ltvIntFromMag(false, mag)));
+}
 static LVal ltvMethod(LVal base, const char *name, LVal argList) {
     if (argList.k != LTV_K_LIST) { fprintf(stderr, "expected method args\n"); exit(2); }
     LVal *args = argList.items.items;
@@ -1449,21 +1485,6 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
             if (b - a == 4 && memcmp(text + a, "true", 4) == 0) return ltvSome(ltvBool(true));
             if (b - a == 5 && memcmp(text + a, "false", 5) == 0) return ltvSome(ltvBool(false));
             return ltvNone();
-        }
-        if (strcmp(name, "parse") == 0 && nargs == 0) {
-            size_t a = 0, b = text_len;
-            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
-            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
-            bool neg = false;
-            size_t i = a;
-            if (i < b && (text[i] == '+' || text[i] == '-')) { neg = text[i] == '-'; i++; }
-            if (i >= b) return ltvNone();
-            ltv_u128 acc = 0;
-            for (; i < b; i++) {
-                if (text[i] < '0' || text[i] > '9') return ltvNone();
-                acc = acc * 10 + (ltv_u128)(text[i] - '0');
-            }
-            return ltvSome(ltvIntV(ltvIntFromMag(neg, acc)));
         }
     }
     fprintf(stderr, "unsupported method %s\n", name); exit(2);

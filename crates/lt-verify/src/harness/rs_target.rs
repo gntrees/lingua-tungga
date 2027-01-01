@@ -559,6 +559,36 @@ fn ltv_is_ws(ch: char) -> bool {
 }
 fn ltv_blank_line(line: &str) -> bool { line.chars().all(ltv_is_ws) }
 fn ltv_ws_count(line: &str) -> usize { line.chars().take_while(|ch| ltv_is_ws(*ch)).count() }
+fn ltvParseFixed(base: LVal, bits: u32, signed: bool) -> LVal {
+    let LVal::Str(text) = base else { panic!("parse expects Utf8") };
+    let t = ltv_trim_ascii(&text);
+    if t.is_empty() { return ltvNone(); }
+    let (neg, body) = if let Some(rest) = t.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, t.strip_prefix('+').unwrap_or(t))
+    };
+    if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+        return ltvNone();
+    }
+    if !signed && neg { return ltvNone(); }
+    let sig = body.trim_start_matches('0');
+    let sig = if sig.is_empty() { "0" } else { sig };
+    if sig.len() > 39 { return ltvNone(); }
+    let Ok(mag) = sig.parse::<u128>() else { return ltvNone(); };
+    if signed {
+        let limit = 1u128 << (bits - 1);
+        if neg {
+            if mag > limit { return ltvNone(); }
+        } else if mag >= limit {
+            return ltvNone();
+        }
+    } else {
+        let max = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
+        if mag > max { return ltvNone(); }
+    }
+    ltvSome(LVal::Int(LtvInt::new(neg, mag)))
+}
 fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
     let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
     match name {
@@ -883,7 +913,7 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                     out.extend(right.iter().filter(|i| !has(left, i)).cloned());
                     return ltvSetOf(out);
                 }
-                ("byte_len" | "utf16_len" | "find" | "lines" | "repeat" | "parse_bool" | "parse", LVal::Str(text)) => {
+                ("byte_len" | "utf16_len" | "find" | "lines" | "repeat" | "parse_bool", LVal::Str(text)) => {
                     if name == "byte_len" && args.is_empty() { return ltvIntN(text.len() as i128); }
                     if name == "utf16_len" && args.is_empty() {
                         let units: usize = text.chars().map(|c| if (c as u32) > 0xFFFF { 2 } else { 1 }).sum();
@@ -912,15 +942,6 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                             "true" => ltvSome(ltvBool(true)),
                             "false" => ltvSome(ltvBool(false)),
                             _ => ltvNone(),
-                        };
-                    }
-                    if name == "parse" && args.is_empty() {
-                        let t = ltv_trim_ascii(text);
-                        let (neg, body) = if let Some(rest) = t.strip_prefix('-') { (true, rest) } else { (false, t.strip_prefix('+').unwrap_or(t)) };
-                        if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) { return ltvNone(); }
-                        return match body.parse::<i128>() {
-                            Ok(n) => ltvSome(ltvIntN(if neg { -n } else { n })),
-                            Err(_) => ltvNone(),
                         };
                     }
                 }

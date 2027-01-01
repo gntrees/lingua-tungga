@@ -455,6 +455,41 @@ def _ltv_ws_count(line):
         count += 1
     return count
 
+def ltvParseFixed(base, bits, signed):
+    if base[0] != "str":
+        raise ValueError("parse expects Utf8")
+    t = _ltv_trim_ascii(base[1])
+    if not t:
+        return ltvNone()
+    neg = False
+    body = t
+    if body[0] in ("+", "-"):
+        neg = body[0] == "-"
+        body = body[1:]
+    if not body or not all("0" <= ch <= "9" for ch in body):
+        return ltvNone()
+    if not signed and neg:
+        return ltvNone()
+    sig = body.lstrip("0") or "0"
+    if len(sig) > 39:
+        return ltvNone()
+    mag = int(sig)
+    if signed:
+        limit = 1 << (bits - 1)
+        if neg:
+            if mag > limit:
+                return ltvNone()
+            n = -mag
+        else:
+            if mag >= limit:
+                return ltvNone()
+            n = mag
+    else:
+        if mag > (1 << bits) - 1:
+            return ltvNone()
+        n = mag
+    return ltvSome(("int", n))
+
 def ltvMethod(base, name, arg_list):
     if arg_list[0] != "list":
         raise ValueError("expected method args")
@@ -683,7 +718,7 @@ def ltvMethod(base, name, arg_list):
         if name == "byte_len" and len(args) == 0:
             return ltvIntS(str(len(text.encode("utf-8"))))
         if name == "utf16_len" and len(args) == 0:
-            return ltvIntS(str(len(text)))
+            return ltvIntS(str(sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)))
         if name == "find" and len(args) == 1 and args[0][0] == "str":
             idx = text.find(args[0][1])
             return ltvNone() if idx < 0 else ltvSome(ltvIntS(str(idx)))
@@ -704,16 +739,6 @@ def ltvMethod(base, name, arg_list):
             if t == "false":
                 return ltvSome(ltvBool(False))
             return ltvNone()
-        if name == "parse" and len(args) == 0:
-            t = _ltv_trim_ascii(text)
-            body = t
-            neg = False
-            if body[:1] in ("+", "-"):
-                neg = body[0] == "-"; body = body[1:]
-            if not body or not all("0" <= ch <= "9" for ch in body):
-                return ltvNone()
-            n = int(body)
-            return ltvSome(("int", -n if neg else n))
     raise ValueError("unsupported method " + name)
 
 class LtvRng:

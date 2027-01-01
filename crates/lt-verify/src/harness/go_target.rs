@@ -616,6 +616,61 @@ func ltvWsCount(line string) int {
 	}
 	return count
 }
+func ltvParseFixed(base LVal, bits int, signed bool) LVal {
+	if base.K != ltvKStr {
+		panic("parse expects Utf8")
+	}
+	t := ltvTrimAscii(base.S)
+	if t == "" {
+		return ltvNone()
+	}
+	neg := false
+	body := t
+	if body[0] == '+' || body[0] == '-' {
+		neg = body[0] == '-'
+		body = body[1:]
+	}
+	if body == "" {
+		return ltvNone()
+	}
+	if !signed && neg {
+		return ltvNone()
+	}
+	for _, ch := range body {
+		if ch < '0' || ch > '9' {
+			return ltvNone()
+		}
+	}
+	sig := strings.TrimLeft(body, "0")
+	if sig == "" {
+		sig = "0"
+	}
+	if len(sig) > 39 {
+		return ltvNone()
+	}
+	mag, ok := new(big.Int).SetString(sig, 10)
+	if !ok {
+		return ltvNone()
+	}
+	if signed {
+		limit := new(big.Int).Lsh(big.NewInt(1), uint(bits-1))
+		if neg {
+			if mag.Cmp(limit) > 0 {
+				return ltvNone()
+			}
+			return ltvSome(ltvIntN(new(big.Int).Neg(mag)))
+		}
+		if mag.Cmp(limit) >= 0 {
+			return ltvNone()
+		}
+		return ltvSome(ltvIntN(mag))
+	}
+	max := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), uint(bits)), big.NewInt(1))
+	if mag.Cmp(max) > 0 {
+		return ltvNone()
+	}
+	return ltvSome(ltvIntN(mag))
+}
 func ltvMethod(base LVal, name string, argList LVal) LVal {
 	if argList.K != ltvKList {
 		panic("expected method args")
@@ -1072,18 +1127,6 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			if t == "true" { return ltvSome(ltvBool(true)) }
 			if t == "false" { return ltvSome(ltvBool(false)) }
 			return ltvNone()
-		}
-		if name == "parse" && len(args) == 0 {
-			t := ltvTrimAscii(text)
-			neg := false
-			body := t
-			if strings.HasPrefix(body, "+") || strings.HasPrefix(body, "-") { neg = body[0] == '-'; body = body[1:] }
-			if body == "" { return ltvNone() }
-			for _, ch := range body { if ch < '0' || ch > '9' { return ltvNone() } }
-			n := new(big.Int)
-			if _, ok := n.SetString(body, 10); !ok { return ltvNone() }
-			if neg { n.Neg(n) }
-			return ltvSome(ltvIntN(n))
 		}
 	}
 	panic("unsupported method " + name)
