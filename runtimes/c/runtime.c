@@ -1944,54 +1944,90 @@ lt_utf8 lt_utf8_trim(lt_utf8 value) {
     return out;
 }
 
-lt_utf8 lt_utf8_trim_indent(lt_utf8 value) {
-    if (value.len == 0) return value;
-    size_t start = 0;
-    size_t end = value.len;
-    if (value.data[0] == '\n') start = 1;
-    while (end > start) {
-        uint8_t byte = value.data[end - 1];
-        if (byte == '\n' || byte == ' ' || byte == '\t' || byte == '\r') {
-            end--;
-        } else {
+static bool lt_utf8_ws_cp(uint32_t cp) {
+    return (cp >= 0x0009 && cp <= 0x000D) || cp == 0x0020 || cp == 0x0085 ||
+           cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
+           cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
+}
+
+static bool lt_utf8_line_blank(const uint8_t *data, size_t len) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < len) {
+        if (!lt_text_decode_utf8(data, len, &pos, &cp)) {
+            pos++;
+            return false;
+        }
+        if (!lt_utf8_ws_cp(cp)) return false;
+    }
+    return true;
+}
+
+static size_t lt_utf8_line_indent(const uint8_t *data, size_t len) {
+    size_t pos = 0;
+    size_t count = 0;
+    uint32_t cp = 0;
+    while (pos < len) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(data, len, &pos, &cp)) {
+            pos = before + 1;
             break;
         }
+        if (!lt_utf8_ws_cp(cp)) break;
+        count++;
     }
-    size_t common = (size_t)-1;
-    size_t line_start = start;
-    for (size_t index = start; index <= end; index++) {
-        bool at_end = index == end;
+    return count;
+}
+
+lt_utf8 lt_utf8_trim_indent(lt_utf8 value) {
+    if (value.len == 0) return value;
+    size_t count = 1;
+    for (size_t index = 0; index < value.len; index++) {
+        if (value.data[index] == '\n') count++;
+    }
+    size_t *starts = (size_t *)lt_alloc(count * sizeof(size_t));
+    size_t *lens = (size_t *)lt_alloc(count * sizeof(size_t));
+    size_t line = 0;
+    size_t line_start = 0;
+    for (size_t index = 0; index <= value.len; index++) {
+        bool at_end = index == value.len;
         if (at_end || value.data[index] == '\n') {
-            size_t probe = line_start;
-            size_t indent = 0;
-            while (probe < index && (value.data[probe] == ' ' || value.data[probe] == '\t')) {
-                indent++;
-                probe++;
-            }
-            if (probe < index) {
-                if (common == (size_t)-1 || indent < common) common = indent;
-            }
+            starts[line] = line_start;
+            lens[line] = index - line_start;
+            line++;
             line_start = index + 1;
         }
+    }
+    size_t first = (count > 0 && lens[0] == 0) ? 1 : 0;
+    size_t last = count;
+    while (last > first && lt_utf8_line_blank(value.data + starts[last - 1], lens[last - 1])) {
+        last--;
+    }
+    size_t common = (size_t)-1;
+    for (size_t index = first; index < last; index++) {
+        const uint8_t *data = value.data + starts[index];
+        size_t len = lens[index];
+        if (lt_utf8_line_blank(data, len)) continue;
+        size_t indent = lt_utf8_line_indent(data, len);
+        if (common == (size_t)-1 || indent < common) common = indent;
     }
     if (common == (size_t)-1) common = 0;
     lt_buf buf = lt_buf_new();
-    line_start = start;
-    for (size_t index = start; index <= end; index++) {
-        bool at_end = index == end;
-        if (at_end || value.data[index] == '\n') {
-            if (index > line_start) {
-                size_t trim = common;
-                size_t probe = line_start;
-                while (trim > 0 && probe < index && (value.data[probe] == ' ' || value.data[probe] == '\t')) {
-                    probe++;
-                    trim--;
-                }
-                lt_text_buf_append(&buf, value.data + probe, index - probe);
+    for (size_t index = first; index < last; index++) {
+        if (index > first) lt_text_buf_append(&buf, (const uint8_t *)"\n", 1);
+        const uint8_t *data = value.data + starts[index];
+        size_t len = lens[index];
+        size_t pos = 0;
+        size_t skipped = 0;
+        uint32_t cp = 0;
+        while (skipped < common && pos < len) {
+            size_t before = pos;
+            if (!lt_text_decode_utf8(data, len, &pos, &cp)) {
+                pos = before + 1;
             }
-            if (!at_end) lt_text_buf_append(&buf, (const uint8_t *)"\n", 1);
-            line_start = index + 1;
+            skipped++;
         }
+        if (pos < len) lt_text_buf_append(&buf, data + pos, len - pos);
     }
     return lt_buf_finish_utf8(&buf);
 }

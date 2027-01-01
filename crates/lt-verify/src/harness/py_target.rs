@@ -431,6 +431,30 @@ def ltvNeg(a):
 def ltvNot(a):
     return ("bool", not ltvTruth(a))
 
+_LTV_ASCII_WS = " \t\n\r"
+
+def _ltv_trim_ascii(value):
+    return value.strip(_LTV_ASCII_WS)
+
+def _ltv_is_ws(ch):
+    cp = ord(ch)
+    return (
+        0x0009 <= cp <= 0x000D or cp == 0x0020 or cp == 0x0085 or cp == 0x00A0
+        or cp == 0x1680 or 0x2000 <= cp <= 0x200A
+        or cp in (0x2028, 0x2029, 0x202F, 0x205F, 0x3000)
+    )
+
+def _ltv_blank(line):
+    return all(_ltv_is_ws(ch) for ch in line)
+
+def _ltv_ws_count(line):
+    count = 0
+    for ch in line:
+        if not _ltv_is_ws(ch):
+            break
+        count += 1
+    return count
+
 def ltvMethod(base, name, arg_list):
     if arg_list[0] != "list":
         raise ValueError("expected method args")
@@ -570,20 +594,20 @@ def ltvMethod(base, name, arg_list):
     if base[0] == "str":
         text = base[1]
         if name == "trim" and len(args) == 0:
-            return ltvStr(text.strip())
+            return ltvStr(_ltv_trim_ascii(text))
         if name == "trim_indent" and len(args) == 0:
             lines = text.split("\n")
             if lines and lines[0] == "":
                 lines.pop(0)
-            while lines and lines[-1].strip() == "":
+            while lines and _ltv_blank(lines[-1]):
                 lines.pop()
-            indents = [len(line) - len(line.lstrip()) for line in lines if line.strip() != ""]
-            cut = min(indents) if indents else 0
+            non_blank = [line for line in lines if not _ltv_blank(line)]
+            cut = min((_ltv_ws_count(line) for line in non_blank), default=0)
             return ltvStr("\n".join(line[cut:] for line in lines))
         if name == "lower" and len(args) == 0:
-            return ltvStr(text.lower())
+            return ltvStr("".join(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in text))
         if name == "upper" and len(args) == 0:
-            return ltvStr(text.upper())
+            return ltvStr("".join(chr(ord(ch) - 32) if "a" <= ch <= "z" else ch for ch in text))
         if name == "chars" and len(args) == 0:
             return ltvList([ltvStr(ch) for ch in text])
         if name == "split" and len(args) == 1 and args[0][0] == "str":
@@ -609,7 +633,7 @@ def ltvMethod(base, name, arg_list):
                 start = end
             return ltvStr("".join(chars[start:end]))
         if name == "parse_int" and len(args) == 0:
-            trimmed = text.strip()
+            trimmed = _ltv_trim_ascii(text)
             digits = trimmed[1:] if trimmed[:1] in ("+", "-") else trimmed
             if not digits or not all("0" <= ch <= "9" for ch in digits):
                 return ltvNone()

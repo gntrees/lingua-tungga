@@ -1150,8 +1150,8 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
         const char *text = base.s; size_t text_len = base.slen;
         if (strcmp(name, "trim") == 0 && nargs == 0) {
             size_t a = 0, b = text_len;
-            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r' || text[a] == '\f' || text[a] == '\v')) a++;
-            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r' || text[b-1] == '\f' || text[b-1] == '\v')) b--;
+            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
             return ltvStrLen(text + a, b - a);
         }
         if (strcmp(name, "trim_indent") == 0 && nargs == 0) {

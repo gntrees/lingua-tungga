@@ -1,0 +1,40 @@
+wave1_helpers :: package {
+  expect, utf8 :: use "std"
+
+  ascii_whitespace_and_case :: test {
+    expect.eq(utf8.trim(" \t\r\n  hi \t\r\n"), "hi")
+    expect.eq(utf8.trim("\u{00A0}hi\u{00A0}"), "\u{00A0}hi\u{00A0}")
+    expect.eq(utf8.lower("ÄBC"), "Äbc")
+    expect.eq(utf8.upper("äbc"), "äBC")
+    expect.eq(utf8.lower("ABCxyz"), "abcxyz")
+    expect.eq(utf8.upper("abcXYZ"), "ABCXYZ")
+  }
+
+  parse_int_rules :: test {
+    expect.eq(utf8.parse_int(" \t42\r\n"), Some(42))
+    expect.eq(utf8.parse_int("+17"), Some(17))
+    expect.eq(utf8.parse_int("-0"), Some(0))
+    expect.eq(utf8.parse_int("-9223372036854775808"), Some(-9223372036854775808))
+    expect.eq(utf8.parse_int("9223372036854775808"), None)
+    expect.eq(utf8.parse_int("1_0"), None)
+    expect.eq(utf8.parse_int("\u{00A0}42"), None)
+    expect.eq(utf8.parse_int(""), None)
+    expect.eq(utf8.parse_int("١٢٣"), None)
+  }
+
+  parse_decimal_strict :: test {
+    ok: Option<Decimal<2>> :: utf8.parse_decimal("1.50")
+    padded: Option<Decimal<2>> :: utf8.parse_decimal(" 1.50")
+    expect.eq(ok, Some(1.50))
+    expect.eq(padded, None)
+  }
+
+  trim_indent_canonical :: test {
+    expect.eq("\n    a\n      b\n".trim_indent(), "a\n  b")
+    expect.eq("\u{3000}a\n\u{3000}  b".trim_indent(), "a\n  b")
+    expect.eq("   \n  a".trim_indent(), " \na")
+    expect.eq("a\nb  ".trim_indent(), "a\nb  ")
+    expect.eq("\ta\n\tb".trim_indent(), "a\nb")
+    expect.eq("  \n  a".trim_indent(), "\na")
+  }
+}

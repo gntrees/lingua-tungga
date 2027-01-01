@@ -777,22 +777,41 @@ fn pair_value(first: Val, second: Val) -> Val {
     }
 }
 
+fn is_unicode_whitespace(ch: char) -> bool {
+    let cp = ch as u32;
+    (0x0009..=0x000D).contains(&cp)
+        || cp == 0x0020
+        || cp == 0x0085
+        || cp == 0x00A0
+        || cp == 0x1680
+        || (0x2000..=0x200A).contains(&cp)
+        || matches!(cp, 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000)
+}
+
+fn is_blank_line(line: &str) -> bool {
+    line.chars().all(is_unicode_whitespace)
+}
+
+fn leading_whitespace_count(line: &str) -> usize {
+    line.chars().take_while(|ch| is_unicode_whitespace(*ch)).count()
+}
+
+fn trim_ascii_whitespace(value: &str) -> &str {
+    value.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+}
+
 fn trim_indent_text(value: &str) -> String {
     let mut lines: Vec<&str> = value.split('\n').collect();
     if lines.first().is_some_and(|line| line.is_empty()) {
         lines.remove(0);
     }
-    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+    while lines.last().is_some_and(|line| is_blank_line(line)) {
         lines.pop();
     }
     let indent = lines
         .iter()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            line.chars()
-                .count()
-                .saturating_sub(line.trim_start().chars().count())
-        })
+        .filter(|line| !is_blank_line(line))
+        .map(|line| leading_whitespace_count(line))
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
@@ -1093,7 +1112,7 @@ pub fn call_method(
         "trim" => {
             expect_arg(args, 0, "trim")?;
             match base {
-                Val::Str(s) => Ok(str_(s.trim())),
+                Val::Str(s) => Ok(str_(trim_ascii_whitespace(&s))),
                 _ => Err("trim() expects Utf8".to_string()),
             }
         }
@@ -1107,14 +1126,34 @@ pub fn call_method(
         "lower" => {
             expect_arg(args, 0, "lower")?;
             match base {
-                Val::Str(s) => Ok(str_(&s.to_lowercase())),
+                Val::Str(s) => Ok(str_(
+                    &s.chars()
+                        .map(|ch| {
+                            if ch.is_ascii_uppercase() {
+                                ch.to_ascii_lowercase()
+                            } else {
+                                ch
+                            }
+                        })
+                        .collect::<String>(),
+                )),
                 _ => Err("lower() expects Utf8".to_string()),
             }
         }
         "upper" => {
             expect_arg(args, 0, "upper")?;
             match base {
-                Val::Str(s) => Ok(str_(&s.to_uppercase())),
+                Val::Str(s) => Ok(str_(
+                    &s.chars()
+                        .map(|ch| {
+                            if ch.is_ascii_lowercase() {
+                                ch.to_ascii_uppercase()
+                            } else {
+                                ch
+                            }
+                        })
+                        .collect::<String>(),
+                )),
                 _ => Err("upper() expects Utf8".to_string()),
             }
         }
@@ -1205,7 +1244,7 @@ pub fn call_method(
         "parse_int" => {
             expect_arg(args, 0, "parse_int")?;
             match base {
-                Val::Str(s) => match s.trim().parse::<i64>() {
+                Val::Str(s) => match trim_ascii_whitespace(&s).parse::<i64>() {
                     Ok(n) => Ok(some(fixed(IntType::I64, IntValue::Signed(n as i128)))),
                     Err(_) => Ok(none()),
                 },
