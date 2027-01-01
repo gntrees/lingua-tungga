@@ -5,7 +5,7 @@
 //! three different things (block end, interpolation end, JSX expression end)
 //! without the parser having to re-lex anything.
 
-use crate::span::Span;
+use crate::span::{line_col_at, Span};
 use crate::token::{LexError, Token, TokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +55,39 @@ pub struct LexOutput {
     pub comments: Vec<Span>,
 }
 
+pub(crate) const INLINE_COMMENT_MESSAGE: &str =
+    "inline comments are not allowed; put the comment on its own line";
+
+/// True when a comment shares its start or end line with non-whitespace code.
+/// Other comments on the same line do not count as code.
+pub(crate) fn comment_is_inline(src: &str, span: Span, comments: &[Span]) -> bool {
+    let line_start = src[..span.start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line_end = src[span.end..]
+        .find('\n')
+        .map(|index| span.end + index)
+        .unwrap_or(src.len());
+    let covered = |offset: usize| {
+        comments
+            .iter()
+            .any(|comment| offset >= comment.start && offset < comment.end)
+    };
+    let has_code = |from: usize, to: usize| {
+        let mut offset = from;
+        while offset < to {
+            let ch = src[offset..].chars().next().expect("char boundary");
+            if !covered(offset) && !ch.is_whitespace() {
+                return true;
+            }
+            offset += ch.len_utf8();
+        }
+        false
+    };
+    has_code(line_start, span.start) || has_code(span.end, line_end)
+}
+
 impl<'a> Lexer<'a> {
     pub fn new(src: &'a str) -> Self {
         Self {
@@ -90,6 +123,16 @@ impl<'a> Lexer<'a> {
                 break;
             }
         }
+        let inline_errors: Vec<LexError> = self
+            .comments
+            .iter()
+            .filter(|span| comment_is_inline(self.src, **span, &self.comments))
+            .map(|span| {
+                let pos = line_col_at(self.src, span.start);
+                LexError::error(INLINE_COMMENT_MESSAGE, *span, pos.line, pos.col)
+            })
+            .collect();
+        self.errors.extend(inline_errors);
         LexOutput {
             tokens,
             errors: self.errors,
@@ -169,20 +212,6 @@ impl<'a> Lexer<'a> {
 
     // ----------------------------------------------------------- trivia
 
-    /// True when a comment shares its start or end line with non-whitespace
-    /// source code. Standalone comments on their own line(s) are allowed.
-    fn comment_is_inline(&self, start: usize, end: usize) -> bool {
-        let line_start = self.src[..start]
-            .rfind('\n')
-            .map(|index| index + 1)
-            .unwrap_or(0);
-        let line_end = self.src[end..]
-            .find('\n')
-            .map(|index| end + index)
-            .unwrap_or(self.src.len());
-        !self.src[line_start..start].trim().is_empty() || !self.src[end..line_end].trim().is_empty()
-    }
-
     /// Skip whitespace and comments. Returns false when at EOF.
     fn skip_trivia(&mut self) -> bool {
         loop {
@@ -198,14 +227,7 @@ impl<'a> Lexer<'a> {
                         }
                         self.bump();
                     }
-                    let span = Span::new(start.pos, self.pos);
-                    if self.comment_is_inline(span.start, span.end) {
-                        self.error_at(
-                            start,
-                            "inline comments are not allowed; put the comment on its own line",
-                        );
-                    }
-                    self.comments.push(span);
+                    self.comments.push(Span::new(start.pos, self.pos));
                 }
                 Some('/') if self.peek_at(1) == Some('*') => {
                     let start = self.mark();
@@ -225,14 +247,7 @@ impl<'a> Lexer<'a> {
                             }
                         }
                     }
-                    let span = Span::new(start.pos, self.pos);
-                    if self.comment_is_inline(span.start, span.end) {
-                        self.error_at(
-                            start,
-                            "inline comments are not allowed; put the comment on its own line",
-                        );
-                    }
-                    self.comments.push(span);
+                    self.comments.push(Span::new(start.pos, self.pos));
                 }
                 _ => return self.peek().is_some(),
             }

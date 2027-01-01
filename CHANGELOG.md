@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Inline comments are rejected by the compiler.** `lt check`, `lt build`, `lt test`,
+  and `lt fmt` now agree that comments sharing a line with code (for example
+  `x: I64 // note`) are compile errors; comments on their own line remain valid.
+
 ## 0.20.0 — 2027-01-01
 
 ### Breaking changes

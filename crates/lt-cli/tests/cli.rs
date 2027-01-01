@@ -160,6 +160,28 @@ fn check_rejects_inline_comments_and_accepts_standalone_comments() {
         );
     }
 
+    let import_comment = dir.join("import_comment.lt");
+    std::fs::write(
+        &import_comment,
+        "a :: package {\n  list, // src\n  map :: use\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("check")
+        .arg(&import_comment)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("inline comments are not allowed"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("inside an import declaration"),
+        "duplicate diagnostic: {stderr}"
+    );
+
     let standalone = dir.join("standalone.lt");
     std::fs::write(
         &standalone,

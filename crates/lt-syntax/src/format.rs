@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::ast::*;
+use crate::lexer::{comment_is_inline, INLINE_COMMENT_MESSAGE};
 use crate::span::Span;
 use crate::token::TokenKind;
 
@@ -137,7 +138,7 @@ impl Attachment {
                     col,
                 });
             }
-            let text = normalize_comment(src, *span)?;
+            let text = normalize_comment(src, *span, comments)?;
 
             let container = containers
                 .iter()
@@ -591,24 +592,19 @@ impl<'a> Collector<'a> {
     }
 }
 
-fn normalize_comment(src: &str, span: Span) -> Result<String, CommentError> {
+fn normalize_comment(src: &str, span: Span, comments: &[Span]) -> Result<String, CommentError> {
     let text = &src[span.start..span.end];
-    let line_start = src[..span.start]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let prefix = &src[line_start..span.start];
-    let line_end = src[span.end..]
-        .find('\n')
-        .map(|index| span.end + index)
-        .unwrap_or(src.len());
-    let suffix = &src[span.end..line_end];
-    let col = src[line_start..span.start].chars().count() as u32 + 1;
+    let col = src[..span.start]
+        .rsplit_once('\n')
+        .map_or(&src[..span.start], |(_, rest)| rest)
+        .chars()
+        .count() as u32
+        + 1;
     let line = src[..span.start].matches('\n').count() as u32 + 1;
 
-    if !prefix.trim().is_empty() || !suffix.trim().is_empty() {
+    if comment_is_inline(src, span, comments) {
         return Err(CommentError {
-            message: "inline comments are not allowed; put the comment on its own line".to_string(),
+            message: INLINE_COMMENT_MESSAGE.to_string(),
             line,
             col,
         });

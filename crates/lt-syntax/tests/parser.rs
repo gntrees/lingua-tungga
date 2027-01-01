@@ -2124,8 +2124,8 @@ fn wildcard_export_star_and_export_without_name_are_rejected() {
 #[test]
 fn comments_inside_import_specs_and_items_are_rejected() {
     for src in [
-        "a :: package {\n  list, // src\n  map :: use\n}\n",
-        "a :: package {\n  list { A, // item\n  B } :: use\n}\n",
+        "a :: package {\n  list,\n  // src\n  map :: use\n}\n",
+        "a :: package {\n  list { A,\n  // item\n  B } :: use\n}\n",
     ] {
         let out = parse(src);
         assert!(
@@ -2136,6 +2136,25 @@ fn comments_inside_import_specs_and_items_are_rejected() {
             out.diagnostics
         );
     }
+    let inline = parse("a :: package {\n  list, // src\n  map :: use\n}\n");
+    assert_eq!(
+        inline
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("inline comments"))
+            .count(),
+        1,
+        "{:#?}",
+        inline.diagnostics
+    );
+    assert!(
+        !inline
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("inside an import")),
+        "{:#?}",
+        inline.diagnostics
+    );
 }
 
 #[test]

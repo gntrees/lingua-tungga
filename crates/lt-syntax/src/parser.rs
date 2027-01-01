@@ -21,7 +21,17 @@ pub fn parse(src: &str) -> ParseOutput {
     let mut parser = Parser::new(src, tokens);
     let file = parser.parse_file();
     let mut diagnostics = lex_errors;
-    diagnostics.append(&mut parser.errors);
+    for error in parser.errors {
+        let duplicate_inline_comment = error.message.starts_with("comments are not allowed inside")
+            && diagnostics.iter().any(|existing| {
+                existing.message.contains("inline comments")
+                    && existing.span.start < error.span.end
+                    && error.span.start < existing.span.end
+            });
+        if !duplicate_inline_comment {
+            diagnostics.push(error);
+        }
+    }
     ParseOutput { file, diagnostics }
 }
 

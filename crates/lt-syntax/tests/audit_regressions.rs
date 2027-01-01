@@ -127,7 +127,7 @@ fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
 "#;
     let rendered = format_file(&parse_clean(src));
     assert!(
-        rendered.contains("label={`}`}"),
+        rendered.contains("    g(1)\n    <A value={x} label={`}`} />"),
         "JSX attributes with comments/template braces were not parsed:\n{rendered}"
     );
 }
