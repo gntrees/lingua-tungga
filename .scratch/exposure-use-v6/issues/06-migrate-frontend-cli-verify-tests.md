@@ -4,11 +4,11 @@
 
 **Blocked by:** 01 — RHS contract modifiers; 02 — Use declarations; 03 — Public Exposure block; 04 — Qualified Exposure and re-exposure
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Frontend/syntax parser and formatter test sources use v6 syntax and assert canonical v6 output.
-- [ ] HIR checker, loader, dependency, and verification test sources use v6 syntax for imports, exposure, and contract modifiers.
-- [ ] CLI, API-surface, boundary-mode, handle, native-package, and ABI test sources use v6 syntax.
-- [ ] Packaging/migration tests expect v6 `use` output and v6 source forms.
-- [ ] Tests that explicitly verify freed keywords or old-syntax behavior are preserved or adjusted only to match the transitional/final contract rules.
-- [ ] Affected crate test suites and CLI tests pass.
+- [x] Frontend/syntax parser and formatter test sources use v6 syntax and assert canonical v6 output.
+- [x] HIR checker, loader, dependency, and verification test sources use v6 syntax for imports, exposure, and contract modifiers.
+- [x] CLI, API-surface, boundary-mode, handle, native-package, and ABI test sources use v6 syntax.
+- [x] Packaging/migration tests expect v6 `use` output and v6 source forms.
+- [x] Tests that explicitly verify freed keywords or old-syntax behavior are preserved or adjusted only to match the transitional/final contract rules.
+- [x] Affected crate test suites and CLI tests pass.

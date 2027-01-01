@@ -50,7 +50,7 @@ fn fmt_moves_contract_modifiers_to_the_rhs() {
     let file = dir.join("main.lt");
     std::fs::write(
         &file,
-        "m :: package {\n  api abi S :: struct { x: I64 }\n  api(convert) f :: (x: I64) -> I64 { x }\n  api H :: handle\n}\n",
+        "m :: package {\n  S :: api abi struct { x: I64 }\n  f :: api(convert) (x: I64) -> I64 { x }\n  H :: api handle\n}\n",
     )
     .unwrap();
     let output = Command::new(bin()).arg("fmt").arg(&file).output().unwrap();
@@ -104,8 +104,14 @@ fn rhs_contract_modifier_errors_are_reported() {
         ),
     ] {
         let (ok, stdout, stderr) = check_source(tag, source);
-        assert!(!ok, "expected error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
+        assert!(
+            !ok,
+            "expected error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(needle),
+            "{tag}: expected {needle:?} in:\n{stderr}"
+        );
     }
 }
 
@@ -114,7 +120,7 @@ fn use_declarations_bind_packages_and_keep_from_an_identifier() {
     let dir = temp_dir("use");
     std::fs::write(
         dir.join("util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> I64 { x }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> I64 { x }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -161,7 +167,7 @@ fn public_exposure_controls_visibility_and_allows_re_exposure() {
     let dir = temp_dir("expose-public");
     std::fs::write(
         dir.join("money.lt"),
-        "money :: package {\n  export Price :: struct { amount: I64 }\n  export secret :: () -> I64 { 1 }\n}\n",
+        "money :: package {\n  Price :: struct { amount: I64 }\n  secret :: () -> I64 { 1 }\n\n  expose { Price, secret }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -182,9 +188,6 @@ fn public_exposure_controls_visibility_and_allows_re_exposure() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-
-
-
 
 #[test]
 fn fmt_renders_public_exposure_block_canonically() {
@@ -345,8 +348,14 @@ fn qualified_exposure_errors_are_reported() {
         ),
     ] {
         let (ok, stdout, stderr) = check_source(tag, source);
-        assert!(!ok, "expected error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(stderr.contains(needle), "{tag}: expected {needle:?} in:\n{stderr}");
+        assert!(
+            !ok,
+            "expected error for {tag}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains(needle),
+            "{tag}: expected {needle:?} in:\n{stderr}"
+        );
     }
 
     let (ok, stdout, stderr) = check_source(

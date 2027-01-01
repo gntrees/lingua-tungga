@@ -15,13 +15,15 @@ fn parse_clean(src: &str) -> lt_syntax::ast::File {
 #[test]
 fn block_inside_delimiters_keeps_its_own_statement_boundaries() {
     let src = r#"p :: package {
-  export f :: (g: (I64) -> I64, total: I64) -> I64 {
+  f :: (g: (I64) -> I64, total: I64) -> I64 {
     g((x) => {
       total = total + x
       -x
     })
     0
   }
+
+  expose { f }
 }
 "#;
     let file = parse_clean(src);
@@ -35,13 +37,15 @@ fn block_inside_delimiters_keeps_its_own_statement_boundaries() {
 #[test]
 fn procedures_with_clauses_and_no_return_type_are_recognized() {
     let src = r#"p :: package {
-  export f :: (x: I64) requires x >= 0 { x }
+  f :: (x: I64) requires x >= 0 { x }
   ghost :: spec (x: I64) requires x >= 0 { x >= 0 }
+
+  expose { f }
 }
 "#;
     let rendered = format_file(&parse_clean(src));
     assert!(
-        rendered.contains("export f :: (x: I64)\n    requires x >= 0\n  {\n    x\n  }"),
+        rendered.contains("f :: (x: I64)\n    requires x >= 0\n  {\n    x\n  }\n"),
         "f was not formatted as a procedure with clauses:\n{rendered}"
     );
     assert!(
@@ -62,7 +66,7 @@ fn refine_declaration_allows_where_on_a_following_line() {
 
 #[test]
 fn import_items_and_destructuring_aliases_reject_active_keywords() {
-    let import = parse("p :: package {\n  pkg { match } :: import\n}\n");
+    let import = parse("p :: package {\n  pkg { match } :: use\n}\n");
     assert!(
         import
             .diagnostics
@@ -73,7 +77,7 @@ fn import_items_and_destructuring_aliases_reject_active_keywords() {
     );
 
     let destructure = parse(
-        "p :: package {\n  export P :: struct { x: I64 }\n  export f :: (p: P) -> I64 {\n    P { x as match } :: p\n    x\n  }\n}\n",
+        "p :: package {\n  P :: struct { x: I64 }\n  f :: (p: P) -> I64 {\n    P { x as match } :: p\n    x\n  }\n\n  expose { P, f }\n}\n",
     );
     assert!(
         destructure
@@ -88,7 +92,7 @@ fn import_items_and_destructuring_aliases_reject_active_keywords() {
 #[test]
 fn keyword_named_std_expect_imports_are_allowed() {
     let src = r#"p :: package {
-  expect { true as check_true, false as check_false } :: import "std"
+  expect { true as check_true, false as check_false } :: use "std"
 }
 "#;
     let out = parse(src);
@@ -99,7 +103,7 @@ fn keyword_named_std_expect_imports_are_allowed() {
     );
     let rendered = format_file(&out.file);
     assert!(
-        rendered.contains("expect { true as check_true, false as check_false } :: import \"std\""),
+        rendered.contains("expect { true as check_true, false as check_false } :: use \"std\""),
         "import items were not formatted as source names:\n{rendered}"
     );
 }
@@ -107,10 +111,12 @@ fn keyword_named_std_expect_imports_are_allowed() {
 #[test]
 fn jsx_lookahead_ignores_comments_and_template_braces_in_attribute_values() {
     let src = r#"p :: package {
-  export f :: (g: (I64) -> I64, x: I64) -> Element {
+  f :: (g: (I64) -> I64, x: I64) -> Element {
     g(1)
     <A value={x /* } */} label={`}`} />
   }
+
+  expose { f }
 }
 "#;
     let rendered = format_file(&parse_clean(src));
@@ -155,7 +161,7 @@ fn fmt_comments(src: &str) -> String {
 
 #[test]
 fn function_header_comments_are_preserved_before_the_body() {
-    let src = "p :: package {\n  export f :: () -> I64\n    // header note\n  {\n    1\n  }\n}\n";
+    let src = "p :: package {\n  f :: () -> I64\n    // header note\n  {\n    1\n  }\n\n  expose { f }\n}\n";
     let out = fmt_comments(src);
     let comment = out.find("// header note").expect("header comment was lost");
     let body = out.find("\n    1\n").expect("body statement");

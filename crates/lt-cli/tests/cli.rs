@@ -203,7 +203,7 @@ fn build_emits_a_typescript_package() {
     let entry = dir.join("user.lt");
     std::fs::write(
         &entry,
-        "user :: package {\n  export User :: struct {\n    name: Utf8\n  }\n\n  export greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n}\n",
+        "user :: package {\n  User :: struct {\n    name: Utf8\n  }\n\n  greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n\n  expose { User, greet }\n}\n",
     )
     .unwrap();
 
@@ -257,7 +257,7 @@ fn build_refuses_type_errors() {
     let entry = dir.join("bad.lt");
     std::fs::write(
         &entry,
-        "bad :: package {\n  export A :: struct { x: Missing }\n}\n",
+        "bad :: package {\n  A :: struct { x: Missing }\n\n  expose { A }\n}\n",
     )
     .unwrap();
 
@@ -296,14 +296,15 @@ fn test_command_emits_vitest_files() {
     std::fs::write(
         &entry,
         r#"suite :: package {
-  expect :: import "std"
+  expect :: use "std"
 
-export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
+add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
 }
 
+  expose { add }
 }
 "#,
     )
@@ -345,7 +346,7 @@ fn build_does_not_emit_tests() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  expect :: import \"std\"\n  export A :: struct { x: I64 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: use \"std\"\n  A :: struct { x: I64 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { A }\n}\n",
     )
     .unwrap();
 
@@ -369,7 +370,7 @@ fn build_does_not_emit_tests_for_c_and_rust() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  expect :: import \"std\"\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: use \"std\"\n  one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { one }\n}\n",
     )
     .unwrap();
 
@@ -411,7 +412,7 @@ fn test_command_emits_c_and_rust_tests() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  expect :: import \"std\"\n  export one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "suite :: package {\n  expect :: use \"std\"\n  one :: () -> I64 { 1 }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { one }\n}\n",
     )
     .unwrap();
 
@@ -451,7 +452,7 @@ fn build_python_package() {
     let entry = dir.join("user.lt");
     std::fs::write(
         &entry,
-        "user :: package {\n  export User :: struct {\n    name: Utf8\n  }\n\n  export greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n}\n",
+        "user :: package {\n  User :: struct {\n    name: Utf8\n  }\n\n  greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n\n  expose { User, greet }\n}\n",
     )
     .unwrap();
 
@@ -486,7 +487,7 @@ fn test_command_emits_pytest_files_for_python() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  expect :: import \"std\"\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "suite :: package {\n  expect :: use \"std\"\n  add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n\n  expose { add }\n}\n",
     )
     .unwrap();
 
@@ -513,7 +514,7 @@ fn build_go_package() {
     let entry = dir.join("user.lt");
     std::fs::write(
         &entry,
-        "user :: package {\n  export User :: struct {\n    name: Utf8\n  }\n\n  export greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n}\n",
+        "user :: package {\n  User :: struct {\n    name: Utf8\n  }\n\n  greet :: (u: User) -> Utf8 {\n    `hi ${u.name}`\n  }\n\n  expose { User, greet }\n}\n",
     )
     .unwrap();
 
@@ -552,7 +553,7 @@ fn test_command_emits_go_test_files() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "suite :: package {\n  expect :: import \"std\"\n  export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "suite :: package {\n  expect :: use \"std\"\n  add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }\n\n  adds :: test {\n    expect.eq(add(1, 2), 3)\n  }\n\n  expose { add }\n}\n",
     )
     .unwrap();
 
@@ -618,12 +619,12 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
         src.join("util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("app.lt"),
-        "import util { twice }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import util { twice }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep, run }\n}\n",
     )
     .unwrap();
 
@@ -653,7 +654,7 @@ fn migrate_rejects_unrelated_syntax_errors_with_legacy_import() {
     let src = dir.join("src");
     std::fs::create_dir_all(&src).unwrap();
     let file = src.join("app.lt");
-    let broken = "import util { twice }\n\napp :: package {\n  export broken :: ( {\n}\n";
+    let broken = "import util { twice }\n\napp :: package {\n  broken :: ( {\n}\n";
     std::fs::write(&file, broken).unwrap();
 
     let output = Command::new(bin())
@@ -682,7 +683,7 @@ fn migrate_rewrites_v3_dependency_path_imports() {
     .unwrap();
     std::fs::write(
         src.join("app.lt"),
-        "import post { Post } \"acme/blog/post\"\n\napp :: package {\n  export keep :: (p: Post) -> Post { p }\n}\n",
+        "import post { Post } \"acme/blog/post\"\n\napp :: package {\n  keep :: (p: Post) -> Post { p }\n\n  expose { keep }\n}\n",
     )
     .unwrap();
 
@@ -708,7 +709,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     std::fs::write(util.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         util.join("util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -718,7 +719,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     .unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "app :: package {\n  util { twice } :: import \"util\"\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "app :: package {\n  util { twice } :: use \"util\"\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  expose { run }\n}\n",
     )
     .unwrap();
 
@@ -765,7 +766,7 @@ fn missing_git_lock_entry_is_an_error_until_update() {
     .unwrap();
     std::fs::write(
         dir.join("app.lt"),
-        "app :: package {\n  post :: import \"blog\"\n  export f :: (p: post.Post) -> I64 { 1 }\n}\n",
+        "app :: package {\n  post :: use \"blog\"\n  f :: (p: post.Post) -> I64 { 1 }\n\n  expose { f }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -785,7 +786,7 @@ fn update_repairs_an_unsupported_lock() {
     std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dir.join("app.lt"),
-        "app :: package {\n  export f :: () -> I64 { 1 }\n}\n",
+        "app :: package {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -838,7 +839,7 @@ fn migrate_refuses_a_colliding_dependency_key() {
     .unwrap();
     std::fs::write(
         dir.join("src/app.lt"),
-        "import post \"https://raw.githubusercontent.com/acme/blog/v9.9.9/src/post.lt\"\n\napp :: package {\n  export f :: () -> I64 { 1 }\n}\n",
+        "import post \"https://raw.githubusercontent.com/acme/blog/v9.9.9/src/post.lt\"\n\napp :: package {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
     )
     .unwrap();
 
@@ -881,7 +882,7 @@ fn init_creates_a_package_that_checks_and_builds() {
     let source = std::fs::read_to_string(dir.join("src/demo.lt")).unwrap();
     assert!(source.contains("demo :: package {"), "{source}");
     assert!(
-        source.contains("export greet :: (name: Utf8) -> Utf8"),
+        source.contains("greet :: (name: Utf8) -> Utf8\n\nexpose { greet }\n"),
         "{source}"
     );
 
@@ -1018,7 +1019,7 @@ fn api_without_export_keeps_a_stable_target_name() {
     let file = dir.join("api.lt");
     std::fs::write(
         &file,
-        "apivis :: package {\n  api secret :: () -> I64 {\n    7\n  }\n}\n",
+        "apivis :: package {\n  secret :: api () -> I64 {\n    7\n  }\n}\n",
     )
     .unwrap();
 
@@ -1057,7 +1058,7 @@ fn build_emits_every_package_in_one_file() {
     let entry = dir.join("multi.lt");
     std::fs::write(
         &entry,
-        "alpha :: package {\n  beta { tool } :: import\n\n  export a :: () -> I64 {\n    tool()\n  }\n}\n\nbeta :: package {\n  export tool :: () -> I64 {\n    1\n  }\n}\n",
+        "alpha :: package {\n  beta { tool } :: use\n\n  a :: () -> I64 {\n    tool()\n  }\n\n  expose { a }\n}\n\nbeta :: package {\n  tool :: () -> I64 {\n    1\n  }\n\n  expose { tool }\n}\n",
     )
     .unwrap();
 
@@ -1091,12 +1092,12 @@ fn migrate_keeps_multi_package_files_by_default() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("src/multi.lt"),
-        "import util { twice }\n\nalpha :: package {\n  export a :: () -> Result<I64, NumError> { twice(1) }\n}\n\nbeta :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+        "import util { twice }\n\nalpha :: package {\n  a :: () -> Result<I64, NumError> { twice(1) }\n\n  expose { a }\n}\n\nbeta :: package {\n  b :: () -> I64 { 2 }\n\n  expose { b }\n}\n",
     )
     .unwrap();
 
@@ -1123,7 +1124,7 @@ fn migrate_split_opt_in_creates_one_file_per_package() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/multi.lt"),
-        "alpha :: package {\n  export a :: () -> I64 { 1 }\n}\n\nbeta :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+        "alpha :: package {\n  a :: () -> I64 { 1 }\n\n  expose { a }\n}\n\nbeta :: package {\n  b :: () -> I64 { 2 }\n\n  expose { b }\n}\n",
     )
     .unwrap();
 
@@ -1143,7 +1144,7 @@ fn c_rejects_recursive_non_api_structs() {
     let dir = temp_dir("c-rec");
     std::fs::write(
         dir.join("rec.lt"),
-        "rec :: package {\n  export Node :: struct {\n    next: Option<Node>\n  }\n}\n",
+        "rec :: package {\n  Node :: struct {\n    next: Option<Node>\n  }\n\n  expose { Node }\n}\n",
     )
     .unwrap();
     let output = run_in(&dir, &["build", "-t", "c", "rec.lt", "--out", "out"]);
@@ -1169,17 +1170,17 @@ fn native_targets_reject_duplicate_package_names_across_dependencies() {
     std::fs::write(dir.join("dep_b/lt.toml"), "").unwrap();
     std::fs::write(
         dir.join("dep_a/src/util.lt"),
-        "util :: package {\n  export make :: () -> I64 { 1 }\n}\n",
+        "util :: package {\n  make :: () -> I64 { 1 }\n\n  expose { make }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("dep_b/src/util.lt"),
-        "util :: package {\n  export make :: () -> I64 { 2 }\n}\n",
+        "util :: package {\n  make :: () -> I64 { 2 }\n\n  expose { make }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("src/app.lt"),
-        "app :: package {\n  util as ua :: import \"a\"\n  util as ub :: import \"b\"\n\n  export f :: () -> Result<I64, NumError> { ua.make() + ub.make() }\n}\n",
+        "app :: package {\n  util as ua :: use \"a\"\n  util as ub :: use \"b\"\n\n  f :: () -> Result<I64, NumError> { ua.make() + ub.make() }\n\n  expose { f }\n}\n",
     )
     .unwrap();
     for target in ["c", "rs"] {
@@ -1199,7 +1200,7 @@ fn usage_is_emitted_for_c_and_rs() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  expect :: import \"std\"\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: use \"std\"\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     )
     .unwrap();
 
@@ -1230,17 +1231,17 @@ fn usage_uses_compact_strings_and_skips_copy_clones() {
     std::fs::write(
         &entry,
         r#"app :: package {
-  expect :: import "std"
-  api Point :: struct {
+  expect :: use "std"
+  Point :: api struct {
     x: I64
     y: I64
   }
 
-  api greet :: (name: Utf8) -> Utf8 {
+  greet :: api (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
-  api read_x :: (p: Point) -> I64 {
+  read_x :: api (p: Point) -> I64 {
     p.x
   }
 
@@ -1291,7 +1292,7 @@ fn build_ignores_test_title_collisions_it_does_not_emit() {
     let entry = dir.join("app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  expect :: import \"std\"\n  export f :: () -> I64 { 1 }\n  add_one :: test { expect.eq(f(), 1) }\n  add_one_2 :: test { expect.eq(f(), 1) }\n}\n",
+        "app :: package {\n  expect :: use \"std\"\n  f :: () -> I64 { 1 }\n  add_one :: test { expect.eq(f(), 1) }\n  add_one_2 :: test { expect.eq(f(), 1) }\n\n  expose { f }\n}\n",
     )
     .unwrap();
 
@@ -1340,7 +1341,7 @@ fn migrate_split_preserves_text_outside_package_spans() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/multi.lt"),
-        "// license header\nalpha :: package {\n  export a :: () -> I64 { 1 }\n}\n\n// between packages\nbeta :: package {\n  export b :: () -> I64 { 2 }\n}\n\n// trailing note\n",
+        "// license header\nalpha :: package {\n  a :: () -> I64 { 1 }\n\n  expose { a }\n}\n\n// between packages\nbeta :: package {\n  b :: () -> I64 { 2 }\n\n  expose { b }\n}\n\n// trailing note\n",
     )
     .unwrap();
 
@@ -1380,16 +1381,18 @@ fn test_c_usage_run_does_not_duplicate_sources() {
     std::fs::write(
         &entry,
         r#"app :: package {
-  expect :: import "std"
-  api greet :: (name: Utf8) -> Utf8 {
+  expect :: use "std"
+  greet :: api (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
-  export ok :: () -> Bool { true }
+  ok :: () -> Bool { true }
 
   smoke :: test {
     expect.eq(greet("world"), "Hello, world!")
   }
+
+  expose { ok }
 }
 "#,
     )
@@ -1428,13 +1431,13 @@ fn build_from_a_subdirectory_uses_the_parent_manifest() {
     std::fs::write(dir.join("util/lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dir.join("util/util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     let entry = dir.join("src/app.lt");
     std::fs::write(
         &entry,
-        "app :: package {\n  util { twice } :: import \"util\"\n\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "app :: package {\n  util { twice } :: use \"util\"\n\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  expose { run }\n}\n",
     )
     .unwrap();
 
@@ -1468,12 +1471,12 @@ fn entry_commands_resolve_relative_and_absolute_paths_identically() {
     std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         src.join("helper.lt"),
-        "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "helper :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("index.lt"),
-        "app :: package {\n  expect :: import \"std\"\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: use \"std\"\n  helper { twice } :: use\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { run }\n}\n",
     )
     .unwrap();
 
@@ -1587,12 +1590,12 @@ fn build_from_subdirectory_resolves_relative_and_absolute_entries() {
     .unwrap();
     std::fs::write(
         src.join("helper.lt"),
-        "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "helper :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("index.lt"),
-        "app :: package {\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "app :: package {\n  helper { twice } :: use\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  expose { run }\n}\n",
     )
     .unwrap();
 
@@ -1631,7 +1634,7 @@ fn migrate_only_rewrites_and_counts_changed_files() {
     std::fs::write(dir.join("util/lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dir.join("util/util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[api]\nboundary = \"trap\"\n";
@@ -1639,7 +1642,7 @@ fn migrate_only_rewrites_and_counts_changed_files() {
     let app = src.join("app.lt");
     std::fs::write(
         &app,
-        "import util { twice }\n\napp :: package {\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+        "import util { twice }\n\napp :: package {\n  run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  expose { run }\n}\n",
     )
     .unwrap();
 
@@ -1694,13 +1697,13 @@ fn workspace_member_resolves_root_dependency_and_writes_root_lock() {
     std::fs::write(app.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "app :: package {\n  dep :: import \"dep\"\n  export f :: () -> I64 { dep.one() }\n}\n",
+        "app :: package {\n  dep :: use \"dep\"\n  f :: () -> I64 { dep.one() }\n\n  expose { f }\n}\n",
     )
     .unwrap();
     std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         dep.join("dep.lt"),
-        "dep :: package {\n  export one :: () -> I64 { 1 }\n}\n",
+        "dep :: package {\n  one :: () -> I64 { 1 }\n\n  expose { one }\n}\n",
     )
     .unwrap();
 
@@ -1739,7 +1742,7 @@ fn add_registry_dependency_from_file_registry() {
         ("lt.toml".to_string(), b"[dependencies]\n".to_vec()),
         (
             "money.lt".to_string(),
-            b"money :: package {\n  export one :: () -> I64 { 1 }\n}\n".to_vec(),
+            b"money :: package {\n  one :: () -> I64 { 1 }\n\n  expose { one }\n}\n".to_vec(),
         ),
     ])
     .unwrap();
@@ -1839,12 +1842,12 @@ fn migrate_renders_v5_source_first_imports_with_exports_aliases_and_dependency_k
     .unwrap();
     std::fs::write(
         src.join("util.lt"),
-        "util :: package {\n  export twice :: (x: I64) -> I64 { x * 2 }\n}\n",
+        "util :: package {\n  twice :: (x: I64) -> I64 { x * 2 }\n\n  expose { twice }\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("app.lt"),
-        "import util as u { twice as doubled }\nexport import money { Price as P }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  export keep :: (p: Post, price: P) -> I64 {\n    doubled(1)\n  }\n}\n",
+        "import util as u { twice as doubled }\nexport import money { Price as P }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\napp :: package {\n  keep :: (p: Post, price: P) -> I64 {\n    doubled(1)\n  }\n\n  expose { keep }\n}\n",
     )
     .unwrap();
 
@@ -1861,7 +1864,7 @@ fn migrate_renders_v5_source_first_imports_with_exports_aliases_and_dependency_k
         "{app}"
     );
     assert!(
-        app.contains("money { export Price as P } :: use"),
+        app.contains("money { Price as P } :: use\n\nexpose { P }\n"),
         "{app}"
     );
     assert!(app.contains("post { Post } :: use \"blog\""), "{app}");
@@ -1875,7 +1878,7 @@ fn migrate_does_not_convert_old_v4_imports() {
     let src = dir.join("src");
     std::fs::create_dir_all(&src).unwrap();
     let file = src.join("app.lt");
-    let original = "app :: package {\n  lib { twice } :: import from \"lib\"\n\n  export f :: () -> I64 { twice() }\n}\n";
+    let original = "app :: package {\n  lib { twice } :: use from \"lib\"\n\n  f :: () -> I64 { twice() }\n\n  expose { f }\n}\n";
     std::fs::write(&file, original).unwrap();
 
     let output = Command::new(bin())
@@ -1899,7 +1902,7 @@ fn manifest_rejects_the_reserved_std_dependency_key() {
     .unwrap();
     std::fs::write(
         dir.join("app.lt"),
-        "app :: package {\n  export f :: () -> I64 { 1 }\n}\n",
+        "app :: package {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
     )
     .unwrap();
 
@@ -1920,7 +1923,7 @@ fn check_rejects_old_v4_import_from_syntax() {
     let file = dir.join("app.lt");
     std::fs::write(
         &file,
-        "app :: package {\n  lib :: import from \"lib\"\n\n  export f :: () -> I64 { lib.value() }\n}\n",
+        "app :: package {\n  lib :: use from \"lib\"\n\n  f :: () -> I64 { lib.value() }\n\n  expose { f }\n}\n",
     )
     .unwrap();
 
@@ -1940,7 +1943,7 @@ fn go_rejects_recursive_by_value_structs() {
     let dir = temp_dir("go-rec");
     std::fs::write(
         dir.join("rec.lt"),
-        "rec :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+        "rec :: package {\n  Node :: struct {\n    next: Node\n  }\n\n  expose { Node }\n}\n",
     )
     .unwrap();
     let output = run_in(&dir, &["build", "-t", "go", "rec.lt", "--out", "out"]);
@@ -1950,7 +1953,7 @@ fn go_rejects_recursive_by_value_structs() {
 
     std::fs::write(
         dir.join("ok.lt"),
-        "ok_rec :: package {\n  export Node :: struct {\n    next: Option<Node>\n  }\n}\n",
+        "ok_rec :: package {\n  Node :: struct {\n    next: Option<Node>\n  }\n\n  expose { Node }\n}\n",
     )
     .unwrap();
     let ok = run_in(&dir, &["build", "-t", "go", "ok.lt", "--out", "out"]);
@@ -1961,9 +1964,11 @@ fn go_rejects_recursive_by_value_structs() {
 fn generic_by_value_recursion_ignores_heap_wrappers() {
     let dir = temp_dir("rec-generic");
     let source = r#"rec_ok :: package {
-  list { List } :: import "std"
+  list { List } :: use "std"
   Box<T> :: struct { items: List<T> }
-  export Node :: struct { children: Box<Node> }
+  Node :: struct { children: Box<Node> }
+
+  expose { Node }
 }
 "#;
     std::fs::write(dir.join("rec_ok.lt"), source).unwrap();
@@ -1978,8 +1983,10 @@ fn generic_by_value_recursion_ignores_heap_wrappers() {
     std::fs::write(
         dir.join("rec_enum.lt"),
         r#"rec_enum :: package {
-  export Wrap<T> :: enum { Wrap(T) }
-  export Node :: struct { wrap: Wrap<Node> }
+  Wrap<T> :: enum { Wrap(T) }
+  Node :: struct { wrap: Wrap<Node> }
+
+  expose { Node, Wrap }
 }
 "#,
     )
@@ -2000,7 +2007,7 @@ fn rs_rejects_recursive_by_value_types() {
     let dir = temp_dir("rs-rec");
     std::fs::write(
         dir.join("rec.lt"),
-        "rec_rs :: package {\n  export Node :: struct {\n    next: Node\n  }\n}\n",
+        "rec_rs :: package {\n  Node :: struct {\n    next: Node\n  }\n\n  expose { Node }\n}\n",
     )
     .unwrap();
     let output = run_in(&dir, &["build", "-t", "rs", "rec.lt", "--out", "out"]);
@@ -2011,7 +2018,7 @@ fn rs_rejects_recursive_by_value_types() {
 
     std::fs::write(
         dir.join("rec_opt.lt"),
-        "rec_opt_rs :: package {\n  export Tree :: enum {\n    Leaf\n    Next(Option<Tree>)\n  }\n}\n",
+        "rec_opt_rs :: package {\n  Tree :: enum {\n    Leaf\n    Next(Option<Tree>)\n  }\n\n  expose { Tree }\n}\n",
     )
     .unwrap();
     let output = run_in(
@@ -2029,7 +2036,7 @@ fn changing_argument_generic_recursion_reports_target_error_without_overflow() {
     let dir = temp_dir("rec-changing-args");
     std::fs::write(
         dir.join("rec_generic.lt"),
-        "rec_generic :: package {\n  list { List } :: import \"std\"\n  export Loop<T> :: struct {\n    next: Loop<List<T>>\n  }\n}\n",
+        "rec_generic :: package {\n  list { List } :: use \"std\"\n  Loop<T> :: struct {\n    next: Loop<List<T>>\n  }\n\n  expose { Loop }\n}\n",
     )
     .unwrap();
     for target in ["go", "c", "rs"] {
@@ -2052,7 +2059,7 @@ fn changing_argument_generic_recursion_reports_target_error_without_overflow() {
 
     std::fs::write(
         dir.join("rec_exp.lt"),
-        "rec_exp :: package {\n  export Wrap2<A, B> :: struct {\n    a: A\n    b: B\n  }\n  export Loop<T> :: struct {\n    next: Loop<Wrap2<T, T>>\n  }\n}\n",
+        "rec_exp :: package {\n  Wrap2<A, B> :: struct {\n    a: A\n    b: B\n  }\n  Loop<T> :: struct {\n    next: Loop<Wrap2<T, T>>\n  }\n\n  expose { Loop, Wrap2 }\n}\n",
     )
     .unwrap();
     for target in ["go", "c", "rs"] {
@@ -2083,15 +2090,15 @@ fn deep_acyclic_by_value_chain_is_not_rejected_as_recursive() {
     let mut source = String::from("deep_chain :: package {\n");
     for index in 1..=70 {
         if index == 70 {
-            source.push_str(&format!("  export S{index} :: struct {{ value: I64 }}\n"));
+            source.push_str(&format!("  S{index} :: struct {{ value: I64 }}\n"));
         } else {
             source.push_str(&format!(
-                "  export S{index} :: struct {{ next: S{} }}\n",
+                "  S{index} :: struct {{ next: S{} }}\n",
                 index + 1
             ));
         }
     }
-    source.push_str("}\n");
+    source.push_str("\n  expose { S70 }\n}\n");
     std::fs::write(dir.join("deep_chain.lt"), source).unwrap();
     for target in ["go", "c", "rs"] {
         let output = run_in(
@@ -2114,7 +2121,7 @@ fn deep_acyclic_by_value_chain_is_not_rejected_as_recursive() {
 
     std::fs::write(
         dir.join("intervening.lt"),
-        "acyclic :: package {\n  export Holder :: struct { b: Box<Box<I64>> }\n  export Foo :: struct { p: Box<Holder> }\n  export Box<T> :: struct { inner: T }\n}\n",
+        "acyclic :: package {\n  Holder :: struct { b: Box<Box<I64>> }\n  Foo :: struct { p: Box<Holder> }\n  Box<T> :: struct { inner: T }\n\n  expose { Box, Foo, Holder }\n}\n",
     )
     .unwrap();
     for target in ["go", "c", "rs"] {
@@ -2145,7 +2152,7 @@ fn check_and_fmt_skip_symlink_loops() {
     std::fs::create_dir_all(&pkg).unwrap();
     std::fs::write(
         pkg.join("ok.lt"),
-        "pkg_ok :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
+        "pkg_ok :: package {\n  value :: () -> I64 {\n    1\n  }\n\n  expose { value }\n}\n",
     )
     .unwrap();
     std::os::unix::fs::symlink(".", pkg.join("loop")).unwrap();

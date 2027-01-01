@@ -64,17 +64,21 @@ fn basic_manifest(provider: bool) -> String {
 }
 
 const FS_NATIVE: &str = r#"fs :: native {
-  export echo :: (text: Utf8) -> Utf8
-  export ANSWER: I64
+  echo :: (text: Utf8) -> Utf8
+  ANSWER: I64
+
+  expose { ANSWER, echo }
 }
 "#;
 
 const APP_IMPORTING_FS: &str = r#"app :: package {
-  fs { echo } :: import
+  fs { echo } :: use
 
-  export greet :: (name: Utf8) -> Utf8 {
+  greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
   }
+
+  expose { greet }
 }
 "#;
 
@@ -216,9 +220,11 @@ fn type_only_native_package_needs_no_provider() {
         &dir,
         "src/types.lt",
         r#"types :: native {
-  export File :: struct {
+  File :: struct {
     fd: I64
   }
+
+  expose { File }
 }
 "#,
     );
@@ -226,11 +232,13 @@ fn type_only_native_package_needs_no_provider() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  types { File } :: import
+  types { File } :: use
 
-  export fd_of :: (file: File) -> I64 {
+  fd_of :: (file: File) -> I64 {
     file.fd
   }
+
+  expose { fd_of }
 }
 "#,
     );
@@ -320,7 +328,7 @@ fn manifest_keys_must_name_existing_native_packages() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     let check = run(&dir, &["check", "src/app.lt"]);
     assert_eq!(check.status.code(), Some(1));
@@ -402,14 +410,14 @@ rs = ["python3", "plugin.py"]
         &dir,
         "src/app.lt",
         r#"app :: package {
-  expect, json :: import "std"
-  fs :: import
+  expect, json :: use "std"
+  fs :: use
 
-  export greet :: (name: Utf8) -> Utf8 {
+  greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
   }
 
-  export encoded :: () -> Utf8 {
+  encoded :: () -> Utf8 {
     match json.parse("1") {
       Ok(value) => json.stringify(value)
       Err(e) => ""
@@ -420,6 +428,8 @@ rs = ["python3", "plugin.py"]
     expect.eq(fs.echo("hi"), "hi")
     expect.eq(fs.ANSWER, 42)
   }
+
+  expose { encoded, greet }
 }
 "#,
     );
@@ -585,11 +595,13 @@ ts = ["python3", "plugin.py"]
         &dir,
         "src/base.lt",
         r#"base :: native {
-  export Tag :: struct {
+  Tag :: struct {
     name: Utf8
   }
 
-  export make :: (name: Utf8) -> Tag
+  make :: (name: Utf8) -> Tag
+
+  expose { Tag, make }
 }
 "#,
     );
@@ -597,13 +609,15 @@ ts = ["python3", "plugin.py"]
         &dir,
         "src/util.lt",
         r#"util :: package {
-  export Extra :: struct {
+  Extra :: struct {
     label: Utf8
   }
 
-  export shout :: (text: Utf8) -> Utf8 {
+  shout :: (text: Utf8) -> Utf8 {
     text
   }
+
+  expose { Extra, shout }
 }
 "#,
     );
@@ -611,22 +625,24 @@ ts = ["python3", "plugin.py"]
         &dir,
         "src/fs.lt",
         r#"fs :: native {
-  base :: import
-  util { Extra } :: import
+  base :: use
+  util { Extra } :: use
 
-  export PairInfo :: struct {
+  PairInfo :: struct {
     tag: base.Tag
     extra: Extra
   }
 
-  export echo :: (text: Utf8) -> Utf8
+  echo :: (text: Utf8) -> Utf8
+
+  expose { PairInfo, echo }
 }
 "#,
     );
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  fs :: import\n\n  export run :: (text: Utf8) -> Utf8 {\n    fs.echo(text)\n  }\n}\n",
+        "app :: package {\n  fs :: use\n\n  run :: (text: Utf8) -> Utf8 {\n    fs.echo(text)\n  }\n\n  expose { run }\n}\n",
     );
     write(&dir, "plugin.py", ORDER_PLUGIN);
 
@@ -654,14 +670,14 @@ fn native_api_proxy_runs_under_c() {
     write(
         &dir,
         "src/fs.lt",
-        "fs :: native {\n  export api shout :: (text: Utf8) -> Utf8\n}\n",
+        "fs :: native {\n  shout :: api (text: Utf8) -> Utf8\n\n  expose { shout }\n}\n",
     );
     write(
         &dir,
         "src/app.lt",
         r#"app :: package {
-  expect :: import "std"
-  fs :: import
+  expect :: use "std"
+  fs :: use
 
   smoke :: test {
     expect.eq(fs.shout("hi"), "hi")
@@ -719,7 +735,7 @@ ts = ["python3", "plugin.py"]
     write(
         &dir,
         "src/net.lt",
-        "net :: native {\n  export fetch :: (url: Utf8) -> Utf8\n}\n",
+        "net :: native {\n  fetch :: (url: Utf8) -> Utf8\n\n  expose { fetch }\n}\n",
     );
     write(&dir, "src/app.lt", APP_IMPORTING_FS);
     write(&dir, "plugin.py", CANARY_PLUGIN);
@@ -747,11 +763,13 @@ fn dependency_native_table_is_ignored() {
         &dir,
         "src/app.lt",
         r#"app :: package {
-  dep { value } :: import "dep"
+  dep { value } :: use "dep"
 
-  export run :: () -> I64 {
+  run :: () -> I64 {
     value()
   }
+
+  expose { run }
 }
 "#,
     );
@@ -763,7 +781,7 @@ fn dependency_native_table_is_ignored() {
     write(
         &dir,
         "dep/src/dep.lt",
-        "dep :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
+        "dep :: package {\n  value :: () -> I64 {\n    1\n  }\n\n  expose { value }\n}\n",
     );
     let check = run(&dir, &["check", "src/app.lt"]);
     assert!(
@@ -785,11 +803,13 @@ fn go_native_contract_type_names_match_emitter() {
         &dir,
         "src/fs.lt",
         r#"fs :: native {
-  export Tag :: struct {
+  Tag :: struct {
     name: Utf8
   }
 
-  export make :: (name: Utf8) -> Tag
+  make :: (name: Utf8) -> Tag
+
+  expose { Tag, make }
 }
 "#,
     );
@@ -837,7 +857,7 @@ fn c_usage_program_links_with_library() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  expect :: import \"std\"\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+        "app :: package {\n  expect :: use \"std\"\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
     );
     let emit = run(&dir, &["test", "-t", "c", "--usage", "src/app.lt"]);
     assert!(emit.status.success(), "emit failed: {}", stderr(&emit));
@@ -903,7 +923,7 @@ fn root_scan_skips_symlink_loops_and_nested_manifests() {
     write(
         &nested,
         "src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     write(&nested, "dep/lt.toml", "[package]\nname = \"dep\"\n");
     write(&nested, "dep/src/fs.lt", FS_NATIVE);
@@ -925,11 +945,13 @@ fn python_plugin_can_import_wrapper_types_at_runtime() {
         &dir,
         "src/fs.lt",
         r#"fs :: native {
-  export Tag :: struct {
+  Tag :: struct {
     name: Utf8
   }
 
-  export echo :: (tag: Tag) -> Tag
+  echo :: (tag: Tag) -> Tag
+
+  expose { Tag, echo }
 }
 "#,
     );
@@ -990,7 +1012,7 @@ fn dependency_native_key_must_name_a_native_package_even_when_not_imported() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     write(
         &dir,
@@ -1000,7 +1022,7 @@ fn dependency_native_key_must_name_a_native_package_even_when_not_imported() {
     write(
         &dir,
         "dep/src/dep.lt",
-        "dep :: native {\n  export value :: () -> I64\n}\n",
+        "dep :: native {\n  value :: () -> I64\n\n  expose { value }\n}\n",
     );
     let check = run(&dir, &["check", "src/app.lt"]);
     assert_eq!(check.status.code(), Some(1));
@@ -1023,7 +1045,7 @@ fn dependency_native_key_accepts_a_declared_native_package_without_import() {
     write(
         &dir,
         "src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     write(
         &dir,
@@ -1033,7 +1055,7 @@ fn dependency_native_key_accepts_a_declared_native_package_without_import() {
     write(
         &dir,
         "dep/src/dep.lt",
-        "dep :: native {\n  export value :: () -> I64\n}\n",
+        "dep :: native {\n  value :: () -> I64\n\n  expose { value }\n}\n",
     );
     let check = run(&dir, &["check", "src/app.lt"]);
     assert!(check.status.success(), "check failed: {}", stderr(&check));

@@ -546,7 +546,7 @@ util = { path = "dep_b" }
         write(&dir.join(name).join("lt.toml"), "[dependencies]\n");
         write(
             &dir.join(name).join("util.lt"),
-            "util :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+            "util :: package {\n  value :: () -> I64 { 1 }\n\n  expose { value }\n}\n",
         );
     }
     let cache = dir.join("cache");
@@ -599,7 +599,7 @@ util = { path = "dep_b" }
     write(&dir.join("dep_a2/lt.toml"), "[dependencies]\n");
     write(
         &dir.join("dep_a2/util.lt"),
-        "util :: package {\n  export value :: () -> I64 { 2 }\n}\n",
+        "util :: package {\n  value :: () -> I64 { 2 }\n\n  expose { value }\n}\n",
     );
     let mut updated = Manager::new(&dir, Mode::Update);
     updated.cache_dir = cache.clone();
@@ -761,30 +761,30 @@ fn build_package_mapping_validation_and_entry_resolution() {
     );
     write(
         &dir.join("src/app.lt"),
-        "app :: package {\n  export id :: () -> I64 { 1 }\n}\n",
+        "app :: package {\n  id :: () -> I64 { 1 }\n\n  expose { id }\n}\n",
     );
     write(&dir.join("src/fs.lt"), "fs :: native {\n}\n");
     write(
         &dir.join("src/dup_a.lt"),
-        "dup :: package {\n  export a :: () -> I64 { 1 }\n}\n",
+        "dup :: package {\n  a :: () -> I64 { 1 }\n\n  expose { a }\n}\n",
     );
     write(
         &dir.join("src/dup_b.lt"),
-        "dup :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+        "dup :: package {\n  b :: () -> I64 { 2 }\n\n  expose { b }\n}\n",
     );
     write(&dir.join("dep/lt.toml"), "[dependencies]\n");
     write(
         &dir.join("dep/math.lt"),
-        "math :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+        "math :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
     );
     write(&dir.join("dep/nat.lt"), "nat :: native {\n}\n");
     write(
         &dir.join("dep/dup_a.lt"),
-        "dup :: package {\n  export a :: () -> I64 { 1 }\n}\n",
+        "dup :: package {\n  a :: () -> I64 { 1 }\n\n  expose { a }\n}\n",
     );
     write(
         &dir.join("dep/dup_b.lt"),
-        "dup :: package {\n  export b :: () -> I64 { 2 }\n}\n",
+        "dup :: package {\n  b :: () -> I64 { 2 }\n\n  expose { b }\n}\n",
     );
 
     let mut manager = Manager::new(&dir, Mode::Locked);
@@ -845,9 +845,9 @@ target = "py"
     write(
         &dir.join("lt.config.lt"),
         r#"lt_config :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export config :: (ctx: ConfigContext) -> ConfigOverlay {
+  config :: (ctx: ConfigContext) -> ConfigOverlay {
     out_dir: Utf8 :: match ctx.vars["out"] {
       Some(value) => value
       None => "lt-out"
@@ -868,6 +868,8 @@ target = "py"
       remove: ["scripts.drop"]
     )
   }
+
+  expose { config }
 }
 "#,
     );
@@ -897,7 +899,7 @@ target = "py"
     // The same API path surfaces evaluation/type errors clearly.
     write(
         &dir.join("lt.config.lt"),
-        "lt_config :: package {\n  helper :: import\n}\n",
+        "lt_config :: package {\n  helper :: use\n}\n",
     );
     let error = Manifest::load_with_profile_config(&dir.join("lt.toml"), &[], None, "build", &vars)
         .unwrap_err();
@@ -1040,7 +1042,7 @@ fn manager_add_and_remove_edit_selected_profile_layer_and_lock_graph() {
     write(&dir.join("dep/lt.toml"), "[dependencies]\n");
     write(
         &dir.join("dep/dep.lt"),
-        "dep :: package {\n  export value :: () -> I64 { 1 }\n}\n",
+        "dep :: package {\n  value :: () -> I64 { 1 }\n\n  expose { value }\n}\n",
     );
     let cache = dir.join("cache");
     let mut manager = Manager::new_with_profiles(&dir, Mode::Update, &["ci".to_string()]);
@@ -1105,9 +1107,9 @@ out = "inline-out"
     write(
         &dir.join("lt.profiles/ci.lt"),
         r#"lt_profile :: package {
-  map { Map } :: import "std"
+  map { Map } :: use "std"
 
-  export profile :: (ctx: ConfigContext) -> ConfigOverlay {
+  profile :: (ctx: ConfigContext) -> ConfigOverlay {
     out_dir: Utf8 :: match ctx.vars["out"] {
       Some(value) => value
       None => "lt-out"
@@ -1128,6 +1130,8 @@ out = "inline-out"
       remove: ["scripts.drop"]
     )
   }
+
+  expose { profile }
 }
 "#,
     );

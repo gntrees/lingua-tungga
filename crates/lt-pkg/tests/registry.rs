@@ -67,7 +67,7 @@ fn write_file_registry(root: &Path) -> Vec<(String, Vec<u8>)> {
         "[dependencies]\ndecimal = { registry = \"main\", version = \"^1.0\" }\n",
         &[(
             "money.lt",
-            "money :: package {\n  export cents :: (x: I64) -> I64 { x }\n}\n",
+            "money :: package {\n  cents :: (x: I64) -> I64 { x }\n\n  expose { cents }\n}\n",
         )],
     );
     archives.push(("money/1.2.0.tar.gz".to_string(), money_bytes));
@@ -75,7 +75,7 @@ fn write_file_registry(root: &Path) -> Vec<(String, Vec<u8>)> {
         "[dependencies]\n",
         &[(
             "decimal.lt",
-            "decimal :: package {\n  export zero :: () -> I64 { 0 }\n}\n",
+            "decimal :: package {\n  zero :: () -> I64 { 0 }\n\n  expose { zero }\n}\n",
         )],
     );
     archives.push(("decimal/1.0.0.tar.gz".to_string(), decimal_bytes));
@@ -708,7 +708,7 @@ fn registry_publish_yank_trust_and_checksum_flows() {
     );
     write(
         &package_dir.join("money.lt"),
-        "money :: package {\n  export cents :: (x: I64) -> I64 { x }\n}\n",
+        "money :: package {\n  cents :: (x: I64) -> I64 { x }\n\n  expose { cents }\n}\n",
     );
     write(&package_dir.join(".hidden"), "not packaged");
     write(

@@ -55,9 +55,11 @@ fn lt_call_interpreter_and_target_runner_agree_through_the_interp_seam() {
     std::fs::write(
         project.path().join("src/app.lt"),
         r#"interp_seam :: package {
-  list { List } :: import "std"
-  export add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
-  export list_echo :: (xs: List<I64>) -> List<I64> { xs }
+  list { List } :: use "std"
+  add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
+  list_echo :: (xs: List<I64>) -> List<I64> { xs }
+
+  expose { add8, list_echo }
 }
 "#,
     )

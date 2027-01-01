@@ -19,34 +19,15 @@ fn assert_stable(src: &str) {
 #[test]
 fn formats_a_struct_and_fn_canonically() {
     let src =
-        "users :: package {\n      export User :: struct {\n  name: Utf8\n  age:I64\n  }\n  export greet :: (u: User)->Utf8{`Hi ${u.name}`}\n}\n";
-    let expected = "\
-users :: package {
-  export User :: struct {
-    name: Utf8
-    age: I64
-  }
-
-  export greet :: (u: User) -> Utf8 {
-    `Hi ${u.name}`
-  }
-}
-";
+        "users :: package {\n      User :: struct {\n  name: Utf8\n  age:I64\n  }\n  greet :: (u: User)->Utf8{`Hi ${u.name}`}\n\n  expose { User, greet }\n}\n";
+    let expected = "users :: package {\n  User :: struct {\n    name: Utf8\n    age: I64\n  }\n\n  greet :: (u: User) -> Utf8 {\n    `Hi ${u.name}`\n  }\n\n  expose { User, greet }\n}\n";
     assert_eq!(fmt(src), expected);
 }
 
 #[test]
 fn formats_enum_compactly() {
-    let src = "a :: package {\nexport Role :: enum {\nAdmin\n\n\nMember(I64)\n Guest\n}\n}\n";
-    let expected = "\
-a :: package {
-  export Role :: enum {
-    Admin
-    Member(I64)
-    Guest
-  }
-}
-";
+    let src = "a :: package {\nRole :: enum {\nAdmin\n\n\nMember(I64)\n Guest\n}\n\n  expose { Role }\n}\n";
+    let expected = "a :: package {\n  Role :: enum {\n    Admin\n    Member(I64)\n    Guest\n  }\n\n  expose { Role }\n}\n";
     assert_eq!(fmt(src), expected);
 }
 
@@ -65,86 +46,45 @@ b :: package {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  X: I64 :: 1\n}\n";
-    let expected = "\
-c :: package {
-  a { A } :: import
-  b :: import
-
-  y :: import
-  z :: import
-
-  X: I64 :: 1
-}
-";
+    let src = "c :: package {\n  b :: use\n  a { A } :: use\n\n  z :: use\n  y :: use\n\n  X: I64 :: 1\n}\n";
+    let expected = "c :: package {\n  a { A } :: use\n  b :: use\n\n  y :: use\n  z :: use\n\n  X: I64 :: 1\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn import_groups_are_removed_and_subgroups_sorted() {
-    let src = "c :: package {\n  b { M } :: import \"./m.lt\"\n  a :: import \"./a.lt\"\n\n  X: I64 :: 1\n}\n";
-    let expected = "\
-c :: package {
-  a :: import \"./a.lt\"
-  b { M } :: import \"./m.lt\"
-
-  X: I64 :: 1
-}
-";
+    let src =
+        "c :: package {\n  b { M } :: use \"./m.lt\"\n  a :: use \"./a.lt\"\n\n  X: I64 :: 1\n}\n";
+    let expected =
+        "c :: package {\n  a :: use \"./a.lt\"\n  b { M } :: use \"./m.lt\"\n\n  X: I64 :: 1\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn keyword_names_round_trip() {
-    let src = "\
-keys :: package {
-  export Range :: struct {
-    from: I64
-  }
-
-  export from :: (r: Range) -> I64 {
-    Range(from: r.from)
-  }
-}
-";
+    let src = "keys :: package {\n  Range :: struct {\n    from: I64\n  }\n\n  from :: (r: Range) -> I64 {\n    Range(from: r.from)\n  }\n\n  expose { Range, from }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
 }
 
 #[test]
 fn dict_literals_round_trip() {
-    let src = "a :: package {\n  export f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n\n  expose { f }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
-    let empty = "a :: package {\n  export f :: () -> Dict<I64> {\n    [:]\n  }\n}\n";
+    let empty = "a :: package {\n  f :: () -> Dict<I64> {\n    [:]\n  }\n\n  expose { f }\n}\n";
     assert_eq!(fmt(empty), empty);
     assert_stable(empty);
 }
 
 #[test]
 fn comments_above_package_imports_stay_above_them() {
-    let src = "\
-// header
-c :: package {
-  // imports
-  b :: import
-  a :: import
-
-  X: I64 :: 1
-}
-";
-    let expected = "\
-// header
-c :: package {
-  a :: import
-  // imports
-  b :: import
-
-  X: I64 :: 1
-}
-";
+    let src =
+        "// header\nc :: package {\n  // imports\n  b :: use\n  a :: use\n\n  X: I64 :: 1\n}\n";
+    let expected =
+        "// header\nc :: package {\n  a :: use\n  // imports\n  b :: use\n\n  X: I64 :: 1\n}\n";
     assert_eq!(fmt_comments(src), expected);
     assert_eq!(fmt_comments(&fmt_comments(src)), expected);
 }
@@ -224,9 +164,9 @@ fn tagged_template_has_no_space() {
 fn healthy_program_is_stable() {
     let src = r#"
 validation :: package {
-models { User } :: import "./models/user"
+models { User } :: use "./models/user"
 
-export check :: (u: User) -> Result<User, Utf8> {
+check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
@@ -236,7 +176,7 @@ export check :: (u: User) -> Result<User, Utf8> {
   Ok(u)
 }
 
-export check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
+check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
   users.map((u) => check(u))
 }
 
@@ -264,6 +204,8 @@ view :: (u: User) -> Element {
 checks_negative_age :: test {
   expect.true(check(User(name: "a", age: -1, role: Role.Guest, address: None)).is_err())
 }
+
+  expose { check, check_all }
 }
 "#;
     assert_stable(src);
@@ -295,26 +237,7 @@ fn fmt_comments(src: &str) -> String {
 
 #[test]
 fn keeps_comments_on_items_and_members() {
-    let src = "\
-// file header
-
-// the package
-a :: package {
-  b :: import
-
-  // a struct
-  A :: struct {
-    // a member
-    x: I64
-  }
-
-  // a function
-  export f :: (a: A) -> I64 {
-    // body comment
-    a.x
-  }
-}
-";
+    let src = "// file header\n\n// the package\na :: package {\n  b :: use\n\n  // a struct\n  A :: struct {\n    // a member\n    x: I64\n  }\n\n  // a function\n  f :: (a: A) -> I64 {\n    // body comment\n    a.x\n  }\n\n  expose { f }\n}\n";
     let once = fmt_comments(src);
     assert!(once.contains("// file header"), "{once}");
     assert!(once.contains("// the package"), "{once}");
@@ -441,20 +364,15 @@ a :: package {
 
 #[test]
 fn per_item_export_is_rendered_inside_the_item_list() {
-    let src = "app :: package {\n  z :: import\n  a { export A as B, C } :: import\n}\n";
-    let expected = "\
-app :: package {
-  a { export A as B, C } :: import
-  z :: import
-}
-";
+    let src = "app :: package {\n  z :: use\n  a { A as B, C } :: use\n\n  expose { B }\n}\n";
+    let expected = "app :: package {\n  a { A as B, C } :: use\n  z :: use\n\n  expose { B }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn function_types_keep_their_arrow() {
-    let src = "a :: package {\n  export apply<T> :: (f: (T) -> T, x: T) -> T {\n    f(x)\n  }\n}\n";
+    let src = "a :: package {\n  apply<T> :: (f: (T) -> T, x: T) -> T {\n    f(x)\n  }\n\n  expose { apply }\n}\n";
     let out = fmt(src);
     assert!(out.contains("(T) -> T"), "{out}");
     assert_stable(src);
@@ -462,18 +380,8 @@ fn function_types_keep_their_arrow() {
 
 #[test]
 fn formats_export_before_api() {
-    let src = "a :: package {\nexport api f :: (x: I64) -> I64 { x }\napi S :: struct {\n  n: I64\n}\n}\n";
-    let expected = "\
-a :: package {
-  export f :: api (x: I64) -> I64 {
-    x
-  }
-
-  S :: api struct {
-    n: I64
-  }
-}
-";
+    let src = "a :: package {\nf :: api (x: I64) -> I64 { x }\nS :: api struct {\n  n: I64\n}\n\n  expose { f }\n}\n";
+    let expected = "a :: package {\n  f :: api (x: I64) -> I64 {\n    x\n  }\n\n  S :: api struct {\n    n: I64\n  }\n\n  expose { f }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
@@ -510,18 +418,8 @@ fn a_comment_before_the_final_package_brace_is_not_duplicated() {
 
 #[test]
 fn package_imports_stay_sorted_one_per_line() {
-    let src = "\
-a :: package {
-  c :: import
-  b { y } :: import
-}
-";
-    let expected = "\
-a :: package {
-  b { y } :: import
-  c :: import
-}
-";
+    let src = "a :: package {\n  c :: use\n  b { y } :: use\n}\n";
+    let expected = "a :: package {\n  b { y } :: use\n  c :: use\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
@@ -566,14 +464,7 @@ a :: package {
 
 #[test]
 fn comments_inside_package_imports_stay_on_their_entry() {
-    let src = "\
-a :: package {
-  // first
-  b { y } :: import
-  // second
-  c { z } :: import
-}
-";
+    let src = "a :: package {\n  // first\n  b { y } :: use\n  // second\n  c { z } :: use\n}\n";
     let once = fmt_comments(src);
     assert_eq!(once, src);
     assert_eq!(once, fmt_comments(&once));
@@ -581,16 +472,8 @@ a :: package {
 
 #[test]
 fn a_blank_line_between_single_imports_is_kept() {
-    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  X: I64 :: 1\n}\n";
-    let expected = "\
-c :: package {
-  b :: import
-
-  a :: import
-
-  X: I64 :: 1
-}
-";
+    let src = "c :: package {\n  b :: use\n\n  a :: use\n\n  X: I64 :: 1\n}\n";
+    let expected = "c :: package {\n  b :: use\n\n  a :: use\n\n  X: I64 :: 1\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
@@ -658,108 +541,32 @@ a :: package {
 
 #[test]
 fn formats_new_handle_binding_test_and_destructuring_forms() {
-    let src = "\
-shop :: package {
-  export api Store :: handle
-
-  LOOKUP :Map<Utf8,I64> :: map.empty()
-
-  export MAX_AMOUNT :: 1_000_000
-
-  HANDLER :: (x: I64) => x + 1
-
-  f :: (p: Point) {
-    x :I64 :: 1
-    y := 2
-    Point { x2 as horizontal, y2 } :: p
-    Point { y2 } := p
-  }
-
-  formats_with_currency :: test {
-    expect.eq(1, 1)
-  }
-}
-";
-    let expected = "\
-shop :: package {
-  export Store :: api handle
-
-  LOOKUP: Map<Utf8, I64> :: map.empty()
-
-  export MAX_AMOUNT :: 1_000_000
-
-  HANDLER :: (x: I64) => x + 1
-
-  f :: (p: Point) {
-    x: I64 :: 1
-    y := 2
-    Point { x2 as horizontal, y2 } :: p
-    Point { y2 } := p
-  }
-
-  formats_with_currency :: test {
-    expect.eq(1, 1)
-  }
-}
-";
+    let src = "shop :: package {\n  Store :: api handle\n\n  LOOKUP :Map<Utf8,I64> :: map.empty()\n\n  MAX_AMOUNT :: 1_000_000\n\n  HANDLER :: (x: I64) => x + 1\n\n  f :: (p: Point) {\n    x :I64 :: 1\n    y := 2\n    Point { x2 as horizontal, y2 } :: p\n    Point { y2 } := p\n  }\n\n  formats_with_currency :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { MAX_AMOUNT, Store }\n}\n";
+    let expected = "shop :: package {\n  Store :: api handle\n\n  LOOKUP: Map<Utf8, I64> :: map.empty()\n\n  MAX_AMOUNT :: 1_000_000\n\n  HANDLER :: (x: I64) => x + 1\n\n  f :: (p: Point) {\n    x: I64 :: 1\n    y := 2\n    Point { x2 as horizontal, y2 } :: p\n    Point { y2 } := p\n  }\n\n  formats_with_currency :: test {\n    expect.eq(1, 1)\n  }\n\n  expose { MAX_AMOUNT, Store }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_eq!(fmt(expected), expected);
 }
 
 #[test]
 fn formats_handle_declarations_and_handle_bindings() {
-    let src = "\nshop :: package {\n  export api Store :: handle\n  api Internal :: handle\n  x :: handle\n  export y :: handle\n}\n";
-    let expected = "\
-shop :: package {
-  export Store :: api handle
-
-  Internal :: api handle
-
-  x :: handle
-
-  export y :: handle
-}
-";
+    let src = "\nshop :: package {\n  Store :: api handle\n  Internal :: api handle\n  x :: handle\n  y :: handle\n\n  expose { Store, y }\n}\n";
+    let expected = "shop :: package {\n  Store :: api handle\n\n  Internal :: api handle\n\n  x :: handle\n\n  y :: handle\n\n  expose { Store, y }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(expected);
 }
 
 #[test]
 fn formats_import_v5_aliases_sources_exports_and_dependencies() {
-    let src = "\
-app :: package {
-  money as cash { Price as P } :: import \"wallet\"
-  money { export Price as P } :: import \"wallet\"
-  post { Post, format as fmt } :: import \"blog\"
-  user :: import
-}
-";
-    let expected = "\
-app :: package {
-  user :: import
-  post { Post, format as fmt } :: import \"blog\"
-  money { export Price as P } :: import \"wallet\"
-  money as cash { Price as P } :: import \"wallet\"
-}
-";
+    let src = "app :: package {\n  money as cash { Price as P } :: use \"wallet\"\n  money { Price as P } :: use \"wallet\"\n  post { Post, format as fmt } :: use \"blog\"\n  user :: use\n\n  expose { P }\n}\n";
+    let expected = "app :: package {\n  user :: use\n  post { Post, format as fmt } :: use \"blog\"\n  money { Price as P } :: use \"wallet\"\n  money as cash { Price as P } :: use \"wallet\"\n\n  expose { P }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn multi_import_stays_one_sorted_line_and_item_order_is_preserved() {
-    let src = "\
-app :: package {
-  utf8 { len as text_len }, json { export Value as JSONValue, parse as parse_json } :: import \"std\"
-  list as arr, dict as obj :: import \"std\"
-}
-";
-    let expected = "\
-app :: package {
-  dict as obj, list as arr :: import \"std\"
-  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import \"std\"
-}
-";
+    let src = "app :: package {\n  utf8 { len as text_len }, json { Value as JSONValue, parse as parse_json } :: use \"std\"\n  list as arr, dict as obj :: use \"std\"\n\n  expose { JSONValue }\n}\n";
+    let expected = "app :: package {\n  dict as obj, list as arr :: use \"std\"\n  json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use \"std\"\n\n  expose { JSONValue }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
     assert_eq!(fmt(expected), expected);
@@ -767,67 +574,24 @@ app :: package {
 
 #[test]
 fn multi_import_blank_line_subgroups_and_sorting_are_stable() {
-    let src = "\
-app :: package {
-  z, a :: import
-  b :: import
-
-  y as why { export Y as Y2, x as ex } :: import \"ext\"
-  d, c :: import \"ext\"
-}
-";
-    let expected = "\
-app :: package {
-  a, z :: import
-  b :: import
-
-  c, d :: import \"ext\"
-  y as why { export Y as Y2, x as ex } :: import \"ext\"
-}
-";
+    let src = "app :: package {\n  z, a :: use\n  b :: use\n\n  y as why { Y as Y2, x as ex } :: use \"ext\"\n  d, c :: use \"ext\"\n\n  expose { Y2 }\n}\n";
+    let expected = "app :: package {\n  a, z :: use\n  b :: use\n\n  c, d :: use \"ext\"\n  y as why { Y as Y2, x as ex } :: use \"ext\"\n\n  expose { Y2 }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn multiline_multi_import_collapses_to_one_canonical_line() {
-    let src = "\
-app :: package {
-  utf8 { len as text_len },
-  json { export Value as JSONValue, parse as parse_json } :: import \"std\"
-
-  X: I64 :: 1
-}
-";
-    let expected = "\
-app :: package {
-  json { export Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: import \"std\"
-
-  X: I64 :: 1
-}
-";
+    let src = "app :: package {\n  utf8 { len as text_len },\n  json { Value as JSONValue, parse as parse_json } :: use \"std\"\n\n  X: I64 :: 1\n\n  expose { JSONValue }\n}\n";
+    let expected = "app :: package {\n  json { Value as JSONValue, parse as parse_json }, utf8 { len as text_len } :: use \"std\"\n\n  X: I64 :: 1\n\n  expose { JSONValue }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn comment_before_a_multi_import_stays_before_the_line() {
-    let src = "\
-app :: package {
-  // imports
-  b, a :: import
-
-  X: I64 :: 1
-}
-";
-    let expected = "\
-app :: package {
-  // imports
-  a, b :: import
-
-  X: I64 :: 1
-}
-";
+    let src = "app :: package {\n  // imports\n  b, a :: use\n\n  X: I64 :: 1\n}\n";
+    let expected = "app :: package {\n  // imports\n  a, b :: use\n\n  X: I64 :: 1\n}\n";
     assert_eq!(fmt_comments(src), expected);
     assert_eq!(fmt_comments(expected), expected);
 }
@@ -835,8 +599,8 @@ app :: package {
 #[test]
 fn formatter_rejects_comments_inside_import_specs_and_items() {
     for src in [
-        "a :: package {\n  list, // between specs\n  map :: import\n}\n",
-        "a :: package {\n  list { A, // between items\n  B } :: import\n}\n",
+        "a :: package {\n  list, // between specs\n  map :: use\n}\n",
+        "a :: package {\n  list { A, // between items\n  B } :: use\n}\n",
     ] {
         let lexed = lt_syntax::tokenize_full(src);
         let out = parse(src);
@@ -928,13 +692,8 @@ a :: package {
 
 #[test]
 fn comments_in_handle_declarations_are_preserved() {
-    let src = "\
-shop :: package {
-  export Store ::
-    // why
-    api handle
-}
-";
+    let src =
+        "shop :: package {\n  Store ::\n    // why\n    api handle\n\n  expose { Store }\n}\n";
     let once = fmt_comments(src);
     assert_eq!(once, src);
     assert_eq!(once, fmt_comments(&once));
@@ -989,66 +748,22 @@ a :: package {
 
 #[test]
 fn formats_native_package_bodyless_items() {
-    let src = "\
-fs :: native {
-    export MAX_PATH:I64
-    export read :: (path:Utf8)->Result<Utf8, IoError>
-  export close :: ()
-    export low::() -> Unit
-}
-";
-    let expected = "\
-fs :: native {
-  export MAX_PATH: I64
-
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-
-  export close :: ()
-
-  export low :: () -> Unit
-}
-";
+    let src = "fs :: native {\n    MAX_PATH:I64\n    read :: (path:Utf8)->Result<Utf8, IoError>\n  close :: ()\n    low ::() -> Unit\n\n  expose { MAX_PATH, close, low, read }\n}\n";
+    let expected = "fs :: native {\n  MAX_PATH: I64\n\n  read :: (path: Utf8) -> Result<Utf8, IoError>\n\n  close :: ()\n\n  low :: () -> Unit\n\n  expose { MAX_PATH, close, low, read }\n}\n";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
 
 #[test]
 fn native_and_normal_packages_round_trip_together() {
-    let src = "\
-util :: package {
-  export twice :: (x: I64) -> I64 {
-    x * 2
-  }
-}
-
-fs :: native {
-  util :: import
-
-  export IoError :: enum {
-    NotFound
-  }
-
-  export read :: (path: Utf8) -> Result<Utf8, IoError>
-}
-";
+    let src = "util :: package {\n  twice :: (x: I64) -> I64 {\n    x * 2\n  }\n\n  expose { twice }\n}\n\nfs :: native {\n  util :: use\n\n  IoError :: enum {\n    NotFound\n  }\n\n  read :: (path: Utf8) -> Result<Utf8, IoError>\n\n  expose { IoError, read }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
 }
 
 #[test]
 fn native_comments_are_preserved() {
-    let src = "\
-fs :: native {
-  // constant
-  export MAX_PATH: I64
-
-  // reads a file
-  export read :: (
-    // path to read
-    path: Utf8,
-  ) -> Utf8
-}
-";
+    let src = "fs :: native {\n  // constant\n  MAX_PATH: I64\n\n  // reads a file\n  read :: (\n    // path to read\n    path: Utf8,\n  ) -> Utf8\n\n  expose { MAX_PATH, read }\n}\n";
     let out = fmt_comments(src);
     assert!(out.contains("// constant"), "{out}");
     assert!(out.contains("// reads a file"), "{out}");
@@ -1059,37 +774,22 @@ fs :: native {
 
 #[test]
 fn formats_abi_marker_canonically_and_idempotently() {
-    let src = "\
-a :: package {
-  export S :: api abi struct {
-    n: I64
-  }
-
-  E :: api abi enum {
-    A
-  }
-
-  export H :: api abi handle
-
-  f :: api abi (x: I64) -> I64 {
-    x
-  }
-}
-";
+    let src = "a :: package {\n  S :: api abi struct {\n    n: I64\n  }\n\n  E :: api abi enum {\n    A\n  }\n\n  H :: api abi handle\n\n  f :: api abi (x: I64) -> I64 {\n    x\n  }\n\n  expose { H, S }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
 }
 
 #[test]
 fn abi_formatting_never_prints_a_boundary_mode() {
-    let out = parse("a :: package {\n  export api(convert) abi f :: () -> I64 { 1 }\n}\n");
+    let out =
+        parse("a :: package {\n  f :: api(convert) abi () -> I64 { 1 }\n\n  expose { f }\n}\n");
     assert!(out
         .diagnostics
         .iter()
         .any(|d| d.message.contains("cannot be combined with `abi`")));
     let formatted = lt_syntax::format_file(&out.file);
     assert!(
-        formatted.contains("export f :: api abi"),
+        formatted.contains("f :: api abi") && formatted.contains("expose { f }"),
         "expected canonical abi header, got:\n{formatted}"
     );
     assert!(!formatted.contains("convert"), "{formatted}");

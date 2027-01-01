@@ -23,62 +23,7 @@ fn assert_stable(src: &str) -> String {
     once
 }
 
-const GHOST_SOURCE: &str = "\
-ghost :: package {
-  export clamp :: api (x: I64, lo: I64, hi: I64) -> I64
-    requires lo <= hi
-    ensures out >= lo && out <= hi
-    ensures out == x || out == lo || out == hi
-  {
-    if x < lo {
-      lo
-    } else if x > hi {
-      hi
-    } else {
-      x
-    }
-  }
-
-  helper :: spec (n: I64) -> I64
-    requires n >= 0
-    decreases n
-  {
-    n
-  }
-
-  export Range :: api struct {
-    lo: I64
-    hi: I64
-  } invariant lo <= hi
-
-  export Role :: api enum {
-    Admin
-    Guest
-  } invariant true
-
-  export Month :: refine U8 where self >= 1 && self <= 12
-
-  airlock :: verify.model {
-    state: AirlockState
-    action: Action
-    init: [AirlockState(inner: Door.Shut, outer: Door.Shut)]
-    actions: (s: AirlockState) => [Action.Open]
-    step: (s: AirlockState, a: Action) => Some(s)
-    check: (s: AirlockState) => true
-    limits: Limits(max_states: 50000)
-  }
-
-  tick :: () {
-    x := 0
-    while x < 10 invariant x >= 0 decreases 10 - x {
-      x = x + 1
-    }
-    for v in [1, 2] invariant v >= 0 decreases 2 {
-      nop
-    }
-  }
-}
-";
+const GHOST_SOURCE: &str = "ghost :: package {\n  clamp :: api (x: I64, lo: I64, hi: I64) -> I64\n    requires lo <= hi\n    ensures out >= lo && out <= hi\n    ensures out == x || out == lo || out == hi\n  {\n    if x < lo {\n      lo\n    } else if x > hi {\n      hi\n    } else {\n      x\n    }\n  }\n\n  helper :: spec (n: I64) -> I64\n    requires n >= 0\n    decreases n\n  {\n    n\n  }\n\n  Range :: api struct {\n    lo: I64\n    hi: I64\n  } invariant lo <= hi\n\n  Role :: api enum {\n    Admin\n    Guest\n  } invariant true\n\n  Month :: refine U8 where self >= 1 && self <= 12\n\n  airlock :: verify.model {\n    state: AirlockState\n    action: Action\n    init: [AirlockState(inner: Door.Shut, outer: Door.Shut)]\n    actions: (s: AirlockState) => [Action.Open]\n    step: (s: AirlockState, a: Action) => Some(s)\n    check: (s: AirlockState) => true\n    limits: Limits(max_states: 50000)\n  }\n\n  tick :: () {\n    x := 0\n    while x < 10 invariant x >= 0 decreases 10 - x {\n      x = x + 1\n    }\n    for v in [1, 2] invariant v >= 0 decreases 2 {\n      nop\n    }\n  }\n\n  expose { Month, Range, Role, clamp }\n}\n";
 
 #[test]
 fn parses_function_clauses_and_out_in_ensures() {
@@ -179,24 +124,24 @@ fn parses_loop_invariant_and_decreases() {
 fn ghost_forms_format_canonically() {
     let once = assert_stable(GHOST_SOURCE);
     assert_eq!(once, GHOST_SOURCE);
-    assert!(once.contains(
-        "  export clamp :: api (x: I64, lo: I64, hi: I64) -> I64\n    requires lo <= hi\n"
-    ));
+    assert!(
+        once.contains("  clamp :: api (x: I64, lo: I64, hi: I64) -> I64\n    requires lo <= hi\n")
+    );
     assert!(once.contains("  helper :: spec (n: I64) -> I64\n"));
     assert!(once.contains("  } invariant lo <= hi\n"));
-    assert!(once.contains("  export Month :: refine U8 where self >= 1 && self <= 12\n"));
+    assert!(once.contains("  Month :: refine U8 where self >= 1 && self <= 12\n"));
     assert!(once.contains("    check: (s: AirlockState) => true\n"));
     assert!(once.contains("    while x < 10 invariant x >= 0 decreases 10 - x {\n"));
 }
 
 #[test]
 fn ghost_forms_format_is_idempotent_from_compact_input() {
-    let src = "g :: package {\n  f :: (x: I64) -> I64\n  requires x>=0\n  ensures out==x\n  decreases x { x }\n  export R :: struct { x: I64 } invariant x>=0\n  export E :: enum { A } invariant true\n  M :: refine I64 where self>0\n  m :: verify.model { state: S\n action: A\n init: s\n actions: as\n step: st\n check: c }\n  loop :: () { while true invariant true { break } }\n}\n";
+    let src = "g :: package {\n  f :: (x: I64) -> I64\n  requires x>=0\n  ensures out==x\n  decreases x { x }\n  R :: struct { x: I64 } invariant x>=0\n  E :: enum { A } invariant true\n  M :: refine I64 where self>0\n  m :: verify.model { state: S\n action: A\n init: s\n actions: as\n step: st\n check: c }\n  loop :: () { while true invariant true { break } }\n\n  expose { E, R }\n}\n";
     let once = assert_stable(src);
     assert!(once.contains(
         "  f :: (x: I64) -> I64\n    requires x >= 0\n    ensures out == x\n    decreases x\n  {\n"
     ));
-    assert!(once.contains("  export R :: struct {\n    x: I64\n  } invariant x >= 0\n"));
+    assert!(once.contains("  R :: struct {\n    x: I64\n  } invariant x >= 0\n"));
     assert!(once.contains("  m :: verify.model {\n    state: S\n    action: A\n"));
 }
 

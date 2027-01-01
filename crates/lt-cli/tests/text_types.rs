@@ -23,7 +23,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"text_boundary :: package {
-  export api Holder :: struct {
+  Holder :: api struct {
     a: Ascii
     b: Utf8
     c: Utf16
@@ -31,12 +31,14 @@ const SOURCE: &str = r#"text_boundary :: package {
     e: Bytes
   }
 
-  export api echo_ascii :: (a: Ascii) -> Ascii { a }
-  export api echo_utf8 :: (u: Utf8) -> Utf8 { u }
-  export api echo_utf16 :: (u: Utf16) -> Utf16 { u }
-  export api echo_utf32 :: (p: Utf32) -> Utf32 { p }
-  export api conv_utf8_utf16 :: (u: Utf8) -> Option<Utf16> { u.to_utf16() }
-  export api holder_echo :: (h: Holder) -> Holder { h }
+  echo_ascii :: api (a: Ascii) -> Ascii { a }
+  echo_utf8 :: api (u: Utf8) -> Utf8 { u }
+  echo_utf16 :: api (u: Utf16) -> Utf16 { u }
+  echo_utf32 :: api (p: Utf32) -> Utf32 { p }
+  conv_utf8_utf16 :: api (u: Utf8) -> Option<Utf16> { u.to_utf16() }
+  holder_echo :: api (h: Holder) -> Holder { h }
+
+  expose { Holder, conv_utf8_utf16, echo_ascii, echo_utf16, echo_utf32, echo_utf8, holder_echo }
 }
 "#;
 

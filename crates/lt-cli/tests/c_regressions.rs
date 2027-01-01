@@ -59,12 +59,12 @@ fn c_api_edges_compile_and_run() {
     std::fs::write(
         &entry,
         r#"c_reg :: package {
-  api Empty :: enum { A B }
+  Empty :: api enum { A B }
 
-  api text :: () -> Utf8 { "huh??!" }
-  api at :: (xs: I64[3], f: () -> U64) -> Option<I64> { xs[f()] }
-  api inner :: (x: Option<(I64) -> I64>) -> Option<(I64) -> I64> { x }
-  api outer :: (x: Option<Option<(I64) -> I64>>) -> Option<(I64) -> I64> { inner(x?) }
+  text :: api () -> Utf8 { "huh??!" }
+  at :: api (xs: I64[3], f: () -> U64) -> Option<I64> { xs[f()] }
+  inner :: api (x: Option<(I64) -> I64>) -> Option<(I64) -> I64> { x }
+  outer :: api (x: Option<Option<(I64) -> I64>>) -> Option<(I64) -> I64> { inner(x?) }
 }
 "#,
     )
@@ -115,16 +115,18 @@ fn c_generic_equality_runs() {
     std::fs::write(
         &entry,
         r#"c_gen :: package {
-  expect :: import "std"
-  export Duo<T> :: struct { a: T b: T }
+  expect :: use "std"
+  Duo<T> :: struct { a: T b: T }
 
-  export same<T> :: (x: Duo<T>, y: Duo<T>) -> Bool {
+  same<T> :: (x: Duo<T>, y: Duo<T>) -> Bool {
     x.a == y.a && x.b == y.b
   }
 
   generic_equality :: test {
     expect.eq(same(Duo(a: 1, b: 2), Duo(a: 1, b: 2)), true)
   }
+
+  expose { Duo, same }
 }
 "#,
     )
@@ -162,7 +164,7 @@ fn c_container_order_and_map_key_lookup() {
     std::fs::write(
         &entry,
         r#"audit_c_containers :: package {
-  dict { Dict }, list, map { Map }, ord { Ordering }, set { Set }, expect :: import "std"
+  dict { Dict }, list, map { Map }, ord { Ordering }, set { Set }, expect :: use "std"
   containers_compare_and_sort :: test {
     m1: Map<I64, Utf8> :: map.empty().insert(1, "a")
     m2: Map<I64, Utf8> :: map.empty().insert(2, "a")
@@ -238,8 +240,8 @@ fn c_display_override_and_handle_reads_compile_and_run() {
     std::fs::write(
         &entry,
         r#"audit_c_generic :: package {
-  dict { Dict }, list { List }, map { Map }, expect :: import "std"
-  export api Session :: handle
+  dict { Dict }, list { List }, map { Map }, expect :: use "std"
+  Session :: api handle
 
   Boxed<T> :: struct {
     value: T
@@ -249,37 +251,39 @@ fn c_display_override_and_handle_reads_compile_and_run() {
     "generic"
   }
 
-  export wrap_display :: () -> Utf8 {
+  wrap_display :: () -> Utf8 {
     `${Boxed(value: 7)}`
   }
 
-  export list_get_handle :: (xs: List<Session>) -> Option<Session> {
+  list_get_handle :: (xs: List<Session>) -> Option<Session> {
     xs.get(0)
   }
 
-  export dict_get_handle :: (d: Dict<Session>) -> Option<Session> {
+  dict_get_handle :: (d: Dict<Session>) -> Option<Session> {
     d.get("a")
   }
 
-  export dict_values_handle :: (d: Dict<Session>) -> List<Session> {
+  dict_values_handle :: (d: Dict<Session>) -> List<Session> {
     d.values()
   }
 
-  export map_get_handle :: (m: Map<Utf8, Session>) -> Option<Session> {
+  map_get_handle :: (m: Map<Utf8, Session>) -> Option<Session> {
     m.get("a")
   }
 
-  export map_entries_handle :: (m: Map<Utf8, Session>) -> List<Pair<Utf8, Session>> {
+  map_entries_handle :: (m: Map<Utf8, Session>) -> List<Pair<Utf8, Session>> {
     m.entries()
   }
 
   generic_override_display :: test {
     expect.eq(wrap_display(), "generic")
   }
+
+  expose { Session, dict_get_handle, dict_values_handle, list_get_handle, map_entries_handle, map_get_handle, wrap_display }
 }
 
 audit_c_special :: package {
-  expect :: import "std"
+  expect :: use "std"
   Wrap<T> :: struct {
     value: T
   }
@@ -288,11 +292,11 @@ audit_c_special :: package {
     "int-wrap"
   }
 
-  export wrap_specialized :: () -> Utf8 {
+  wrap_specialized :: () -> Utf8 {
     `${Wrap(value: 7)}`
   }
 
-  export wrap_plain :: () -> Utf8 {
+  wrap_plain :: () -> Utf8 {
     `${Wrap(value: "s")}`
   }
 
@@ -300,6 +304,8 @@ audit_c_special :: package {
     expect.eq(wrap_specialized(), "int-wrap")
     expect.eq(wrap_plain(), "Wrap(value: s)")
   }
+
+  expose { wrap_plain, wrap_specialized }
 }
 "#,
     )
@@ -351,8 +357,8 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
     std::fs::write(
         &entry,
         r#"c_usage :: package {
-  expect :: import "std"
-  api greet :: (name: Utf8) -> Utf8 {
+  expect :: use "std"
+  greet :: api (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
@@ -405,9 +411,11 @@ fn c_trap_api_dict_keys_validate_utf8() {
     std::fs::write(
         &entry,
         r#"trap_dict :: package {
-  dict { Dict } :: import "std"
-  export api(trap) echo_dict :: (d: Dict<I64>) -> Dict<I64> { d }
-  export api(trap) dict_len :: (d: Dict<I64>) -> U64 { d.len() }
+  dict { Dict } :: use "std"
+  echo_dict :: api(trap) (d: Dict<I64>) -> Dict<I64> { d }
+  dict_len :: api(trap) (d: Dict<I64>) -> U64 { d.len() }
+
+  expose { dict_len, echo_dict }
 }
 "#,
     )
@@ -468,14 +476,16 @@ fn c_bytes_slice_uses_unsigned_clamping() {
     std::fs::write(
         &entry,
         r#"bytes_u64 :: package {
-  bytes :: import "std"
-  export api slice_bytes :: (b: Bytes, start: U64, end: U64) -> Bytes {
+  bytes :: use "std"
+  slice_bytes :: api (b: Bytes, start: U64, end: U64) -> Bytes {
     bytes.slice(b, start, end)
   }
-  export api byte_len :: (b: Bytes) -> U64 { bytes.len(b) }
-  export api byte_get :: (b: Bytes, index: U64) -> Option<U8> {
+  byte_len :: api (b: Bytes) -> U64 { bytes.len(b) }
+  byte_get :: api (b: Bytes, index: U64) -> Option<U8> {
     bytes.get(b, index)
   }
+
+  expose { byte_get, byte_len, slice_bytes }
 }
 "#,
     )
@@ -527,33 +537,35 @@ fn c_text_preserves_nul_in_templates_display_and_print() {
     std::fs::write(
         &entry,
         r#"text_nul :: package {
-  display, expect :: import "std"
-  export api template_nul :: (s: Utf8) -> Utf8 {
+  display, expect :: use "std"
+  template_nul :: api (s: Utf8) -> Utf8 {
     `a\u{0}${s}c\u{0}`
   }
-  export api interpolate_texts :: (a: Ascii, u: Utf16, p: Utf32) -> Utf8 {
+  interpolate_texts :: api (a: Ascii, u: Utf16, p: Utf32) -> Utf8 {
     `${a}/${u}/${p}`
   }
-  export api display_utf8 :: (u: Utf8) -> Utf8 { display.to_string(u) }
-  export api display_ascii :: (a: Ascii) -> Utf8 { display.to_string(a) }
-  export api display_utf16 :: (u: Utf16) -> Utf8 { display.to_string(u) }
-  export api display_utf32 :: (p: Utf32) -> Utf8 { display.to_string(p) }
-  export api method_ascii :: (a: Ascii) -> Utf8 { a.to_string() }
-  export Holder :: struct { value: Utf8 }
-  export api display_option :: (s: Utf8) -> Utf8 { display.to_string(Some(s)) }
-  export api display_list :: (s: Utf8) -> Utf8 { display.to_string([s]) }
-  export api display_struct :: (s: Utf8) -> Utf8 { display.to_string(Holder(value: s)) }
-  export api display_result :: (s: Utf8) -> Utf8 {
+  display_utf8 :: api (u: Utf8) -> Utf8 { display.to_string(u) }
+  display_ascii :: api (a: Ascii) -> Utf8 { display.to_string(a) }
+  display_utf16 :: api (u: Utf16) -> Utf8 { display.to_string(u) }
+  display_utf32 :: api (p: Utf32) -> Utf8 { display.to_string(p) }
+  method_ascii :: api (a: Ascii) -> Utf8 { a.to_string() }
+  Holder :: struct { value: Utf8 }
+  display_option :: api (s: Utf8) -> Utf8 { display.to_string(Some(s)) }
+  display_list :: api (s: Utf8) -> Utf8 { display.to_string([s]) }
+  display_struct :: api (s: Utf8) -> Utf8 { display.to_string(Holder(value: s)) }
+  display_result :: api (s: Utf8) -> Utf8 {
     r: Result<Utf8, Utf8> :: Ok(s)
     display.to_string(r)
   }
-  export api template_option :: (s: Utf8) -> Utf8 { `${Some(s)}` }
-  export api template_list :: (s: Utf8) -> Utf8 { `${[s]}` }
+  template_option :: api (s: Utf8) -> Utf8 { `${Some(s)}` }
+  template_list :: api (s: Utf8) -> Utf8 { `${[s]}` }
 
   print_nul :: test {
     s: Utf8 :: "a\u{0}b"
     expect.eq(s, s)
   }
+
+  expose { Holder, display_ascii, display_list, display_option, display_result, display_struct, display_utf16, display_utf32, display_utf8, interpolate_texts, method_ascii, template_list, template_nul, template_option }
 }
 "#,
     )
@@ -655,7 +667,9 @@ fn c_minimal_package_gates_runtime_files_and_compiles() {
     std::fs::write(
         &entry,
         r#"minimal :: package {
-  export api flag :: () -> Bool { true }
+  flag :: api () -> Bool { true }
+
+  expose { flag }
 }
 "#,
     )
@@ -854,8 +868,8 @@ fn c_container_growth_uses_linear_arena_and_the_limit_guard_trips() {
     std::fs::write(
         &entry,
         r#"c_arena :: package {
-  dict { Dict }, map { Map }, expect :: import "std"
-  export dict_build :: (n: I64) -> Result<U64, NumError> {
+  dict { Dict }, map { Map }, expect :: use "std"
+  dict_build :: (n: I64) -> Result<U64, NumError> {
     d: Dict<I64> := [:]
     i: I64 := 0
     while i < n {
@@ -866,7 +880,7 @@ fn c_container_growth_uses_linear_arena_and_the_limit_guard_trips() {
     Ok(d.len())
   }
 
-  export map_build :: (n: I64) -> Result<U64, NumError> {
+  map_build :: (n: I64) -> Result<U64, NumError> {
     m: Map<I64, I64> := map.empty()
     i: I64 := 0
     while i < n {
@@ -880,6 +894,8 @@ fn c_container_growth_uses_linear_arena_and_the_limit_guard_trips() {
     expect.eq(dict_build(10), Ok(10))
     expect.eq(map_build(10), Ok(10))
   }
+
+  expose { dict_build, map_build }
 }
 "#,
     )

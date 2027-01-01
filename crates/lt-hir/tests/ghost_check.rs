@@ -50,7 +50,7 @@ fn valid_contract_types_and_out_resolve() {
     let out = assert_ok(
         "contracts",
         r#"
-export api f :: (x: I64) -> I64
+f :: api (x: I64) -> I64
   requires x >= 0
   ensures out == x
   ensures out >= 0
@@ -58,6 +58,8 @@ export api f :: (x: I64) -> I64
 {
   x
 }
+
+expose { f }
 "#,
     );
     assert_eq!(out.program.modules[0].functions.len(), 1);
@@ -131,19 +133,23 @@ fn struct_invariant_binds_self_and_fields() {
     assert_ok(
         "struct_invariant",
         r#"
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant self.lo <= self.hi && lo <= hi
+
+expose { Range }
 "#,
     );
     assert_has(
         "struct_invariant_bad",
         r#"
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant self.lo
+
+expose { Range }
 "#,
         "expected `Bool` in this `invariant`",
     );
@@ -154,10 +160,12 @@ fn enum_invariant_binds_self() {
     assert_ok(
         "enum_invariant",
         r#"
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
+
+expose { Color }
 "#,
     );
 }
@@ -167,11 +175,13 @@ fn refine_base_and_predicate_are_checked() {
     let out = assert_ok(
         "refine",
         r#"
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export as_u8 :: (m: Month) -> U8 {
+as_u8 :: (m: Month) -> U8 {
   m
 }
+
+expose { Month, as_u8 }
 "#,
     );
     let module = &out.program.modules[0];
@@ -209,12 +219,14 @@ helper :: spec (n: I64) -> I64
   n
 }
 
-export f :: (x: I64) -> I64
+f :: (x: I64) -> I64
   requires helper(x) >= 0
   ensures out == x
 {
   x
 }
+
+expose { f }
 "#,
     );
     let module = &out.program.modules[0];
@@ -242,7 +254,7 @@ State :: struct {
   door: Door
 }
 
-export tick :: (s: State) -> State {
+tick :: (s: State) -> State {
   s
 }
 
@@ -254,6 +266,8 @@ airlock :: verify.model {
   step: (s, a) => Some(tick(s))
   check: (s) => s.door == Door.Open || s.door == Door.Shut
 }
+
+expose { tick }
 "#,
     );
     let module = &out.program.modules[0];
@@ -328,9 +342,11 @@ helper :: spec (n: I64) -> I64 {
   n
 }
 
-export f :: (x: I64) -> I64 {
+f :: (x: I64) -> I64 {
   helper(x)
 }
+
+expose { f }
 "#,
         "unknown function or type `helper`",
     );
@@ -339,29 +355,31 @@ export f :: (x: I64) -> I64 {
 #[test]
 fn generated_checks_typecheck_with_expected_signatures() {
     let body = r#"
-export Month :: refine U8 where self >= 1 && self <= 12
+Month :: refine U8 where self >= 1 && self <= 12
 
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
 
-export as_month :: (n: U8) -> Option<Month> {
+as_month :: (n: U8) -> Option<Month> {
   check_month(n)
 }
 
-export as_range :: (lo: I64, hi: I64) -> Option<Range> {
+as_range :: (lo: I64, hi: I64) -> Option<Range> {
   check_range(lo, hi)
 }
 
-export as_color :: (c: Color) -> Option<Color> {
+as_color :: (c: Color) -> Option<Color> {
   check_color(c)
 }
+
+expose { Color, Month, Range, as_color, as_month, as_range }
 "#;
     let (out, source) = check("generated_checks_ok", body);
     assert!(out.diagnostics.is_empty(), "{:#?}", messages(&out));
@@ -428,37 +446,43 @@ fn generated_check_rejects_wrong_argument_types() {
         r#"
 Month :: refine U8 where self >= 1 && self <= 12
 
-export f :: (s: Utf8) -> Option<Month> {
+f :: (s: Utf8) -> Option<Month> {
   check_month(s)
 }
+
+expose { f }
 "#,
         "expected `U8` for `n`, found `Utf8`",
     );
     assert_has(
         "bad_struct_check_arg",
         r#"
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export f :: (lo: I64, hi: Utf8) -> Option<Range> {
+f :: (lo: I64, hi: Utf8) -> Option<Range> {
   check_range(lo, hi)
 }
+
+expose { Range, f }
 "#,
         "expected `I64` for `hi`, found `Utf8`",
     );
     assert_has(
         "bad_enum_check_arg",
         r#"
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red
 
-export f :: (n: I64) -> Option<Color> {
+f :: (n: I64) -> Option<Color> {
   check_color(n)
 }
+
+expose { Color, f }
 "#,
         "expected `Color` for `value`, found `I64`",
     );
@@ -471,36 +495,42 @@ fn generated_check_rejects_wrong_arity() {
         r#"
 Month :: refine U8 where self >= 1 && self <= 12
 
-export f :: () -> Option<Month> {
+f :: () -> Option<Month> {
   check_month(1, 2)
 }
+
+expose { f }
 "#,
         "`check_month` expects 1 argument(s), found 2",
     );
     assert_has(
         "bad_struct_check_arity",
         r#"
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
 
-export f :: (lo: I64) -> Option<Range> {
+f :: (lo: I64) -> Option<Range> {
   check_range(lo)
 }
+
+expose { Range, f }
 "#,
         "`check_range` expects 2 argument(s), found 1",
     );
     assert_has(
         "bad_enum_check_arity",
         r#"
-export api Color :: enum {
+Color :: api enum {
   Red
 } invariant self == Color.Red
 
-export f :: () -> Option<Color> {
+f :: () -> Option<Color> {
   check_color()
 }
+
+expose { Color, f }
 "#,
         "`check_color` expects 1 argument(s), found 0",
     );
@@ -511,9 +541,11 @@ fn unknown_generated_check_name_is_rejected() {
     assert_has(
         "unknown_check",
         r#"
-export f :: (n: I64) -> I64 {
+f :: (n: I64) -> I64 {
   check_missing(n)
 }
+
+expose { f }
 "#,
         "unknown function or type `check_missing`",
     );
@@ -521,13 +553,15 @@ export f :: (n: I64) -> I64 {
     assert_has(
         "no_invariant_check",
         r#"
-export Plain :: struct {
+Plain :: struct {
   n: I64
 }
 
-export f :: (n: I64) -> Option<Plain> {
+f :: (n: I64) -> Option<Plain> {
   check_plain(n)
 }
+
+expose { Plain, f }
 "#,
         "unknown function or type `check_plain`",
     );
@@ -537,44 +571,50 @@ export f :: (n: I64) -> Option<Plain> {
 fn generated_checks_are_importable_and_reexportable() {
     let checks = r#"
 checks :: package {
-  export Month :: refine U8 where self >= 1 && self <= 12
+  Month :: refine U8 where self >= 1 && self <= 12
 
-  export api Range :: struct {
+  Range :: api struct {
     lo: I64
     hi: I64
   } invariant lo <= hi
 
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Green
   } invariant self == Color.Red || self == Color.Green
 
-  export mk :: (n: U8) -> Option<Month> {
+  mk :: (n: U8) -> Option<Month> {
     check_month(n)
   }
+
+  expose { Color, Month, Range, mk }
 }
 "#;
     let facade = r#"
 facade :: package {
-  checks { export check_month, export check_range, export check_color } :: import
+  checks { check_month, check_range, check_color } :: use
+
+  expose { check_color, check_month, check_range }
 }
 "#;
     let app = r#"
 app :: package {
-  checks { check_month, Month } :: import
-  facade { check_range, check_color } :: import
+  checks { check_month, Month } :: use
+  facade { check_range, check_color } :: use
 
-  export via_import :: (n: U8) -> Option<Month> {
+  via_import :: (n: U8) -> Option<Month> {
     check_month(n)
   }
 
-  export via_reexport :: (lo: I64, hi: I64) -> Option<checks.Range> {
+  via_reexport :: (lo: I64, hi: I64) -> Option<checks.Range> {
     check_range(lo, hi)
   }
 
-  export via_qualified :: (c: checks.Color) -> Option<checks.Color> {
+  via_qualified :: (c: checks.Color) -> Option<checks.Color> {
     checks.check_color(c)
   }
+
+  expose { via_import, via_qualified, via_reexport }
 }
 "#;
     let out = check_files(
@@ -597,11 +637,13 @@ checks :: package {
 "#;
     let app = r#"
 app :: package {
-  checks { check_month } :: import
+  checks { check_month } :: use
 
-  export f :: (n: U8) -> Option<U8> {
+  f :: (n: U8) -> Option<U8> {
     check_month(n)
   }
+
+  expose { f }
 }
 "#;
     let out = check_files(&[("checks.lt", checks), ("app.lt", app)], "app.lt");
@@ -634,30 +676,36 @@ fn public_unsupported_predicates_are_visible_errors() {
     let (out, source) = assert_has(
         "bad_public_refine_pred",
         r#"
-export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+Bad :: api refine U8 where if self > 0 { self <= 12 } else { false }
+
+expose { Bad }
 "#,
         "unsupported-predicate",
     );
     let diagnostic = &out.diagnostics[0].diagnostic;
     let text = &source[diagnostic.span.start..diagnostic.span.end];
-    assert!(text.starts_with("export api Bad :: refine"), "{text}");
+    assert!(text.starts_with("Bad :: api refine"), "{text}");
 
     assert_has(
         "bad_public_struct_invariant",
         r#"
-export api Range :: struct {
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant if lo <= hi { true } else { false }
+
+expose { Range }
 "#,
         "unsupported-predicate",
     );
     assert_has(
         "bad_public_enum_invariant",
         r#"
-export api Color :: enum {
+Color :: api enum {
   Red
 } invariant if self == Color.Red { true } else { false }
+
+expose { Color }
 "#,
         "unsupported-predicate",
     );
@@ -677,25 +725,29 @@ Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
 fn generic_public_refine_and_invariants_are_rejected() {
     assert_has(
         "generic_api_refine",
-        "export api Months<T> :: refine U8 where self >= 1 && self <= 12",
+        "Months<T> :: api refine U8 where self >= 1 && self <= 12\n\nexpose { Months }\n",
         "unsupported-generic",
     );
     assert_has(
         "generic_api_struct_invariant",
         r#"
-export api Box<T> :: struct {
+Box<T> :: api struct {
   value: T
 } invariant true
+
+expose { Box }
 "#,
         "unsupported-generic",
     );
     assert_has(
         "generic_api_enum_invariant",
         r#"
-export api Maybe<T> :: enum {
+Maybe<T> :: api enum {
   Nil
   Just(T)
 } invariant true
+
+expose { Maybe }
 "#,
         "unsupported-generic",
     );
@@ -706,17 +758,19 @@ fn supported_public_predicates_remain_accepted() {
     assert_ok(
         "supported_public_predicates",
         r#"
-export Small :: refine U8 where self >= 1 && self <= 12
-export Wide :: refine U128 where self > 0
-export Blob :: refine Bytes where true
-export api Range :: struct {
+Small :: refine U8 where self >= 1 && self <= 12
+Wide :: refine U128 where self > 0
+Blob :: refine Bytes where true
+Range :: api struct {
   lo: I64
   hi: I64
 } invariant lo <= hi
-export api Color :: enum {
+Color :: api enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
+
+expose { Blob, Color, Range, Small, Wide }
 "#,
     );
 }
@@ -725,20 +779,22 @@ export api Color :: enum {
 fn public_128_bit_arithmetic_and_negation_are_unsupported() {
     assert_has(
         "wide_arithmetic",
-        "export Wide :: refine U128 where self + 1 > 0",
+        "Wide :: refine U128 where self + 1 > 0\n\nexpose { Wide }\n",
         "unsupported-predicate",
     );
     assert_has(
         "wide_negation",
-        "export Signed :: refine I128 where -self > 0",
+        "Signed :: refine I128 where -self > 0\n\nexpose { Signed }\n",
         "unsupported-predicate",
     );
     assert_has(
         "wide_invariant_arithmetic",
         r#"
-export api Big :: struct {
+Big :: api struct {
   n: U128
 } invariant self.n + 1 > 0
+
+expose { Big }
 "#,
         "unsupported-predicate",
     );

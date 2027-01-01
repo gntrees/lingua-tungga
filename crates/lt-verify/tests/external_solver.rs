@@ -79,19 +79,23 @@ esac
 }
 
 const VALID_SRC: &str = r#"ext_demo :: package {
-  export api ok :: (valid_marker: I64) -> I64
+  ok :: api (valid_marker: I64) -> I64
     requires valid_marker >= 0 && valid_marker <= 10
     ensures out == valid_marker
   { valid_marker }
+
+  expose { ok }
 }
 "#;
 
 const INVALID_SRC: &str = r#"ext_demo :: package {
-  export api bad :: (invalid_marker: I64) -> I64
+  bad :: api (invalid_marker: I64) -> I64
     ensures out >= invalid_marker
   {
     if invalid_marker > 0 { 0 } else { invalid_marker }
   }
+
+  expose { bad }
 }
 "#;
 

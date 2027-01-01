@@ -24,25 +24,27 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"abi_surface :: package {
-  export api abi Book :: struct {
+  Book :: api abi struct {
     title: Utf8
     pages: I64
   }
 
-  export api abi Genre :: enum {
+  Genre :: api abi enum {
     Fiction
     Reference(I64)
   }
 
-  export api abi Store :: handle
+  Store :: api abi handle
 
-  export api abi parse :: (s: Utf8) -> Option<Book> {
+  parse :: api abi (s: Utf8) -> Option<Book> {
     None
   }
 
-  export api label :: (b: Book) -> Genre {
+  label :: api (b: Book) -> Genre {
     Genre.Fiction
   }
+
+  expose { Book, Genre, Store, label, parse }
 }
 "#;
 
@@ -160,23 +162,25 @@ fn c_manifest_abi_types_match_the_emitted_abi_header() {
     std::fs::write(
         &entry,
         r#"abi_types :: package {
-  export api abi Counter :: handle
+  Counter :: api abi handle
 
-  export api abi Color :: enum {
+  Color :: api abi enum {
     Red
     Green(I64, Bool)
   }
 
-  export api abi Boxed :: struct {
+  Boxed :: api abi struct {
     counter: Counter
     maybe_counter: Option<Counter>
     color: Color
     pair: Result<Counter, NumError>
   }
 
-  export api abi with_counter :: (c: Counter) -> Option<Counter> { Some(c) }
-  export api abi make_state :: () -> Result<Boxed, NumError> { Err(NumError.Overflow) }
-  export api abi keep_num_error :: (error: NumError) -> NumError { error }
+  with_counter :: api abi (c: Counter) -> Option<Counter> { Some(c) }
+  make_state :: api abi () -> Result<Boxed, NumError> { Err(NumError.Overflow) }
+  keep_num_error :: api abi (error: NumError) -> NumError { error }
+
+  expose { Boxed, Color, Counter, keep_num_error, make_state, with_counter }
 }
 "#,
     )

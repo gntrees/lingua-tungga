@@ -24,21 +24,23 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"session :: package {
-  export api Session :: handle
-  export api Holder :: struct {
+  Session :: api handle
+  Holder :: api struct {
     store: Session
     maybe: Option<Session>
   }
-  export api describe :: (s: Option<Session>, label: (Session) -> Utf8) -> Utf8 {
+  describe :: api (s: Option<Session>, label: (Session) -> Utf8) -> Utf8 {
     match s {
       None => "no session"
       Some(active) => label(active)
     }
   }
-  export api choose :: (a: Option<Session>, b: Option<Session>) -> Option<Session> {
+  choose :: api (a: Option<Session>, b: Option<Session>) -> Option<Session> {
     match a { Some(_) => a  None => b }
   }
-  export api get :: (h: Holder) -> Option<Session> { h.maybe }
+  get :: api (h: Holder) -> Option<Session> { h.maybe }
+
+  expose { Holder, Session, choose, describe, get }
 }
 "#;
 

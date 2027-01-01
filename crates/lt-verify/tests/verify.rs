@@ -534,9 +534,12 @@ fn tier4_refinement_return_proof_counterexample_api_param_rejection_and_runtime_
     // Generated runtime check_<type> constructor.
     let src = r#"
     pkg_demo :: package {
-      export Month :: refine U8 where self >= 1 && self <= 12
-      export api check_ok :: (n: U8) -> Option<Month> { check_month(n) }
-    }"#;
+      Month :: refine U8 where self >= 1 && self <= 12
+      check_ok :: api (n: U8) -> Option<Month> { check_month(n) }
+    
+
+  expose { Month, check_ok }
+}"#;
     let pkg = parse_program(src).expect("strict parse");
     let mut rt = Runtime::new(&pkg);
     let fn_decl = &pkg.functions[0];
@@ -868,16 +871,19 @@ fn tier3_truncating_division_not_linearized_unsoundly() {
     let by = check_smt(
         r#"
     div_demo :: package {
-      export api div2 :: (x: I64) -> I64
+      div2 :: api (x: I64) -> I64
         ensures out == x
       { (x / 2) * 2 }
-      export api half7 :: () -> I64
+      half7 :: api () -> I64
         ensures out == 3
       { 7 / 2 }
-      export api modconst :: () -> I64
+      modconst :: api () -> I64
         ensures out == -1
       { -7 % 2 }
-    }"#,
+    
+
+  expose { div2, half7, modconst }
+}"#,
     );
     let div2 = by.get("div_demo.div2#ensures[0]").unwrap();
     assert_eq!(div2.status, Status::Unknown);
@@ -898,8 +904,11 @@ fn tier4_empty_refined_return_body_is_not_proven() {
         r#"
     empty_demo :: package {
       M :: refine U8 where self >= 1 && self <= 12
-      export api bad_empty :: (n: I64) -> M {}
-    }"#,
+      bad_empty :: api (n: I64) -> M {}
+    
+
+  expose { bad_empty }
+}"#,
     );
     let ob = by.get("empty_demo.bad_empty#refine[ret]").unwrap();
     assert_eq!(ob.status, Status::Unknown);
@@ -958,15 +967,18 @@ fn assume_clauses_and_vacuity_flags() {
 fn enum_invariant_parses_rejects_api_param_and_runtime_check_validates() {
     let src = r#"
     enum_demo :: package {
-      export api Color :: enum {
+      Color :: api enum {
         Red
         Blue
       } invariant self == Color.Red
-      export api use_color :: (c: Color) -> I64
+      use_color :: api (c: Color) -> I64
         ensures out == 0
       { 0 }
-      export api check_ok :: (c: Color) -> Option<Color> { check_color(c) }
-    }"#;
+      check_ok :: api (c: Color) -> Option<Color> { check_color(c) }
+    
+
+  expose { Color, check_ok, use_color }
+}"#;
     let pkg = parse_program_lenient(src).expect("engine fragment parse");
     let en = pkg.enums.iter().find(|e| e.name == "Color").unwrap();
     assert!(en.invariant.is_some());
@@ -1024,14 +1036,17 @@ fn tier4_refined_parameter_predicate_assumed_in_private_proofs() {
 fn nonlinear_refinement_or_assume_preconditions_become_unknown_not_crash() {
     let src = r#"pre_demo :: package {
       M :: refine U8 where self * self >= 1
-      export api f :: (m: M) -> U8
+      f :: api (m: M) -> U8
         ensures out == m
       { m }
-      export api g :: (x: I64) -> I64
+      g :: api (x: I64) -> I64
         assume x * x >= 0
         ensures out == x
       { x }
-    }"#;
+    
+
+  expose { f, g }
+}"#;
     let pkg = parse_program_lenient(src).expect("lenient parse");
     let verifier = Verifier::new(&pkg, "pre.lt");
     let obs: BTreeMap<String, Obligation> = verifier
@@ -1231,13 +1246,15 @@ fn harness_result<'a>(
 #[test]
 fn native_harness_u64_above_i64_preserved_across_targets() {
     let src = r#"u64_probe :: package {
-  export api bad :: (x: U64) -> U64
+  bad :: api (x: U64) -> U64
     ensures out < 5
   { 18446744073709551615 }
 
-  export api max_echo :: () -> U64
+  max_echo :: api () -> U64
     ensures out == 18446744073709551615
   { 18446744073709551615 }
+
+  expose { bad, max_echo }
 }
 "#;
     let file = temp_file("u64-probe.lt", src);
@@ -1289,13 +1306,15 @@ fn native_harness_u64_above_i64_preserved_across_targets() {
 #[test]
 fn native_harness_zero_arg_conformance_and_candidate_dump() {
     let src = r#"zero_probe :: package {
-  export api get :: () -> I64
+  get :: api () -> I64
     ensures out == 0
   { 0 }
 
   broken :: () -> I64
     ensures out == 0
   { 1 }
+
+  expose { get }
 }
 "#;
     let file = temp_file("zero-probe.lt", src);
@@ -1490,11 +1509,13 @@ fn native_harness_python_private_lt_procedure_uses_renamed_symbol() {
 #[test]
 fn emit_tests_tolerates_predicate_support_diagnostics_in_mixed_file() {
     let src = r#"mixed_probe :: package {
-  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+  Bad :: api refine U8 where if self > 0 { self <= 12 } else { false }
 
-  export api good :: (x: I64) -> I64
+  good :: api (x: I64) -> I64
     ensures out == x
   { x }
+
+  expose { Bad, good }
 }
 "#;
     let file = temp_file("mixed-probe.lt", src);
@@ -1547,11 +1568,13 @@ fn emit_tests_tolerates_predicate_support_diagnostics_in_mixed_file() {
 #[test]
 fn emit_tests_drops_generic_public_invariants_when_tolerating_diagnostics() {
     let src = r#"generic_mixed :: package {
-  export api Box<T> :: struct { value: T } invariant self.value == self.value
+  Box<T> :: api struct { value: T } invariant self.value == self.value
 
-  export api good :: (x: I64) -> I64
+  good :: api (x: I64) -> I64
     ensures out == x
   { x }
+
+  expose { Box, good }
 }
 "#;
     let file = temp_file("generic-mixed.lt", src);
@@ -1739,29 +1762,31 @@ fn native_harness_composite_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_composite_failing_shrink_case() {
     let src = r#"shrink_probe :: package {
-  list { List } :: import "std"
-  export api CompositePair :: struct {
+  list { List } :: use "std"
+  CompositePair :: api struct {
     a: I64
     b: Bool
   }
 
-  export api Color :: enum {
+  Color :: api enum {
     Red
     Rgb(U8, U8)
   }
 
-  export api bad_pair :: (p: CompositePair) -> I64
+  bad_pair :: api (p: CompositePair) -> I64
     requires p.a >= 0
     ensures out == 99
   { 0 }
 
-  export api bad_list :: (xs: List<I64>) -> I64
+  bad_list :: api (xs: List<I64>) -> I64
     ensures out == 99
   { 0 }
 
-  export api bad_color :: (c: Color) -> I64
+  bad_color :: api (c: Color) -> I64
     ensures out == 99
   { 0 }
+
+  expose { Color, CompositePair, bad_color, bad_list, bad_pair }
 }
 "#;
     let file = temp_file("shrink-probe.lt", src);
@@ -1831,34 +1856,36 @@ fn native_harness_composite_failing_shrink_case() {
 #[test]
 fn native_harness_composite_fallback_for_remaining_gaps() {
     let src = r#"fallback_probe :: package {
-  dict { Dict }, map { Map }, set { Set } :: import "std"
-  export api FallbackPair :: struct {
+  dict { Dict }, map { Map }, set { Set } :: use "std"
+  FallbackPair :: api struct {
     a: I64
   }
 
-  export api good :: (p: FallbackPair) -> I64
+  good :: api (p: FallbackPair) -> I64
     ensures out == p.a
   { p.a }
 
-  export api map_echo :: (m: Map<I64, I64>) -> I64
+  map_echo :: api (m: Map<I64, I64>) -> I64
     ensures true
   { 0 }
 
-  export api dict_echo :: (d: Dict<I64>) -> I64
+  dict_echo :: api (d: Dict<I64>) -> I64
     ensures true
   { 0 }
 
-  export api set_echo :: (s: Set<I64>) -> I64
+  set_echo :: api (s: Set<I64>) -> I64
     ensures true
   { 0 }
 
-  export api dec_echo :: (d: Decimal<1>) -> I64
+  dec_echo :: api (d: Decimal<1>) -> I64
     ensures true
   { 0 }
 
-  export api ascii_echo :: (s: Ascii) -> Ascii
+  ascii_echo :: api (s: Ascii) -> Ascii
     ensures out == s
   { s }
+
+  expose { FallbackPair, ascii_echo, dec_echo, dict_echo, good, map_echo, set_echo }
 }
 "#;
     let file = temp_file("fallback-probe.lt", src);
@@ -2322,26 +2349,28 @@ fn native_harness_collection_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_collection_failing_shrink_case() {
     let src = r#"shrink_collections :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: import "std"
-  export api bad_map :: (m: Map<I64, I64>) -> I64
+  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
+  bad_map :: api (m: Map<I64, I64>) -> I64
     requires m.len() >= 1
     ensures out == 99
   { 0 }
 
-  export api bad_dict :: (d: Dict<I64>) -> I64
+  bad_dict :: api (d: Dict<I64>) -> I64
     requires d.len() >= 1
     ensures out == 99
   { 0 }
 
-  export api bad_set :: (s: Set<I64>) -> I64
+  bad_set :: api (s: Set<I64>) -> I64
     requires s.len() >= 1
     ensures out == 99
   { 0 }
 
-  export api bad_nested :: (m: Map<I64, List<I64>>) -> I64
+  bad_nested :: api (m: Map<I64, List<I64>>) -> I64
     requires m.len() >= 1
     ensures out == 99
   { 0 }
+
+  expose { bad_dict, bad_map, bad_nested, bad_set }
 }
 "#;
     let file = temp_file("shrink-collections.lt", src);
@@ -2472,35 +2501,37 @@ fn assert_obligations_tested_across_targets(dir: &std::path::Path, tag: &str, id
 #[test]
 fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
     let src = r#"wave11_native :: package {
-  map, utf8 :: import "std"
-  export api dict_contract_order :: () -> Bool
+  map, utf8 :: use "std"
+  dict_contract_order :: api () -> Bool
     requires true
     ensures map.empty().insert(["b": 1, "a": 9], 0).insert(["a": 9, "b": 2], 1).keys() == [["b": 1, "a": 9], ["a": 9, "b": 2]]
     ensures ["a": 1, "b": 2] == ["b": 2, "a": 1]
   { true }
 
-  export api string_get_param :: (s: Utf8) -> Option<U32>
+  string_get_param :: api (s: Utf8) -> Option<U32>
     requires true
     ensures out == s.get(0)
   { s.get(0) }
 
-  export api string_get_literal :: () -> Bool
+  string_get_literal :: api () -> Bool
     requires true
     ensures "ABC".get(0) == Some(65)
     ensures "é".get(0) == Some(233)
     ensures "A".get(1) == None
   { true }
 
-  export api string_contains_param :: (s: Utf8) -> Bool
+  string_contains_param :: api (s: Utf8) -> Bool
     requires true
     ensures out == s.contains("b")
   { s.contains("b") }
 
-  export api string_contains_literal :: () -> Bool
+  string_contains_literal :: api () -> Bool
     requires true
     ensures "abc".contains("bc") == true
     ensures "abc".contains("zz") == false
   { true }
+
+  expose { dict_contract_order, string_contains_literal, string_contains_param, string_get_literal, string_get_param }
 }"#;
     let dir = emit_inline_all_targets("wave11-native", src, "20");
     assert_obligations_tested_across_targets(
@@ -2523,26 +2554,28 @@ fn native_harness_wave11_dict_ordering_and_string_contracts_across_targets() {
 #[test]
 fn native_harness_wave11_enum_contract_ordering_across_targets() {
     let src = r#"wave11_enums :: package {
-  map :: import "std"
-  export api ContractOnly :: enum {
+  map :: use "std"
+  ContractOnly :: api enum {
     Zeta
     Alpha
   }
 
-  export api result_order :: (x: I64) -> Bool
+  result_order :: api (x: I64) -> Bool
     requires true
     ensures map.empty().insert(Err(1), 0).insert(Ok(1), 0).keys() == [Ok(1), Err(1)]
   { true }
 
-  export api option_order :: (x: I64) -> Bool
+  option_order :: api (x: I64) -> Bool
     requires true
     ensures map.empty().insert(Some(2), 0).insert(None, 0).keys() == [None, Some(2)]
   { true }
 
-  export api contract_enum_order :: (x: I64) -> Bool
+  contract_enum_order :: api (x: I64) -> Bool
     requires true
     ensures map.empty().insert(ContractOnly.Alpha, 0).insert(ContractOnly.Zeta, 0).keys() == [ContractOnly.Zeta, ContractOnly.Alpha]
   { true }
+
+  expose { ContractOnly, contract_enum_order, option_order, result_order }
 }"#;
     let dir = emit_inline_all_targets("wave11-enums", src, "20");
     assert_obligations_tested_across_targets(
@@ -2563,15 +2596,17 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
     // method as a method call. Parse leniently so this regression can name the
     // variant `insert` directly.
     let src = r#"wave11_ctor :: package {
-  export api Grade :: enum {
+  Grade :: api enum {
     Low
     insert(I64)
   }
 
-  export api make_grade :: (x: I64) -> Grade
+  make_grade :: api (x: I64) -> Grade
     requires true
     ensures out == Grade.insert(x)
   { Grade.insert(x) }
+
+  expose { Grade, make_grade }
 }"#;
     let pkg = parse_program_lenient(src).expect("lenient parse for insert variant");
     let ir = pkg.ir_program.as_ref().expect("compiler IR attached");
@@ -2603,38 +2638,38 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
 #[test]
 fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets() {
     let src = r#"wave13_std :: package {
-  utf8 :: import "std"
-  export api trim_tab :: () -> Bool
+  utf8 :: use "std"
+  trim_tab :: api () -> Bool
     requires true
     ensures "\ta\n\tb".trim_indent() == "a\nb"
   { true }
 
-  export api trim_spaces_leading_line :: () -> Bool
+  trim_spaces_leading_line :: api () -> Bool
     requires true
     ensures "  \n  a".trim_indent() == "\na"
   { true }
 
-  export api trim_keeps_whitespace_remainder :: () -> Bool
+  trim_keeps_whitespace_remainder :: api () -> Bool
     requires true
     ensures "   \n  a".trim_indent() == " \na"
   { true }
 
-  export api trim_keeps_final_trailing_spaces :: () -> Bool
+  trim_keeps_final_trailing_spaces :: api () -> Bool
     requires true
     ensures "a\nb  ".trim_indent() == "a\nb  "
   { true }
 
-  export api trim_unicode_indent :: () -> Bool
+  trim_unicode_indent :: api () -> Bool
     requires true
     ensures "\u{3000}a\n\u{3000}  b".trim_indent() == "a\n  b"
   { true }
 
-  export api trim_drops_blank_edges :: () -> Bool
+  trim_drops_blank_edges :: api () -> Bool
     requires true
     ensures "\n    a\n      b\n".trim_indent() == "a\n  b"
   { true }
 
-  export api parse_int_nul :: () -> Bool
+  parse_int_nul :: api () -> Bool
     requires true
     ensures "1\u{0}a".parse_int() == None
     ensures "1\u{0}".parse_int() == None
@@ -2642,6 +2677,8 @@ fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets(
     ensures " 42 ".parse_int() == Some(42)
     ensures "9223372036854775808".parse_int() == None
   { true }
+
+  expose { parse_int_nul, trim_drops_blank_edges, trim_keeps_final_trailing_spaces, trim_keeps_whitespace_remainder, trim_spaces_leading_line, trim_tab, trim_unicode_indent }
 }"#;
     let dir = emit_inline_all_targets("wave13-stdio", src, "20");
     assert_obligations_tested_across_targets(
@@ -2670,38 +2707,40 @@ fn native_harness_wave13_same_named_enums_use_distinct_qualified_identities() {
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(
         src_dir.join("pkg_a.lt"),
-        "pkg_a :: package {\n  export api Tag :: enum {\n    A\n    B\n  }\n}\n",
+        "pkg_a :: package {\n  Tag :: api enum {\n    A\n    B\n  }\n\n  expose { Tag }\n}\n",
     )
     .unwrap();
     fs::write(
         src_dir.join("pkg_b.lt"),
-        "pkg_b :: package {\n  export api Tag :: enum {\n    B\n    A\n  }\n}\n",
+        "pkg_b :: package {\n  Tag :: api enum {\n    B\n    A\n  }\n\n  expose { Tag }\n}\n",
     )
     .unwrap();
     let entry_src = r#"pkg_entry :: package {
-  map :: import "std"
-  pkg_a as a :: import
-  pkg_b as b :: import
+  map :: use "std"
+  pkg_a as a :: use
+  pkg_b as b :: use
 
-  export api echo_a :: (t: a.Tag) -> a.Tag
+  echo_a :: api (t: a.Tag) -> a.Tag
     requires true
     ensures out == t
   { t }
 
-  export api echo_b :: (t: b.Tag) -> b.Tag
+  echo_b :: api (t: b.Tag) -> b.Tag
     requires true
     ensures out == t
   { t }
 
-  export api order_a :: () -> Bool
+  order_a :: api () -> Bool
     requires true
     ensures map.empty().insert(a.Tag.B, 0).insert(a.Tag.A, 0).keys() == [a.Tag.A, a.Tag.B]
   { true }
 
-  export api order_b :: () -> Bool
+  order_b :: api () -> Bool
     requires true
     ensures map.empty().insert(b.Tag.A, 0).insert(b.Tag.B, 0).keys() == [b.Tag.B, b.Tag.A]
   { true }
+
+  expose { echo_a, echo_b, order_a, order_b }
 }"#;
     let entry = src_dir.join("pkg_entry.lt");
     fs::write(&entry, entry_src).unwrap();
@@ -2771,13 +2810,15 @@ fn native_harness_wave13_same_named_enums_different_variants_and_payload_arities
     fs::write(
         src_dir.join("pkg_a.lt"),
         r#"pkg_a :: package {
-  export api Tag :: enum {
+  Tag :: api enum {
     Alpha
     Pair(I64, I64)
   }
-  export api wrap_a :: (x: I64) -> Tag
+  wrap_a :: api (x: I64) -> Tag
     ensures true
   { Tag.Pair(x, x) }
+
+  expose { Tag, wrap_a }
 }
 "#,
     )
@@ -2785,23 +2826,25 @@ fn native_harness_wave13_same_named_enums_different_variants_and_payload_arities
     fs::write(
         src_dir.join("pkg_b.lt"),
         r#"pkg_b :: package {
-  export api Tag :: enum {
+  Tag :: api enum {
     Beta
     Pair(I64)
     Triple(I64, I64, I64)
   }
-  export api wrap_b :: (x: I64) -> Tag
+  wrap_b :: api (x: I64) -> Tag
     ensures true
   { Tag.Pair(x) }
+
+  expose { Tag, wrap_b }
 }
 "#,
     )
     .unwrap();
     let entry_src = r#"pkg_entry :: package {
-  pkg_a as a :: import
-  pkg_b as b :: import
+  pkg_a as a :: use
+  pkg_b as b :: use
 
-  export api check_a :: (x: I64, y: I64) -> Bool
+  check_a :: api (x: I64, y: I64) -> Bool
     requires (match a.Tag.Pair(x, y) {
       a.Tag.Pair(l, r) => l <= r
       _ => false
@@ -2809,13 +2852,15 @@ fn native_harness_wave13_same_named_enums_different_variants_and_payload_arities
     ensures out
   { true }
 
-  export api check_b :: (x: I64) -> Bool
+  check_b :: api (x: I64) -> Bool
     requires (match b.Tag.Pair(x) {
       b.Tag.Pair(v) => v == x
       _ => false
     })
     ensures out
   { true }
+
+  expose { check_a, check_b }
 }
 "#;
     let entry = src_dir.join("pkg_entry.lt");
@@ -3038,33 +3083,35 @@ fn native_harness_contract_expression_conformance_candidates_and_statuses() {
 #[test]
 fn native_harness_contract_expression_failing_shrink_case() {
     let src = r#"shrink_contract_exprs :: package {
-  ascii, map { Entry } :: import "std"
-  export api ContractPair :: struct {
+  ascii, map { Entry } :: use "std"
+  ContractPair :: api struct {
     x: I64
     y: I64
   }
 
-  export api bad_match :: (p: ContractPair) -> I64
+  bad_match :: api (p: ContractPair) -> I64
     requires (match p {
       ContractPair { x, y } => x >= 0 && y >= 0
     })
     ensures ContractPair(x: 0, y: 0).x == 1
   { 0 }
 
-  export api bad_map_from :: () -> I64
+  bad_map_from :: api () -> I64
     requires true
     ensures map.from([Entry(key: 1, value: "a")]).len() == 2
   { 0 }
 
-  export api bad_try :: (r: Result<I64, NumError>) -> Result<I64, NumError>
+  bad_try :: api (r: Result<I64, NumError>) -> Result<I64, NumError>
     requires r? >= 0
     ensures r? >= 100
   { r }
 
-  export api bad_ascii :: (s: Ascii) -> I64
+  bad_ascii :: api (s: Ascii) -> I64
     requires s.len() >= 1
     ensures s.len() == 99
   { 0 }
+
+  expose { ContractPair, bad_ascii, bad_map_from, bad_match, bad_try }
 }
 "#;
     let file = temp_file("shrink-contract-exprs.lt", src);
@@ -3193,7 +3240,7 @@ fn verify_contracts_stages_native_contract_expressions_instead_of_fallback() {
 #[test]
 fn contract_block_returns_match_fallback_and_native_harness_gap() {
     let src = r#"block_return_harness :: package {
-  export api match_return :: (o: Option<I64>) -> Bool
+  match_return :: api (o: Option<I64>) -> Bool
     requires true
     ensures (match o {
       Some(v) => { return true }
@@ -3201,12 +3248,12 @@ fn contract_block_returns_match_fallback_and_native_harness_gap() {
     })
   { true }
 
-  export api if_return :: (b: Bool) -> Bool
+  if_return :: api (b: Bool) -> Bool
     requires true
     ensures (if b { return true } else { false })
   { true }
 
-  export api match_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+  match_return_try :: api (r: Result<I64, NumError>) -> Result<Bool, NumError>
     requires true
     ensures (match r {
       Ok(_) => { return Ok(r? > 0) }
@@ -3214,10 +3261,12 @@ fn contract_block_returns_match_fallback_and_native_harness_gap() {
     })
   { Ok(true) }
 
-  export api if_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+  if_return_try :: api (r: Result<I64, NumError>) -> Result<Bool, NumError>
     requires true
     ensures (if true { return Ok(r? > 0) } else { false })
   { Ok(true) }
+
+  expose { if_return, if_return_try, match_return, match_return_try }
 }
 "#;
     let file = temp_file("block-return-harness.lt", src);
@@ -3269,10 +3318,12 @@ fn contract_helper_with_explicit_return_is_not_rejected() {
   helper :: (x: I64) -> Bool
     ensures out == (x > 0)
   { return x > 0 }
-  export api foo :: (x: I64) -> Bool
+  foo :: api (x: I64) -> Bool
     requires true
     ensures out == helper(x)
   { x > 0 }
+
+  expose { foo }
 }
 "#;
     let file = temp_file("helper-return.lt", src);

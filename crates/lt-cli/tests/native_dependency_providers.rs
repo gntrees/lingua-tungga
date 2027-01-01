@@ -56,16 +56,20 @@ fn stderr(output: &Output) -> String {
 }
 
 const FS_NATIVE: &str = r#"fs :: native {
-  export echo :: (text: Utf8) -> Utf8
+  echo :: (text: Utf8) -> Utf8
+
+  expose { echo }
 }
 "#;
 
 const APP_IMPORTING_FS: &str = r#"app :: package {
-  fs { echo } :: import "dep"
+  fs { echo } :: use "dep"
 
-  export greet :: (name: Utf8) -> Utf8 {
+  greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
   }
+
+  expose { greet }
 }
 "#;
 
@@ -229,7 +233,7 @@ fn workspace_member_add_writes_provider_to_root_manifest() {
     write(
         &dir,
         "app/src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     write_dependency(
         &dir,
@@ -257,11 +261,13 @@ fn run_env(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
 }
 
 const APP_IMPORTING_FS_AS_DEP: &str = r#"app :: package {
-  fs { echo } :: import "{%KEY%}"
+  fs { echo } :: use "{%KEY%}"
 
-  export greet :: (name: Utf8) -> Utf8 {
+  greet :: (name: Utf8) -> Utf8 {
     fs.echo(name)
   }
+
+  expose { greet }
 }
 "#;
 
@@ -270,25 +276,31 @@ fn app_importing_fs_from(key: &str) -> String {
 }
 
 const TRANSITIVE_MID: &str = r#"mid :: package {
-  deep { ping } :: import "dep"
+  deep { ping } :: use "dep"
 
-  export via :: (x: Utf8) -> Utf8 {
+  via :: (x: Utf8) -> Utf8 {
     deep.ping(x)
   }
+
+  expose { via }
 }
 "#;
 
 const TRANSITIVE_DEEP: &str = r#"deep :: native {
-  export ping :: (x: Utf8) -> Utf8
+  ping :: (x: Utf8) -> Utf8
+
+  expose { ping }
 }
 "#;
 
 const TRANSITIVE_APP: &str = r#"app :: package {
-  mid { via } :: import "mid"
+  mid { via } :: use "mid"
 
-  export run :: (x: Utf8) -> Utf8 {
+  run :: (x: Utf8) -> Utf8 {
     mid.via(x)
   }
+
+  expose { run }
 }
 "#;
 
@@ -675,7 +687,7 @@ fn remove_deletes_manual_and_managed_entries_for_dependency_only() {
     write(
         &dir,
         "dep/src/extra.lt",
-        "extra :: native {\n  export id :: (x: Utf8) -> Utf8\n}\n",
+        "extra :: native {\n  id :: (x: Utf8) -> Utf8\n\n  expose { id }\n}\n",
     );
     for key in ["dep", "other"] {
         let add = run(&dir, &["add", key, "--path", key]);
@@ -752,7 +764,7 @@ fn workspace_update_all_syncs_member_dependency_providers_into_root_manifest() {
     write(
         &dir,
         "app/src/app.lt",
-        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+        "app :: package {\n  id :: (x: I64) -> I64 {\n    x\n  }\n\n  expose { id }\n}\n",
     );
     write(
         &dir,
