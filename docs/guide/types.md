@@ -216,9 +216,11 @@ d["name"]  // Option<V>
 s[1]       // Option<Utf8>, one Unicode scalar value
 ```
 
-`Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps
-output identical across targets. `Dict` ignores order for equality but preserves it for
-display and iteration. `Entry<K, V> { key: K, value: V }` is exposed by `map`.
+`Map` requires its key type `K` to satisfy the built-in `Eq` and `Ord` traits (a
+checker-enforced requirement, not declaration bound syntax). Its iteration order is the
+sorted key order, which keeps output identical across targets. `Dict` ignores order for
+equality but preserves it for display and iteration. `Entry<K, V> { key: K, value: V }`
+is exposed by `map`.
 
 ## Fixed-size arrays
 
