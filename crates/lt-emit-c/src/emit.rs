@@ -3095,6 +3095,32 @@ impl<'a> Ctx<'a> {
                     code: format!("lt_{}_len({})", crate::c_text_name(kind), recv.code),
                 }
             }
+            Builtin::StrByteLen => Frag {
+                prelude,
+                code: format!("lt_utf8_byte_len({})", recv.code),
+            },
+            Builtin::StrUtf16Len => Frag {
+                prelude,
+                code: format!("lt_utf8_utf16_len({})", recv.code),
+            },
+            Builtin::StrFind => self.checked_option(
+                prelude,
+                &format!("lt_utf8_find({}, {}, &__OUT__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::StrLines => {
+                let value = self.temp("lines");
+                prelude.push(format!("lt_list {value} = lt_utf8_lines({});", recv.code));
+                Frag { prelude, code: value }
+            }
+            Builtin::StrRepeat => {
+                let value = self.temp("rep");
+                prelude.push(format!(
+                    "lt_utf8 {value} = lt_utf8_repeat({}, {});",
+                    recv.code, rendered[0]
+                ));
+                Frag { prelude, code: value }
+            }
             Builtin::StrTrim => {
                 let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
                 self.str1(

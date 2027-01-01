@@ -538,6 +538,39 @@ func Utf8Replace(value Utf8, old Utf8, replacement Utf8) Utf8 {
 	return Utf8(strings.ReplaceAll(string(value), string(old), string(replacement)))
 }
 
+func Utf8ByteLen(value Utf8) uint64 { return uint64(len(string(value))) }
+
+func Utf8Utf16Len(value Utf8) uint64 {
+	var count uint64
+	for _, r := range string(value) {
+		if r > 0xFFFF { count += 2 } else { count += 1 }
+	}
+	return count
+}
+
+func Utf8Find(value Utf8, needle Utf8) Variant {
+	if len(needle) == 0 { return Some(uint64(0)) }
+	index := strings.Index(string(value), string(needle))
+	if index < 0 { return None() }
+	return Some(uint64(len([]rune(string(value)[:index]))))
+}
+
+func Utf8Lines(value Utf8) []Utf8 {
+	if len(value) == 0 { return []Utf8{} }
+	text := string(value)
+	parts := strings.Split(text, "\n")
+	if strings.HasSuffix(text, "\n") { parts = parts[:len(parts)-1] }
+	out := make([]Utf8, len(parts))
+	for index, line := range parts {
+		out[index] = Utf8(strings.TrimSuffix(line, "\r"))
+	}
+	return out
+}
+
+func Utf8Repeat(value Utf8, count uint64) Utf8 {
+	return Utf8(strings.Repeat(string(value), int(count)))
+}
+
 func Utf8ParseInt(value Utf8) Variant {
 	text := TrimAsciiWhitespace(string(value))
 	if text == "" {

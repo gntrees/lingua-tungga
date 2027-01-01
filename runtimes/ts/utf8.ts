@@ -376,6 +376,38 @@ export function strSlice(value: string, start: bigint, end: bigint): string {
 
 export const strChars = (value: string): readonly string[] => utf8Chars(value);
 
+export function utf8ByteLen(value: string): bigint {
+  return BigInt(new TextEncoder().encode(value).length);
+}
+export function utf8Utf16Len(value: string): bigint {
+  return BigInt(value.length);
+}
+export function utf8Find(value: string, needle: string): Opt<bigint> {
+  if (needle.length === 0) return Some(0n);
+  const hay = [...value];
+  const target = [...needle];
+  for (let index = 0; index + target.length <= hay.length; index += 1) {
+    let match = true;
+    for (let offset = 0; offset < target.length; offset += 1) {
+      if (hay[index + offset] !== target[offset]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) return Some(BigInt(index));
+  }
+  return None<bigint>();
+}
+export function utf8Lines(value: string): readonly string[] {
+  if (value.length === 0) return list([]);
+  const parts = value.split("\n");
+  if (value.endsWith("\n")) parts.pop();
+  return list(parts.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line)));
+}
+export function utf8Repeat(value: string, count: bigint): string {
+  return value.repeat(Number(count));
+}
+
 export const strTrimIndent = (value: string): string => utf8TrimIndent(value);
 
 export const strParseInt = (value: string): Opt<bigint> => utf8ParseInt(value);

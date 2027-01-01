@@ -2076,6 +2076,81 @@ lt_list lt_utf8_split(lt_utf8 value, lt_utf8 separator) {
     return lt_list_push(out, &tail);
 }
 
+uint64_t lt_utf8_byte_len(lt_utf8 value) {
+    return (uint64_t)value.len;
+}
+
+uint64_t lt_utf8_utf16_len(lt_utf8 value) {
+    size_t pos = 0;
+    uint64_t count = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+            count++;
+            continue;
+        }
+        count += cp > 0xFFFF ? 2 : 1;
+    }
+    return count;
+}
+
+bool lt_utf8_find(lt_utf8 value, lt_utf8 needle, uint64_t *out) {
+    if (needle.len == 0) {
+        if (out != NULL) *out = 0;
+        return true;
+    }
+    if (needle.len > value.len) return false;
+    for (size_t index = 0; index + needle.len <= value.len; index++) {
+        if (memcmp(value.data + index, needle.data, needle.len) == 0) {
+            if (out != NULL) {
+                size_t pos = 0;
+                uint64_t count = 0;
+                uint32_t cp = 0;
+                while (pos < index) {
+                    size_t before = pos;
+                    if (!lt_text_decode_utf8(value.data, index, &pos, &cp)) pos = before + 1;
+                    count++;
+                }
+                *out = count;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+lt_list lt_utf8_lines(lt_utf8 value) {
+    lt_list out = lt_list_new(sizeof(lt_utf8));
+    if (value.len == 0) return out;
+    size_t start = 0;
+    for (size_t index = 0; index <= value.len; index++) {
+        bool at_end = index == value.len;
+        if (!at_end && value.data[index] != '\n') continue;
+        if (at_end && start == value.len) break;
+        size_t end = index;
+        if (end > start && value.data[end - 1] == '\r') end--;
+        lt_utf8 line = {value.data + start, end - start};
+        out = lt_list_push(out, &line);
+        start = index + 1;
+    }
+    return out;
+}
+
+lt_utf8 lt_utf8_repeat(lt_utf8 value, uint64_t count) {
+    lt_utf8 out = {NULL, 0};
+    if (count == 0 || value.len == 0) return out;
+    size_t total = value.len * (size_t)count;
+    uint8_t *data = (uint8_t *)lt_alloc(total);
+    for (uint64_t index = 0; index < count; index++) {
+        memcpy(data + (size_t)index * value.len, value.data, value.len);
+    }
+    out.data = data;
+    out.len = total;
+    return out;
+}
+
 bool lt_utf8_starts_with(lt_utf8 value, lt_utf8 prefix) {
     return value.len >= prefix.len &&
            (prefix.len == 0 || memcmp(value.data, prefix.data, prefix.len) == 0);

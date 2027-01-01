@@ -283,6 +283,11 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrChars
                 | Builtin::StrParseInt
                 | Builtin::StrParseDecimal
+                | Builtin::StrByteLen
+                | Builtin::StrUtf16Len
+                | Builtin::StrFind
+                | Builtin::StrLines
+                | Builtin::StrRepeat
                 | Builtin::StrChar
                 | Builtin::TextChars => {
                     if text_receiver {

@@ -10337,6 +10337,8 @@ impl<'a> Checker<'a> {
             let arity = match name {
                 "len" | "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
                 "parse_int" | "parse_decimal" => 0,
+                "byte_len" | "utf16_len" | "lines" => 0,
+                "find" | "repeat" => 1,
                 "split" | "starts_with" | "ends_with" | "contains" => 1,
                 "replace" | "slice" => 2,
                 "get" => 1,
@@ -10356,6 +10358,17 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
             match name {
+                "find" => {
+                    let ty = self.check_expr(items[0], Some(&this));
+                    self.expect(items[0].span(), &this, &ty, " in `Utf8.find`");
+                    Ty::option(Ty::Fixed(FixedInt::U64))
+                }
+                "repeat" => {
+                    let count_ty = Ty::Fixed(FixedInt::U64);
+                    let ty = self.check_expr(items[0], Some(&count_ty));
+                    self.expect(items[0].span(), &count_ty, &ty, " in `Utf8.repeat`");
+                    this
+                }
                 "split" | "starts_with" | "ends_with" | "contains" => {
                     for item in &items {
                         let ty = self.check_expr(item, Some(&this));
@@ -10388,8 +10401,8 @@ impl<'a> Checker<'a> {
                     self.expect(items[0].span(), &index_ty, &ty, " in `Utf8.get`");
                     Ty::option(Ty::Fixed(FixedInt::U32))
                 }
-                "len" => Ty::Fixed(FixedInt::U64),
-                "chars" => Ty::list(this),
+                "len" | "byte_len" | "utf16_len" => Ty::Fixed(FixedInt::U64),
+                "chars" | "lines" => Ty::list(this),
                 "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
                 "parse_decimal" => {
                     if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {

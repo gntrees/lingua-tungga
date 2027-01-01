@@ -4015,6 +4015,11 @@ impl<'a> Emitter<'a> {
                 }
                 format!("lt.decimalParse({recv})")
             }
+            Builtin::StrByteLen => format!("lt.utf8ByteLen({recv})"),
+            Builtin::StrUtf16Len => format!("lt.utf8Utf16Len({recv})"),
+            Builtin::StrFind => format!("lt.utf8Find({recv}, {})", args.join(", ")),
+            Builtin::StrLines => format!("lt.utf8Lines({recv})"),
+            Builtin::StrRepeat => format!("lt.utf8Repeat({recv}, {})", args.join(", ")),
             Builtin::IntAdd => format!("lt.intAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.intSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.intMul({recv}, {})", args.join(", ")),

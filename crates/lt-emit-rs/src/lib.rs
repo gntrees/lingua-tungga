@@ -3617,6 +3617,11 @@ impl<'a> Emitter<'a> {
                     format!("crate::lt::decimal_parse(&({recv}))")
                 }
             }
+            Builtin::StrByteLen => format!("crate::lt::utf8_byte_len(&({recv}))"),
+            Builtin::StrUtf16Len => format!("crate::lt::utf8_utf16_len(&({recv}))"),
+            Builtin::StrFind => format!("crate::lt::utf8_find(&({recv}), &({}))", arg(0)),
+            Builtin::StrLines => format!("crate::lt::utf8_lines(&({recv}))"),
+            Builtin::StrRepeat => format!("crate::lt::utf8_repeat(&({recv}), {})", arg(0)),
             Builtin::IntAdd => format!("crate::lt::int_add({recv}, {})", arg(0)),
             Builtin::IntSub => format!("crate::lt::int_sub({recv}, {})", arg(0)),
             Builtin::IntMul => format!("crate::lt::int_mul({recv}, {})", arg(0)),

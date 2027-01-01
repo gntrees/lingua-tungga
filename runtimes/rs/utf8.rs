@@ -493,6 +493,38 @@ pub fn utf8_replace(value: &Utf8, from: &Utf8, to: &Utf8) -> Utf8 {
         Utf8(value.0.replace(&from.0, &to.0))
     }
 }
+pub fn utf8_byte_len(value: &Utf8) -> u64 {
+    value.0.len() as u64
+}
+pub fn utf8_utf16_len(value: &Utf8) -> u64 {
+    value.0.encode_utf16().count() as u64
+}
+pub fn utf8_find(value: &Utf8, needle: &Utf8) -> Option<u64> {
+    if needle.0.is_empty() {
+        return Some(0);
+    }
+    value
+        .0
+        .find(&needle.0)
+        .map(|byte_index| value.0[..byte_index].chars().count() as u64)
+}
+pub fn utf8_lines(value: &Utf8) -> Vec<Utf8> {
+    if value.0.is_empty() {
+        return Vec::new();
+    }
+    let mut parts: Vec<&str> = value.0.split('\n').collect();
+    if value.0.ends_with('\n') {
+        parts.pop();
+    }
+    parts
+        .into_iter()
+        .map(|line| Utf8(line.strip_suffix('\r').unwrap_or(line).to_string()))
+        .collect()
+}
+pub fn utf8_repeat(value: &Utf8, count: u64) -> Utf8 {
+    Utf8(value.0.repeat(count as usize))
+}
+
 pub fn utf8_parse_int(value: &Utf8) -> Option<i64> {
     value
         .0

@@ -389,6 +389,36 @@ def utf8_replace(value: str, old: str, new: str) -> str:
     return value.replace(old, new) if old else value
 
 
+def utf8_byte_len(value: str) -> int:
+    return len(value.encode("utf-8"))
+
+
+def utf8_utf16_len(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
+
+
+def utf8_find(value: str, needle: str) -> Opt[int]:
+    if needle == "":
+        return Some(0)
+    index = value.find(needle)
+    if index < 0:
+        return None_()
+    return Some(index)
+
+
+def utf8_lines(value: str) -> list[str]:
+    if value == "":
+        return []
+    parts = value.split("\n")
+    if value.endswith("\n"):
+        parts.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in parts]
+
+
+def utf8_repeat(value: str, count: int) -> str:
+    return value * count
+
+
 def utf8_parse_int(value: str) -> Opt[int]:
     text = _trim_ascii(value)
     digits = text[1:] if text[:1] in ("+", "-") else text

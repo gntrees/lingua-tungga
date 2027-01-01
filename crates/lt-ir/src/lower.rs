@@ -1683,7 +1683,8 @@ impl<'a> Lowerer<'a> {
             let text_ty = Ty::Text(*kind_text);
             return match kind {
                 StrSlice | TextSlice => vec![Some(u64_ty.clone()), Some(u64_ty)],
-                StrSplit | StrStartsWith | StrEndsWith | StrContains => one(text_ty),
+                StrSplit | StrStartsWith | StrEndsWith | StrContains | StrFind => one(text_ty),
+                StrRepeat => one(u64_ty),
                 StrReplace => vec![Some(text_ty.clone()), Some(text_ty)],
                 StrChar | TextGet | TextIndex => one(u64_ty),
                 _ => Vec::new(),

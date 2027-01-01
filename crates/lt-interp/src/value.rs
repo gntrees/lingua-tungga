@@ -664,6 +664,11 @@ fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
                 | "chars"
                 | "parse_int"
                 | "parse_decimal"
+                | "byte_len"
+                | "utf16_len"
+                | "find"
+                | "lines"
+                | "repeat"
                 | "split"
                 | "starts_with"
                 | "ends_with"
@@ -748,6 +753,11 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "replace"
                 | "slice"
                 | "parse_int"
+                | "byte_len"
+                | "utf16_len"
+                | "find"
+                | "lines"
+                | "repeat"
                 | "to_ascii"
                 | "to_utf8"
                 | "to_utf16"
@@ -1249,6 +1259,76 @@ pub fn call_method(
                     Err(_) => Ok(none()),
                 },
                 _ => Err("parse_int() expects Utf8".to_string()),
+            }
+        }
+        "byte_len" => {
+            expect_arg(args, 0, "byte_len")?;
+            match base {
+                Val::Str(s) => Ok(int(s.len() as i64)),
+                _ => Err("byte_len() expects Utf8".to_string()),
+            }
+        }
+        "utf16_len" => {
+            expect_arg(args, 0, "utf16_len")?;
+            match base {
+                Val::Str(s) => Ok(int(
+                    s.chars()
+                        .map(|ch| if (ch as u32) > 0xffff { 2 } else { 1 })
+                        .sum::<i64>(),
+                )),
+                _ => Err("utf16_len() expects Utf8".to_string()),
+            }
+        }
+        "find" => {
+            expect_arg(args, 1, "find")?;
+            let needle = match &args[0] {
+                Val::Str(s) => s.clone(),
+                _ => return Err("find() expects a Utf8 needle".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    if needle.is_empty() {
+                        return Ok(some(int(0)));
+                    }
+                    match s.find(&needle) {
+                        Some(byte_index) => Ok(some(int(
+                            s[..byte_index].chars().count() as i64,
+                        ))),
+                        None => Ok(none()),
+                    }
+                }
+                _ => Err("find() expects Utf8".to_string()),
+            }
+        }
+        "lines" => {
+            expect_arg(args, 0, "lines")?;
+            match base {
+                Val::Str(s) => {
+                    if s.is_empty() {
+                        return Ok(Val::List(Vec::new()));
+                    }
+                    let mut parts: Vec<&str> = s.split('\n').collect();
+                    if s.ends_with('\n') {
+                        parts.pop();
+                    }
+                    Ok(Val::List(
+                        parts
+                            .into_iter()
+                            .map(|line| str_(line.strip_suffix('\r').unwrap_or(line)))
+                            .collect(),
+                    ))
+                }
+                _ => Err("lines() expects Utf8".to_string()),
+            }
+        }
+        "repeat" => {
+            expect_arg(args, 1, "repeat")?;
+            let count = numeric_i128(&args[0])
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| "repeat() expects a non-negative count".to_string())?;
+            match base {
+                Val::Str(s) => Ok(str_(&s.repeat(count))),
+                _ => Err("repeat() expects Utf8".to_string()),
             }
         }
         "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => {

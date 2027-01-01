@@ -1,0 +1,37 @@
+wave1_utf8_helpers :: package {
+  expect, utf8 :: use "std"
+
+  lengths :: test {
+    s :: "A👍é"
+    expect.eq(utf8.byte_len(s), 7)
+    expect.eq(s.byte_len(), 7)
+    expect.eq(utf8.utf16_len(s), 4)
+    expect.eq(s.utf16_len(), 4)
+    expect.eq(utf8.byte_len(""), 0)
+    expect.eq(utf8.utf16_len("a\u{0}b"), 3)
+    expect.eq(utf8.byte_len("a\u{0}b"), 3)
+  }
+
+  find_behavior :: test {
+    expect.eq(utf8.find("héllo", "é"), Some(1))
+    expect.eq("abc".find("z"), None)
+    expect.eq("abc".find(""), Some(0))
+    expect.eq("aaaa".find("aa"), Some(0))
+    expect.eq("👍a".find("a"), Some(1))
+  }
+
+  lines_behavior :: test {
+    expect.eq(utf8.lines("a\nb\r\nc"), ["a", "b", "c"])
+    expect.eq("a\n".lines(), ["a"])
+    expect.eq(utf8.lines(""), [])
+    expect.eq(utf8.lines("\n"), [""])
+    expect.eq(utf8.lines("a\n\n"), ["a", ""])
+  }
+
+  repeat_behavior :: test {
+    expect.eq(utf8.repeat("ab", 3), "ababab")
+    expect.eq("x".repeat(0), "")
+    expect.eq(utf8.repeat("👍", 2), "👍👍")
+    expect.eq(utf8.repeat("a\u{0}", 2), "a\u{0}a\u{0}")
+  }
+}

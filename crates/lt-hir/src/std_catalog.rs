@@ -61,6 +61,11 @@ pub const PACKAGES: &[StdPackage] = &[
             "chars",
             "parse_int",
             "parse_decimal",
+            "byte_len",
+            "utf16_len",
+            "find",
+            "lines",
+            "repeat",
         ],
     },
     StdPackage {

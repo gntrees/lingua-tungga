@@ -659,6 +659,11 @@ pub enum Builtin {
     StrChars,
     StrParseInt,
     StrParseDecimal,
+    StrByteLen,
+    StrUtf16Len,
+    StrFind,
+    StrLines,
+    StrRepeat,
     TextLen,
     TextSlice,
     TextGet,
@@ -911,6 +916,11 @@ impl Builtin {
                 | Builtin::BytesGet
                 | Builtin::BytesSlice
                 | Builtin::BytesToStr
+                | Builtin::StrByteLen
+                | Builtin::StrUtf16Len
+                | Builtin::StrFind
+                | Builtin::StrLines
+                | Builtin::StrRepeat
                 | Builtin::JsonNumber
         )
     }
@@ -1014,6 +1024,11 @@ impl Builtin {
                     "chars" => Some(StrChars),
                     "parse_int" => Some(StrParseInt),
                     "parse_decimal" => Some(StrParseDecimal),
+                    "byte_len" => Some(StrByteLen),
+                    "utf16_len" => Some(StrUtf16Len),
+                    "find" => Some(StrFind),
+                    "lines" => Some(StrLines),
+                    "repeat" => Some(StrRepeat),
                     "get" => Some(TextGet),
                     _ => None,
                 };
@@ -1089,6 +1104,11 @@ impl Builtin {
             (Ty::Str, "chars") => StrChars,
             (Ty::Str, "parse_int") => StrParseInt,
             (Ty::Str, "parse_decimal") => StrParseDecimal,
+            (Ty::Str, "byte_len") => StrByteLen,
+            (Ty::Str, "utf16_len") => StrUtf16Len,
+            (Ty::Str, "find") => StrFind,
+            (Ty::Str, "lines") => StrLines,
+            (Ty::Str, "repeat") => StrRepeat,
             (Ty::Bytes, "len") => BytesLen,
             (Ty::Bytes, "get") => BytesGet,
             (Ty::Bytes, "slice") => BytesSlice,
