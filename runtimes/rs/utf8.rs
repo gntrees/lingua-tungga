@@ -522,7 +522,24 @@ pub fn utf8_lines(value: &Utf8) -> Vec<Utf8> {
         .collect()
 }
 pub fn utf8_repeat(value: &Utf8, count: u64) -> Utf8 {
-    Utf8(value.0.repeat(count as usize))
+    if count == 0 || value.0.is_empty() {
+        return Utf8(String::new());
+    }
+    const MAX_REPEAT_BYTES: u64 = (1u64 << 53) - 1;
+    let length = value.0.len() as u64;
+    if count > MAX_REPEAT_BYTES / length {
+        panic!("utf8.repeat length overflow");
+    }
+    let total = usize::try_from(count * length)
+        .ok()
+        .filter(|total| *total <= isize::MAX as usize)
+        .unwrap_or_else(|| panic!("utf8.repeat length overflow"));
+    let count = usize::try_from(count).unwrap_or_else(|_| panic!("utf8.repeat length overflow"));
+    let mut out = String::with_capacity(total);
+    for _ in 0..count {
+        out.push_str(&value.0);
+    }
+    Utf8(out)
 }
 
 pub fn utf8_parse_int(value: &Utf8) -> Option<i64> {

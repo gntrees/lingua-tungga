@@ -285,7 +285,7 @@ The table below requires using `utf8` from `std` (as a qualifier, `utf8 :: use "
 | `split(s, sep)`, `lines(s)` | `List<Utf8>`; `lines` splits on LF, strips one trailing CR per line, drops a final empty element for LF-terminated input, and maps empty input to `[]` |
 | `starts_with(s, prefix)`, `ends_with(s, suffix)`, `contains(s, needle)` | `Bool` |
 | `find(s, needle)` | `Option<U64>`, first scalar-value index; empty needle is `Some(0)` |
-| `repeat(s, n)` | `Utf8`, `n` copies; `n = 0` is empty |
+| `repeat(s, n)` | `Utf8`, `n` copies; `n = 0` is empty; results over `2^53-1` bytes fail deterministically with `utf8.repeat length overflow` |
 | `replace(s, from, to)` | `Utf8` |
 | `slice(s, start, end)` | `Utf8`, scalar-value indices |
 | `chars(s)` | `List<Utf8>` |

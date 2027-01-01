@@ -405,6 +405,12 @@ export function utf8Lines(value: string): readonly string[] {
   return list(parts.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line)));
 }
 export function utf8Repeat(value: string, count: bigint): string {
+  const length = utf8ByteLen(value);
+  if (length === 0n || count === 0n) return "";
+  const maxRepeatBytes = (1n << 53n) - 1n;
+  if (count > maxRepeatBytes / length) {
+    throw new RangeError("utf8.repeat length overflow");
+  }
   return value.repeat(Number(count));
 }
 

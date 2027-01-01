@@ -568,6 +568,18 @@ func Utf8Lines(value Utf8) []Utf8 {
 }
 
 func Utf8Repeat(value Utf8, count uint64) Utf8 {
+	if count == 0 || len(value) == 0 {
+		return Utf8("")
+	}
+	const maxRepeatBytes = (uint64(1) << 53) - 1
+	length := uint64(len(value))
+	if count > maxRepeatBytes/length {
+		panic("utf8.repeat length overflow")
+	}
+	total := count * length
+	if total > uint64(^uint(0)>>1) {
+		panic("utf8.repeat length overflow")
+	}
 	return Utf8(strings.Repeat(string(value), int(count)))
 }
 

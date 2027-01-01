@@ -2168,7 +2168,15 @@ lt_list lt_utf8_lines(lt_utf8 value) {
 lt_utf8 lt_utf8_repeat(lt_utf8 value, uint64_t count) {
     lt_utf8 out = {NULL, 0};
     if (count == 0 || value.len == 0) return out;
-    size_t total = value.len * (size_t)count;
+    const uint64_t max_repeat_bytes = UINT64_C(9007199254740991);
+    uint64_t length = (uint64_t)value.len;
+    if (count > max_repeat_bytes / length ||
+        length > UINT64_MAX / count ||
+        count * length > max_repeat_bytes ||
+        count * length > (uint64_t)SIZE_MAX) {
+        lt_panic("utf8.repeat length overflow");
+    }
+    size_t total = (size_t)(length * count);
     uint8_t *data = (uint8_t *)lt_alloc(total);
     for (uint64_t index = 0; index < count; index++) {
         memcpy(data + (size_t)index * value.len, value.data, value.len);

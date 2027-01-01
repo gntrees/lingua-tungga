@@ -304,3 +304,137 @@ int main(void) {
     assert!(status.success(), "C boundary consumer compile failed");
     assert!(Command::new(&binary).status().unwrap().success());
 }
+
+#[test]
+fn utf8_repeat_length_overflow_is_consistent_across_targets() {
+    let dir = temp_dir("repeat-overflow");
+    let entry = dir.join("repeat_overflow.lt");
+    std::fs::write(
+        &entry,
+        r#"repeat_overflow :: package {
+  expect, utf8 :: use "std"
+
+  overflow :: test {
+    expect.eq(utf8.repeat("ab", 18446744073709551615), "")
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    for target in ["c", "go", "rs"] {
+        let out = dir.join(format!("out-{target}"));
+        let output = Command::new(bin())
+            .args(["test", "-t", target, "--run"])
+            .arg(&entry)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "{target}: expected overflow failure, got success"
+        );
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            combined.contains("utf8.repeat length overflow"),
+            "{target}: {combined}"
+        );
+    }
+
+    let py_out = dir.join("out-py");
+    let status = Command::new(bin())
+        .args(["test", "-t", "py"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&py_out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let py_script = format!(
+        "import sys; sys.path.insert(0, {:?}); import lt_runtime as lt; lt.utf8_repeat('ab', 18446744073709551615)",
+        py_out.join("py").to_string_lossy()
+    );
+    let output = Command::new("python3")
+        .args(["-c", &py_script])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "py: expected overflow failure");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("utf8.repeat length overflow"),
+        "py: {combined}"
+    );
+
+    let ts_out = dir.join("out-ts");
+    let status = Command::new(bin())
+        .args(["test", "-t", "ts"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&ts_out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let runtime_src = ts_out.join("ts").join("_lingua_rt");
+    let runtime_dst = dir.join("ts_runtime");
+    std::fs::create_dir_all(&runtime_dst).unwrap();
+    for item in std::fs::read_dir(&runtime_src).unwrap() {
+        let path = item.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+            let name = path.file_name().unwrap();
+            let source = std::fs::read_to_string(&path).unwrap();
+            let mut rewritten = String::with_capacity(source.len() + 32);
+            let mut rest = source.as_str();
+            while let Some(pos) = rest.find("from \"./") {
+                let after = &rest[pos + "from \"./".len()..];
+                if let Some(quote) = after.find('"') {
+                    let module = &after[..quote];
+                    let with_ext = if module.ends_with(".ts") {
+                        module.to_string()
+                    } else {
+                        format!("{module}.ts")
+                    };
+                    rewritten.push_str(&rest[..pos]);
+                    rewritten.push_str("from \"./");
+                    rewritten.push_str(&with_ext);
+                    rewritten.push('"');
+                    rest = &after[quote + 1..];
+                } else {
+                    break;
+                }
+            }
+            rewritten.push_str(rest);
+            std::fs::write(runtime_dst.join(name), rewritten).unwrap();
+        }
+    }
+    let output = Command::new("node")
+        .args([
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            "import('./index.ts').then((m) => { m.utf8Repeat('ab', 18446744073709551615n); });",
+        ])
+        .current_dir(&runtime_dst)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "ts: expected overflow failure");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("utf8.repeat length overflow"),
+        "ts: {combined}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

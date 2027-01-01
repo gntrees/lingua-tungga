@@ -1374,10 +1374,27 @@ pub fn call_method(
         "repeat" => {
             expect_arg(args, 1, "repeat")?;
             let count = numeric_i128(&args[0])
-                .and_then(|n| usize::try_from(n).ok())
+                .and_then(|n| u64::try_from(n).ok())
                 .ok_or_else(|| "repeat() expects a non-negative count".to_string())?;
             match base {
-                Val::Str(s) => Ok(str_(&s.repeat(count))),
+                Val::Str(s) => {
+                    let length = s.len() as u64;
+                    if count == 0 || length == 0 {
+                        return Ok(str_(""));
+                    }
+                    const MAX_REPEAT_BYTES: u64 = (1 << 53) - 1;
+                    if count > MAX_REPEAT_BYTES / length {
+                        return Err("utf8.repeat length overflow".to_string());
+                    }
+                    let count = usize::try_from(count)
+                        .map_err(|_| "utf8.repeat length overflow".to_string())?;
+                    let total = usize::try_from(length * count as u64)
+                        .map_err(|_| "utf8.repeat length overflow".to_string())?;
+                    if total > isize::MAX as usize {
+                        return Err("utf8.repeat length overflow".to_string());
+                    }
+                    Ok(str_(&s.repeat(count)))
+                }
                 _ => Err("repeat() expects Utf8".to_string()),
             }
         }

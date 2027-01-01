@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use lt_hir::{check_entries, MapLoader, Ty};
 use lt_interp::{
-    canonicalize_json, err, fixed, invoke_fn, new_ctx, ok, parse_json, pretty, some, val_eq,
+    canonicalize_json, err, fixed, invoke_fn, new_ctx, none, ok, parse_json, pretty, some, val_eq,
     IntType, IntValue, Val,
 };
 use lt_ir::{lower_program, IrProgram};
@@ -235,8 +235,9 @@ fn wave1_helpers_in_interpreter_and_parse_decimal_unsupported() {
   }
   abs_val :: () -> Result<I64, NumError> { int.abs(-5) }
   parsed_decimal :: () -> Option<Decimal<2>> { "1.25".parse_decimal() }
+  overflow_repeat :: () -> Utf8 { utf8.repeat("ab", 18446744073709551615) }
 
-  expose { abs_val, byte_len, empty_dict, find_idx, line_count, parsed_decimal, repeated, subset, symmetric, utf16_len }
+  expose { abs_val, byte_len, empty_dict, find_idx, line_count, overflow_repeat, parsed_decimal, repeated, subset, symmetric, utf16_len }
 }"#,
         )],
         "wave1.lt",
@@ -289,5 +290,43 @@ fn wave1_helpers_in_interpreter_and_parse_decimal_unsupported() {
     assert!(
         error.message.contains("parse_decimal") && error.message.contains("not implemented"),
         "{error:?}"
+    );
+    let mut ctx = new_ctx(100_000);
+    let error = invoke_fn(&ir, module, "overflow_repeat", vec![], &mut ctx)
+        .expect_err("huge repeat must fail deterministically");
+    assert!(
+        error.message.contains("utf8.repeat length overflow"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn radix_predicates_and_invariants_evaluate_in_interpreter() {
+    let ir = lower(
+        &[(
+            "radix_pred.lt",
+            r#"radix_pred :: package {
+  Count :: refine U16 where self >= 0x10 && self <= 0x20
+  Box :: api struct {
+    n: U16
+  } invariant n <= 0xFF
+
+  expose { Box, Count }
+}"#,
+        )],
+        "radix_pred.lt",
+    );
+    assert!(val_eq(
+        &invoke(&ir, "radix_pred", "check_count", vec![u16_val(16)]),
+        &some(u16_val(16))
+    ));
+    assert!(val_eq(
+        &invoke(&ir, "radix_pred", "check_count", vec![u16_val(15)]),
+        &none()
+    ));
+    let tagged = invoke(&ir, "radix_pred", "check_box", vec![u16_val(0xFF)]);
+    assert!(
+        matches!(tagged, Val::Variant { ref variant, .. } if variant == "Some"),
+        "expected accepted invariant box, got {tagged:?}"
     );
 }

@@ -1853,7 +1853,9 @@ points use `U32`. `utf8.chars` returns `List<Utf8>`; `utf8.find(s, needle) ->
 Option<U64>` returns the first scalar-value index (`Some(0)` for an empty needle);
 `utf8.lines(s) -> List<Utf8>` splits on LF, strips one trailing CR per line, drops a final
 empty element when the input ends with LF, and maps empty input to `[]`; `utf8.repeat(s,
-n) -> Utf8` repeats `s` `n` times (`n = 0` gives empty).
+n) -> Utf8` repeats `s` `n` times (`n = 0` gives empty); a result whose UTF-8
+byte length would exceed `2^53-1` is rejected before allocation with the
+deterministic out-of-memory-class failure `utf8.repeat length overflow`.
 `bytes.from_utf8`/`bytes.to_utf8` (requiring `bytes :: use "std"`) replace the old
 `from_str`/`to_str`; `to_utf8` returns `Some` only for valid UTF-8 and preserves NUL. C
 `const char *` interop is limited to boundary helpers (`utf8_to_cstr`, `utf8_from_cstr`),

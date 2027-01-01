@@ -600,14 +600,19 @@ pub fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
 }
 
 fn eval_predicate_int_literal(raw: &str, ty: &Ty, negated: bool) -> EvalResult<Val> {
-    let text = if negated {
-        let trimmed = raw.strip_prefix('-').unwrap_or(raw);
-        format!("-{trimmed}")
+    let (raw_negated, digits) = if let Some(rest) = raw.strip_prefix('-') {
+        (true, rest)
+    } else if let Some(rest) = raw.strip_prefix('+') {
+        (false, rest)
     } else {
-        raw.to_string()
+        (false, raw)
     };
-    let lit = IntLit::parse_decimal(&text)
-        .ok_or_else(|| format!("invalid predicate integer literal `{text}`"))?;
+    let magnitude = lt_hir::parse_integer_magnitude(digits)
+        .map_err(|_| format!("invalid predicate integer literal `{raw}`"))?;
+    let lit = IntLit {
+        neg: (raw_negated ^ negated) && magnitude != 0,
+        mag: magnitude,
+    };
     if let Ty::Fixed(kind) = ty {
         let target = int_type_of(*kind);
         let value = lit

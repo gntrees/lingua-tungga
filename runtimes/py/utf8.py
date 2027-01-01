@@ -416,6 +416,12 @@ def utf8_lines(value: str) -> list[str]:
 
 
 def utf8_repeat(value: str, count: int) -> str:
+    length = utf8_byte_len(value)
+    if length == 0 or count == 0:
+        return ""
+    max_repeat_bytes = (1 << 53) - 1
+    if count > max_repeat_bytes // length:
+        raise OverflowError("utf8.repeat length overflow")
     return value * count
 
 
