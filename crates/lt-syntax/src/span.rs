@@ -49,3 +49,28 @@ pub fn line_col_at(src: &str, offset: usize) -> LineCol {
     }
     LineCol { line, col }
 }
+
+/// Compute line/column positions for many byte offsets in one pass over the source.
+pub fn line_cols_at(src: &str, offsets: &[usize]) -> Vec<LineCol> {
+    let mut order: Vec<usize> = (0..offsets.len()).collect();
+    order.sort_by_key(|&index| offsets[index].min(src.len()));
+    let mut positions = vec![LineCol { line: 1, col: 1 }; offsets.len()];
+    let mut line = 1u32;
+    let mut col = 1u32;
+    let mut cursor = 0usize;
+    for index in order {
+        let target = offsets[index].min(src.len());
+        while cursor < target {
+            let ch = src[cursor..].chars().next().expect("char boundary");
+            cursor += ch.len_utf8();
+            if ch == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+        }
+        positions[index] = LineCol { line, col };
+    }
+    positions
+}

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::lexer::{inline_comment_flags, INLINE_COMMENT_MESSAGE};
-use crate::span::{line_col_at, Span};
+use crate::span::{line_cols_at, Span};
 use crate::token::TokenKind;
 
 pub const WIDTH: usize = 100;
@@ -118,28 +118,31 @@ impl Attachment {
             );
         }
         let inline_comments = inline_comment_flags(src, comments);
+        let comment_offsets: Vec<usize> = comments.iter().map(|span| span.start).collect();
+        let comment_positions = line_cols_at(src, &comment_offsets);
         for (comment_index, span) in comments.iter().enumerate() {
             let offset = span.start;
+            let pos = comment_positions[comment_index];
+            if inline_comments[comment_index] {
+                return Err(CommentError {
+                    message: INLINE_COMMENT_MESSAGE.to_string(),
+                    line: pos.line,
+                    col: pos.col,
+                });
+            }
             if import_spans
                 .iter()
                 .any(|import_span| import_span.start < offset && offset < import_span.end)
             {
-                let line = src[..offset].matches('\n').count() as u32 + 1;
-                let col = src[..offset]
-                    .rsplit_once('\n')
-                    .map_or(&src[..offset], |(_, rest)| rest)
-                    .chars()
-                    .count() as u32
-                    + 1;
                 return Err(CommentError {
                     message:
                         "comments inside an import declaration are not supported; put the comment on its own line before the declaration"
                             .to_string(),
-                    line,
-                    col,
+                    line: pos.line,
+                    col: pos.col,
                 });
             }
-            let text = normalize_comment(src, *span, inline_comments[comment_index])?;
+            let text = normalize_comment(src, *span);
 
             let container = containers
                 .iter()
@@ -593,29 +596,20 @@ impl<'a> Collector<'a> {
     }
 }
 
-fn normalize_comment(src: &str, span: Span, inline: bool) -> Result<String, CommentError> {
+fn normalize_comment(src: &str, span: Span) -> String {
     let text = &src[span.start..span.end];
-    let pos = line_col_at(src, span.start);
-
-    if inline {
-        return Err(CommentError {
-            message: INLINE_COMMENT_MESSAGE.to_string(),
-            line: pos.line,
-            col: pos.col,
-        });
-    }
 
     if let Some(rest) = text.strip_prefix("//") {
         // Keep `///` (and longer runs of slashes) intact.
         if rest.starts_with('/') {
-            return Ok(format!("//{}", rest.trim_end()));
+            return format!("//{}", rest.trim_end());
         }
         let content = rest.trim();
-        return Ok(if content.is_empty() {
+        return if content.is_empty() {
             "//".to_string()
         } else {
             format!("// {content}")
-        });
+        };
     }
 
     let inner = text
@@ -625,11 +619,11 @@ fn normalize_comment(src: &str, span: Span, inline: bool) -> Result<String, Comm
     let lines: Vec<&str> = inner.lines().collect();
     if lines.len() <= 1 {
         let content = inner.trim();
-        return Ok(if content.is_empty() {
+        return if content.is_empty() {
             "/**/".to_string()
         } else {
             format!("/* {content} */")
-        });
+        };
     }
 
     let mut contents: Vec<String> = lines
@@ -661,7 +655,7 @@ fn normalize_comment(src: &str, span: Span, inline: bool) -> Result<String, Comm
     }
     out.push('\n');
     out.push_str(" */");
-    Ok(out)
+    out
 }
 
 /// Grouping helpers for imports: declarations are the output lines. Specs of
