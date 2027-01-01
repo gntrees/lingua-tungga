@@ -630,7 +630,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "money :: package {\n  export double :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n}\n",
+                "money :: package {\n  double :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n  expose { double }\n}\n",
             )],
             "main.lt",
         ));
@@ -652,7 +652,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  expect :: import \"std\"\n  export double :: (n: I64) -> Result<I64, NumError> { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n}\n",
+                    "main :: package {\n  expect :: use \"std\"\n  double :: (n: I64) -> Result<I64, NumError> { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n\n  expose { double }\n}\n",
                 ),
                 ("lt.toml", "[build]\nout = \"dist\"\n"),
             ],
@@ -679,7 +679,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package { export f :: () -> I64 { 1 } }\n",
+                    "main :: package {\n  f :: () -> I64 { 1 }\n\n  expose { f }\n}\n",
                 ),
                 ("lt.toml", "[build]\nout = \"../escape\"\n"),
             ],
@@ -696,10 +696,10 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 ("deps/util/lt.toml", "[dependencies]\n"),
-                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
+                ("deps/util/util.lt", "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n"),
                 (
                     "lt.toml",
                     "[dependencies]\nutil = { path = \"deps/util\" }\n",
@@ -718,10 +718,10 @@ mod tests {
             &[
                 (
                     "src/main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 ("deps/util/lt.toml", "[dependencies]\n"),
-                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
+                ("deps/util/util.lt", "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n"),
                 (
                     "lt.toml",
                     "[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
@@ -739,7 +739,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 ("lt.toml", "[dependencies]\nutil = { git = \"https://example.com/util\", version = \"1\" }\n"),
             ],
@@ -761,7 +761,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "broken :: package {\n  export f :: () -> I64 {\n    \"text\"\n  }\n}\n",
+                "broken :: package {\n  f :: () -> I64 {\n    \"text\"\n  }\n\n  expose { f }\n}\n",
             )],
             "main.lt",
         ));
@@ -778,11 +778,11 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 (
                     "_util.lt",
-                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                    "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
                 ),
             ],
             "main.lt",
@@ -797,7 +797,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "main :: package {\n  remote :: import \"https://example.com/remote.lt\"\n  export run :: () -> I64 { remote.answer() }\n}\n",
+                "main :: package {\n  remote :: use \"https://example.com/remote.lt\"\n  run :: () -> I64 { remote.answer() }\n\n  expose { run }\n}\n",
             )],
             "main.lt",
         ));
@@ -810,24 +810,24 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package {\n  export f :: () -> I64 { \"😀\" @ }\n}\n",
+                "p :: package {\n  f :: () -> I64 { \"😀\" @ }\n\n  expose { f }\n}\n",
             )],
             "main.lt",
         ));
         let diagnostic = response.diagnostics.first().expect("diagnostic");
-        // `@` is the 31st char but the 32nd UTF-16 code unit of line 2.
+        // `@` is the 24th char but the 25th UTF-16 code unit of line 2.
         assert_eq!(
             (diagnostic.line, diagnostic.col, diagnostic.end_col),
-            (2, 32, 33)
+            (2, 25, 26)
         );
     }
 
     #[test]
     fn ranges_a_parse_error_that_never_became_a_module() {
         // No `{`: the diagnostic has no module, but the request still holds the
-        // source and the span covers `export` on line 2.
+        // source and the span covers `f` on line 2.
         let response = compile_graph(request(
-            &[("main.lt", "p :: package\n  export f :: () -> I64 { 1 }\n")],
+            &[("main.lt", "p :: package\n  f :: () -> I64 { 1 }\n")],
             "main.lt",
         ));
         let diagnostic = response
@@ -842,7 +842,7 @@ mod tests {
                 diagnostic.end_line,
                 diagnostic.end_col
             ),
-            (2, 3, 2, 9)
+            (2, 3, 2, 4)
         );
     }
 
@@ -851,7 +851,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package { map :: import \"std\"\n  export f :: () -> I64 {\n    map.empty()\n  }\n}\n",
+                "p :: package { map :: use \"std\"\n  f :: () -> I64 {\n    map.empty()\n  }\n\n  expose { f }\n}\n",
             )],
             "main.lt",
         ));
@@ -876,7 +876,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "./main.lt",
-                "p :: package {\n  export f :: () -> I64 {\n    \"text\"\n  }\n}\n",
+                "p :: package {\n  f :: () -> I64 {\n    \"text\"\n  }\n\n  expose { f }\n}\n",
             )],
             "./main.lt",
         ));
@@ -894,7 +894,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package {\n  export f :: () -> I64 {\n    <A></B>\n  }\n}\n",
+                "p :: package {\n  f :: () -> I64 {\n    <A></B>\n  }\n\n  expose { f }\n}\n",
             )],
             "main.lt",
         ));
@@ -919,7 +919,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "main :: package {\n  expect, json { Value } :: import \"std\"\n  uses_json :: test {\n    expect.eq(json.stringify(Value.Int(1)), \"1\")\n  }\n}\n",
+                "main :: package {\n  expect, json { Value } :: use \"std\"\n  uses_json :: test {\n    expect.eq(json.stringify(Value.Int(1)), \"1\")\n  }\n}\n",
             )],
             "main.lt",
         ));
@@ -950,7 +950,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "p :: package {\n  export api echo :: (a: Ascii) -> Ascii { a }\n}\n",
+                    "p :: package {\n  echo :: api (a: Ascii) -> Ascii { a }\n\n  expose { echo }\n}\n",
                 ),
                 ("lt.toml", "[api]\nboundary = \"trap\"\n"),
             ],
@@ -981,17 +981,17 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "shared :: package {\n  shared as da :: import \"a\"\n  shared as db :: import \"b\"\n  export root_make :: () -> I64 { 1 }\n  export a_make :: () -> I64 { da.make() }\n  export b_make :: () -> I64 { db.make() }\n}\n",
+                    "shared :: package {\n  shared as da :: use \"a\"\n  shared as db :: use \"b\"\n  root_make :: () -> I64 { 1 }\n  a_make :: () -> I64 { da.make() }\n  b_make :: () -> I64 { db.make() }\n\n  expose { a_make, b_make, root_make }\n}\n",
                 ),
                 ("lda/lt.toml", "[dependencies]\n"),
                 (
                     "lda/shared.lt",
-                    "shared :: package {\n  export make :: () -> I64 { 2 }\n}\n",
+                    "shared :: package {\n  make :: () -> I64 { 2 }\n\n  expose { make }\n}\n",
                 ),
                 ("ldb/lt.toml", "[dependencies]\n"),
                 (
                     "ldb/shared.lt",
-                    "shared :: package {\n  export make :: () -> I64 { 3 }\n}\n",
+                    "shared :: package {\n  make :: () -> I64 { 3 }\n\n  expose { make }\n}\n",
                 ),
                 (
                     "lt.toml",
@@ -1068,7 +1068,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 (
                     "deps/util/lt.toml",
@@ -1076,12 +1076,12 @@ mod tests {
                 ),
                 (
                     "deps/util/util.lt",
-                    "util :: package {\n  leaf :: import \"leaf\"\n  export answer :: () -> I64 { leaf.value() }\n}\n",
+                    "util :: package {\n  leaf :: use \"leaf\"\n  answer :: () -> I64 { leaf.value() }\n\n  expose { answer }\n}\n",
                 ),
                 ("deps/leaf/lt.toml", "[dependencies]\n"),
                 (
                     "deps/leaf/leaf.lt",
-                    "leaf :: package {\n  export value :: () -> I64 { 42 }\n}\n",
+                    "leaf :: package {\n  value :: () -> I64 { 42 }\n\n  expose { value }\n}\n",
                 ),
                 (
                     "lt.toml",
@@ -1109,12 +1109,12 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 ("deps/util/pkg/lt.toml", "[dependencies]\n"),
                 (
                     "deps/util/pkg/util.lt",
-                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                    "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
                 ),
                 (
                     "lt.toml",
@@ -1135,11 +1135,11 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 (
                     "deps/util/util.lt",
-                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                    "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
                 ),
                 (
                     "lt.toml",
@@ -1165,7 +1165,7 @@ mod tests {
             &[
                 (
                     "sub/main.lt",
-                    "main :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                    "main :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
                 ),
                 ("sub/lt.toml", "[build]\nout = \"dist\"\n"),
             ],
@@ -1181,11 +1181,11 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                    "main :: package {\n  util :: use \"util\"\n  run :: () -> I64 { util.answer() }\n\n  expose { run }\n}\n",
                 ),
                 (
                     "deps/util/util.lt",
-                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                    "util :: package {\n  answer :: () -> I64 { 42 }\n\n  expose { answer }\n}\n",
                 ),
                 (
                     "lt.toml",
@@ -1211,17 +1211,17 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "a_shared :: package {\n  shared as left :: import \"a\"\n  shared as right :: import \"a_b\"\n  export root :: () -> I64 { 1 }\n  export left_make :: () -> I64 { left.make() }\n  export right_make :: () -> I64 { right.make() }\n}\n",
+                    "a_shared :: package {\n  shared as left :: use \"a\"\n  shared as right :: use \"a_b\"\n  root :: () -> I64 { 1 }\n  left_make :: () -> I64 { left.make() }\n  right_make :: () -> I64 { right.make() }\n\n  expose { left_make, right_make, root }\n}\n",
                 ),
                 ("dep_a/lt.toml", "[dependencies]\n"),
                 (
                     "dep_a/b/shared.lt",
-                    "shared :: package {\n  export make :: () -> I64 { 2 }\n}\n",
+                    "shared :: package {\n  make :: () -> I64 { 2 }\n\n  expose { make }\n}\n",
                 ),
                 ("dep_b/lt.toml", "[dependencies]\n"),
                 (
                     "dep_b/shared.lt",
-                    "shared :: package {\n  export make :: () -> I64 { 3 }\n}\n",
+                    "shared :: package {\n  make :: () -> I64 { 3 }\n\n  expose { make }\n}\n",
                 ),
                 (
                     "lt.toml",

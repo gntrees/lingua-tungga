@@ -8723,7 +8723,7 @@ py = ["python", "tools/fs_plugin.py"]
         .unwrap();
         std::fs::write(
             dep.join("dep.lt"),
-            "dep :: native {\n  export one :: () -> I64\n}\n",
+            "dep :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         )
         .unwrap();
         let mut manager = Manager::new(&root, Mode::Update);
@@ -8834,7 +8834,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("dep/src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         let mut manager = Manager::new(&root, Mode::Update);
         manager.cache_dir = root.join("cache");
@@ -8867,13 +8867,13 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
             (
                 "missing",
                 "[native.\"ghost\"]\nts = [\"node\"]\n",
-                "fs :: native {\n  export one :: () -> I64\n}\n",
+                "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
                 "does not name a native package",
             ),
             (
                 "non-native",
                 "[native.\"dep\"]\nts = [\"node\"]\n",
-                "dep :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
+                "dep :: package {\n  value :: () -> I64 {\n    1\n  }\n\n  expose { value }\n}\n",
                 "not declared `native`",
             ),
         ] {
@@ -8918,7 +8918,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("depa/src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         write_test_file(
             &root.join("depb/lt.toml"),
@@ -8926,7 +8926,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("depb/src/fs.lt"),
-            "fs :: native {\n  export two :: () -> I64\n}\n",
+            "fs :: native {\n  two :: () -> I64\n\n  expose { two }\n}\n",
         );
         let mut manager = Manager::new(&root, Mode::Update);
         manager.cache_dir = root.join("cache");
@@ -8947,7 +8947,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("depa/src/net.lt"),
-            "net :: native {\n  export two :: () -> I64\n}\n",
+            "net :: native {\n  two :: () -> I64\n\n  expose { two }\n}\n",
         );
         manager.update_key("depa").unwrap();
         let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
@@ -8994,7 +8994,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
             );
             write_test_file(
                 &root.join(format!("{key}/src/fs.lt")),
-                &format!("fs :: native {{\n  export {key} :: () -> I64\n}}\n"),
+                &format!("fs :: native {{\n  {key} :: () -> I64\n\n  expose {{ {key} }}\n}}\n"),
             );
         }
         let mut manager = Manager::new(&root, Mode::Update);
@@ -9042,7 +9042,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("dep/src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         let app = root.join("app");
         let mut manager = Manager::new(&app, Mode::Update);
@@ -9098,7 +9098,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("dep/src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         let mut manager = Manager::new(&root, Mode::Update);
         manager.cache_dir = root.join("cache");
@@ -9138,7 +9138,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         write_test_file(&root.join("native/plugin.py"), "print('native')");
         write_test_file(&root.join("native/sub/data.txt"), "data");
@@ -9214,7 +9214,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &bad_root.join("src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         write_test_file(&bad_root.join("tools/plugin.py"), "print('tools')");
         let mut manager = Manager::new(&bad_root, Mode::Update);
@@ -9236,7 +9236,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         let providers = Manifest::load_dependency_native_providers(&manifest_path).unwrap();
         assert!(providers.contains_key(&NativePackageId::parse("fs").unwrap()));
@@ -9276,7 +9276,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         write_test_file(
             &root.join("src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         write_test_file(&root.join("tools/real.py"), "print('outside')");
         std::fs::create_dir_all(root.join("native")).unwrap();
@@ -9295,7 +9295,7 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         write_test_file(&root.join("lt.toml"), "[dependencies]\n");
         write_test_file(
             &root.join("src/fs.lt"),
-            "fs :: native {\n  export one :: () -> I64\n}\n",
+            "fs :: native {\n  one :: () -> I64\n\n  expose { one }\n}\n",
         );
         write_test_file(&root.join("native/plugin.py"), "print('native')");
         write_test_file(&root.join("native/sub/data.txt"), "data");
@@ -9693,13 +9693,13 @@ ci = { argv = ["sh", "-c", "true"], cwd = "src", description = "ci" }
         std::fs::write(root.join("lt.toml"), root_manifest).unwrap();
         std::fs::write(
             root.join("src/app.lt"),
-            "app :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+            "app :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
         )
         .unwrap();
         std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
         std::fs::write(
             dep.join("src/dep.lt"),
-            "dep :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+            "dep :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
         )
         .unwrap();
         let before = Manifest::parse(
@@ -9760,7 +9760,7 @@ check = ["lt", "check", "src"]
         std::fs::write(root.join("lt.toml"), manifest_text).unwrap();
         std::fs::write(
             root.join("src/demo.lt"),
-            "demo :: package {\n  export id :: (x: I64) -> I64 { x }\n}\n",
+            "demo :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
         )
         .unwrap();
         let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
