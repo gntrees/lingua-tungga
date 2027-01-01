@@ -2538,6 +2538,32 @@ a :: package {
 }
 
 #[test]
+fn type_alias_requires_a_lowercase_pascal_case_name() {
+    for (src, name) in [("URL :: Utf8", "URL"), ("ID :: U64", "ID")] {
+        let out = parse(&format!("a :: package {{\n  {src}\n}}\n"));
+        assert!(
+            out.diagnostics.iter().any(|d| {
+                d.message.contains(&format!("type alias `{name}`"))
+                    && d.message.contains("at least one lowercase letter")
+            }),
+            "expected alias naming diagnostic for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+
+    let file = parse_ok(
+        "a :: package {\n  LIMIT :: 10\n  MAX_AMOUNT :: LIMIT\n  HANDLER :: (x: I64) => x\n  expose { LIMIT, MAX_AMOUNT, HANDLER }\n}\n",
+    );
+    assert!(
+        file.packages[0].items.iter().any(|item| matches!(
+            item,
+            PackageItem::Binding(decl) if decl.name == "MAX_AMOUNT" && decl.value.is_some()
+        )),
+        "uppercase-only bindings must stay bindings"
+    );
+}
+
+#[test]
 fn type_alias_rejects_api_modifiers() {
     for src in [
         "a :: package {\n  Name :: api Utf8\n}\n",

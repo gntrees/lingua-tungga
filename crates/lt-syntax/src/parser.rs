@@ -620,6 +620,36 @@ impl<'a> Parser<'a> {
         false
     }
 
+    /// Whether the tokens after an uppercase-only LHS look like a type alias
+    /// target rather than a binding initializer. A single uppercase type name
+    /// (including fixed-width integers such as `U64`) or a function type can
+    /// never be a bare value expression, while `Color.Red` and `User(...)` are
+    /// valid expression forms and stay bindings.
+    fn uppercase_alias_target_follows(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Ident(target) => {
+                let starts_upper = target
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_uppercase());
+                let builtin_upper = matches!(
+                    target.as_str(),
+                    "U8" | "U16" | "U32" | "U64" | "U128" | "I8" | "I16" | "I32" | "I64" | "I128"
+                );
+                let type_like = starts_upper
+                    && (target.chars().any(|ch| ch.is_ascii_lowercase()) || builtin_upper);
+                type_like && !matches!(self.peek_at(1).kind, TokenKind::Dot | TokenKind::LParen)
+            }
+            TokenKind::LParen => {
+                !self.procedure_with_body_follows()
+                    && self
+                        .token_after_matching_paren()
+                        .is_some_and(|token| same_kind(&token.kind, &TokenKind::Arrow))
+            }
+            _ => false,
+        }
+    }
+
     fn procedure_decl_follows_at(&self, paren_index: usize) -> bool {
         let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
             return false;
@@ -2134,13 +2164,29 @@ impl<'a> Parser<'a> {
             TokenKind::LParen => !self.procedure_with_body_follows(),
             _ => false,
         };
-        let alias_candidate = name
+        let alias_name_pascal = name
             .chars()
             .next()
             .is_some_and(|ch| ch.is_ascii_uppercase())
-            && name.chars().any(|ch| ch.is_ascii_lowercase())
-            && alias_target_start;
-        if alias_candidate {
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let alias_name_has_lowercase = name.chars().any(|ch| ch.is_ascii_lowercase());
+        let alias_candidate = alias_name_pascal && alias_name_has_lowercase && alias_target_start;
+        let uppercase_alias_attempt =
+            alias_name_pascal && !alias_name_has_lowercase && self.uppercase_alias_target_follows();
+        if alias_candidate || uppercase_alias_attempt {
+            if uppercase_alias_attempt {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    format!(
+                        "type alias `{name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names like `{name}` are reserved for `UPPER_SNAKE_CASE` bindings"
+                    ),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
             if is_abi {
                 let (line, col) = self.position(name_span.start);
                 self.error(

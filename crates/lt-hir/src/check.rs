@@ -1014,6 +1014,13 @@ fn is_pascal_case(name: &str) -> bool {
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+/// Type alias names must be `PascalCase` with at least one lowercase letter so
+/// `Name :: Type` cannot be confused with an `UPPER_SNAKE_CASE` binding whose
+/// initializer is a bare identifier.
+fn is_type_alias_name(name: &str) -> bool {
+    is_pascal_case(name) && name.chars().any(|ch| ch.is_ascii_lowercase())
+}
+
 fn is_snake_case(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -1508,6 +1515,17 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             "type alias",
                             is_prelude,
                         );
+                        if is_pascal_case(&decl.name) && !is_type_alias_name(&decl.name) {
+                            diag(
+                                &mut local,
+                                source,
+                                decl.span,
+                                format!(
+                                    "type alias `{}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names are reserved for `UPPER_SNAKE_CASE` bindings",
+                                    decl.name
+                                ),
+                            );
+                        }
                         check_reserved_generics(&mut local, source, decl.span, &decl.generics);
                         aliases.push(AliasInfo {
                             name: decl.name.clone(),

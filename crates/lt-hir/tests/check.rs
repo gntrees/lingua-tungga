@@ -5639,6 +5639,31 @@ expose { Rows, f }
 }
 
 #[test]
+fn type_alias_names_require_pascal_case_with_lowercase() {
+    assert_has(
+        &one("alias_url", "URL :: Utf8\nexpose { URL }"),
+        "alias_url.lt",
+        "type alias `URL` must be `PascalCase` with at least one lowercase letter",
+    );
+    assert_has(
+        &one("alias_id", "ID :: U64\nexpose { ID }"),
+        "alias_id.lt",
+        "type alias `ID` must be `PascalCase` with at least one lowercase letter",
+    );
+
+    let bindings = r#"
+LIMIT :: 10
+MAX_AMOUNT :: LIMIT
+
+expose { LIMIT, MAX_AMOUNT }
+"#;
+    assert_ok(
+        &one("alias_binding_disambiguation", bindings),
+        "alias_binding_disambiguation.lt",
+    );
+}
+
+#[test]
 fn type_alias_cycles_are_rejected() {
     let direct = r#"
 Loop :: Loop
