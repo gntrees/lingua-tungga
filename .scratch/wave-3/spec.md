@@ -1,6 +1,6 @@
 # Wave 3 — List helper completion and per-package target conflict validation
 
-Status: ready-for-agent
+Status: complete
 
 ## Problem Statement
 
