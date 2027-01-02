@@ -12,11 +12,11 @@ unchanged.
 
 **Write scope:** `crates/lt-cli` (build command and CLI integration tests).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Grouped `lt build` without an entry rejects a target group whose closure contains a package configured for a different target, with an error naming package identity, configured target, and active target.
-- [ ] Single-entry `lt build` by path or identity rejects the same conflict when no explicit `-t/--target` is given.
-- [ ] Unconfigured shared dependency packages are allowed and compile separately for entry targets.
-- [ ] Explicit `-t/--target` overrides configured targets and does not raise a closure conflict error.
-- [ ] `lt check`, `lt test`, `lt api`, and `lt verify` keep ignoring `[build.packages]`.
-- [ ] CLI integration tests at the approved seam cover the success and failure cases above.
+- [x] Grouped `lt build` without an entry rejects a target group whose closure contains a package configured for a different target, with an error naming package identity, configured target, and active target.
+- [x] Single-entry `lt build` by path or identity rejects the same conflict when no explicit `-t/--target` is given.
+- [x] Unconfigured shared dependency packages are allowed and compile separately for entry targets.
+- [x] Explicit `-t/--target` overrides configured targets and does not raise a closure conflict error.
+- [x] `lt check`, `lt test`, `lt api`, and `lt verify` keep ignoring `[build.packages]`.
+- [x] CLI integration tests at the approved seam cover the success and failure cases above.

@@ -984,6 +984,259 @@ helper = "py"
 }
 
 #[test]
+fn grouped_build_rejects_closure_package_configured_for_another_target() {
+    let dir = temp_project("grouped-target-conflict");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "out"
+
+[build.packages]
+app = "py"
+helper = "ts"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  helper { answer } :: use\n  result :: () -> I64 { answer() }\n\n  expose { result }\n}\n",
+    );
+    write(
+        &dir,
+        "src/helper.lt",
+        "helper :: package {\n  answer :: () -> I64 { 7 }\n\n  expose { answer }\n}\n",
+    );
+
+    let output = run_in(&dir, &["build"]);
+    assert_eq!(output.status.code(), Some(1), "{:?}", output);
+    let err = stderr(&output);
+    assert!(
+        err.contains("package `helper` is configured for target `ts`"),
+        "{err}"
+    );
+    assert!(err.contains("active build target is `py`"), "{err}");
+    assert!(!dir.join("out").exists());
+}
+
+#[test]
+fn single_entry_build_rejects_configured_dependency_target_conflict_by_path_and_identity() {
+    let dir = temp_project("single-target-conflict");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "deps/util" }
+
+[build]
+target = "py"
+
+[build.packages]
+app = "py"
+"util/math" = "ts"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  math { answer } :: use \"util\"\n  result :: () -> I64 { answer() }\n\n  expose { result }\n}\n",
+    );
+    write(&dir, "deps/util/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/util/math.lt",
+        "math :: package {\n  answer :: () -> I64 { 43 }\n\n  expose { answer }\n}\n",
+    );
+
+    for (entry, out) in [("src/app.lt", "out-path"), ("app", "out-id")] {
+        let output = run_in(&dir, &["build", "--out", out, entry]);
+        assert_eq!(output.status.code(), Some(1), "{:?}", output);
+        let err = stderr(&output);
+        assert!(
+            err.contains("package `util/math` is configured for target `ts`"),
+            "{err}"
+        );
+        assert!(err.contains("active build target is `py`"), "{err}");
+        assert!(!dir.join(out).exists());
+    }
+}
+
+#[test]
+fn shared_unconfigured_dependency_compiles_separately_for_each_entry_target() {
+    let dir = temp_project("shared-unconfigured-dep");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[dependencies]
+util = { path = "deps/util" }
+
+[build]
+out = "out"
+
+[build.packages]
+py_root = "py"
+ts_root = "ts"
+"#,
+    );
+    write(
+        &dir,
+        "src/py_root.lt",
+        "py_root :: package {\n  math { answer } :: use \"util\"\n  result :: () -> I64 { answer() }\n\n  expose { result }\n}\n",
+    );
+    write(
+        &dir,
+        "src/ts_root.lt",
+        "ts_root :: package {\n  math { answer } :: use \"util\"\n  result :: () -> I64 { answer() }\n\n  expose { result }\n}\n",
+    );
+    write(&dir, "deps/util/lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "deps/util/math.lt",
+        "math :: package {\n  answer :: () -> I64 { 43 }\n\n  expose { answer }\n}\n",
+    );
+
+    let output = run_in(&dir, &["build"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(find_file(&dir.join("out/ts"), "ts_root.ts").is_some());
+    assert!(find_file(&dir.join("out/py"), "py_root.py").is_some());
+    let ts_math = find_file(&dir.join("out/ts"), "math.ts").expect("ts dependency module");
+    let py_math = find_file(&dir.join("out/py"), "math.py").expect("py dependency module");
+    assert!(
+        std::fs::read_to_string(ts_math).unwrap().contains("43"),
+        "ts dependency module missing body"
+    );
+    assert!(
+        std::fs::read_to_string(py_math).unwrap().contains("43"),
+        "py dependency module missing body"
+    );
+}
+
+#[test]
+fn explicit_target_flag_overrides_conflicting_configured_package_targets() {
+    let dir = temp_project("target-override-conflict");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "out"
+
+[build.packages]
+app = "py"
+helper = "ts"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  helper { answer } :: use\n  result :: () -> I64 { answer() }\n\n  expose { result }\n}\n",
+    );
+    write(
+        &dir,
+        "src/helper.lt",
+        "helper :: package {\n  answer :: () -> I64 { 7 }\n\n  expose { answer }\n}\n",
+    );
+
+    let by_identity = run_in(&dir, &["build", "-t", "go", "--out", "out-id", "app"]);
+    assert_eq!(
+        by_identity.status.code(),
+        Some(0),
+        "{}",
+        stderr(&by_identity)
+    );
+    assert!(find_file(&dir.join("out-id/go"), "app.go").is_some());
+
+    let by_path = run_in(
+        &dir,
+        &["build", "--target", "rs", "--out", "out-path", "src/app.lt"],
+    );
+    assert_eq!(by_path.status.code(), Some(0), "{}", stderr(&by_path));
+    assert!(dir.join("out-path/rs/src/lib.rs").is_file());
+
+    let grouped = run_in(&dir, &["build", "-t", "c", "--out", "out-grouped"]);
+    assert_eq!(grouped.status.code(), Some(0), "{}", stderr(&grouped));
+    assert!(dir.join("out-grouped/c/lt_api.h").is_file());
+    assert!(!dir.join("out-grouped/py").exists());
+    assert!(!dir.join("out-grouped/ts").exists());
+}
+
+#[test]
+fn non_build_commands_keep_ignoring_build_packages() {
+    let dir = temp_project("non-build-ignores-packages");
+    write(
+        &dir,
+        "lt.toml",
+        r#"
+[build]
+out = "out"
+target = "ts"
+
+[build.packages]
+app = "py"
+helper = "ts"
+suite = "py"
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  helper { id } :: use
+  identity :: api (x: I64) -> I64
+    ensures out == x
+  {
+    id(x)
+  }
+
+  expose { identity }
+}
+"#,
+    );
+    write(
+        &dir,
+        "src/helper.lt",
+        "helper :: package {\n  id :: (x: I64) -> I64 { x }\n\n  expose { id }\n}\n",
+    );
+    write(
+        &dir,
+        "src/suite.lt",
+        "suite :: package {\n  expect :: use \"std\"\n  helper { id } :: use\n  sample :: test { expect.eq(id(7), 7) }\n\n  expose { id }\n}\n",
+    );
+
+    let check = run_in(&dir, &["check", "src/app.lt"]);
+    assert_eq!(check.status.code(), Some(0), "{}", stderr(&check));
+
+    let test = run_in(&dir, &["test", "--out", "test-out", "src/suite.lt"]);
+    assert_eq!(test.status.code(), Some(0), "{}", stderr(&test));
+    assert!(dir.join("test-out/ts/tests/suite.test.ts").is_file());
+    assert!(!dir.join("test-out/py").exists());
+
+    let api = run_in(&dir, &["api", "src/app.lt"]);
+    assert_eq!(api.status.code(), Some(0), "{}", stderr(&api));
+    let value: serde_json::Value = serde_json::from_slice(&api.stdout).unwrap();
+    assert_eq!(value["target"], "ts", "{value}");
+
+    let verify = run_in(
+        &dir,
+        &[
+            "verify",
+            "--level",
+            "contracts",
+            "--seeds",
+            "10",
+            "--json",
+            "src/app.lt",
+        ],
+    );
+    assert_eq!(verify.status.code(), Some(0), "{}", stderr(&verify));
+    let value: serde_json::Value = serde_json::from_slice(&verify.stdout).unwrap();
+    assert_eq!(value["targets"][0], "ts", "{value}");
+}
+
+#[test]
 fn build_entry_accepts_path_or_identity_and_applies_target_and_out_precedence() {
     let dir = temp_project("build-precedence");
     write(
