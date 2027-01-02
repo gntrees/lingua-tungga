@@ -1013,11 +1013,7 @@ fn expr_context_supported(
                 && expr_context_supported(index, pkg, None, depth)
         }
         ExprKind::List(items) => {
-            let inner = expected.and_then(|ty| {
-                (ty.name == "List" && ty.args.len() == 1)
-                    .then(|| ty.args.first())
-                    .flatten()
-            });
+            let inner = list_element_expected(expected);
             items
                 .iter()
                 .all(|item| expr_context_supported(item, pkg, inner, depth))
@@ -2209,6 +2205,14 @@ fn fixed_parse_target(expected: Option<&TypeExpr>, pkg: &Package) -> Option<IntT
     }
 }
 
+fn list_element_expected(expected: Option<&TypeExpr>) -> Option<&TypeExpr> {
+    expected.and_then(|ty| {
+        (ty.name == "List" && ty.args.len() == 1)
+            .then(|| ty.args.first())
+            .flatten()
+    })
+}
+
 fn constructor_inner_expected(expected: Option<&TypeExpr>, ctor: &str) -> Option<TypeExpr> {
     let ty = expected?;
     match ctor {
@@ -2722,9 +2726,10 @@ fn render_expr_inner(
             Ok(format!("ltvIndex({}, {})", b, i))
         }
         ExprKind::List(items) => {
+            let inner = list_element_expected(expected);
             let rendered: Vec<String> = items
                 .iter()
-                .map(|item| render_expr_inner(syntax, item, bindings, pkg, fresh, None))
+                .map(|item| render_expr_inner(syntax, item, bindings, pkg, fresh, inner))
                 .collect::<Result<_, _>>()?;
             Ok(syntax.list_lit(&rendered))
         }

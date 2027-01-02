@@ -475,12 +475,13 @@ fn verifier_ast_decimal_ops_use_context_target_and_fixed_semantics() {
 }
 
 const PARSE_HARNESS_SRC: &str = r#"parse_harness :: package {
-  utf8 :: use "std"
+  list { List }, utf8 :: use "std"
   parse_u8_h :: spec (s: Utf8) -> Option<U8> { utf8.parse(s) }
   parse_method_u8 :: spec (s: Utf8) -> Option<U8> { s.parse() }
   parse_i8_h :: spec (s: Utf8) -> Option<I8> { utf8.parse(s) }
   parse_i128_h :: spec (s: Utf8) -> Option<I128> { utf8.parse(s) }
   parse_u128_h :: spec (s: Utf8) -> Option<U128> { utf8.parse(s) }
+  parse_list :: spec (s: Utf8) -> List<Option<U8>> { [utf8.parse(s)] }
 
   u8_contract :: api () -> Bool
     requires true
@@ -517,6 +518,12 @@ const PARSE_HARNESS_SRC: &str = r#"parse_harness :: package {
     ensures "😀".utf16_len() == 2
     ensures utf8.utf16_len("a😀b") == 4
   { true }
+
+  list_contract :: api () -> Bool
+    requires true
+    ensures parse_list("255") == [Some(255)]
+    ensures parse_list("256") == parse_list("300")
+  { true }
 }"#;
 
 #[test]
@@ -546,6 +553,7 @@ fn target_harnesses_fix_contextual_parse_and_astral_utf16_len() {
         "i8_contract",
         "i128_contract",
         "utf16_contract",
+        "list_contract",
     ] {
         let id = format!("parse_harness.{proc}#ensures[0]");
         let ob = run
@@ -568,6 +576,7 @@ fn target_harnesses_fix_contextual_parse_and_astral_utf16_len() {
             "i8_contract",
             "i128_contract",
             "utf16_contract",
+            "list_contract",
         ] {
             let id = format!("parse_harness.{proc}#ensures[0]");
             assert!(
