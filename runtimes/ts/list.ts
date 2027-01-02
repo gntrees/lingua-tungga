@@ -141,6 +141,45 @@ export function listDrop<T>(items: readonly T[], count: bigint): readonly T[] {
   return list(items.slice(start));
 }
 
+export function listFlatMap<T, U>(
+  items: readonly T[],
+  f: (value: T) => readonly U[],
+): readonly U[] {
+  const out: U[] = [];
+  for (const item of items) {
+    for (const produced of f(item)) out.push(produced);
+  }
+  return list(out);
+}
+
+export function listUnique<T>(items: readonly T[]): readonly T[] {
+  const out: T[] = [];
+  for (const item of items) {
+    if (!out.some((seen) => eq(seen, item))) out.push(item);
+  }
+  return list(out);
+}
+
+export function listMin<T>(items: readonly T[]): Opt<T> {
+  if (items.length === 0) return None<T>();
+  let best = items[0];
+  for (let index = 1; index < items.length; index += 1) {
+    const item = items[index];
+    if (cmp(item, best) < 0) best = item;
+  }
+  return Some(best);
+}
+
+export function listMax<T>(items: readonly T[]): Opt<T> {
+  if (items.length === 0) return None<T>();
+  let best = items[0];
+  for (let index = 1; index < items.length; index += 1) {
+    const item = items[index];
+    if (cmp(item, best) > 0) best = item;
+  }
+  return Some(best);
+}
+
 export function listCopy<T>(
   items: readonly T[],
   copy: (value: T) => T,

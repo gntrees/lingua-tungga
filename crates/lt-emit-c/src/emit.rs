@@ -3954,6 +3954,106 @@ impl<'a> Ctx<'a> {
                 ));
                 Frag { prelude, code: out }
             }
+            Builtin::ListFlatMap => {
+                let src = self.temp("src");
+                let out = self.temp("out");
+                let index = self.temp("i");
+                let inner = self.temp("j");
+                let produced = self.temp("produced");
+                let f = self.temp("f");
+                let in_elem = list_elem(&recv_ty);
+                let out_elem = list_elem(&result_ty);
+                let in_c = self.type_ref(&in_elem);
+                let out_c = self.type_ref(&out_elem);
+                let closure_ty = Ty::Fn(vec![in_elem.clone()], Box::new(result_ty.clone()));
+                let closure_name = self.type_ref(&closure_ty);
+                prelude.push(format!("lt_list {src} = {};", recv.code));
+                prelude.push(format!("lt_list {out} = lt_list_new(sizeof({out_c}));"));
+                prelude.push(format!(
+                    "{closure_name} {f} = {};",
+                    rendered
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| format!("({closure_name}){{0}}"))
+                ));
+                prelude.push(format!(
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
+                ));
+                prelude.push(format!(
+                    "    {in_c} e = *({in_c} const *)lt_list_at(&{src}, {index});"
+                ));
+                prelude.push(format!("    lt_list {produced} = {f}.fn({f}.env, e);"));
+                prelude.push(format!(
+                    "    for (size_t {inner} = 0; {inner} < lt_list_len(&{produced}); {inner}++) {{ {out_c} v = *({out_c} const *)lt_list_at(&{produced}, {inner}); {out} = lt_list_push({out}, &v); }}"
+                ));
+                prelude.push("}".to_string());
+                Frag { prelude, code: out }
+            }
+            Builtin::ListUnique => {
+                let elem_ty = list_elem(&recv_ty);
+                let elem_c = self.type_ref(&elem_ty);
+                let eq = self.meta_name(&elem_ty, MetaKind::Eq);
+                let src = self.temp("src");
+                let out = self.temp("out");
+                let index = self.temp("i");
+                let prev_index = self.temp("j");
+                let dup = self.temp("dup");
+                prelude.push(format!("lt_list {src} = {};", recv.code));
+                prelude.push(format!("lt_list {out} = lt_list_new({src}.elem_size);"));
+                prelude.push(format!(
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
+                ));
+                prelude.push(format!(
+                    "    {elem_c} e = *({elem_c} const *)lt_list_at(&{src}, {index});"
+                ));
+                prelude.push(format!("    bool {dup} = false;"));
+                prelude.push(format!(
+                    "    for (size_t {prev_index} = 0; {prev_index} < {index}; {prev_index}++) {{ {elem_c} const *p = ({elem_c} const *)lt_list_at(&{src}, {prev_index}); if ({eq}(*p, e)) {{ {dup} = true; break; }} }}"
+                ));
+                prelude.push(format!(
+                    "    if (!{dup}) {{ {out} = lt_list_push({out}, &e); }}"
+                ));
+                prelude.push("}".to_string());
+                Frag { prelude, code: out }
+            }
+            Builtin::ListMin | Builtin::ListMax => {
+                let elem_ty = list_elem(&recv_ty);
+                let elem_c = self.type_ref(&elem_ty);
+                let cmp = self.meta_name(&elem_ty, MetaKind::Cmp);
+                let option_c = self.type_ref(&result_ty);
+                let src = self.temp("src");
+                let index = self.temp("i");
+                let best = self.temp("best");
+                let has = self.temp("has");
+                let out = self.temp("extreme");
+                let comparison = if matches!(kind, Builtin::ListMin) {
+                    "< 0"
+                } else {
+                    "> 0"
+                };
+                prelude.push(format!("lt_list {src} = {};", recv.code));
+                prelude.push(format!("{elem_c} {best} = {{0}};"));
+                prelude.push(format!("bool {has} = false;"));
+                prelude.push(format!(
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
+                ));
+                prelude.push(format!(
+                    "    {elem_c} e = *({elem_c} const *)lt_list_at(&{src}, {index});"
+                ));
+                prelude.push(format!(
+                    "    if (!{has} || {cmp}(e, {best}) {comparison}) {{ {best} = e; {has} = true; }}"
+                ));
+                prelude.push("}".to_string());
+                if self.nullable_fnptr(&result_ty) {
+                    prelude.push(format!("{option_c} {out} = {has} ? {best} : NULL;"));
+                } else {
+                    prelude.push(format!("{option_c} {out} = ({option_c}){{ .tag = 0 }};"));
+                    prelude.push(format!(
+                        "if ({has}) {{ {out}.tag = 1; {out}.value = {best}; }}"
+                    ));
+                }
+                Frag { prelude, code: out }
+            }
             Builtin::ListContains => {
                 let elem_ty = match &recv_ty {
                     Ty::List(inner) => inner.as_ref().clone(),

@@ -213,3 +213,54 @@ func ListDrop[T any](items []T, count uint64) []T {
 	copy(out, items[first:])
 	return out
 }
+
+func ListFlatMap[T any, U any](items []T, f func(T) []U) []U {
+	out := []U{}
+	for _, item := range items {
+		out = append(out, f(item)...)
+	}
+	return out
+}
+
+func ListUnique[T any](items []T) []T {
+	out := make([]T, 0, len(items))
+	for _, item := range items {
+		seen := false
+		for _, existing := range out {
+			if Eq(existing, item) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func ListMin[T any](items []T) Variant {
+	if len(items) == 0 {
+		return None()
+	}
+	best := items[0]
+	for _, item := range items[1:] {
+		if Cmp(item, best) < 0 {
+			best = item
+		}
+	}
+	return Some(best)
+}
+
+func ListMax[T any](items []T) Variant {
+	if len(items) == 0 {
+		return None()
+	}
+	best := items[0]
+	for _, item := range items[1:] {
+		if Cmp(item, best) > 0 {
+			best = item
+		}
+	}
+	return Some(best)
+}

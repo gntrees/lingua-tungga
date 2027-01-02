@@ -133,6 +133,41 @@ def list_drop(items: list[T], count: int) -> list[T]:
     return list(items[_list_clamp(count, len(items)) :])
 
 
+def list_flat_map(items: list[T], f: Callable[[T], list[U]]) -> list[U]:
+    out: list[U] = []
+    for item in items:
+        out.extend(f(item))
+    return out
+
+
+def list_unique(items: list[T]) -> list[T]:
+    out: list[T] = []
+    for item in items:
+        if not any(eq(seen, item) for seen in out):
+            out.append(item)
+    return out
+
+
+def list_min(items: list[T]) -> Opt[T]:
+    if not items:
+        return None_()
+    best = items[0]
+    for item in items[1:]:
+        if cmp(item, best) < 0:
+            best = item
+    return Some(best)
+
+
+def list_max(items: list[T]) -> Opt[T]:
+    if not items:
+        return None_()
+    best = items[0]
+    for item in items[1:]:
+        if cmp(item, best) > 0:
+            best = item
+    return Some(best)
+
+
 __all__ = [
     'list_all',
     'list_any',
@@ -140,12 +175,15 @@ __all__ = [
     'list_contains',
     'list_enumerate',
     'list_filter',
+    'list_flat_map',
     'list_fold',
     'list_get',
     'list_index_of',
     'list_join',
     'list_len',
     'list_map',
+    'list_max',
+    'list_min',
     'list_pop',
     'list_push',
     'list_push_mut',
@@ -155,5 +193,6 @@ __all__ = [
     'list_sort_by',
     'list_take',
     'list_drop',
+    'list_unique',
     'list_zip',
 ]

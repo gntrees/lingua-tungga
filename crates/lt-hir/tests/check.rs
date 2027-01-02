@@ -6256,3 +6256,148 @@ fn list_slice_take_drop_receiver_sugar_requires_std_import() {
         );
     }
 }
+
+#[test]
+fn list_flat_map_unique_min_max_check_calls() {
+    let body = r#"
+list { List } :: use "std"
+
+flat :: (xs: List<I64>) -> List<I64> {
+  list.flat_map(xs, (x) => [x, x])
+}
+
+flat_receiver :: (xs: List<I64>) -> List<I64> {
+  xs.flat_map((x) => [x])
+}
+
+uniq :: (xs: List<I64>) -> List<I64> {
+  list.unique(xs)
+}
+
+uniq_receiver :: (xs: List<I64>) -> List<I64> {
+  xs.unique()
+}
+
+minimum :: (xs: List<I64>) -> Option<I64> {
+  list.min(xs)
+}
+
+maximum :: (xs: List<I64>) -> Option<I64> {
+  xs.max()
+}
+
+expose { flat, flat_receiver, maximum, minimum, uniq, uniq_receiver }
+"#;
+    assert_ok(&one("list_more_ok", body), "list_more_ok.lt");
+}
+
+#[test]
+fn list_flat_map_unique_min_max_report_argument_diagnostics() {
+    let cases = [
+        ("list.flat_map(xs)", "`List.flat_map` expects 1 argument"),
+        ("list.flat_map(xs, 1)", "`flat_map` needs a lambda argument"),
+        (
+            "list.flat_map(xs, (a, b) => [a])",
+            "`flat_map` lambda expects 1 parameter(s), found 2",
+        ),
+        (
+            "list.flat_map(xs, (x) => x)",
+            "`List.flat_map` needs a lambda returning `List<_>`, found `I64`",
+        ),
+        ("list.unique(xs, 1)", "`List.unique` expects 0 arguments"),
+        ("xs.unique(1)", "`List.unique` expects 0 arguments"),
+        ("list.min(xs, 1)", "`List.min` expects 0 arguments"),
+        ("xs.max(1)", "`List.max` expects 0 arguments"),
+    ];
+    for (expr, needle) in cases {
+        let body = format!(
+            "list {{ List }} :: use \"std\"\n\nf :: () -> List<I64> {{\n  xs :: [1, 2, 3]\n  ys :: {expr}\n  xs\n}}\n\nexpose {{ f }}\n"
+        );
+        assert_has(
+            &one("list_more_bad_args", &body),
+            "list_more_bad_args.lt",
+            needle,
+        );
+    }
+}
+
+#[test]
+fn list_flat_map_unique_min_max_receiver_sugar_requires_std_import() {
+    for expr in [
+        "xs.flat_map((x) => [x])",
+        "xs.unique()",
+        "xs.min()",
+        "xs.max()",
+    ] {
+        let body = format!(
+            "f :: () -> I64 {{\n  xs :: [1, 2]\n  ys :: {expr}\n  0\n}}\n\nexpose {{ f }}\n"
+        );
+        assert_has(
+            &one("list_more_no_import", &body),
+            "list_more_no_import.lt",
+            "add `list :: use \"std\"` to this package",
+        );
+    }
+}
+
+#[test]
+fn list_unique_min_max_reject_handle_and_function_elements() {
+    let handle_cases = [
+        (
+            "unique",
+            "list.unique(xs)",
+            "List<Store>",
+            "cannot be compared",
+        ),
+        ("min", "list.min(xs)", "Option<Store>", "cannot be ordered"),
+        ("max", "xs.max()", "Option<Store>", "cannot be ordered"),
+    ];
+    for (name, expr, ret_ty, needle) in handle_cases {
+        let body = format!(
+            "list {{ List }} :: use \"std\"\n\nStore :: api handle\n\nf :: api (xs: List<Store>) -> {ret_ty} {{\n  {expr}\n}}\n"
+        );
+        assert_has(
+            &one(&format!("list_{name}_handle"), &body),
+            &format!("list_{name}_handle.lt"),
+            needle,
+        );
+    }
+
+    let unique_fn = r#"
+list { List } :: use "std"
+
+Handler :: api struct {
+  run: (I64) -> I64
+}
+
+f :: (xs: List<Handler>) -> List<Handler> {
+  list.unique(xs)
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("list_unique_fn", unique_fn),
+        "list_unique_fn.lt",
+        "cannot be compared",
+    );
+
+    let min_fn = r#"
+list { List } :: use "std"
+
+Handler :: api struct {
+  run: (I64) -> I64
+}
+
+f :: (xs: List<Handler>) -> Option<Handler> {
+  list.min(xs)
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("list_min_fn", min_fn),
+        "list_min_fn.lt",
+        "cannot be ordered",
+    );
+}

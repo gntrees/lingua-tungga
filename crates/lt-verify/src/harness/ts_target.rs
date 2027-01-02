@@ -536,6 +536,34 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
     const start = n <= 0n ? 0 : n >= BigInt(length) ? length : Number(n);
     return ltvList(base.items.slice(start));
   }
+  if (name === "flat_map" && args.length === 1 && base.k === "list") {
+    const out: LVal[] = [];
+    for (const item of base.items) {
+      const produced = ltvCall(args[0], [item]);
+      if (produced.k !== "list") throw new Error("flat_map mapper must return list");
+      out.push(...produced.items);
+    }
+    return ltvList(out);
+  }
+  if (name === "unique" && args.length === 0 && base.k === "list") {
+    const out: LVal[] = [];
+    for (const item of base.items) {
+      if (!out.some((seen) => ltvEqRaw(seen, item))) out.push(item);
+    }
+    return ltvList(out);
+  }
+  if (name === "min" && args.length === 0 && base.k === "list") {
+    if (base.items.length === 0) return ltvNone();
+    let best = base.items[0];
+    for (const item of base.items.slice(1)) if (ltvCmp(item, best) < 0) best = item;
+    return ltvSome(best);
+  }
+  if (name === "max" && args.length === 0 && base.k === "list") {
+    if (base.items.length === 0) return ltvNone();
+    let best = base.items[0];
+    for (const item of base.items.slice(1)) if (ltvCmp(item, best) > 0) best = item;
+    return ltvSome(best);
+  }
   if (name === "index_of" && args.length === 1 && base.k === "list") {
     const idx = base.items.findIndex((item) => ltvEqRaw(item, args[0]));
     return idx < 0 ? ltvNone() : ltvSome(ltvIntS(String(idx)));

@@ -143,6 +143,10 @@ pub const PACKAGES: &[StdPackage] = &[
             "slice",
             "take",
             "drop",
+            "flat_map",
+            "unique",
+            "min",
+            "max",
         ],
     },
     StdPackage {

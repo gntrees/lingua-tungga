@@ -69,3 +69,56 @@ fn wave3_list_slice_take_drop_are_supported_in_shared_interpreter_and_harnesses(
         );
     }
 }
+
+#[test]
+fn wave3_list_flat_map_unique_min_max_are_supported_in_shared_interpreter_and_harnesses() {
+    let src = r#"wave3_verify_more :: package {
+  list :: use "std"
+
+  more_contract :: api () -> Bool
+    requires true
+    ensures list.flat_map([1, 2, 3], (x) => [x]) == [1, 2, 3]
+    ensures list.flat_map([1, 2], (x) => [x, x]) == [1, 1, 2, 2]
+    ensures [1, 2, 3].flat_map((x) => if x == 2 { [8, 7] } else { [x] }) == [1, 8, 7, 3]
+    ensures list.unique([3, 1, 3, 2, 1]) == [3, 1, 2]
+    ensures [1, 1, 2].unique() == [1, 2]
+    ensures list.min([3, 1, 2, 1]) == Some(1)
+    ensures list.max([3, 1, 3, 2]) == Some(3)
+    ensures [3, 1].min() == Some(1)
+    ensures [1, 2, 3].max() == Some(3)
+    ensures list.min(list.drop([1], 1)) == None
+    ensures list.max(list.drop([1], 1)) == None
+  { true }
+}"#;
+    check_tested(src, "wave3_verify_more.lt");
+    let pkg = parse_program(src).expect("strict wave3 verifier fixture");
+    let ir = pkg.ir_program.as_ref().expect("compiler IR attached");
+    for (item, arity) in [("flat_map", 2), ("unique", 1), ("min", 1), ("max", 1)] {
+        let helper = resolve_std_helper(&pkg, &["list".to_string(), item.to_string()])
+            .unwrap_or_else(|| panic!("list.{item} resolved"));
+        assert_eq!(helper.std_package, "list");
+        assert_eq!(helper.method, item);
+        assert_eq!(helper.arity, arity);
+        assert!(!helper.host_only);
+        let direct =
+            module_helper("list", item).unwrap_or_else(|| panic!("module helper list.{item}"));
+        assert_eq!(direct.arity, helper.arity);
+    }
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec =
+            lt_verify::harness::build_harness_spec(target, &pkg, "wave3_verify_more.lt", ir, 10, 1);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} should support every ensures: skipped {:?}",
+            spec.skipped_ids
+        );
+        for index in 0..11 {
+            let id = format!("wave3_verify_more.more_contract#ensures[{index}]");
+            assert!(
+                spec.supported_ids.contains(&id),
+                "{target} missing supported ensures[{index}]: {:?}",
+                spec.supported_ids
+            );
+        }
+    }
+}

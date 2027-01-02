@@ -17,10 +17,10 @@ surface and sequential lane)
 `crates/lt-emit-rs`, `crates/lt-interp`, `crates/lt-verify`, `runtimes/*`,
 `tests/conformance`.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `list.flat_map` type-checks the lambda as `(T) -> List<U>`, preserves order, and handles empty input and empty produced lists on all five Targets and the interpreter/verifier.
-- [ ] `list.unique` requires `Eq`, preserves first-occurrence order, and rejects function-containing or handle values with a compile-time diagnostic.
-- [ ] `list.min` and `list.max` require `Ord`, return `None` for empty lists, and return the first occurrence on ties on all five Targets and the interpreter/verifier.
-- [ ] Conformance coverage exercises all four helpers and their edge cases through all five Targets, and interpreter/verifier support tests cover the new helpers at the approved seams.
-- [ ] Wrong arity, wrong lambda shape, and missing `Eq`/`Ord` diagnostics are covered by tests.
+- [x] `list.flat_map` type-checks the lambda as `(T) -> List<U>`, preserves order, and handles empty input and empty produced lists on all five Targets and the interpreter/verifier.
+- [x] `list.unique` requires `Eq`, preserves first-occurrence order, and rejects function-containing or handle values with a compile-time diagnostic.
+- [x] `list.min` and `list.max` require `Ord`, return `None` for empty lists, and return the first occurrence on ties on all five Targets and the interpreter/verifier.
+- [x] Conformance coverage exercises all four helpers and their edge cases through all five Targets, and interpreter/verifier support tests cover the new helpers at the approved seams.
+- [x] Wrong arity, wrong lambda shape, and missing `Eq`/`Ord` diagnostics are covered by tests.

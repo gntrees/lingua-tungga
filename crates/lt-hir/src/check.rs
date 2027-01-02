@@ -12194,6 +12194,69 @@ impl<'a> Checker<'a> {
                 );
                 list_ty
             }
+            "flat_map" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`List.flat_map` expects 1 argument".to_string());
+                    return Ty::Error;
+                }
+                let Some(result) = self.check_lambda(items[0], &[element], "flat_map") else {
+                    return Ty::Error;
+                };
+                let resolved = self.resolve_deep(&result);
+                match resolved {
+                    Ty::List(inner) => Ty::list(*inner),
+                    Ty::Error => Ty::Error,
+                    other => {
+                        let shown = self.display_ty(&other);
+                        self.diag(
+                            items[0].span(),
+                            format!(
+                                "`List.flat_map` needs a lambda returning `List<_>`, found `{shown}`"
+                            ),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            "unique" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if !items.is_empty() {
+                    self.diag(span, "`List.unique` expects 0 arguments".to_string());
+                    return Ty::Error;
+                }
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                list_ty
+            }
+            "min" | "max" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if !items.is_empty() {
+                    self.diag(span, format!("`List.{name}` expects 0 arguments"));
+                    return Ty::Error;
+                }
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                Ty::option(element)
+            }
             _ => {
                 self.diag(span, format!("`List` has no method `{name}`"));
                 Ty::Error

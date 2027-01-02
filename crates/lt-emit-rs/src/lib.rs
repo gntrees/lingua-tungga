@@ -3374,8 +3374,16 @@ impl<'a> Emitter<'a> {
         match kind {
             ListPush | ListPop | ListMap | ListFilter | ListFold | ListAny | ListAll
             | ListEnumerate | ListReverse | ListConcat | ListSlice | ListTake | ListDrop
-            | ListGet => {
+            | ListFlatMap | ListGet => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
+            }
+            ListUnique => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                self.require_ty_bound(recv_ty, "std::cmp::PartialEq");
+            }
+            ListMin | ListMax => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                self.require_ty_bound(recv_ty, "std::cmp::PartialOrd");
             }
             ArrayGet => {
                 if let Ty::Array(inner, _) = recv_ty {
@@ -4101,6 +4109,41 @@ impl<'a> Emitter<'a> {
                 format!(
                     "{{ let {items} = &({recv}); let {count} = ({}) .min({items}.len() as u64) as usize; {items}[{count}..].to_vec() }}",
                     arg(0)
+                )
+            }
+            Builtin::ListFlatMap => {
+                let callback = self.helper_local("callback");
+                let items = self.helper_local("items");
+                let item = self.helper_local("item");
+                let out = self.helper_local("out");
+                format!(
+                    "{{ let {callback} = {}; let {items} = &({recv}); let mut {out} = std::vec::Vec::new(); for {item} in {items}.iter().cloned() {{ {out}.extend({callback}({item})); }} {out} }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListUnique => {
+                let items = self.helper_local("items");
+                let item = self.helper_local("item");
+                let seen = self.helper_local("seen");
+                let out = self.helper_local("out");
+                format!(
+                    "{{ let {items} = &({recv}); let mut {out} = std::vec::Vec::new(); for {item} in {items}.iter().cloned() {{ if !{out}.iter().any(|{seen}| *{seen} == {item}) {{ {out}.push({item}); }} }} {out} }}"
+                )
+            }
+            Builtin::ListMin => {
+                let items = self.helper_local("items");
+                let index = self.helper_local("index");
+                let best = self.helper_local("best");
+                format!(
+                    "{{ let {items} = &({recv}); if {items}.is_empty() {{ None }} else {{ let mut {best} = 0usize; for {index} in 1..{items}.len() {{ if {items}[{index}] < {items}[{best}] {{ {best} = {index}; }} }} Some({items}[{best}].clone()) }} }}"
+                )
+            }
+            Builtin::ListMax => {
+                let items = self.helper_local("items");
+                let index = self.helper_local("index");
+                let best = self.helper_local("best");
+                format!(
+                    "{{ let {items} = &({recv}); if {items}.is_empty() {{ None }} else {{ let mut {best} = 0usize; for {index} in 1..{items}.len() {{ if {items}[{index}] > {items}[{best}] {{ {best} = {index}; }} }} Some({items}[{best}].clone()) }} }}"
                 )
             }
             Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),

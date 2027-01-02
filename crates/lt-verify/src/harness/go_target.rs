@@ -874,6 +874,46 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			next := append([]LVal{}, base.Items[start:]...)
 			return ltvList(next)
 		}
+	case "flat_map":
+		if base.K == ltvKList && len(args) == 1 {
+			out := []LVal{}
+			for i := range base.Items {
+				produced := ltvCall(args[0], []LVal{base.Items[i]})
+				if produced.K != ltvKList { panic("flat_map mapper must return list") }
+				out = append(out, produced.Items...)
+			}
+			return ltvList(out)
+		}
+	case "unique":
+		if base.K == ltvKList && len(args) == 0 {
+			out := []LVal{}
+			for i := range base.Items {
+				seen := false
+				for j := range out {
+					if ltvEqRaw(out[j], base.Items[i]) { seen = true; break }
+				}
+				if !seen { out = append(out, base.Items[i]) }
+			}
+			return ltvList(out)
+		}
+	case "min":
+		if base.K == ltvKList && len(args) == 0 {
+			if len(base.Items) == 0 { return ltvNone() }
+			best := base.Items[0]
+			for i := 1; i < len(base.Items); i++ {
+				if ltvCmp(base.Items[i], best) < 0 { best = base.Items[i] }
+			}
+			return ltvSome(best)
+		}
+	case "max":
+		if base.K == ltvKList && len(args) == 0 {
+			if len(base.Items) == 0 { return ltvNone() }
+			best := base.Items[0]
+			for i := 1; i < len(base.Items); i++ {
+				if ltvCmp(base.Items[i], best) > 0 { best = base.Items[i] }
+			}
+			return ltvSome(best)
+		}
 	case "index_of":
 		if base.K == ltvKList && len(args) == 1 {
 			for i := range base.Items {

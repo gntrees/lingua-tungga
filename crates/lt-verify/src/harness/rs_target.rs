@@ -721,6 +721,42 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
             }
             _ => panic!("drop expects List"),
         },
+        "flat_map" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                let mut out = Vec::new();
+                for item in items {
+                    match ltvCall(&args[0], &[item]) {
+                        LVal::List(produced) => out.extend(produced),
+                        _ => panic!("flat_map mapper must return List"),
+                    }
+                }
+                ltvList(out)
+            }
+            _ => panic!("flat_map expects List"),
+        },
+        "unique" => match base {
+            LVal::List(items) if args.is_empty() => {
+                let mut out: Vec<LVal> = Vec::new();
+                for item in items {
+                    if !out.iter().any(|seen| ltvEqRaw(seen, &item)) { out.push(item); }
+                }
+                ltvList(out)
+            }
+            _ => panic!("unique expects List"),
+        },
+        "min" | "max" => match base {
+            LVal::List(items) if args.is_empty() => {
+                let Some(first) = items.first() else { return ltvNone(); };
+                let mut best = first;
+                let want_min = name == "min";
+                for item in items.iter().skip(1) {
+                    let order = ltvCmp(item.clone(), best.clone());
+                    if (want_min && order < 0) || (!want_min && order > 0) { best = item; }
+                }
+                ltvSome(best.clone())
+            }
+            _ => panic!("min/max expects List"),
+        },
         "index_of" => match base {
             LVal::List(items) if args.len() == 1 => {
                 items.iter().position(|item| ltvEqRaw(item, &args[0]))

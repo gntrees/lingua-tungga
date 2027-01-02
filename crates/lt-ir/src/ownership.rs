@@ -427,6 +427,8 @@ fn fresh_builtin(kind: &Builtin) -> bool {
             | Builtin::ListSlice
             | Builtin::ListTake
             | Builtin::ListDrop
+            | Builtin::ListFlatMap
+            | Builtin::ListUnique
             | Builtin::StrSplit
             | Builtin::StrChars
             | Builtin::TextChars

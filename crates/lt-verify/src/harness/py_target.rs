@@ -589,6 +589,36 @@ def ltvMethod(base, name, arg_list):
         length = len(base[1])
         start = max(0, min(length, ltvNum(args[0])))
         return ltvList(list(base[1])[start:])
+    if name == "flat_map" and len(args) == 1 and base[0] == "list":
+        out = []
+        for item in base[1]:
+            produced = ltvCall(args[0], [item])
+            if produced[0] != "list":
+                raise ValueError("flat_map mapper must return list")
+            out.extend(produced[1])
+        return ltvList(out)
+    if name == "unique" and len(args) == 0 and base[0] == "list":
+        out = []
+        for item in base[1]:
+            if not any(ltvEqRaw(seen, item) for seen in out):
+                out.append(item)
+        return ltvList(out)
+    if name == "min" and len(args) == 0 and base[0] == "list":
+        if not base[1]:
+            return ltvNone()
+        best = base[1][0]
+        for item in base[1][1:]:
+            if ltvCmp(item, best) < 0:
+                best = item
+        return ltvSome(best)
+    if name == "max" and len(args) == 0 and base[0] == "list":
+        if not base[1]:
+            return ltvNone()
+        best = base[1][0]
+        for item in base[1][1:]:
+            if ltvCmp(item, best) > 0:
+                best = item
+        return ltvSome(best)
     if name == "index_of" and len(args) == 1 and base[0] == "list":
         for i, item in enumerate(base[1]):
             if ltvEqRaw(item, args[0]):
