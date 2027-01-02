@@ -784,3 +784,119 @@ fn verifier_ast_propagates_declared_types_to_assignments_and_try() {
         canonical(&err(num_error(NumError::Overflow)))
     );
 }
+
+const TRY_CONTEXT_SRC: &str = r#"try_context :: package {
+  decimal, utf8 :: use "std"
+
+  parse_untyped :: spec (s: Utf8) -> Option<U8> {
+    x := utf8.parse(s)?
+    Some(x)
+  }
+
+  parse_immutable :: spec (s: Utf8) -> Option<U8> {
+    x :: utf8.parse(s)?
+    Some(x)
+  }
+
+  parse_stmt :: spec (s: Utf8) -> Option<U8> {
+    utf8.parse(s)?
+    Some(1)
+  }
+
+  dec_match :: spec (b: Bool) -> Result<Decimal<2, I64>, NumError> {
+    x: Decimal<2, I64> := match b {
+      true => decimal.add(92233720368547758.07, 0.01)
+      false => decimal.add(0.00, 0.00)
+    }?
+    Ok(x)
+  }
+
+  neg_var :: spec (d: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> {
+    x := (-d)?
+    Ok(x)
+  }
+
+  dec_assign_try :: spec () -> Result<Decimal<2, I64>, NumError> {
+    d: Decimal<2, I64> := 0.00
+    d = decimal.add(92233720368547758.07, 0.01)?
+    Ok(d)
+  }
+}"#;
+
+#[test]
+fn verifier_ast_try_uses_enclosing_return_type_as_context() {
+    let src = TRY_CONTEXT_SRC;
+    let u8v = |n: u128| fixed(IntType::U8, IntValue::Unsigned(n));
+    let call_str = |name: &str, text: &str| call_spec(src, name, vec![Val::Str(text.to_string())]);
+    let overflow = err(num_error(NumError::Overflow));
+
+    for name in ["parse_untyped", "parse_immutable"] {
+        assert_eq!(
+            canonical(&call_str(name, "255")),
+            canonical(&some(u8v(255))),
+            "{name} must parse with the enclosing Option<U8> return context"
+        );
+        assert_eq!(
+            canonical(&call_str(name, "256")),
+            canonical(&none()),
+            "{name} must propagate None"
+        );
+    }
+    assert_eq!(
+        canonical(&call_str("parse_stmt", "1")),
+        canonical(&some(u8v(1)))
+    );
+    assert_eq!(
+        canonical(&call_str("parse_stmt", "300")),
+        canonical(&none())
+    );
+
+    let i64w = lt_hir::DecimalWidth::I64;
+    assert_eq!(
+        canonical(&call_spec(src, "dec_match", vec![Val::Bool(true)])),
+        canonical(&overflow),
+        "match operand of `?` must keep the Result<Decimal<2, I64>, NumError> target"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "dec_match", vec![Val::Bool(false)])),
+        canonical(&ok(Val::Decimal {
+            coef: 0,
+            scale: 2,
+            width: i64w,
+        }))
+    );
+
+    assert_eq!(
+        canonical(&call_spec(
+            src,
+            "neg_var",
+            vec![Val::Decimal {
+                coef: i64::MIN as i128,
+                scale: 2,
+                width: i64w,
+            }]
+        )),
+        canonical(&overflow),
+        "unary operand of `?` must keep the Result<Decimal<2, I64>, NumError> target"
+    );
+    assert_eq!(
+        canonical(&call_spec(
+            src,
+            "neg_var",
+            vec![Val::Decimal {
+                coef: -150,
+                scale: 2,
+                width: i64w,
+            }]
+        )),
+        canonical(&ok(Val::Decimal {
+            coef: 150,
+            scale: 2,
+            width: i64w,
+        }))
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "dec_assign_try", vec![])),
+        canonical(&overflow)
+    );
+}

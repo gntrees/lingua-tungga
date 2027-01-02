@@ -272,6 +272,10 @@ pub struct Runtime<'a> {
     /// Lexical local type bindings mirroring `Env` scopes, used to propagate
     /// contextual expected types to assignments and `?` expressions.
     pub(crate) local_types: Vec<HashMap<String, Option<TypeExpr>>>,
+    /// Enclosing procedure/lambda return type, used by `?` to mirror HIR
+    /// `check_try` (which passes the return wrapper as the operand expected
+    /// type).
+    pub(crate) current_return_type: Option<TypeExpr>,
     /// Compiler IR attached to the package by the frontend, when lowering
     /// succeeded. Executable calls delegate to the IR interpreter; spec
     /// expressions and unsupported/lenient fragments remain on the AST path.
@@ -288,6 +292,7 @@ impl<'a> Runtime<'a> {
             binding_cache: HashMap::new(),
             binding_stack: Vec::new(),
             local_types: vec![HashMap::new()],
+            current_return_type: None,
             ir: pkg.ir_program.as_deref(),
         }
     }
@@ -313,6 +318,16 @@ impl<'a> Runtime<'a> {
             }
         }
         None
+    }
+
+    fn enclosing_try_expected(&self) -> Option<TypeExpr> {
+        let ret = self.current_return_type.as_ref()?;
+        let is_wrapper = match ret.name.as_str() {
+            "Option" => ret.args.len() == 1,
+            "Result" => ret.args.len() == 2,
+            _ => false,
+        };
+        is_wrapper.then(|| ret.clone())
     }
 
     /// Evaluate a package-level binding by resolved path (`NAME`, `pkg.NAME`,
@@ -341,6 +356,7 @@ impl<'a> Runtime<'a> {
         let previous_pkg = self.pkg;
         self.pkg = owner;
         let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
+        let saved_ret = self.current_return_type.take();
         let result = (|| -> EvalResult<Val> {
             let env = Env::new();
             let value = eval_expr_expected(value_expr, &env, self, ctx, decl.ty.as_ref())?;
@@ -349,6 +365,7 @@ impl<'a> Runtime<'a> {
                 None => Ok(value),
             }
         })();
+        self.current_return_type = saved_ret;
         self.local_types = saved_types;
         self.pkg = previous_pkg;
         self.binding_stack.pop();
@@ -412,11 +429,13 @@ impl<'a> Runtime<'a> {
         let previous_pkg = self.pkg;
         self.pkg = owner;
         let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
+        let saved_ret = std::mem::replace(&mut self.current_return_type, fn_decl.ret.clone());
         let mut env = Env::new();
         for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
             let bound = match coerce_value_to_type(args[i].clone(), pty, owner) {
                 Ok(v) => v,
                 Err(e) => {
+                    self.current_return_type = saved_ret;
                     self.local_types = saved_types;
                     self.pkg = previous_pkg;
                     ctx.depth -= 1;
@@ -454,6 +473,7 @@ impl<'a> Runtime<'a> {
             },
             Err(e) => Err(e),
         };
+        self.current_return_type = saved_ret;
         self.local_types = saved_types;
         self.pkg = previous_pkg;
         out
@@ -478,9 +498,11 @@ impl<'a> Runtime<'a> {
         let prev_spec = self.spec_mode;
         let previous_pkg = self.pkg;
         let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
+        let saved_ret = self.current_return_type.take();
         self.spec_mode = true;
         self.pkg = owner;
         let okv_res = eval_expr(&ref_decl.predicate, &env, self, ctx);
+        self.current_return_type = saved_ret;
         self.local_types = saved_types;
         self.spec_mode = prev_spec;
         self.pkg = previous_pkg;
@@ -1176,6 +1198,9 @@ fn try_wrapped_type(name: &str, expected: &TypeExpr) -> TypeExpr {
 }
 
 fn try_inner_expected(inner: &Expr, expected: Option<&TypeExpr>, rt: &Runtime) -> Option<TypeExpr> {
+    if let Some(ret) = rt.enclosing_try_expected() {
+        return Some(ret);
+    }
     let expected = expected?;
     let option = || try_wrapped_type("Option", expected);
     let result = || try_wrapped_type("Result", expected);
@@ -1183,6 +1208,7 @@ fn try_inner_expected(inner: &Expr, expected: Option<&TypeExpr>, rt: &Runtime) -
         ExprKind::Bin { op, .. } if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
             Some(result())
         }
+        ExprKind::Un { op, .. } if op == "-" => Some(result()),
         ExprKind::Call { callee, .. } => match &callee.kind {
             ExprKind::Path(parts) => {
                 let name = parts.join(".");
@@ -2640,6 +2666,7 @@ pub fn call_lambda(
     }
     let mut env = Env::from_parent(&f.env);
     let saved_types = std::mem::replace(&mut rt.local_types, f.local_types.clone());
+    let saved_ret = rt.current_return_type.take();
     for (i, p) in f.params.iter().enumerate() {
         env.declare(p, args[i].clone(), false);
         rt.declare_local_type(p, None);
@@ -2647,6 +2674,7 @@ pub fn call_lambda(
     ctx.depth += 1;
     if ctx.depth > 128 {
         ctx.depth -= 1;
+        rt.current_return_type = saved_ret;
         rt.local_types = saved_types;
         return Err("call depth exceeded".to_string());
     }
@@ -2665,6 +2693,7 @@ pub fn call_lambda(
         other => other,
     };
     ctx.depth -= 1;
+    rt.current_return_type = saved_ret;
     rt.local_types = saved_types;
     result
 }
@@ -3268,6 +3297,7 @@ pub fn eval_contract(
     }
     let mut env = Env::new();
     let saved_types = std::mem::replace(&mut rt.local_types, vec![HashMap::new()]);
+    let saved_ret = rt.current_return_type.take();
     for (k, v) in bindings {
         env.declare(k, v.clone(), false);
         rt.declare_local_type(k, None);
@@ -3295,6 +3325,7 @@ pub fn eval_contract(
             _ => Err("contract clause is not Bool".to_string()),
         }
     })();
+    rt.current_return_type = saved_ret;
     rt.local_types = saved_types;
     result
 }
