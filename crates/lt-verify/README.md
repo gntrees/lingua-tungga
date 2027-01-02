@@ -90,7 +90,7 @@ for host-only constructs instead of diverging.
 
 The interpreter implements the verifier-fragment stdlib core over `Val`:
 
-- Text (`Str`/`Utf8`/`Ascii`, code-point indexed): `len`, `get`/`char`,
+- Text (`Str`/`Utf8`/`Ascii`, code-point indexed): `len`, `get`,
   `chars`, `slice`, `trim`, `trim_indent`, `lower`, `upper`, `split`,
   `starts_with`, `ends_with`, `contains`, `replace`, `parse_int`, and
   `to_ascii`/`to_utf8`/`to_utf16`/`to_utf32` conversions (the `Option`
