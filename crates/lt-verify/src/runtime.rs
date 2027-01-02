@@ -37,6 +37,7 @@ pub struct FnVal {
     pub params: Vec<String>,
     pub body: LambdaBody,
     pub env: Env,
+    pub(crate) local_types: Vec<HashMap<String, Option<TypeExpr>>>,
 }
 
 impl lt_interp::HostClosure for FnVal {
@@ -268,6 +269,9 @@ pub struct Runtime<'a> {
     pub spec_mode: bool,
     pub(crate) binding_cache: HashMap<String, Val>,
     pub(crate) binding_stack: Vec<String>,
+    /// Lexical local type bindings mirroring `Env` scopes, used to propagate
+    /// contextual expected types to assignments and `?` expressions.
+    pub(crate) local_types: Vec<HashMap<String, Option<TypeExpr>>>,
     /// Compiler IR attached to the package by the frontend, when lowering
     /// succeeded. Executable calls delegate to the IR interpreter; spec
     /// expressions and unsupported/lenient fragments remain on the AST path.
@@ -283,8 +287,32 @@ impl<'a> Runtime<'a> {
             spec_mode: false,
             binding_cache: HashMap::new(),
             binding_stack: Vec::new(),
+            local_types: vec![HashMap::new()],
             ir: pkg.ir_program.as_deref(),
         }
+    }
+
+    fn push_type_scope(&mut self) {
+        self.local_types.push(HashMap::new());
+    }
+
+    fn pop_type_scope(&mut self) {
+        self.local_types.pop();
+    }
+
+    fn declare_local_type(&mut self, name: &str, ty: Option<&TypeExpr>) {
+        if let Some(scope) = self.local_types.last_mut() {
+            scope.insert(name.to_string(), ty.cloned());
+        }
+    }
+
+    fn local_declared_type(&self, name: &str) -> Option<TypeExpr> {
+        for scope in self.local_types.iter().rev() {
+            if let Some(entry) = scope.get(name) {
+                return entry.clone();
+            }
+        }
+        None
     }
 
     /// Evaluate a package-level binding by resolved path (`NAME`, `pkg.NAME`,
@@ -312,6 +340,7 @@ impl<'a> Runtime<'a> {
         self.binding_stack.push(cache_key.clone());
         let previous_pkg = self.pkg;
         self.pkg = owner;
+        let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
         let result = (|| -> EvalResult<Val> {
             let env = Env::new();
             let value = eval_expr_expected(value_expr, &env, self, ctx, decl.ty.as_ref())?;
@@ -320,6 +349,7 @@ impl<'a> Runtime<'a> {
                 None => Ok(value),
             }
         })();
+        self.local_types = saved_types;
         self.pkg = previous_pkg;
         self.binding_stack.pop();
         match result {
@@ -381,17 +411,20 @@ impl<'a> Runtime<'a> {
         }
         let previous_pkg = self.pkg;
         self.pkg = owner;
+        let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
         let mut env = Env::new();
         for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
             let bound = match coerce_value_to_type(args[i].clone(), pty, owner) {
                 Ok(v) => v,
                 Err(e) => {
+                    self.local_types = saved_types;
                     self.pkg = previous_pkg;
                     ctx.depth -= 1;
                     return Err(e);
                 }
             };
             env.declare(pname, bound, false);
+            self.declare_local_type(pname, Some(pty));
         }
         ctx.stack.push(name.to_string());
         let result = eval_stmts_with_expected(
@@ -421,6 +454,7 @@ impl<'a> Runtime<'a> {
             },
             Err(e) => Err(e),
         };
+        self.local_types = saved_types;
         self.pkg = previous_pkg;
         out
     }
@@ -443,9 +477,11 @@ impl<'a> Runtime<'a> {
         env.declare("self", args[0].clone(), false);
         let prev_spec = self.spec_mode;
         let previous_pkg = self.pkg;
+        let saved_types = std::mem::replace(&mut self.local_types, vec![HashMap::new()]);
         self.spec_mode = true;
         self.pkg = owner;
         let okv_res = eval_expr(&ref_decl.predicate, &env, self, ctx);
+        self.local_types = saved_types;
         self.spec_mode = prev_spec;
         self.pkg = previous_pkg;
         let okv = match okv_res {
@@ -639,7 +675,8 @@ fn eval_expr_expected(
             }
         }
         ExprKind::Try(inner) => {
-            let v = eval_expr(inner, env, rt, ctx)?;
+            let inner_expected = try_inner_expected(inner, expected, rt);
+            let v = eval_expr_expected(inner, env, rt, ctx, inner_expected.as_ref())?;
             match v {
                 Val::Variant {
                     ref ty,
@@ -693,24 +730,38 @@ fn eval_expr_expected(
                 }
                 let mut arm_env = Env::from_parent(env);
                 arm_env.push();
+                rt.push_type_scope();
                 for (name, v) in bindings {
                     arm_env.declare(&name, v, false);
+                    rt.declare_local_type(&name, None);
                 }
-                if let Some(guard) = &arm.guard {
-                    match eval_expr(guard, &arm_env, rt, ctx)? {
-                        Val::Bool(true) => {}
-                        Val::Bool(false) => continue,
-                        _ => return Err("match guard is not Bool".to_string()),
+                let evaluated = (|| -> EvalResult<Option<(bool, Val)>> {
+                    if let Some(guard) = &arm.guard {
+                        match eval_expr(guard, &arm_env, rt, ctx)? {
+                            Val::Bool(true) => {}
+                            Val::Bool(false) => return Ok(None),
+                            _ => return Err("match guard is not Bool".to_string()),
+                        }
                     }
+                    let v = match &arm.body {
+                        MatchBody::Expr(e) => {
+                            eval_expr_expected(e, &arm_env, rt, ctx, expected)?
+                        }
+                        MatchBody::Block(stmts) => {
+                            eval_block_value_expected(stmts, &arm_env, rt, ctx, expected)?
+                        }
+                    };
+                    Ok(Some((true, v)))
+                })();
+                rt.pop_type_scope();
+                match evaluated? {
+                    Some((_, v)) => {
+                        matched = true;
+                        result = Ok(v);
+                        break 'arms;
+                    }
+                    None => continue,
                 }
-                matched = true;
-                result = match &arm.body {
-                    MatchBody::Expr(e) => eval_expr_expected(e, &arm_env, rt, ctx, expected),
-                    MatchBody::Block(stmts) => {
-                        eval_block_value_expected(stmts, &arm_env, rt, ctx, expected)
-                    }
-                };
-                break 'arms;
             }
             if !matched {
                 Err("non-exhaustive match at runtime".to_string())
@@ -724,6 +775,7 @@ fn eval_expr_expected(
             params: params.clone(),
             body: body.clone(),
             env: Env::from_parent(env),
+            local_types: rt.local_types.clone(),
         }))),
         ExprKind::Call { callee, args } => eval_call(callee, args, env, rt, ctx, expected),
         ExprKind::Un { op, e } => {
@@ -1113,6 +1165,130 @@ fn constructor_inner_expected(expected: Option<&TypeExpr>, ctor: &str) -> Option
         "Ok" if ty.name == "Result" && ty.args.len() == 2 => ty.args.first().cloned(),
         "Err" if ty.name == "Result" && ty.args.len() == 2 => ty.args.get(1).cloned(),
         _ => None,
+    }
+}
+
+fn try_wrapped_type(name: &str, expected: &TypeExpr) -> TypeExpr {
+    let args = if name == "Option" {
+        vec![expected.clone()]
+    } else {
+        vec![expected.clone(), TypeExpr::simple("NumError")]
+    };
+    TypeExpr {
+        name: name.to_string(),
+        args,
+        decimal: None,
+    }
+}
+
+fn try_inner_expected(
+    inner: &Expr,
+    expected: Option<&TypeExpr>,
+    rt: &Runtime,
+) -> Option<TypeExpr> {
+    let expected = expected?;
+    let option = || try_wrapped_type("Option", expected);
+    let result = || try_wrapped_type("Result", expected);
+    match &inner.kind {
+        ExprKind::Bin { op, .. } if matches!(op.as_str(), "+" | "-" | "*" | "/" | "%") => {
+            Some(result())
+        }
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Path(parts) => {
+                let name = parts.join(".");
+                if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
+                    return Some(if name == "Some" { option() } else { result() });
+                }
+                if let Some((owner, decl)) = rt.pkg.find_fn_owner(&name) {
+                    let _ = owner;
+                    if decl.ret.is_some() {
+                        return decl.ret.clone();
+                    }
+                }
+                let resolved = crate::support::resolve_std_call(rt.pkg, parts).or_else(|| {
+                    if parts.len() >= 2
+                        && matches!(
+                            parts[0].as_str(),
+                            "utf8"
+                                | "ascii"
+                                | "utf16"
+                                | "utf32"
+                                | "bytes"
+                                | "json"
+                                | "decimal"
+                                | "int"
+                                | "option"
+                                | "result"
+                                | "list"
+                                | "map"
+                                | "dict"
+                                | "set"
+                                | "hex"
+                                | "base64"
+                        )
+                    {
+                        Some((parts[0].clone(), parts[1..].join(".")))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((pkg, item)) = resolved {
+                    if pkg == "decimal" {
+                        return Some(if item == "from_json_number" {
+                            option()
+                        } else {
+                            result()
+                        });
+                    }
+                    if pkg == "int" {
+                        return Some(result());
+                    }
+                    if matches!(
+                        item.as_str(),
+                        "parse" | "parse_bool" | "parse_decimal" | "to_decimal" | "get"
+                    ) {
+                        return Some(option());
+                    }
+                }
+                if parts.len() >= 2 {
+                    let method = parts.last().map(String::as_str).unwrap_or("");
+                    if matches!(
+                        method,
+                        "parse" | "parse_bool" | "parse_decimal" | "to_decimal"
+                    ) {
+                        return Some(option());
+                    }
+                    if decimal_method_name(method)
+                        || matches!(
+                            method,
+                            "round" | "add_round" | "sub_round" | "mul_round" | "div_round"
+                        )
+                    {
+                        return Some(result());
+                    }
+                }
+                Some(option())
+            }
+            ExprKind::Field { name, .. } => {
+                if matches!(
+                    name.as_str(),
+                    "parse" | "parse_bool" | "parse_decimal" | "to_decimal"
+                ) {
+                    Some(option())
+                } else if decimal_method_name(name)
+                    || matches!(
+                        name.as_str(),
+                        "round" | "add_round" | "sub_round" | "mul_round" | "div_round"
+                    )
+                {
+                    Some(result())
+                } else {
+                    Some(option())
+                }
+            }
+            _ => Some(option()),
+        },
+        _ => Some(option()),
     }
 }
 
@@ -2481,12 +2657,15 @@ pub fn call_lambda(
         ));
     }
     let mut env = Env::from_parent(&f.env);
+    let saved_types = std::mem::replace(&mut rt.local_types, f.local_types.clone());
     for (i, p) in f.params.iter().enumerate() {
         env.declare(p, args[i].clone(), false);
+        rt.declare_local_type(p, None);
     }
     ctx.depth += 1;
     if ctx.depth > 128 {
         ctx.depth -= 1;
+        rt.local_types = saved_types;
         return Err("call depth exceeded".to_string());
     }
     let result = match &f.body {
@@ -2504,6 +2683,7 @@ pub fn call_lambda(
         other => other,
     };
     ctx.depth -= 1;
+    rt.local_types = saved_types;
     result
 }
 
@@ -2756,6 +2936,7 @@ fn eval_stmts_with_expected(
                     None => v,
                 };
                 env.declare(name, v.clone(), *mutable);
+                rt.declare_local_type(name, ty.as_ref());
                 last = v;
             }
             Stmt::LetDestructure { mutable, fields, e } => {
@@ -2770,11 +2951,17 @@ fn eval_stmts_with_expected(
                     };
                     let binding = alias.as_deref().unwrap_or(field);
                     env.declare(binding, fv.clone(), *mutable);
+                    rt.declare_local_type(binding, None);
                 }
                 last = v;
             }
             Stmt::Assign { name, e } => {
-                let v = eval_expr(e, env, rt, ctx)?;
+                let declared = rt.local_declared_type(name);
+                let v = eval_expr_expected(e, env, rt, ctx, declared.as_ref())?;
+                let v = match &declared {
+                    Some(t) => coerce_value_to_type(v, t, rt.pkg)?,
+                    None => v,
+                };
                 env.assign(name, v.clone())?;
                 last = v;
             }
@@ -2813,8 +3000,11 @@ fn eval_stmts_with_expected(
                         return Err("loop step limit exceeded".to_string());
                     }
                     env.push();
+                    rt.push_type_scope();
                     env.declare(var, item, false);
+                    rt.declare_local_type(var, None);
                     let r = eval_stmts_with_expected(body, env, rt, ctx, None, ret_expected);
+                    rt.pop_type_scope();
                     env.pop();
                     match r {
                         Ok(r) if r.ret => return Ok(r),
@@ -2859,6 +3049,7 @@ fn eval_stmts_with_expected(
                 let branch_expected = if is_last { tail_expected } else { None };
                 if b {
                     env.push();
+                    rt.push_type_scope();
                     let r = eval_stmts_with_expected(
                         then_body,
                         env,
@@ -2867,6 +3058,7 @@ fn eval_stmts_with_expected(
                         branch_expected,
                         ret_expected,
                     );
+                    rt.pop_type_scope();
                     env.pop();
                     let r = r?;
                     if r.ret {
@@ -2875,8 +3067,10 @@ fn eval_stmts_with_expected(
                     last = r.v;
                 } else if let Some(els) = else_body {
                     env.push();
+                    rt.push_type_scope();
                     let r =
                         eval_stmts_with_expected(els, env, rt, ctx, branch_expected, ret_expected);
+                    rt.pop_type_scope();
                     env.pop();
                     let r = r?;
                     if r.ret {
@@ -2901,7 +3095,9 @@ fn eval_stmts_with_expected(
                         return Err("loop step limit exceeded".to_string());
                     }
                     env.push();
+                    rt.push_type_scope();
                     let r = eval_stmts_with_expected(body, env, rt, ctx, None, ret_expected);
+                    rt.pop_type_scope();
                     env.pop();
                     match r {
                         Ok(r) if r.ret => return Ok(r),
@@ -2949,7 +3145,10 @@ fn eval_block_value_expected(
 ) -> EvalResult<Val> {
     let mut e = Env::from_parent(env);
     e.push();
-    match eval_stmts_with_expected(stmts, &mut e, rt, ctx, expected, None) {
+    rt.push_type_scope();
+    let result = eval_stmts_with_expected(stmts, &mut e, rt, ctx, expected, None);
+    rt.pop_type_scope();
+    match result {
         Ok(r) if r.ret => {
             ctx.flow = Some(Flow::Return(r.v));
             flow_error()
@@ -3086,30 +3285,36 @@ pub fn eval_contract(
         ));
     }
     let mut env = Env::new();
+    let saved_types = std::mem::replace(&mut rt.local_types, vec![HashMap::new()]);
     for (k, v) in bindings {
         env.declare(k, v.clone(), false);
+        rt.declare_local_type(k, None);
     }
     let prev_spec = rt.spec_mode;
     rt.spec_mode = true;
     let r_res = eval_expr(e, &env, rt, ctx);
     rt.spec_mode = prev_spec;
-    let r = match r_res {
-        Err(err) if is_flow_error(&err) => {
-            let flow = ctx.flow.take();
-            if matches!(flow, Some(Flow::Propagate(_))) {
-                return Ok(false);
+    let result = (|| -> EvalResult<bool> {
+        let r = match r_res {
+            Err(err) if is_flow_error(&err) => {
+                let flow = ctx.flow.take();
+                if matches!(flow, Some(Flow::Propagate(_))) {
+                    return Ok(false);
+                }
+                return Err(format!(
+                    "{}: control flow is not supported in contract expressions",
+                    UNSUPPORTED_CONSTRUCT
+                ));
             }
-            return Err(format!(
-                "{}: control flow is not supported in contract expressions",
-                UNSUPPORTED_CONSTRUCT
-            ));
+            other => other?,
+        };
+        match r {
+            Val::Bool(b) => Ok(b),
+            _ => Err("contract clause is not Bool".to_string()),
         }
-        other => other?,
-    };
-    match r {
-        Val::Bool(b) => Ok(b),
-        _ => Err("contract clause is not Bool".to_string()),
-    }
+    })();
+    rt.local_types = saved_types;
+    result
 }
 
 fn fixed_from_bits(kind: lt_hir::FixedInt, bits: u128) -> Val {

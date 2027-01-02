@@ -698,3 +698,87 @@ fn ambiguous_receiver_sugar_is_explicit_unknown() {
         "ambiguous receiver sugar must stay explicit unknown"
     );
 }
+
+const ASSIGN_CONTEXT_SRC: &str = r#"assign_context :: package {
+  decimal, utf8 :: use "std"
+
+  parse_assign :: spec (s: Utf8) -> Option<U8> {
+    x: Option<U8> := None
+    x = utf8.parse(s)
+    x
+  }
+
+  try_parse :: spec (s: Utf8) -> Option<U8> {
+    Some(utf8.parse(s)?)
+  }
+
+  assign_decimal_literal :: spec () -> Result<Decimal<2, I64>, NumError> {
+    d: Decimal<2, I64> := 0.00
+    d = 92233720368547758.07
+    Ok(d)
+  }
+
+  assign_decimal_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    d: Decimal<2, I64> := 0.00
+    d = -92233720368547758.08
+    decimal.neg(d)
+  }
+}"#;
+
+#[test]
+fn verifier_ast_propagates_declared_types_to_assignments_and_try() {
+    let src = ASSIGN_CONTEXT_SRC;
+    let u8v = |n: u128| fixed(IntType::U8, IntValue::Unsigned(n));
+    let call_str = |name: &str, text: &str| call_spec(src, name, vec![Val::Str(text.to_string())]);
+
+    assert_eq!(
+        canonical(&call_str("parse_assign", "8")),
+        canonical(&some(u8v(8)))
+    );
+    assert_eq!(
+        canonical(&call_str("parse_assign", "300")),
+        canonical(&none())
+    );
+    assert_eq!(
+        canonical(&call_str("parse_assign", "-1")),
+        canonical(&none())
+    );
+    assert_eq!(
+        canonical(&call_str("try_parse", "7")),
+        canonical(&some(u8v(7)))
+    );
+    assert_eq!(
+        canonical(&call_str("try_parse", "300")),
+        canonical(&none())
+    );
+
+    let i64w = lt_hir::DecimalWidth::I64;
+    let literal_result = call_spec(src, "assign_decimal_literal", vec![]);
+    match literal_result {
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } => {
+            assert_eq!(ty, "Result");
+            assert_eq!(variant, "Ok");
+            match &payload[0] {
+                Val::Decimal {
+                    coef,
+                    scale,
+                    width,
+                } => {
+                    assert_eq!(*coef, 9223372036854775807);
+                    assert_eq!(*scale, 2);
+                    assert_eq!(*width, i64w);
+                }
+                other => panic!("expected Decimal payload, got {other:?}"),
+            }
+        }
+        other => panic!("expected Ok(Decimal), got {other:?}"),
+    }
+    assert_eq!(
+        canonical(&call_spec(src, "assign_decimal_overflow", vec![])),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+}
