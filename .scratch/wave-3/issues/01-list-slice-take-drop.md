@@ -14,7 +14,7 @@ Targets, the shared interpreter, and the verification helper catalog.
 `crates/lt-emit-rs`, `crates/lt-interp`, `crates/lt-verify`, `runtimes/*`,
 `tests/conformance`.
 
-**Status:** done
+**Status:** resolved
 
 - [x] `list.slice`, `list.take`, and `list.drop` type-check with `U64` arguments, support receiver sugar, and require the `list` Std package through a Use declaration.
 - [x] All five Targets emit and run the helpers with identical clamping, empty, and ordering behavior, returning fresh lists.

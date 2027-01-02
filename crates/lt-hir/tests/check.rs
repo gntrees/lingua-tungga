@@ -6304,10 +6304,13 @@ fn list_flat_map_unique_min_max_report_argument_diagnostics() {
             "list.flat_map(xs, (x) => x)",
             "`List.flat_map` needs a lambda returning `List<_>`, found `I64`",
         ),
-        ("list.unique(xs, 1)", "`List.unique` expects 0 arguments"),
-        ("xs.unique(1)", "`List.unique` expects 0 arguments"),
-        ("list.min(xs, 1)", "`List.min` expects 0 arguments"),
-        ("xs.max(1)", "`List.max` expects 0 arguments"),
+        (
+            "list.unique(xs, 1)",
+            "`unique` expects 0 argument(s), found 1",
+        ),
+        ("xs.unique(1)", "`unique` expects 0 argument(s), found 1"),
+        ("list.min(xs, 1)", "`min` expects 0 argument(s), found 1"),
+        ("xs.max(1)", "`max` expects 0 argument(s), found 1"),
     ];
     for (expr, needle) in cases {
         let body = format!(

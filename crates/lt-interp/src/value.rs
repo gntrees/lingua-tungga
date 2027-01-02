@@ -1428,8 +1428,10 @@ pub fn call_method(
                     Ok(str_(&out))
                 }
                 Val::List(items) => {
-                    let start = numeric_i128(&args[0]).unwrap_or(0);
-                    let end = numeric_i128(&args[1]).unwrap_or(0);
+                    let start = numeric_i128(&args[0])
+                        .ok_or_else(|| "slice() start expects Int".to_string())?;
+                    let end = numeric_i128(&args[1])
+                        .ok_or_else(|| "slice() end expects Int".to_string())?;
                     let len = items.len() as i128;
                     let from = start.clamp(0, len) as usize;
                     let to = end.clamp(0, len) as usize;
@@ -1444,7 +1446,8 @@ pub fn call_method(
         }
         "take" | "drop" => {
             expect_arg(args, 1, method)?;
-            let count = numeric_i128(&args[0]).unwrap_or(0);
+            let count =
+                numeric_i128(&args[0]).ok_or_else(|| format!("{method}() count expects Int"))?;
             match base {
                 Val::List(items) => {
                     let len = items.len() as i128;

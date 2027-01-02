@@ -12222,13 +12222,7 @@ impl<'a> Checker<'a> {
                 }
             }
             "unique" => {
-                let Some(items) = self.positional(args, span, name) else {
-                    return Ty::Error;
-                };
-                if !items.is_empty() {
-                    self.diag(span, "`List.unique` expects 0 arguments".to_string());
-                    return Ty::Error;
-                }
+                self.require_arity(args, span, 0, name);
                 if self.type_contains_fnptr(&element) {
                     self.diag(
                         span,
@@ -12240,13 +12234,7 @@ impl<'a> Checker<'a> {
                 list_ty
             }
             "min" | "max" => {
-                let Some(items) = self.positional(args, span, name) else {
-                    return Ty::Error;
-                };
-                if !items.is_empty() {
-                    self.diag(span, format!("`List.{name}` expects 0 arguments"));
-                    return Ty::Error;
-                }
+                self.require_arity(args, span, 0, name);
                 if self.type_contains_fnptr(&element) {
                     self.diag(
                         span,

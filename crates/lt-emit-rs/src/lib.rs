@@ -4087,19 +4087,20 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ListSlice => {
                 let items = self.helper_local("items");
+                let length = self.helper_local("len");
                 let start = self.helper_local("start");
                 let end = self.helper_local("end");
                 format!(
-                    "{{ let {items} = &({recv}); let len = {items}.len() as u64; let {start} = ({}) .min(len) as usize; let {end} = ({}) .min(len) as usize; if {start} > {end} {{ std::vec::Vec::new() }} else {{ {items}[{start}..{end}].to_vec() }} }}",
-                    arg(0),
-                    arg(1)
+                    "{{ let {items} = &({recv}); let {length} = {items}.len() as u64; let {start} = ({arg0}).min({length}) as usize; let {end} = ({arg1}).min({length}) as usize; if {start} > {end} {{ std::vec::Vec::new() }} else {{ {items}[{start}..{end}].to_vec() }} }}",
+                    arg0 = arg(0),
+                    arg1 = arg(1)
                 )
             }
             Builtin::ListTake => {
                 let items = self.helper_local("items");
                 let count = self.helper_local("count");
                 format!(
-                    "{{ let {items} = &({recv}); let {count} = ({}) .min({items}.len() as u64) as usize; {items}[..{count}].to_vec() }}",
+                    "{{ let {items} = &({recv}); let {count} = ({}).min({items}.len() as u64) as usize; {items}[..{count}].to_vec() }}",
                     arg(0)
                 )
             }
@@ -4107,7 +4108,7 @@ impl<'a> Emitter<'a> {
                 let items = self.helper_local("items");
                 let count = self.helper_local("count");
                 format!(
-                    "{{ let {items} = &({recv}); let {count} = ({}) .min({items}.len() as u64) as usize; {items}[{count}..].to_vec() }}",
+                    "{{ let {items} = &({recv}); let {count} = ({}).min({items}.len() as u64) as usize; {items}[{count}..].to_vec() }}",
                     arg(0)
                 )
             }

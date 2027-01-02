@@ -17,7 +17,7 @@ surface and sequential lane)
 `crates/lt-emit-rs`, `crates/lt-interp`, `crates/lt-verify`, `runtimes/*`,
 `tests/conformance`.
 
-**Status:** done
+**Status:** resolved
 
 - [x] `list.flat_map` type-checks the lambda as `(T) -> List<U>`, preserves order, and handles empty input and empty produced lists on all five Targets and the interpreter/verifier.
 - [x] `list.unique` requires `Eq`, preserves first-occurrence order, and rejects function-containing or handle values with a compile-time diagnostic.

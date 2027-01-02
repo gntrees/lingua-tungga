@@ -245,6 +245,33 @@ list_collision :: package {
 }
 
 #[test]
+fn list_slice_uses_hygienic_len_local() {
+    let src = r#"
+slice_hygiene :: package {
+  list { List } :: use "std"
+
+  tail_from_one :: (xs: List<I64>) -> List<I64> {
+    len: U64 :: 1
+    xs.slice(len, 2)
+  }
+
+  expose { tail_from_one }
+}
+"#;
+    let files = emit(&[("slice_hygiene.lt", src)], "slice_hygiene.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(generated.contains("let len: u64 = 1u64;"), "{generated}");
+    assert!(
+        generated.contains("let len_2 = items.len() as u64;"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("(len).min(len_2)"),
+        "slice must use the user `len` argument without shadowing it: {generated}"
+    );
+}
+
+#[test]
 fn a_source_local_named_captured_value_is_not_wrapped() {
     let src = r#"
 captured_local :: package {

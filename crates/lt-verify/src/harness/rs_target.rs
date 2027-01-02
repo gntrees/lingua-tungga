@@ -393,6 +393,9 @@ fn ltvNum(v: LVal) -> LtvInt {
         _ => panic!("expected int LVal"),
     }
 }
+fn ltvListBound(v: LVal, len: usize) -> usize {
+    ltvNum(v).as_i128().clamp(0, len as i128) as usize
+}
 fn ltvTruth(v: LVal) -> bool {
     match v {
         LVal::Bool(b) => b,
@@ -591,11 +594,10 @@ fn ltvParseFixed(base: LVal, bits: u32, signed: bool) -> LVal {
 }
 fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
     let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
-    if name == "slice" {
+    if name == "slice" && args.len() == 2 {
         if let LVal::List(items) = &base {
-            let len = items.len() as i128;
-            let start = ltvNum(args[0].clone()).as_i128().clamp(0, len) as usize;
-            let end = ltvNum(args[1].clone()).as_i128().clamp(0, len) as usize;
+            let start = ltvListBound(args[0].clone(), items.len());
+            let end = ltvListBound(args[1].clone(), items.len());
             return if start > end { ltvList(Vec::new()) } else { ltvList(items[start..end].to_vec()) };
         }
     }
@@ -709,14 +711,14 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
         },
         "take" => match base {
             LVal::List(items) if args.len() == 1 => {
-                let end = ltvNum(args[0].clone()).as_i128().clamp(0, items.len() as i128) as usize;
+                let end = ltvListBound(args[0].clone(), items.len());
                 ltvList(items[..end].to_vec())
             }
             _ => panic!("take expects List"),
         },
         "drop" => match base {
             LVal::List(items) if args.len() == 1 => {
-                let start = ltvNum(args[0].clone()).as_i128().clamp(0, items.len() as i128) as usize;
+                let start = ltvListBound(args[0].clone(), items.len());
                 ltvList(items[start..].to_vec())
             }
             _ => panic!("drop expects List"),

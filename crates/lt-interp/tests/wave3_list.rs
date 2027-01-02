@@ -189,10 +189,6 @@ fn interpreter_take_and_drop_clamp_to_length() {
     assert_list(actual, &[], "drop empty");
 }
 
-fn list_val(items: &[i64]) -> Val {
-    list(items)
-}
-
 fn string_list(items: &[&str]) -> Val {
     Val::List(items.iter().map(|s| Val::Str((*s).to_string())).collect())
 }
@@ -200,7 +196,7 @@ fn string_list(items: &[&str]) -> Val {
 #[test]
 fn interpreter_flat_map_preserves_order_and_handles_empty_results() {
     let ir = lower();
-    let xs = list_val(&[1, 2, 3]);
+    let xs = list(&[1, 2, 3]);
     assert_list(
         invoke(&ir, "flat_map_pairs", vec![xs.clone()]),
         &[1, 1, 2, 2, 3, 3],
@@ -222,7 +218,7 @@ fn interpreter_flat_map_preserves_order_and_handles_empty_results() {
         "flat_map_empty on non-empty input",
     );
     assert_list(
-        invoke(&ir, "flat_map_pairs", vec![list_val(&[])]),
+        invoke(&ir, "flat_map_pairs", vec![list(&[])]),
         &[],
         "flat_map_pairs on empty input",
     );
@@ -232,20 +228,16 @@ fn interpreter_flat_map_preserves_order_and_handles_empty_results() {
 fn interpreter_unique_keeps_first_occurrence() {
     let ir = lower();
     assert_list(
-        invoke(&ir, "unique", vec![list_val(&[3, 1, 3, 2, 1, 2])]),
+        invoke(&ir, "unique", vec![list(&[3, 1, 3, 2, 1, 2])]),
         &[3, 1, 2],
         "unique namespace",
     );
     assert_list(
-        invoke(&ir, "unique_receiver", vec![list_val(&[1, 1, 2, 1])]),
+        invoke(&ir, "unique_receiver", vec![list(&[1, 1, 2, 1])]),
         &[1, 2],
         "unique receiver",
     );
-    assert_list(
-        invoke(&ir, "unique", vec![list_val(&[])]),
-        &[],
-        "unique empty",
-    );
+    assert_list(invoke(&ir, "unique", vec![list(&[])]), &[], "unique empty");
     let expected = string_list(&["b", "a"]);
     let actual = invoke(&ir, "unique_strings", vec![string_list(&["b", "a", "b"])]);
     assert!(
@@ -257,7 +249,7 @@ fn interpreter_unique_keeps_first_occurrence() {
 #[test]
 fn interpreter_min_and_max_handle_empty_and_ties() {
     let ir = lower();
-    let xs = list_val(&[3, 1, 2, 1]);
+    let xs = list(&[3, 1, 2, 1]);
     assert!(val_eq(
         &invoke(&ir, "min", vec![xs.clone()]),
         &some(int_val(1))
@@ -267,15 +259,15 @@ fn interpreter_min_and_max_handle_empty_and_ties() {
         &some(int_val(3))
     ));
     assert!(val_eq(
-        &invoke(&ir, "min", vec![list_val(&[4, 2, 4])]),
+        &invoke(&ir, "min", vec![list(&[4, 2, 4])]),
         &some(int_val(2))
     ));
     assert!(val_eq(
-        &invoke(&ir, "max", vec![list_val(&[4, 2, 4])]),
+        &invoke(&ir, "max", vec![list(&[4, 2, 4])]),
         &some(int_val(4))
     ));
-    assert!(val_eq(&invoke(&ir, "min", vec![list_val(&[])]), &none()));
-    assert!(val_eq(&invoke(&ir, "max", vec![list_val(&[])]), &none()));
+    assert!(val_eq(&invoke(&ir, "min", vec![list(&[])]), &none()));
+    assert!(val_eq(&invoke(&ir, "max", vec![list(&[])]), &none()));
     assert!(val_eq(
         &invoke(&ir, "min_strings", vec![string_list(&["b", "a", "b"])]),
         &some(Val::Str("a".to_string()))
@@ -288,4 +280,60 @@ fn interpreter_min_and_max_handle_empty_and_ties() {
 
 fn int_val(value: i128) -> Val {
     Val::Int(value)
+}
+
+#[test]
+fn interpreter_list_index_helpers_reject_non_numeric_arguments() {
+    let ir = lower();
+    let module = ir
+        .modules
+        .iter()
+        .position(|module| module.name == "wave3_list_interp")
+        .expect("root module");
+    let mut ctx = new_ctx(1_000);
+    let bad = Val::Str("not-a-number".to_string());
+
+    let error = invoke_fn(
+        &ir,
+        module,
+        "slice",
+        vec![list(&[1, 2, 3]), bad.clone(), u64v(1)],
+        &mut ctx,
+    )
+    .expect_err("non-numeric slice start must fail");
+    assert!(
+        error.message.contains("slice() start expects Int"),
+        "unexpected slice start error: {error:?}"
+    );
+
+    let error = invoke_fn(
+        &ir,
+        module,
+        "slice",
+        vec![list(&[1, 2, 3]), u64v(0), bad.clone()],
+        &mut ctx,
+    )
+    .expect_err("non-numeric slice end must fail");
+    assert!(
+        error.message.contains("slice() end expects Int"),
+        "unexpected slice end error: {error:?}"
+    );
+
+    for (name, expected) in [
+        ("take", "take() count expects Int"),
+        ("drop", "drop() count expects Int"),
+    ] {
+        let error = invoke_fn(
+            &ir,
+            module,
+            name,
+            vec![list(&[1, 2, 3]), bad.clone()],
+            &mut ctx,
+        )
+        .expect_err("non-numeric count must fail");
+        assert!(
+            error.message.contains(expected),
+            "unexpected {name} error: {error:?}"
+        );
+    }
 }

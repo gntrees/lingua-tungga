@@ -199,6 +199,12 @@ const ltvNum = (v: LVal): bigint => {
   if (v.k !== "int") throw new Error("expected int LVal");
   return v.n;
 };
+const ltvListBound = (value: LVal, length: number): number => {
+  const n = ltvNum(value);
+  if (n <= 0n) return 0;
+  if (n >= BigInt(length)) return length;
+  return Number(n);
+};
 const ltvTruth = (v: LVal): boolean => {
   if (v.k !== "bool") throw new Error("expected bool LVal");
   return v.b;
@@ -513,27 +519,16 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (name === "reverse" && args.length === 0 && base.k === "list") return ltvList([...base.items].reverse());
   if (name === "concat" && args.length === 1 && base.k === "list" && args[0].k === "list") return ltvList([...base.items, ...args[0].items]);
   if (name === "slice" && args.length === 2 && base.k === "list") {
-    const length = base.items.length;
-    const bound = (value: LVal): number => {
-      const n = ltvNum(value);
-      if (n <= 0n) return 0;
-      if (n >= BigInt(length)) return length;
-      return Number(n);
-    };
-    const from = bound(args[0]);
-    const to = bound(args[1]);
+    const from = ltvListBound(args[0], base.items.length);
+    const to = ltvListBound(args[1], base.items.length);
     return ltvList(from > to ? [] : base.items.slice(from, to));
   }
   if (name === "take" && args.length === 1 && base.k === "list") {
-    const length = base.items.length;
-    const n = ltvNum(args[0]);
-    const end = n <= 0n ? 0 : n >= BigInt(length) ? length : Number(n);
+    const end = ltvListBound(args[0], base.items.length);
     return ltvList(base.items.slice(0, end));
   }
   if (name === "drop" && args.length === 1 && base.k === "list") {
-    const length = base.items.length;
-    const n = ltvNum(args[0]);
-    const start = n <= 0n ? 0 : n >= BigInt(length) ? length : Number(n);
+    const start = ltvListBound(args[0], base.items.length);
     return ltvList(base.items.slice(start));
   }
   if (name === "flat_map" && args.length === 1 && base.k === "list") {
