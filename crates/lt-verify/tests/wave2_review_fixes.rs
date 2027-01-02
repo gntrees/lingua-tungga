@@ -1,6 +1,7 @@
-use lt_verify::frontend::parse_program;
+use lt_verify::frontend::{parse_program, parse_program_lenient};
 use lt_verify::int::{IntType, IntValue, NumError};
 use lt_verify::obligation::Status;
+use lt_verify::property::{tier1_options, verify_contracts};
 use lt_verify::runtime::{
     canonical, err, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
 };
@@ -632,4 +633,68 @@ fn skipped_host_only_contracts_are_explicit_unknown_for_each_target() {
             "target entry must be unknown: {text}"
         );
     }
+}
+
+#[test]
+fn receiver_sugar_encode_decode_contracts_evaluate_tested() {
+    let hex_src = r#"receiver_hex :: package {
+  hex :: use "std"
+  bytes_contract :: api (b: Bytes) -> Bool
+    requires true
+    ensures b.encode() == hex.encode(b)
+  { true }
+}"#;
+    let pkg = parse_program(hex_src).expect("strict hex receiver sugar fixture");
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(20), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "receiver_hex.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "receiver_hex.bytes_contract#ensures[0]")
+        .expect("hex receiver sugar obligation");
+    assert_eq!(ob.status, Status::Tested, "{:?}", ob.reason);
+
+    let base64_src = r#"receiver_base64 :: package {
+  base64 :: use "std"
+  utf8_contract :: api (s: Utf8) -> Bool
+    requires true
+    ensures s.decode() == base64.decode(s)
+  { true }
+}"#;
+    let pkg = parse_program(base64_src).expect("strict base64 receiver sugar fixture");
+    let mut rt = Runtime::new(&pkg);
+    let outcome = verify_contracts(&pkg, &mut rt, "receiver_base64.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "receiver_base64.utf8_contract#ensures[0]")
+        .expect("base64 receiver sugar obligation");
+    assert_eq!(ob.status, Status::Tested, "{:?}", ob.reason);
+}
+
+#[test]
+fn ambiguous_receiver_sugar_is_explicit_unknown() {
+    let src = r#"receiver_ambiguous :: package {
+  bytes, hex, base64 :: use "std"
+  bytes_contract :: api (b: Bytes) -> Bool
+    requires true
+    ensures b.encode() == hex.encode(b)
+  { true }
+}"#;
+    let pkg = parse_program_lenient(src).expect("lenient ambiguous receiver sugar fixture");
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(10), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "receiver_ambiguous.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "receiver_ambiguous.bytes_contract#ensures[0]")
+        .expect("ambiguous receiver sugar obligation");
+    assert_eq!(ob.status, Status::Unknown, "{:?}", ob.reason);
+    assert_eq!(
+        ob.reason.as_deref(),
+        Some("unknown: unsupported-construct"),
+        "ambiguous receiver sugar must stay explicit unknown"
+    );
 }

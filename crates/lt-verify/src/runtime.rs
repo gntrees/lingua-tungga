@@ -1684,6 +1684,39 @@ pub fn call_method(
     Ok(result)
 }
 
+fn receiver_sugar_candidates(base: &Val, method: &str) -> Option<&'static [&'static str]> {
+    match (base, method) {
+        (Val::Bytes(_), "encode") | (Val::Str(_), "decode") => Some(&["hex", "base64"]),
+        _ => None,
+    }
+}
+
+fn receiver_sugar_imported_package(
+    rt: &Runtime,
+    candidates: &[&str],
+) -> Result<String, String> {
+    let mut imported: Vec<String> = Vec::new();
+    for (_, dep) in &rt.pkg.imports {
+        if lt_hir::std_catalog::is_std_package(&dep.name) {
+            let name = dep.name.as_str();
+            if candidates.contains(&name) && !imported.iter().any(|seen| seen == name) {
+                imported.push(name.to_string());
+            }
+        }
+    }
+    match imported.as_slice() {
+        [single] => Ok(single.clone()),
+        [] => Err(format!(
+            "{}: receiver method requires `hex :: use \"std\"` or `base64 :: use \"std\"`",
+            UNSUPPORTED_CONSTRUCT
+        )),
+        _ => Err(format!(
+            "{}: receiver method is ambiguous because both `hex` and `base64` are imported",
+            UNSUPPORTED_CONSTRUCT
+        )),
+    }
+}
+
 fn call_method_with_context(
     base: Val,
     method: &str,
@@ -1692,6 +1725,40 @@ fn call_method_with_context(
     ctx: &mut CallCtx,
     expected: Option<&TypeExpr>,
 ) -> EvalResult<Val> {
+    if let Some(candidates) = receiver_sugar_candidates(&base, method) {
+        expect_arg(args, 0, method)?;
+        let package = receiver_sugar_imported_package(rt, candidates)?;
+        return match (package.as_str(), base, method) {
+            ("hex", Val::Bytes(bytes), "encode") => {
+                Ok(str_(&lt_interp::host::hex_encode(&bytes)))
+            }
+            ("hex", Val::Str(text), "decode") => {
+                Ok(match lt_interp::host::hex_decode(&text) {
+                    Some(bytes) => some(Val::Bytes(bytes)),
+                    None => none(),
+                })
+            }
+            ("base64", Val::Bytes(bytes), "encode") => {
+                Ok(str_(&lt_interp::host::base64_encode(&bytes)))
+            }
+            ("base64", Val::Str(text), "decode") => {
+                Ok(match lt_interp::host::base64_decode(&text) {
+                    Some(bytes) => some(Val::Bytes(bytes)),
+                    None => none(),
+                })
+            }
+            _ => Err(format!(
+                "{}: unsupported receiver method `{method}`",
+                UNSUPPORTED_CONSTRUCT
+            )),
+        };
+    }
+    if matches!(base, Val::Bytes(_) | Val::Str(_)) && matches!(method, "encode" | "decode") {
+        return Err(format!(
+            "{}: unsupported receiver method `{method}`",
+            UNSUPPORTED_CONSTRUCT
+        ));
+    }
     match (&base, method) {
         (Val::Decimal { .. }, "add" | "sub" | "mul" | "div" | "rem") => {
             expect_arg(args, 1, &format!("decimal.{method}"))?;
@@ -1831,19 +1898,10 @@ fn eval_call(
     }
     if let ExprKind::Path(parts) = &callee.kind {
         // Receiver method: base.len(...) or base.field.method(...).
-        if parts.len() >= 2 && env.has(&parts[0]) {
-            let mut cur = env.get(&parts[0]).unwrap();
-            for part in &parts[1..parts.len() - 1] {
-                cur = match cur {
-                    Val::Struct { fields, .. } => fields
-                        .get(part)
-                        .cloned()
-                        .ok_or_else(|| format!("bad receiver chain at .{}", part))?,
-                    other => {
-                        return Err(format!("cannot access .{} on {}", part, val_kind(&other)))
-                    }
-                };
-            }
+        if parts.len() >= 2
+            && (env.has(&parts[0]) || rt.pkg.find_binding_owner(&parts[0]).is_some())
+        {
+            let cur = eval_path(&parts[..parts.len() - 1], env, rt, ctx)?;
             let method = parts.last().unwrap().as_str();
             return call_method_with_context(cur, method, &args, rt, ctx, expected);
         }
