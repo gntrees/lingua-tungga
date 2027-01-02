@@ -290,6 +290,8 @@ lt build -t rs src/money.lt --offline
 
 With no entry argument, `lt build` builds every entry configured in `[build.packages]`, grouped by target in first-appearance target order, and stops on the first failed target group. An explicit entry can be a file path or a package identity (`<package>` or `<dependency>/<package>`); its configured `[build.packages]` target beats `[build] target`, and an explicit `-t` beats both. `[build.packages]` keys must name root packages or packages from direct dependencies, never `std` or native packages; manifest loading validates target names and key shape, while `lt build` resolves package existence and direct-dependency membership.
 
+Unless an explicit `-t`/`--target` is given, `lt build` validates the loaded non-`std` package closure against explicit `[build.packages]` targets for both grouped builds and single-entry builds by file path or package identity: if a loaded package has a configured target different from the active target, the build fails with an error naming the package identity, its configured target, and the active target. Packages without a `[build.packages]` entry inherit the active target and may compile separately into closures for different targets. An explicit `-t`/`--target` overrides configured targets and skips this closure conflict validation. Closure conflict validation applies to `lt build` only; `lt check` remains target-independent, and `lt test`, `lt api`, and `lt verify` use `[build] target` and ignore `[build.packages]`.
+
 ## `lt api`
 
 ```sh

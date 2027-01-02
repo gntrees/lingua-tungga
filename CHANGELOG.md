@@ -4,6 +4,20 @@
 
 ### Added
 
+- **Wave 3 list helpers and build target conflict validation.** The `list` Std
+  package adds `slice`, `take`, `drop`, `flat_map`, `unique`, `min`, and `max`
+  with receiver sugar and Use-declaration gating across all five targets, the
+  shared interpreter, and the verification support catalog: `slice`, `take`,
+  and `drop` take `U64` indices clamped to the list length (`slice` is empty
+  when `start > end`); `flat_map` preserves source and produced-list order;
+  `unique` requires `Eq` and keeps first occurrences in order; `min`/`max`
+  require `Ord`, return `None` for empty lists, and return the first occurrence
+  on ties. `lt build` now rejects a loaded non-`std` package whose explicit
+  `[build.packages]` target differs from the active target (naming the package
+  identity, configured target, and active target) for grouped and single-entry
+  builds, while allowing unconfigured shared packages and skipping the check
+  when an explicit `-t/--target` override is present; `lt check`, `lt test`,
+  `lt api`, and `lt verify` continue to ignore `[build.packages]`.
 - **Wave 2 syntax, stdlib, interpreter, and verification parity.** Transparent
   erased **Type alias** declarations (`Name [<Generics>] :: Type`, including
   generic aliases, normal Exposure/Re-exposure, cycle and `api`-modifier

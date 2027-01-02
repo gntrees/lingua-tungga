@@ -3,6 +3,19 @@
 Status: research note for the per-package target build question. Not a decision record.
 Repo snapshot: `f700be0` (post-0.19.0 main).
 
+**Implementation update (Wave 3):** The manifest `[build] target` and
+`[build.packages]` Build-entry selection from Option A are now implemented for
+`lt build`, and Wave 3 added the cross-import closure conflict validation from
+Option A step 4. Without an explicit `-t/--target`, grouped builds and
+single-entry builds by path or identity validate the loaded non-`std` package
+closure against explicit `[build.packages]` targets: a loaded package
+configured for a different target fails the build with an error naming the
+package identity, configured target, and active target. Unconfigured shared
+packages remain allowed across target closures, and explicit `-t/--target`
+overrides configured targets and skips conflict validation. The sections below
+record the historical research snapshot at `f700be0` and the design rationale;
+statements there about unimplemented behavior refer to that snapshot.
+
 ## Question and short answer
 
 Research question (translated): can Lingua Tungga build individual packages for

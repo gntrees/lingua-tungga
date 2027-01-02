@@ -72,7 +72,7 @@ receiver functions it enables.
 | `bytes` | `Bytes` | — | `empty`, `from_utf8`, `from_ascii`, `from_utf16_le`, `from_utf16_be`, `from_utf32_le`, `from_utf32_be`, `to_utf8`, `to_ascii`, `to_utf16_le`, `to_utf16_be`, `to_utf32_le`, `to_utf32_be`, `len`, `get`, `slice`, `concat`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
 | `hex` | — | — | `encode(Bytes) -> Utf8`, `decode(Utf8) -> Option<Bytes>` |
 | `base64` | — | — | `encode(Bytes) -> Utf8`, `decode(Utf8) -> Option<Bytes>` |
-| `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join` |
+| `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join`, `slice`, `take`, `drop`, `flat_map`, `unique`, `min`, `max` |
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `dict` | `Dict<V>` | `Dict<V>` | `empty`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
@@ -88,7 +88,9 @@ receiver functions it enables.
 
 The shared pure Rust interpreter (`lt-interp`, used by `lt call`, config
 overlay evaluation, and verifier execution) implements all Wave 1 and Wave 2
-helpers plus host-only `Decimal`, `Bytes`, and `JsonNumber` values: JSON,
+helpers, the Wave 3 `list` helpers (`slice`, `take`, `drop`, `flat_map`,
+`unique`, `min`, `max`), plus host-only `Decimal`, `Bytes`, and `JsonNumber`
+values: JSON,
 decimal arithmetic/rounding/parsing, bytes operations including endian helpers
 and text conversions, `hex`/`base64`, the Option/Result combinators,
 `utf8.parse`/`utf8.parse_bool`, and `expect.*` shape predicates. Canonical JSON
@@ -98,11 +100,12 @@ this same host-only surface; `std.fs`, `std.net`, `std.env`, and other
 unavailable packages remain preflight errors with file/line diagnostics.
 
 The `lt verify` shared support catalog drives both the verifier IR interpreter
-and the five native tier-1 harness generators. Portable Wave 1 helpers and the
-Wave 2 option/result combinators, `utf8.parse`, `utf8.parse_bool`, and
-`expect.some`/`none`/`ok`/`err` execute with runtimes-matching semantics in
-both. Host-only values (`Decimal`, `Bytes`, `JsonNumber`, `utf8.parse_decimal`,
-and `hex`/`base64` calls requiring `Bytes`) work through the shared verifier IR
+and the five native tier-1 harness generators. Portable Wave 1 helpers, the
+Wave 2 option/result combinators, `utf8.parse`, `utf8.parse_bool`,
+`expect.some`/`none`/`ok`/`err`, and the Wave 3 `list` helpers execute with
+runtimes-matching semantics in both. Host-only values (`Decimal`, `Bytes`,
+`JsonNumber`, `utf8.parse_decimal`, and `hex`/`base64` calls requiring `Bytes`)
+work through the shared verifier IR
 interpreter; target-generated harnesses keep an explicit
 `unknown: unsupported-construct` status for them rather than diverging. See
 `crates/lt-verify/README.md` for the exact supported-fragment list.
@@ -391,6 +394,20 @@ use declaration (or `list.List`). All functions below require
 | `contains(xs, value)` | `Bool` |
 | `index_of(xs, value)` | `Option<U64>` |
 | `join(xs, sep)` | `Utf8`, only for `List<Utf8>` |
+| `slice(xs, start, end)` | `List<T>`; `start`/`end: U64`, both clamped to the list length; returns an empty list when `start > end` |
+| `take(xs, n)` | `List<T>`; `n: U64` clamped to the list length; returns a new prefix list |
+| `drop(xs, n)` | `List<T>`; `n: U64` clamped to the list length; returns a new suffix list |
+| `flat_map(xs, f)` | `List<U>`; `f: (T) -> List<U>`; preserves source and produced-list order |
+| `unique(xs)` | `List<T>`; requires `Eq`; keeps the first occurrence of each value in original order |
+| `min(xs)` | `Option<T>`; requires `Ord`; `None` for empty input; returns the first occurrence on ties |
+| `max(xs)` | `Option<T>`; requires `Ord`; `None` for empty input; returns the first occurrence on ties |
+
+`slice`, `take`, `drop`, `flat_map`, and `unique` return fresh lists and never
+mutate their input. `unique`, `min`, and `max` reject values containing
+function values or opaque handles at compile time because such values lack
+`Eq`/`Ord`. All seven helpers support receiver sugar (`xs.slice(...)`,
+`xs.take(...)`, `xs.drop(...)`, `xs.flat_map(...)`, `xs.unique()`, `xs.min()`,
+`xs.max()`) and require the `list` use declaration.
 
 ## Fixed-size arrays (`array`)
 
