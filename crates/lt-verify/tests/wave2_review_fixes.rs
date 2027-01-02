@@ -756,10 +756,7 @@ fn verifier_ast_propagates_declared_types_to_assignments_and_try() {
         canonical(&call_str("try_parse", "7")),
         canonical(&some(u8v(7)))
     );
-    assert_eq!(
-        canonical(&call_str("try_parse", "300")),
-        canonical(&none())
-    );
+    assert_eq!(canonical(&call_str("try_parse", "300")), canonical(&none()));
 
     let i64w = lt_hir::DecimalWidth::I64;
     let literal_result = call_spec(src, "assign_decimal_literal", vec![]);
@@ -772,11 +769,7 @@ fn verifier_ast_propagates_declared_types_to_assignments_and_try() {
             assert_eq!(ty, "Result");
             assert_eq!(variant, "Ok");
             match &payload[0] {
-                Val::Decimal {
-                    coef,
-                    scale,
-                    width,
-                } => {
+                Val::Decimal { coef, scale, width } => {
                     assert_eq!(*coef, 9223372036854775807);
                     assert_eq!(*scale, 2);
                     assert_eq!(*width, i64w);

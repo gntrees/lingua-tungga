@@ -744,9 +744,7 @@ fn eval_expr_expected(
                         }
                     }
                     let v = match &arm.body {
-                        MatchBody::Expr(e) => {
-                            eval_expr_expected(e, &arm_env, rt, ctx, expected)?
-                        }
+                        MatchBody::Expr(e) => eval_expr_expected(e, &arm_env, rt, ctx, expected)?,
                         MatchBody::Block(stmts) => {
                             eval_block_value_expected(stmts, &arm_env, rt, ctx, expected)?
                         }
@@ -814,11 +812,7 @@ fn eval_expr_expected(
                     }
                     Val::Decimal { coef, scale, width } => {
                         let target = expected.and_then(decimal_expected_target);
-                        return decimal_unary_result(
-                            "neg",
-                            Val::Decimal { coef, scale, width },
-                            target,
-                        );
+                        decimal_unary_result("neg", Val::Decimal { coef, scale, width }, target)
                     }
                     _ => Err("unary - expects Int".to_string()),
                 }
@@ -1181,11 +1175,7 @@ fn try_wrapped_type(name: &str, expected: &TypeExpr) -> TypeExpr {
     }
 }
 
-fn try_inner_expected(
-    inner: &Expr,
-    expected: Option<&TypeExpr>,
-    rt: &Runtime,
-) -> Option<TypeExpr> {
+fn try_inner_expected(inner: &Expr, expected: Option<&TypeExpr>, rt: &Runtime) -> Option<TypeExpr> {
     let expected = expected?;
     let option = || try_wrapped_type("Option", expected);
     let result = || try_wrapped_type("Result", expected);
@@ -1582,11 +1572,11 @@ fn fixed_decimal_div_exact(a: i128, b: i128, scale: u8) -> Result<i128, NumError
     let mut rest = den.unsigned_abs();
     let mut twos = 0u32;
     let mut fives = 0u32;
-    while rest % 2 == 0 {
+    while rest.is_multiple_of(2) {
         rest /= 2;
         twos += 1;
     }
-    while rest % 5 == 0 {
+    while rest.is_multiple_of(5) {
         rest /= 5;
         fives += 1;
     }
@@ -1661,7 +1651,7 @@ fn decimal_binary_result(
                 "rem" => lt_interp::host::dec_rem((a, sa), (b, sb)),
                 _ => unreachable!(),
             },
-            _ => return Err(NumError::Overflow),
+            _ => Err(NumError::Overflow),
         }
     })();
     let result = result.and_then(|(coef, scale)| match target {
@@ -1867,10 +1857,7 @@ fn receiver_sugar_candidates(base: &Val, method: &str) -> Option<&'static [&'sta
     }
 }
 
-fn receiver_sugar_imported_package(
-    rt: &Runtime,
-    candidates: &[&str],
-) -> Result<String, String> {
+fn receiver_sugar_imported_package(rt: &Runtime, candidates: &[&str]) -> Result<String, String> {
     let mut imported: Vec<String> = Vec::new();
     for (_, dep) in &rt.pkg.imports {
         if lt_hir::std_catalog::is_std_package(&dep.name) {
@@ -1905,15 +1892,11 @@ fn call_method_with_context(
         expect_arg(args, 0, method)?;
         let package = receiver_sugar_imported_package(rt, candidates)?;
         return match (package.as_str(), base, method) {
-            ("hex", Val::Bytes(bytes), "encode") => {
-                Ok(str_(&lt_interp::host::hex_encode(&bytes)))
-            }
-            ("hex", Val::Str(text), "decode") => {
-                Ok(match lt_interp::host::hex_decode(&text) {
-                    Some(bytes) => some(Val::Bytes(bytes)),
-                    None => none(),
-                })
-            }
+            ("hex", Val::Bytes(bytes), "encode") => Ok(str_(&lt_interp::host::hex_encode(&bytes))),
+            ("hex", Val::Str(text), "decode") => Ok(match lt_interp::host::hex_decode(&text) {
+                Some(bytes) => some(Val::Bytes(bytes)),
+                None => none(),
+            }),
             ("base64", Val::Bytes(bytes), "encode") => {
                 Ok(str_(&lt_interp::host::base64_encode(&bytes)))
             }
@@ -1964,7 +1947,10 @@ fn call_method_with_context(
 }
 
 fn decimal_method_name(method: &str) -> bool {
-    matches!(method, "add" | "sub" | "mul" | "div" | "rem" | "neg" | "abs")
+    matches!(
+        method,
+        "add" | "sub" | "mul" | "div" | "rem" | "neg" | "abs"
+    )
 }
 
 fn decimal_call_arg_expectations(
@@ -2548,11 +2534,7 @@ fn builtin_module_call(
         ("decimal", "neg" | "abs") => {
             expect_arg(args, 1, &format!("decimal.{method}"))?;
             let target = expected.and_then(decimal_expected_target);
-            return Ok(Some(decimal_unary_result(
-                method,
-                args[0].clone(),
-                target,
-            )?));
+            return Ok(Some(decimal_unary_result(method, args[0].clone(), target)?));
         }
         ("decimal", "round" | "add_round" | "sub_round" | "mul_round" | "div_round") => {
             return Ok(Some(decimal_round_call(method, args, expected)?));
