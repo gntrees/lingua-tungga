@@ -106,15 +106,22 @@ lt_config :: package {
 }
 ```
 
-## Preflight against interpreter capabilities
+## Pre-evaluation validation
 
-Before evaluation, config and profile overlays are preflighted against the pure
-interpreter's supported surface. `Decimal`, `Bytes`, `JsonNumber`, JSON/Decimal/Bytes
-packages or operations, and `utf8.parse_decimal` are rejected with file/line diagnostics
-rather than type-checking and then failing at runtime. `map`, `list`, `utf8` (except
-`parse_decimal`), `option`, and `result` helpers and the config prelude types
-remain available. Any overlay that
-passes preflight is evaluable deterministically by the same interpreter.
+Before evaluation, each config and profile overlay is validated: the file must
+be a pure `std`-only package, so non-`std` or path imports and unavailable
+packages (for example `std.fs`, `std.net`, and `std.env`) are rejected with
+file/line diagnostics, `native` packages are rejected, and the file must declare
+exactly one exported `config` or `profile` with signature
+`(ctx: ConfigContext) -> ConfigOverlay` (missing, duplicate, or invalid overlay
+exports/signatures are rejected with file/line diagnostics).
+
+The shared interpreter then evaluates the overlay deterministically for
+identical `ConfigContext` inputs, including host-only `Decimal<S, W>`, `Bytes`,
+and `JsonNumber` values with `decimal.*`, `bytes.*` (endian helpers and text
+conversions), `json.*`, `utf8.parse_decimal`, and `hex`/`base64`, together with
+all Wave 1 and Wave 2 helpers. Canonical JSON and structural `Display` behavior
+matches `lt call`.
 
 ## Purity and validation
 

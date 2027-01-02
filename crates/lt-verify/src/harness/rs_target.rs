@@ -137,6 +137,9 @@ impl LtvInt {
     fn neg_val(&self) -> Self {
         LtvInt::new(!self.neg, self.mag)
     }
+    fn abs_val(&self) -> Self {
+        LtvInt::new(false, self.mag)
+    }
     fn add_val(&self, other: &LtvInt) -> Self {
         if self.neg == other.neg {
             let mag = self.mag.checked_add(other.mag).expect("integer overflow");
@@ -556,6 +559,36 @@ fn ltv_is_ws(ch: char) -> bool {
 }
 fn ltv_blank_line(line: &str) -> bool { line.chars().all(ltv_is_ws) }
 fn ltv_ws_count(line: &str) -> usize { line.chars().take_while(|ch| ltv_is_ws(*ch)).count() }
+fn ltvParseFixed(base: LVal, bits: u32, signed: bool) -> LVal {
+    let LVal::Str(text) = base else { panic!("parse expects Utf8") };
+    let t = ltv_trim_ascii(&text);
+    if t.is_empty() { return ltvNone(); }
+    let (neg, body) = if let Some(rest) = t.strip_prefix('-') {
+        (true, rest)
+    } else {
+        (false, t.strip_prefix('+').unwrap_or(t))
+    };
+    if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+        return ltvNone();
+    }
+    if !signed && neg { return ltvNone(); }
+    let sig = body.trim_start_matches('0');
+    let sig = if sig.is_empty() { "0" } else { sig };
+    if sig.len() > 39 { return ltvNone(); }
+    let Ok(mag) = sig.parse::<u128>() else { return ltvNone(); };
+    if signed {
+        let limit = 1u128 << (bits - 1);
+        if neg {
+            if mag > limit { return ltvNone(); }
+        } else if mag >= limit {
+            return ltvNone();
+        }
+    } else {
+        let max = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
+        if mag > max { return ltvNone(); }
+    }
+    ltvSome(LVal::Int(LtvInt::new(neg, mag)))
+}
 fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
     let args = match arg_list { LVal::List(items) => items, _ => panic!("expected method args") };
     match name {
@@ -842,6 +875,77 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                     }
                     _ => {}
                 }
+            }
+            let _ = ();
+            match (name, &base) {
+                ("abs", LVal::Int(n)) if args.is_empty() => return LVal::Int(n.abs_val()),
+                ("ok_or", LVal::Variant { name: tn, tag, payload }) if args.len() == 1 && tn == "Option" => {
+                    return if tag == "Some" { ltvOk(payload[0].clone()) } else { ltvErr(args[0].clone()) };
+                }
+                ("filter", LVal::Variant { name: tn, tag, payload }) if args.len() == 1 && tn == "Option" => {
+                    if tag == "None" { return ltvNone(); }
+                    return if ltvTruth(ltvCall(&args[0], &[payload[0].clone()])) { base.clone() } else { ltvNone() };
+                }
+                ("or_else", LVal::Variant { name: tn, tag, payload }) if args.len() == 1 && (tn == "Option" || tn == "Result") => {
+                    if (tn == "Option" && tag == "Some") || (tn == "Result" && tag == "Ok") { return base.clone(); }
+                    let call_args = if tn == "Result" { vec![payload[0].clone()] } else { vec![] };
+                    return ltvCall(&args[0], &call_args);
+                }
+                ("unwrap_or_else", LVal::Variant { name: tn, tag, payload }) if args.len() == 1 && tn == "Result" => {
+                    return if tag == "Ok" { payload[0].clone() } else { ltvCall(&args[0], &[payload[0].clone()]) };
+                }
+                (m, LVal::Variant { name: tn, tag, .. }) if args.is_empty() && m.starts_with("expect_") => {
+                    let (want_name, want_tag) = match m {
+                        "expect_some" => ("Option", "Some"),
+                        "expect_none" => ("Option", "None"),
+                        "expect_ok" => ("Result", "Ok"),
+                        _ => ("Result", "Err"),
+                    };
+                    if tn != want_name || tag != want_tag { panic!("expectation failed"); }
+                    return ltvUnit();
+                }
+                ("is_subset" | "is_superset" | "symmetric_difference", LVal::Set(left)) if args.len() == 1 => {
+                    let LVal::Set(right) = &args[0] else { panic!("set operation expects Set") };
+                    let has = |xs: &Vec<LVal>, item: &LVal| xs.iter().any(|o| ltvEqRaw(item, o));
+                    if name == "is_subset" { return ltvBool(left.iter().all(|i| has(right, i))); }
+                    if name == "is_superset" { return ltvBool(right.iter().all(|i| has(left, i))); }
+                    let mut out: Vec<LVal> = left.iter().filter(|i| !has(right, i)).cloned().collect();
+                    out.extend(right.iter().filter(|i| !has(left, i)).cloned());
+                    return ltvSetOf(out);
+                }
+                ("byte_len" | "utf16_len" | "find" | "lines" | "repeat" | "parse_bool", LVal::Str(text)) => {
+                    if name == "byte_len" && args.is_empty() { return ltvIntN(text.len() as i128); }
+                    if name == "utf16_len" && args.is_empty() {
+                        let units: usize = text.chars().map(|c| if (c as u32) > 0xFFFF { 2 } else { 1 }).sum();
+                        return ltvIntN(units as i128);
+                    }
+                    if name == "find" && args.len() == 1 {
+                        let LVal::Str(needle) = &args[0] else { panic!("find expects Utf8") };
+                        return match text.find(needle) {
+                            Some(byte_idx) => ltvSome(ltvIntN(text[..byte_idx].chars().count() as i128)),
+                            None => ltvNone(),
+                        };
+                    }
+                    if name == "lines" && args.is_empty() {
+                        if text.is_empty() { return ltvList(Vec::new()); }
+                        let mut parts: Vec<&str> = text.split('\n').collect();
+                        if text.ends_with('\n') { parts.pop(); }
+                        return ltvList(parts.into_iter().map(|p| ltvStr(p.strip_suffix('\r').unwrap_or(p))).collect());
+                    }
+                    if name == "repeat" && args.len() == 1 {
+                        let n = ltvNum(args[0].clone()).as_i128();
+                        if n <= 0 || text.is_empty() { return ltvStr(""); }
+                        return ltvStr(text.repeat(n as usize));
+                    }
+                    if name == "parse_bool" && args.is_empty() {
+                        return match ltv_trim_ascii(text) {
+                            "true" => ltvSome(ltvBool(true)),
+                            "false" => ltvSome(ltvBool(false)),
+                            _ => ltvNone(),
+                        };
+                    }
+                }
+                _ => {}
             }
             panic!("unsupported method {}", name)
         }

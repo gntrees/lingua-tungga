@@ -26,6 +26,7 @@ pub mod obligation;
 pub mod property;
 pub mod runtime;
 pub mod solver;
+pub mod support;
 pub mod verify;
 
 pub use frontend::{parse_program, parse_program_lenient};

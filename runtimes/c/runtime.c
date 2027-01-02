@@ -2386,3 +2386,235 @@ lt_utf32 lt_utf32_boundary(lt_utf32 value) {
     lt_utf32 result = { out, value.len };
     return result;
 }
+
+
+void lt_expect_shape(bool ok, const char *expected, lt_utf8 actual, const char *where) {
+    if (!ok) {
+        lt_failures++;
+        fprintf(stderr, "FAIL %s: expected %s, got ", where, expected);
+        if (actual.len > 0) fwrite(actual.data, 1, actual.len, stderr);
+        fputc('\n', stderr);
+    }
+}
+
+/* --- hex / base64 ------------------------------------------------------ */
+
+static const char lt_hex_digits[] = "0123456789abcdef";
+
+lt_utf8 lt_hex_encode(lt_bytes value) {
+    lt_buf buf = lt_buf_new();
+    for (size_t i = 0; i < value.len; i++) {
+        uint8_t b = value.data[i];
+        char pair[2] = {lt_hex_digits[b >> 4], lt_hex_digits[b & 0x0f]};
+        lt_buf_bytes(&buf, pair, 2);
+    }
+    return lt_buf_finish_utf8(&buf);
+}
+
+static int lt_hex_nibble(uint8_t b) {
+    if (b >= '0' && b <= '9') return b - '0';
+    if (b >= 'a' && b <= 'f') return b - 'a' + 10;
+    if (b >= 'A' && b <= 'F') return b - 'A' + 10;
+    return -1;
+}
+
+bool lt_hex_decode(lt_utf8 value, lt_bytes *out) {
+    if (value.len % 2 != 0) return false;
+    size_t n = value.len / 2;
+    uint8_t *data = (uint8_t *)lt_alloc(n == 0 ? 1 : n);
+    for (size_t i = 0; i < n; i++) {
+        int hi = lt_hex_nibble(value.data[i * 2]);
+        int lo = lt_hex_nibble(value.data[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        data[i] = (uint8_t)((hi << 4) | lo);
+    }
+    if (out != NULL) {
+        out->data = data;
+        out->len = n;
+    }
+    return true;
+}
+
+static const char lt_b64_alphabet[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+lt_utf8 lt_base64_encode(lt_bytes value) {
+    lt_buf buf = lt_buf_new();
+    for (size_t i = 0; i < value.len; i += 3) {
+        uint8_t b0 = value.data[i];
+        bool has1 = i + 1 < value.len;
+        bool has2 = i + 2 < value.len;
+        uint8_t b1 = has1 ? value.data[i + 1] : 0;
+        uint8_t b2 = has2 ? value.data[i + 2] : 0;
+        char out[4];
+        out[0] = lt_b64_alphabet[b0 >> 2];
+        out[1] = lt_b64_alphabet[((b0 & 3) << 4) | (b1 >> 4)];
+        out[2] = has1 ? lt_b64_alphabet[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+        out[3] = has2 ? lt_b64_alphabet[b2 & 63] : '=';
+        lt_buf_bytes(&buf, out, 4);
+    }
+    return lt_buf_finish_utf8(&buf);
+}
+
+static int lt_b64_value(uint8_t b) {
+    if (b >= 'A' && b <= 'Z') return b - 'A';
+    if (b >= 'a' && b <= 'z') return b - 'a' + 26;
+    if (b >= '0' && b <= '9') return b - '0' + 52;
+    if (b == '+') return 62;
+    if (b == '/') return 63;
+    return -1;
+}
+
+bool lt_base64_decode(lt_utf8 value, lt_bytes *out) {
+    if (value.len % 4 != 0) return false;
+    size_t capacity = (value.len / 4) * 3;
+    uint8_t *data = (uint8_t *)lt_alloc(capacity == 0 ? 1 : capacity);
+    size_t written = 0;
+    for (size_t i = 0; i < value.len; i += 4) {
+        bool last = i + 4 == value.len;
+        uint8_t ch0 = value.data[i];
+        uint8_t ch1 = value.data[i + 1];
+        uint8_t ch2 = value.data[i + 2];
+        uint8_t ch3 = value.data[i + 3];
+        int c0 = lt_b64_value(ch0);
+        int c1 = lt_b64_value(ch1);
+        bool pad2 = ch2 == '=';
+        bool pad3 = ch3 == '=';
+        if (c0 < 0 || c1 < 0) return false;
+        if (pad2 && !pad3) return false;
+        if ((pad2 || pad3) && !last) return false;
+        if (pad2) {
+            if ((c1 & 0x0f) != 0) return false;
+            data[written++] = (uint8_t)((c0 << 2) | (c1 >> 4));
+            continue;
+        }
+        int c2 = lt_b64_value(ch2);
+        if (c2 < 0) return false;
+        if (pad3) {
+            if ((c2 & 0x03) != 0) return false;
+            data[written++] = (uint8_t)((c0 << 2) | (c1 >> 4));
+            data[written++] = (uint8_t)(((c1 & 0x0f) << 4) | (c2 >> 2));
+            continue;
+        }
+        int c3 = lt_b64_value(ch3);
+        if (c3 < 0) return false;
+        data[written++] = (uint8_t)((c0 << 2) | (c1 >> 4));
+        data[written++] = (uint8_t)(((c1 & 0x0f) << 4) | (c2 >> 2));
+        data[written++] = (uint8_t)(((c2 & 0x03) << 6) | c3);
+    }
+    if (out != NULL) {
+        out->data = data;
+        out->len = written;
+    }
+    return true;
+}
+
+/* --- utf8 parse helpers ------------------------------------------------ */
+
+bool lt_utf8_parse_bool(lt_utf8 value, bool *out) {
+    size_t start = 0, end = value.len;
+    while (start < end) {
+        uint8_t b = value.data[start];
+        if (b != ' ' && b != '\t' && b != '\n' && b != '\r') break;
+        start++;
+    }
+    while (end > start) {
+        uint8_t b = value.data[end - 1];
+        if (b != ' ' && b != '\t' && b != '\n' && b != '\r') break;
+        end--;
+    }
+    size_t len = end - start;
+    if (len == 4 && memcmp(value.data + start, "true", 4) == 0) {
+        if (out) *out = true;
+        return true;
+    }
+    if (len == 5 && memcmp(value.data + start, "false", 5) == 0) {
+        if (out) *out = false;
+        return true;
+    }
+    return false;
+}
+
+static bool lt_mag_fits_bits(const uint32_t words[4], uint32_t bits) {
+    if (bits == 0) {
+        return words[0] == 0 && words[1] == 0 && words[2] == 0 && words[3] == 0;
+    }
+    uint32_t used = (bits + 31) / 32;
+    for (uint32_t i = used; i < 4; i++) {
+        if (words[i] != 0) return false;
+    }
+    uint32_t rem = bits % 32;
+    if (rem != 0) {
+        uint32_t mask = (1u << rem) - 1u;
+        if ((words[used - 1] & ~mask) != 0) return false;
+    }
+    return true;
+}
+
+bool lt_utf8_parse_fixed(lt_utf8 value, uint32_t bits, bool signed_kind,
+                         lt_i128 *signed_out, lt_u128 *unsigned_out) {
+    size_t start = 0, end = value.len;
+    while (start < end) {
+        uint8_t b = value.data[start];
+        if (b != ' ' && b != '\t' && b != '\n' && b != '\r') break;
+        start++;
+    }
+    while (end > start) {
+        uint8_t b = value.data[end - 1];
+        if (b != ' ' && b != '\t' && b != '\n' && b != '\r') break;
+        end--;
+    }
+    if (start >= end) return false;
+    bool negative = false;
+    if (value.data[start] == '+' || value.data[start] == '-') {
+        negative = value.data[start] == '-';
+        start++;
+    }
+    if (start >= end) return false;
+    if (!signed_kind && negative) return false;
+    uint32_t words[4] = {0, 0, 0, 0};
+    for (size_t i = start; i < end; i++) {
+        uint8_t b = value.data[i];
+        if (b < '0' || b > '9') return false;
+        uint64_t carry = (uint64_t)(b - '0');
+        for (int w = 0; w < 4; w++) {
+            uint64_t next = (uint64_t)words[w] * 10ULL + carry;
+            words[w] = (uint32_t)(next & 0xffffffffULL);
+            carry = next >> 32;
+        }
+        if (carry != 0) return false;
+    }
+    if (signed_kind) {
+        bool fits_less = lt_mag_fits_bits(words, bits - 1);
+        uint32_t boundary_words[4] = {0, 0, 0, 0};
+        uint32_t idx = (bits - 1) / 32;
+        uint32_t off = (bits - 1) % 32;
+        if (idx < 4) boundary_words[idx] = (off == 0) ? 1u : (1u << off);
+        bool is_boundary = true;
+        for (int w = 0; w < 4; w++) {
+            if (words[w] != boundary_words[w]) { is_boundary = false; break; }
+        }
+        if (negative) {
+            if (!fits_less && !is_boundary) return false;
+        } else if (!fits_less || is_boundary) {
+            return false;
+        }
+        uint64_t lo = (uint64_t)words[0] | ((uint64_t)words[1] << 32);
+        uint64_t hi = (uint64_t)words[2] | ((uint64_t)words[3] << 32);
+        if (negative) {
+            lo = ~lo + 1ULL;
+            hi = ~hi + (lo == 0 ? 1ULL : 0ULL);
+        }
+        if (signed_out) {
+            signed_out->lo = lo;
+            signed_out->hi = hi;
+        }
+        return true;
+    }
+    if (!lt_mag_fits_bits(words, bits)) return false;
+    if (unsigned_out) {
+        unsigned_out->lo = (uint64_t)words[0] | ((uint64_t)words[1] << 32);
+        unsigned_out->hi = (uint64_t)words[2] | ((uint64_t)words[3] << 32);
+    }
+    return true;
+}

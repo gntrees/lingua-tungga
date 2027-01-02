@@ -61,6 +61,8 @@ pub const PACKAGES: &[StdPackage] = &[
             "chars",
             "parse_int",
             "parse_decimal",
+            "parse",
+            "parse_bool",
             "byte_len",
             "utf16_len",
             "find",
@@ -105,6 +107,16 @@ pub const PACKAGES: &[StdPackage] = &[
             "slice",
             "concat",
         ],
+    },
+    StdPackage {
+        name: "hex",
+        types: &[],
+        functions: &["encode", "decode"],
+    },
+    StdPackage {
+        name: "base64",
+        types: &[],
+        functions: &["encode", "decode"],
     },
     StdPackage {
         name: "list",
@@ -186,12 +198,30 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "option",
         types: &[],
-        functions: &["is_some", "is_none", "unwrap_or", "map", "and_then"],
+        functions: &[
+            "is_some",
+            "is_none",
+            "unwrap_or",
+            "map",
+            "and_then",
+            "ok_or",
+            "filter",
+            "or_else",
+        ],
     },
     StdPackage {
         name: "result",
         types: &[],
-        functions: &["is_ok", "is_err", "unwrap_or", "map", "map_err", "and_then"],
+        functions: &[
+            "is_ok",
+            "is_err",
+            "unwrap_or",
+            "map",
+            "map_err",
+            "and_then",
+            "or_else",
+            "unwrap_or_else",
+        ],
     },
     StdPackage {
         name: "eq",
@@ -211,7 +241,17 @@ pub const PACKAGES: &[StdPackage] = &[
     StdPackage {
         name: "expect",
         types: &[],
-        functions: &["eq", "not_equal", "true", "false", "contains"],
+        functions: &[
+            "eq",
+            "not_equal",
+            "true",
+            "false",
+            "contains",
+            "some",
+            "none",
+            "ok",
+            "err",
+        ],
     },
 ];
 
@@ -244,6 +284,21 @@ pub fn has_function(pkg: &str, name: &str) -> bool {
         }
         "bytes" => crate::types::parse_endian_helper(name).is_some(),
         _ => false,
+    }
+}
+
+/// Std packages that can satisfy a receiver method through a shared
+/// receiver-sugar surface. `Bytes.encode` and `Utf8.decode` are provided by
+/// both `hex` and `base64`, so callers resolve them by which packages the
+/// current module imports rather than by the receiver's home package.
+pub fn receiver_method_packages(
+    ty: &crate::types::Ty,
+    method: &str,
+) -> Option<&'static [&'static str]> {
+    use crate::types::{TextType, Ty};
+    match (ty, method) {
+        (Ty::Bytes, "encode") | (Ty::Text(TextType::Utf8), "decode") => Some(&["hex", "base64"]),
+        _ => None,
     }
 }
 

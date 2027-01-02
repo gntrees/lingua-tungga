@@ -7,8 +7,9 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, runtime_check_name, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo,
-    ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
+    builtin_enum, runtime_check_name, AliasInfo, BindingInfo, EnumInfo, FieldInfo, FnInfo,
+    HandleInfo, ImportInfo, ModelInfo, ModuleId, Program, RefineInfo, StructInfo, TestInfo,
+    VariantInfo,
 };
 use crate::types::{
     contains_fnptr, contains_function, fixed_int_for, mentions_any_generic,
@@ -290,6 +291,13 @@ fn mentions_in_module(
     }
     if m.refines.iter().any(|r| r.name == name) {
         return true;
+    }
+    if let Some(alias) = m.aliases.iter().find(|a| a.name == name) {
+        if let Some(ast::PackageItem::Alias(decl)) = m.ast.items.get(alias.ast_index) {
+            if type_mentions_refined(program, module_id, &decl.target, seen) {
+                return true;
+            }
+        }
     }
     for item in &m.ast.items {
         match item {
@@ -1006,6 +1014,13 @@ fn is_pascal_case(name: &str) -> bool {
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+/// Type alias names must be `PascalCase` with at least one lowercase letter so
+/// `Name :: Type` cannot be confused with an `UPPER_SNAKE_CASE` binding whose
+/// initializer is a bare identifier.
+fn is_type_alias_name(name: &str) -> bool {
+    is_pascal_case(name) && name.chars().any(|ch| ch.is_ascii_lowercase())
+}
+
 fn is_snake_case(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -1059,7 +1074,10 @@ fn check_type_name(
 ) {
     if !is_prelude
         && is_reserved_builtin_type_name(name)
-        && (kind == "struct" || kind == "enum" || kind == "handle" || kind == "refined type")
+        && matches!(
+            kind,
+            "struct" | "enum" | "handle" | "refined type" | "type alias"
+        )
     {
         diag(
             diagnostics,
@@ -1226,6 +1244,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         let mut bindings: Vec<BindingInfo> = Vec::new();
         let mut tests: Vec<TestInfo> = Vec::new();
         let mut refines: Vec<RefineInfo> = Vec::new();
+        let mut aliases: Vec<AliasInfo> = Vec::new();
         let mut models: Vec<ModelInfo> = Vec::new();
         let mut local = Vec::new();
         // One namespace per package, casefolded with underscores removed
@@ -1282,6 +1301,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         decl.span,
                         format!("refined type `{}`", decl.name),
                     ),
+                    ast::PackageItem::Alias(decl) => {
+                        (&decl.name, decl.span, format!("type alias `{}`", decl.name))
+                    }
                     ast::PackageItem::VerifyModel(decl) => {
                         (&decl.name, decl.span, format!("model `{}`", decl.name))
                     }
@@ -1484,6 +1506,35 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             format!("refined type `{}` (generated check `{derived}`)", decl.name),
                         );
                     }
+                    ast::PackageItem::Alias(decl) => {
+                        check_type_name(
+                            &mut local,
+                            source,
+                            decl.span,
+                            &decl.name,
+                            "type alias",
+                            is_prelude,
+                        );
+                        if is_pascal_case(&decl.name) && !is_type_alias_name(&decl.name) {
+                            diag(
+                                &mut local,
+                                source,
+                                decl.span,
+                                format!(
+                                    "type alias `{}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names are reserved for `UPPER_SNAKE_CASE` bindings",
+                                    decl.name
+                                ),
+                            );
+                        }
+                        check_reserved_generics(&mut local, source, decl.span, &decl.generics);
+                        aliases.push(AliasInfo {
+                            name: decl.name.clone(),
+                            is_export: decl.is_export,
+                            generics: decl.generics.clone(),
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
                     ast::PackageItem::VerifyModel(decl) => {
                         check_value_name(&mut local, source, decl.span, &decl.name, "model");
                         models.push(ModelInfo {
@@ -1509,6 +1560,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
         program.modules[module_id].refines = refines;
+        program.modules[module_id].aliases = aliases;
         program.modules[module_id].models = models;
     }
 }
@@ -1618,7 +1670,9 @@ fn check_native_items(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagno
                         );
                     }
                 }
-                ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
+                ast::PackageItem::Refine(_)
+                | ast::PackageItem::Alias(_)
+                | ast::PackageItem::VerifyModel(_) => {}
             }
         }
     }
@@ -1683,6 +1737,33 @@ fn resolve_declarations(
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     refs: &mut Refs,
 ) {
+    // Validate every type alias target (and catch recursive aliases) before
+    // resolving signatures, so an unused bad alias still reports a diagnostic.
+    for module_id in 0..program.modules.len() {
+        let mut local = Vec::new();
+        {
+            let module = &program.modules[module_id];
+            for alias_info in &module.aliases {
+                let ast::PackageItem::Alias(decl) = &module.ast.items[alias_info.ast_index] else {
+                    continue;
+                };
+                let mut stack = vec![(module_id, alias_info.name.clone())];
+                let _ = resolve_type_inner(
+                    program,
+                    module_id,
+                    &decl.generics,
+                    &decl.target,
+                    false,
+                    false,
+                    &mut local,
+                    refs,
+                    &mut stack,
+                );
+            }
+        }
+        diagnostics.extend(local.into_iter().map(|d| (module_id, d)));
+    }
+
     // Resolve every refinement base first so signatures in any module can
     // name a refined type and see its erased base type.
     for module_id in 0..program.modules.len() {
@@ -2525,6 +2606,31 @@ fn resolve_type(
     diagnostics: &mut Vec<Diagnostic>,
     refs: &mut Refs,
 ) -> Ty {
+    resolve_type_inner(
+        program,
+        module_id,
+        generics,
+        ty,
+        in_api,
+        check_keys,
+        diagnostics,
+        refs,
+        &mut Vec::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_type_inner(
+    program: &Program,
+    module_id: ModuleId,
+    generics: &[String],
+    ty: &ast::Type,
+    in_api: bool,
+    check_keys: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
+    alias_stack: &mut Vec<(ModuleId, String)>,
+) -> Ty {
     let source = &program.modules[module_id].source;
 
     if ty.path.len() > 2 {
@@ -2542,7 +2648,7 @@ fn resolve_type(
             .args
             .iter()
             .map(|arg| {
-                resolve_type(
+                resolve_type_inner(
                     program,
                     module_id,
                     generics,
@@ -2551,11 +2657,12 @@ fn resolve_type(
                     check_keys,
                     diagnostics,
                     refs,
+                    alias_stack,
                 )
             })
             .collect();
         let ret = match &ty.ret {
-            Some(ret) => resolve_type(
+            Some(ret) => resolve_type_inner(
                 program,
                 module_id,
                 generics,
@@ -2564,6 +2671,7 @@ fn resolve_type(
                 check_keys,
                 diagnostics,
                 refs,
+                alias_stack,
             ),
             None => Ty::Unit,
         };
@@ -2617,7 +2725,7 @@ fn resolve_type(
         .args
         .iter()
         .map(|arg| {
-            resolve_type(
+            resolve_type_inner(
                 program,
                 module_id,
                 generics,
@@ -2626,6 +2734,7 @@ fn resolve_type(
                 check_keys,
                 diagnostics,
                 refs,
+                alias_stack,
             )
         })
         .collect();
@@ -2889,12 +2998,72 @@ fn resolve_type(
                             program
                                 .find_refine(type_name.module, &type_name.name)
                                 .map(|decl| decl.span)
+                        })
+                        .or_else(|| {
+                            program
+                                .find_alias(type_name.module, &type_name.name)
+                                .map(|decl| decl.span)
                         });
                     if let Some(decl_span) = declaration {
                         refs.insert(module_id, token, (type_name.module, decl_span));
                     }
                 }
-                if let Some(refine) = program.find_refine(type_name.module, &type_name.name) {
+                if let Some(alias) = program
+                    .find_alias(type_name.module, &type_name.name)
+                    .cloned()
+                {
+                    if args.len() != arity {
+                        arity_error(arity, diagnostics);
+                        Ty::Error
+                    } else if alias_stack
+                        .iter()
+                        .any(|(module, name)| *module == type_name.module && name == &alias.name)
+                    {
+                        diag(
+                            diagnostics,
+                            source,
+                            ty.span,
+                            format!(
+                                "type alias `{}` is recursive; alias expansion must terminate",
+                                alias.name
+                            ),
+                        );
+                        Ty::Error
+                    } else {
+                        let target = program.modules[type_name.module]
+                            .ast
+                            .items
+                            .get(alias.ast_index)
+                            .and_then(|item| match item {
+                                ast::PackageItem::Alias(decl) => {
+                                    Some((decl.generics.clone(), decl.target.clone()))
+                                }
+                                _ => None,
+                            });
+                        match target {
+                            Some((generics, target)) => {
+                                alias_stack.push((type_name.module, alias.name.clone()));
+                                let resolved = resolve_type_inner(
+                                    program,
+                                    type_name.module,
+                                    &generics,
+                                    &target,
+                                    in_api,
+                                    check_keys,
+                                    diagnostics,
+                                    refs,
+                                    alias_stack,
+                                );
+                                alias_stack.pop();
+                                let subst: Subst =
+                                    generics.iter().cloned().zip(args.iter().cloned()).collect();
+                                substitute(&resolved, &subst)
+                            }
+                            None => Ty::Error,
+                        }
+                    }
+                } else if let Some(refine) = program.find_refine(type_name.module, &type_name.name)
+                {
                     if args.len() != arity {
                         arity_error(arity, diagnostics);
                         Ty::Error
@@ -3206,6 +3375,7 @@ fn module_has_declaration(program: &Program, module: ModuleId, name: &str) -> bo
         || target.ghost_functions.iter().any(|decl| decl.name == name)
         || target.bindings.iter().any(|decl| decl.name == name)
         || target.refines.iter().any(|decl| decl.name == name)
+        || target.aliases.iter().any(|decl| decl.name == name)
         || target.models.iter().any(|decl| decl.name == name)
 }
 
@@ -3446,6 +3616,26 @@ fn find_public_refine<'a>(
     find_public_refine(program, viewer, next, &target_name)
 }
 
+fn find_public_alias<'a>(
+    program: &'a Program,
+    viewer: ModuleId,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a AliasInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.aliases.iter().find(|decl| decl.name == name) {
+        if decl.is_export && visible_to(program, module, name, viewer) {
+            return Some((module, decl));
+        }
+        return None;
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    if !visible_to(program, module, name, viewer) {
+        return None;
+    }
+    find_public_alias(program, viewer, next, &target_name)
+}
+
 fn find_public_ghost_fn<'a>(
     program: &'a Program,
     viewer: ModuleId,
@@ -3567,6 +3757,15 @@ fn lookup_type(
                 0,
             ));
         }
+        if let Some((owner, decl)) = find_public_alias(program, module_id, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
         return None;
     }
 
@@ -3606,6 +3805,15 @@ fn lookup_type(
             0,
         ));
     }
+    if let Some(decl) = program.find_alias(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
 
     if let Some((module, target_name)) = destructured_import(program, module_id, name) {
         if let Some((owner, decl)) = find_public_struct(program, module_id, module, &target_name) {
@@ -3642,6 +3850,15 @@ fn lookup_type(
                     name: decl.name.clone(),
                 },
                 0,
+            ));
+        }
+        if let Some((owner, decl)) = find_public_alias(program, module_id, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
             ));
         }
     }
@@ -3718,6 +3935,7 @@ fn check_imports(
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
             .chain(module.refines.iter().map(|decl| decl.name.as_str()))
+            .chain(module.aliases.iter().map(|decl| decl.name.as_str()))
             .chain(module.models.iter().map(|decl| decl.name.as_str()))
             .collect();
         let declared: HashSet<String> = declared_exact.iter().copied().map(collision_key).collect();
@@ -3860,7 +4078,8 @@ fn check_imports(
                     .is_some()
                     || find_public_enum(program, module_id, import.module, &item.name).is_some()
                     || find_public_handle(program, module_id, import.module, &item.name).is_some()
-                    || find_public_refine(program, module_id, import.module, &item.name).is_some();
+                    || find_public_refine(program, module_id, import.module, &item.name).is_some()
+                    || find_public_alias(program, module_id, import.module, &item.name).is_some();
                 let is_value = !is_type
                     && (find_public_fn(program, module_id, import.module, &item.name).is_some()
                         || find_public_ghost_fn(program, module_id, import.module, &item.name)
@@ -3888,6 +4107,10 @@ fn check_imports(
                             })
                             .or_else(|| {
                                 find_public_refine(program, module_id, import.module, &item.name)
+                                    .map(|(module, decl)| (module, decl.span))
+                            })
+                            .or_else(|| {
+                                find_public_alias(program, module_id, import.module, &item.name)
                                     .map(|(module, decl)| (module, decl.span))
                             })
                             .or_else(|| {
@@ -3951,6 +4174,7 @@ fn check_imports(
                         .any(|decl| decl.name == item.name)
                     || target.bindings.iter().any(|decl| decl.name == item.name)
                     || target.refines.iter().any(|decl| decl.name == item.name)
+                    || target.aliases.iter().any(|decl| decl.name == item.name)
                     || target.models.iter().any(|decl| decl.name == item.name)
                     || target.imports.iter().any(|import| {
                         import
@@ -4129,6 +4353,16 @@ fn used_import_bindings(
             }
             segment = segment.trim_start();
         }
+        if let Some(candidates) = crate::std_catalog::receiver_method_packages(ty, &method) {
+            for (index, import) in imports.iter().enumerate() {
+                if let Some(pkg) = program.std_package_name(import.module) {
+                    if candidates.contains(&pkg) {
+                        used.insert(index);
+                    }
+                }
+            }
+            continue;
+        }
         let home = crate::std_catalog::home_package(ty);
         let is_conversion = method.starts_with("to_")
             && matches!(
@@ -4280,7 +4514,9 @@ impl IdentScan {
 
     fn pattern(&mut self, pattern: &ast::Pattern, names: &mut Vec<String>) {
         match pattern {
-            ast::Pattern::Wildcard { .. } | ast::Pattern::NoneLit { .. } => {}
+            ast::Pattern::Wildcard { .. }
+            | ast::Pattern::NoneLit { .. }
+            | ast::Pattern::Literal { .. } => {}
             ast::Pattern::Or { patterns, .. } => {
                 for pattern in patterns {
                     self.pattern(pattern, names);
@@ -5341,6 +5577,33 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some((base, wrapped))
+    }
+
+    fn comparison_operand(&mut self, ty: &Ty, span: Span) -> Option<(Ty, bool)> {
+        let resolved = self.resolve_deep(ty);
+        if resolved.is_error() {
+            return None;
+        }
+        match resolved {
+            Ty::Result(ok, err) => {
+                let err = self.resolve_deep(&err);
+                let expected = self.num_error_ty();
+                if !matches!(err, Ty::Error) && err != expected {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return None;
+                }
+                let base = self.resolve_deep(&ok);
+                if base.is_error() {
+                    return None;
+                }
+                Some((base, true))
+            }
+            other => Some((other, false)),
+        }
     }
 
     /// In ghost/spec contexts, checked arithmetic is lowered as a predicate
@@ -6813,8 +7076,25 @@ impl<'a> Checker<'a> {
             }
             BinOp::Eq | BinOp::Ne => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.unwrap_spec_result(left_raw);
-                let right = self.unwrap_spec_result(right_raw);
+                let (left, left_wrapped, right, right_wrapped) = if self.in_spec {
+                    (
+                        self.unwrap_spec_result(left_raw),
+                        false,
+                        self.unwrap_spec_result(right_raw),
+                        false,
+                    )
+                } else {
+                    let Some((left, left_wrapped)) = self.comparison_operand(&left_raw, lhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    let Some((right, right_wrapped)) =
+                        self.comparison_operand(&right_raw, rhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    (left, left_wrapped, right, right_wrapped)
+                };
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
@@ -6849,12 +7129,34 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                Ty::Bool
+                if left_wrapped || right_wrapped {
+                    let error = self.num_error_ty();
+                    Ty::result(Ty::Bool, error)
+                } else {
+                    Ty::Bool
+                }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
-                let left = self.unwrap_spec_result(left_raw);
-                let right = self.unwrap_spec_result(right_raw);
+                let (left, left_wrapped, right, right_wrapped) = if self.in_spec {
+                    (
+                        self.unwrap_spec_result(left_raw),
+                        false,
+                        self.unwrap_spec_result(right_raw),
+                        false,
+                    )
+                } else {
+                    let Some((left, left_wrapped)) = self.comparison_operand(&left_raw, lhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    let Some((right, right_wrapped)) =
+                        self.comparison_operand(&right_raw, rhs.span())
+                    else {
+                        return Ty::Error;
+                    };
+                    (left, left_wrapped, right, right_wrapped)
+                };
                 if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
                     self.diag(
                         span,
@@ -6910,7 +7212,12 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                Ty::Bool
+                if left_wrapped || right_wrapped {
+                    let error = self.num_error_ty();
+                    Ty::result(Ty::Bool, error)
+                } else {
+                    Ty::Bool
+                }
             }
             BinOp::And | BinOp::Or => {
                 let left_raw = self.check_expr(lhs, Some(&Ty::Bool));
@@ -7170,6 +7477,10 @@ impl<'a> Checker<'a> {
 
     fn constructors_of(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
         match self.resolve_deep(ty) {
+            Ty::Bool => Some(vec![
+                ("true".to_string(), Vec::new()),
+                ("false".to_string(), Vec::new()),
+            ]),
             Ty::Option(inner) => Some(vec![
                 ("Some".to_string(), vec![*inner]),
                 ("None".to_string(), Vec::new()),
@@ -7226,6 +7537,18 @@ impl<'a> Checker<'a> {
         match pattern {
             Pattern::Wildcard { .. } => vec![ExPat::Wild],
             Pattern::NoneLit { .. } => vec![ExPat::Ctor("None".to_string(), Vec::new())],
+            Pattern::Literal { value, .. } => match value.as_ref() {
+                ast::Expr::Bool { value, .. } => {
+                    vec![ExPat::Ctor(value.to_string(), Vec::new())]
+                }
+                _ => vec![ExPat::Ctor(
+                    format!(
+                        "__lit:{}",
+                        literal_pattern_key(value, &self.resolve_deep(ty)).unwrap_or_default()
+                    ),
+                    Vec::new(),
+                )],
+            },
             Pattern::Or { patterns, .. } => patterns
                 .iter()
                 .flat_map(|inner| self.normalize_patterns(inner, ty))
@@ -7403,15 +7726,19 @@ impl<'a> Checker<'a> {
 
         let variants = self.variants_of(&scrutinee_ty);
         if variants.is_none() {
-            // A struct can still be matched with field patterns; anything else
-            // has nothing to dispatch on.
-            let structural = matches!(scrutinee_ty, Ty::Named(..))
+            // A struct can still be matched with field patterns, and a scalar
+            // with literal patterns; anything else has nothing to dispatch on.
+            let has_literal = arms
+                .iter()
+                .any(|arm| pattern_contains_literal(&arm.pattern));
+            let structural = (matches!(scrutinee_ty, Ty::Named(..))
                 && arms.iter().all(|arm| {
                     matches!(
                         arm.pattern,
                         Pattern::Struct { .. } | Pattern::Variant { .. } | Pattern::Wildcard { .. }
                     )
-                });
+                }))
+                || has_literal;
             if !structural {
                 let shown = self.display_ty(&scrutinee_ty);
                 self.diag(
@@ -7423,18 +7750,43 @@ impl<'a> Checker<'a> {
         }
         let mut unguarded_patterns: Vec<Pattern> = Vec::new();
         let mut result: Option<Ty> = None;
+        let mut seen_literals: HashMap<String, Span> = HashMap::new();
+        let mut saw_irrefutable = false;
 
         for arm in arms {
+            for (literal, literal_span) in literal_pattern_alternatives(&arm.pattern) {
+                if let Some(key) = literal_pattern_key(literal, &scrutinee_ty) {
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        seen_literals.entry(key)
+                    {
+                        entry.insert(literal_span);
+                    } else {
+                        self.diag(
+                            literal_span,
+                            "duplicate literal pattern in this `match`".to_string(),
+                        );
+                    }
+                }
+                if saw_irrefutable {
+                    self.diag(
+                        literal_span,
+                        "match arm is unreachable after an earlier irrefutable pattern".to_string(),
+                    );
+                }
+            }
             // A guarded arm cannot close the match: the guard may be false.
             let mut ignored_covered: Vec<String> = Vec::new();
             let mut bindings = Vec::new();
-            let _ = self.bind_pattern(
+            let irrefutable = self.bind_pattern(
                 &arm.pattern,
                 &scrutinee_ty,
                 &mut bindings,
                 &mut ignored_covered,
             );
             if arm.guard.is_none() {
+                if irrefutable {
+                    saw_irrefutable = true;
+                }
                 unguarded_patterns.push(arm.pattern.clone());
             }
 
@@ -7504,6 +7856,87 @@ impl<'a> Checker<'a> {
         }
 
         result.unwrap_or_else(|| expected.cloned().unwrap_or(Ty::Unit))
+    }
+
+    fn check_literal_pattern(&mut self, expr: &ast::Expr, ty: &Ty, span: Span) {
+        let resolved = self.resolve_deep(ty);
+        if resolved.is_error() {
+            return;
+        }
+        let mismatch = |checker: &mut Self, expected: &str| {
+            let shown = checker.display_ty(&resolved);
+            checker.diag(
+                span,
+                format!("literal pattern of type `{expected}` cannot match `{shown}`"),
+            );
+        };
+        match expr {
+            ast::Expr::Bool { .. } => {
+                if !matches!(resolved, Ty::Bool) {
+                    mismatch(self, "Bool");
+                }
+            }
+            ast::Expr::Int { raw, .. } => match resolved {
+                Ty::Fixed(kind) => {
+                    if let Err(message) = kind.parse_literal(raw, false) {
+                        self.diag(span, message);
+                    }
+                }
+                _ => mismatch(self, "fixed-width integer"),
+            },
+            ast::Expr::Unary {
+                op: UnOp::Neg,
+                value,
+                ..
+            } => match value.as_ref() {
+                ast::Expr::Int { raw, .. } => match resolved {
+                    Ty::Fixed(kind) => {
+                        if let Err(message) = kind.parse_literal(raw, true) {
+                            self.diag(span, message);
+                        }
+                    }
+                    _ => mismatch(self, "fixed-width integer"),
+                },
+                ast::Expr::Decimal { raw, .. } => match resolved {
+                    Ty::DecimalFixed { scale, width } => {
+                        if let Err(message) = parse_decimal_literal_for(raw, true, scale, width) {
+                            self.diag(span, message);
+                        }
+                    }
+                    Ty::Decimal => {
+                        if let Err(message) = parse_signed_decimal_literal(raw, true) {
+                            self.diag(span, message);
+                        }
+                    }
+                    _ => mismatch(self, "Decimal"),
+                },
+                _ => self.diag(span, "expected a literal pattern".to_string()),
+            },
+            ast::Expr::Decimal { raw, .. } => match resolved {
+                Ty::DecimalFixed { scale, width } => {
+                    if let Err(message) = parse_decimal_literal_for(raw, false, scale, width) {
+                        self.diag(span, message);
+                    }
+                }
+                Ty::Decimal => {
+                    if let Err(message) = parse_signed_decimal_literal(raw, false) {
+                        self.diag(span, message);
+                    }
+                }
+                _ => mismatch(self, "Decimal"),
+            },
+            ast::Expr::Str { .. } => {
+                if !matches!(resolved, Ty::Text(TextType::Utf8) | Ty::Str) {
+                    mismatch(self, "Utf8");
+                }
+            }
+            ast::Expr::Bytes { .. } => {
+                if !matches!(resolved, Ty::Bytes) {
+                    mismatch(self, "Bytes");
+                }
+            }
+            _ => self.diag(span, "expected a literal pattern".to_string()),
+        }
     }
 
     /// Bind a pattern, returning true when it is a catch-all.
@@ -7586,6 +8019,10 @@ impl<'a> Checker<'a> {
             }
             Pattern::NoneLit { .. } => {
                 covered.push("None".to_string());
+                false
+            }
+            Pattern::Literal { value, span } => {
+                self.check_literal_pattern(value, ty, *span);
                 false
             }
             Pattern::Variant { path, args, span } => {
@@ -9163,6 +9600,42 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            "hex" | "base64" => {
+                if !matches!(name, "encode" | "decode") {
+                    self.diag(span, format!("`{owner}` has no function `{name}`"));
+                    return Ty::Error;
+                }
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(
+                        span,
+                        format!("`{owner}.{name}` expects 1 argument, found {}", items.len()),
+                    );
+                    return Ty::Error;
+                }
+                if name == "encode" {
+                    let ty = self.check_expr(items[0], Some(&Ty::Bytes));
+                    self.expect(
+                        items[0].span(),
+                        &Ty::Bytes,
+                        &ty,
+                        &format!(" in `{owner}.encode`"),
+                    );
+                    return Ty::Text(TextType::Utf8);
+                } else {
+                    let text = Ty::Text(TextType::Utf8);
+                    let ty = self.check_expr(items[0], Some(&text));
+                    self.expect(
+                        items[0].span(),
+                        &text,
+                        &ty,
+                        &format!(" in `{owner}.decode`"),
+                    );
+                    return Ty::option(Ty::Bytes);
+                }
+            }
             _ => {}
         }
         Ty::Error
@@ -9177,6 +9650,60 @@ impl<'a> Checker<'a> {
         expected: Option<&Ty>,
     ) -> Ty {
         let receiver_ty = self.resolve_deep(receiver);
+        if let Some(candidates) = crate::std_catalog::receiver_method_packages(&receiver_ty, name) {
+            let shown = self.display_ty(&receiver_ty);
+            let imported: Vec<&'static str> = candidates
+                .iter()
+                .copied()
+                .filter(|package| self.has_std_package(package))
+                .collect();
+            match imported.as_slice() {
+                [] => {
+                    let choices = candidates
+                        .iter()
+                        .map(|package| format!("`{package} :: use \"std\"`"))
+                        .collect::<Vec<_>>()
+                        .join(" or ");
+                    self.diag(
+                        span,
+                        format!(
+                            "`{shown}` has no method `{name}` in this package; `{name}` comes from std package `{}`; add {choices} to this package",
+                            candidates.join("` or `")
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                [_single] => {
+                    let Some(items) = self.positional(args, span, name) else {
+                        return Ty::Error;
+                    };
+                    if !items.is_empty() {
+                        self.diag(
+                            span,
+                            format!(
+                                "`{shown}.{name}` expects 0 argument(s), found {}",
+                                items.len()
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                    return if name == "encode" {
+                        Ty::Text(TextType::Utf8)
+                    } else {
+                        Ty::option(Ty::Bytes)
+                    };
+                }
+                _ => {
+                    self.diag(
+                        span,
+                        format!(
+                            "`{shown}.{name}()` is ambiguous: both std packages `hex` and `base64` are imported; keep exactly one of them to use receiver sugar"
+                        ),
+                    );
+                    return Ty::Error;
+                }
+            }
+        }
         if let Some(home) = crate::std_catalog::home_package(&receiver_ty) {
             let is_core_conversion = match &receiver_ty {
                 Ty::Fixed(_) | Ty::Int => name
@@ -10377,6 +10904,31 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Unit
             }
+            "some" | "none" | "ok" | "err" => {
+                if items.len() != 1 {
+                    self.diag(span, format!("`expect.{name}` expects 1 argument"));
+                    return Ty::Error;
+                }
+                let ty = self.check_expr(items[0], None);
+                let resolved = self.resolve_deep(&ty);
+                let expected = match name {
+                    "some" | "none" => "Option",
+                    _ => "Result",
+                };
+                match &resolved {
+                    Ty::Option(_) if matches!(name, "some" | "none") => {}
+                    Ty::Result(_, _) if matches!(name, "ok" | "err") => {}
+                    Ty::Error => {}
+                    other => {
+                        let shown = self.display_ty(other);
+                        self.diag(
+                            items[0].span(),
+                            format!("`expect.{name}` needs an `{expected}` value, found `{shown}`"),
+                        );
+                    }
+                }
+                Ty::Unit
+            }
             _ => {
                 self.diag(span, format!("`expect` has no function `{name}`"));
                 Ty::Error
@@ -10446,7 +10998,7 @@ impl<'a> Checker<'a> {
             // canonical `U64` count/index type and return `Utf8`.
             let arity = match name {
                 "len" | "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
-                "parse_int" | "parse_decimal" => 0,
+                "parse_int" | "parse_decimal" | "parse" | "parse_bool" => 0,
                 "byte_len" | "utf16_len" | "lines" => 0,
                 "find" | "repeat" => 1,
                 "split" | "starts_with" | "ends_with" | "contains" => 1,
@@ -10514,6 +11066,29 @@ impl<'a> Checker<'a> {
                 "len" | "byte_len" | "utf16_len" => Ty::Fixed(FixedInt::U64),
                 "chars" | "lines" => Ty::list(this),
                 "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
+                "parse_bool" => Ty::option(Ty::Bool),
+                "parse" => {
+                    let target = expected
+                        .map(|ty| self.resolve_deep(ty))
+                        .and_then(|ty| match ty {
+                            Ty::Option(inner) => match self.resolve_deep(&inner) {
+                                Ty::Fixed(kind) => Some(kind),
+                                _ => None,
+                            },
+                            _ => None,
+                        });
+                    match target {
+                        Some(kind) => Ty::option(Ty::Fixed(kind)),
+                        None => {
+                            self.diag(
+                                span,
+                                "`Utf8.parse` needs a contextual fixed-width integer `Option<T>` target"
+                                    .to_string(),
+                            );
+                            Ty::Error
+                        }
+                    }
+                }
                 "parse_decimal" => {
                     if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {
                         Ty::option(Ty::decimal_fixed(scale, width))
@@ -11011,6 +11586,88 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    "ok_or" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.ok_or` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let result_expected =
+                            expected
+                                .map(|ty| self.resolve_deep(ty))
+                                .and_then(|ty| match ty {
+                                    Ty::Result(ok, err) if self.resolve_deep(&ok) == inner => {
+                                        Some(*err)
+                                    }
+                                    _ => None,
+                                });
+                        let err_ty = self.check_expr(items[0], result_expected.as_ref());
+                        Ty::result(inner, err_ty)
+                    }
+                    "filter" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.filter` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) =
+                            self.check_lambda(items[0], std::slice::from_ref(&inner), "filter")
+                        else {
+                            return Ty::Error;
+                        };
+                        let result = self.resolve_deep(&result);
+                        if !matches!(result, Ty::Bool) {
+                            let shown = self.display_ty(&result);
+                            self.diag(
+                                items[0].span(),
+                                format!(
+                                    "`filter` needs a lambda returning `Bool`, found `{shown}`"
+                                ),
+                            );
+                        }
+                        Ty::option(inner)
+                    }
+                    "or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Option.or_else` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(items[0], &[], "or_else") else {
+                            return Ty::Error;
+                        };
+                        match self.resolve_deep(&result) {
+                            Ty::Option(got) => {
+                                if !self.unify(&inner, &got) {
+                                    let expected = self.display_ty(&Ty::option(inner.clone()));
+                                    let actual = self.display_ty(&Ty::option(*got));
+                                    self.diag(
+                                        items[0].span(),
+                                        format!(
+                                            "`or_else` needs a lambda returning `{expected}`, found `{actual}`"
+                                        ),
+                                    );
+                                }
+                                Ty::option(inner)
+                            }
+                            other => {
+                                let shown = self.display_ty(&other);
+                                self.diag(
+                                    items[0].span(),
+                                    format!(
+                                        "`or_else` needs a lambda returning `Option`, found `{shown}`"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
                     _ => {
                         self.diag(span, format!("`Option` has no method `{name}`"));
                         Ty::Error
@@ -11085,6 +11742,73 @@ impl<'a> Checker<'a> {
                                 Ty::Error
                             }
                         }
+                    }
+                    "or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(span, "`Result.or_else` expects 1 argument".to_string());
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(items[0], &[err], "or_else") else {
+                            return Ty::Error;
+                        };
+                        match self.resolve_deep(&result) {
+                            Ty::Result(got_ok, got_err) => {
+                                if !self.unify(&ok, &got_ok) {
+                                    let expected = self.display_ty(&ok);
+                                    let actual = self.display_ty(&got_ok);
+                                    self.diag(
+                                        items[0].span(),
+                                        format!(
+                                            "`or_else` needs a lambda returning `Result<{expected}, _>`, found `Result<{actual}, _>`"
+                                        ),
+                                    );
+                                }
+                                Ty::result(ok.clone(), *got_err)
+                            }
+                            other => {
+                                let shown = self.display_ty(&other);
+                                self.diag(
+                                    items[0].span(),
+                                    format!(
+                                        "`or_else` needs a lambda returning `Result`, found `{shown}`"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        }
+                    }
+                    "unwrap_or_else" => {
+                        let Some(items) = self.positional(args, span, name) else {
+                            return Ty::Error;
+                        };
+                        if items.len() != 1 {
+                            self.diag(
+                                span,
+                                "`Result.unwrap_or_else` expects 1 argument".to_string(),
+                            );
+                            return Ty::Error;
+                        }
+                        let Some(result) = self.check_lambda(
+                            items[0],
+                            std::slice::from_ref(&err),
+                            "unwrap_or_else",
+                        ) else {
+                            return Ty::Error;
+                        };
+                        let resolved = self.resolve_deep(&result);
+                        if !self.unify(&ok, &resolved) {
+                            let shown = self.display_ty(&resolved);
+                            self.diag(
+                                items[0].span(),
+                                format!(
+                                    "`unwrap_or_else` needs a lambda returning `{ok}`, found `{shown}`"
+                                ),
+                            );
+                        }
+                        ok
                     }
                     _ => {
                         self.diag(span, format!("`Result` has no method `{name}`"));
@@ -11589,5 +12313,91 @@ fn destructure_binding_names(fields: &[ast::DestructureField], out: &mut Vec<Str
                 destructure_binding_names(fields, out);
             }
         }
+    }
+}
+
+fn pattern_contains_literal(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Literal { .. } => true,
+        Pattern::Or { patterns, .. } => patterns.iter().any(pattern_contains_literal),
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, pattern)| pattern_contains_literal(pattern)),
+        Pattern::Variant { args, .. } => args.iter().any(pattern_contains_literal),
+        Pattern::Wildcard { .. } | Pattern::NoneLit { .. } => false,
+    }
+}
+
+fn literal_pattern_alternatives(pattern: &Pattern) -> Vec<(&ast::Expr, Span)> {
+    match pattern {
+        Pattern::Literal { value, span } => vec![(value.as_ref(), *span)],
+        Pattern::Or { patterns, .. } => patterns
+            .iter()
+            .flat_map(literal_pattern_alternatives)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Canonical duplicate key for a literal pattern under a known scrutinee type.
+fn literal_pattern_key(expr: &ast::Expr, ty: &Ty) -> Option<String> {
+    let resolved = match ty {
+        Ty::Var(_) => return None,
+        other => other,
+    };
+    match expr {
+        ast::Expr::Bool { value, .. } => Some(format!("bool:{value}")),
+        ast::Expr::Str { value, .. } => Some(format!("str:{value}")),
+        ast::Expr::Bytes { value, .. } => Some(format!("bytes:{value:?}")),
+        ast::Expr::Int { raw, .. } => match resolved {
+            Ty::Fixed(kind) => kind
+                .parse_literal(raw, false)
+                .ok()
+                .map(|bits| format!("fixed:{}:{bits}", kind.name())),
+            _ => parse_integer_magnitude(raw)
+                .ok()
+                .map(|value| format!("int:{value}")),
+        },
+        ast::Expr::Decimal { raw, .. } => match resolved {
+            Ty::DecimalFixed { scale, width } => {
+                parse_decimal_literal_for(raw, false, *scale, *width)
+                    .ok()
+                    .map(|lit| format!("dec:{scale}:{:?}:{}", width.name(), lit.coef))
+            }
+            Ty::Decimal => parse_signed_decimal_literal(raw, false)
+                .ok()
+                .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+            _ => parse_signed_decimal_literal(raw, false)
+                .ok()
+                .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+        },
+        ast::Expr::Unary {
+            op: UnOp::Neg,
+            value,
+            ..
+        } => match value.as_ref() {
+            ast::Expr::Int { raw, .. } => match resolved {
+                Ty::Fixed(kind) => kind
+                    .parse_literal(raw, true)
+                    .ok()
+                    .map(|bits| format!("fixed:{}:{bits}", kind.name())),
+                _ => parse_integer_magnitude(raw)
+                    .ok()
+                    .and_then(|magnitude| (magnitude as i128).checked_neg())
+                    .map(|value| format!("int:{value}")),
+            },
+            ast::Expr::Decimal { raw, .. } => match resolved {
+                Ty::DecimalFixed { scale, width } => {
+                    parse_decimal_literal_for(raw, true, *scale, *width)
+                        .ok()
+                        .map(|lit| format!("dec:{scale}:{:?}:{}", width.name(), lit.coef))
+                }
+                _ => parse_signed_decimal_literal(raw, true)
+                    .ok()
+                    .map(|lit| format!("dec::{}:{}", lit.scale, lit.coef)),
+            },
+            _ => None,
+        },
+        _ => None,
     }
 }

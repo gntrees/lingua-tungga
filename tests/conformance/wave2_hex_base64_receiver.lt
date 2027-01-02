@@ -1,0 +1,39 @@
+wave2_hex_receiver :: package {
+  expect, hex as h :: use "std"
+
+  to_hex :: (b: Bytes) -> Utf8 {
+    b.encode()
+  }
+
+  from_hex :: (s: Utf8) -> Option<Bytes> {
+    s.decode()
+  }
+
+  hex_receiver_rules :: test {
+    expect.eq(to_hex(b"\x00\xffaz"), "00ff617a")
+    expect.eq(from_hex("00FF617A"), Some(b"\x00\xffaz"))
+    expect.eq(from_hex("0"), None)
+    expect.eq(b"".encode(), "")
+    expect.eq("00ff".decode(), Some(b"\x00\xff"))
+  }
+}
+
+wave2_base64_receiver :: package {
+  expect, base64 { encode, decode } :: use "std"
+
+  to_base64 :: (b: Bytes) -> Utf8 {
+    b.encode()
+  }
+
+  from_base64 :: (s: Utf8) -> Option<Bytes> {
+    s.decode()
+  }
+
+  base64_receiver_rules :: test {
+    expect.eq(to_base64(b"foobar"), "Zm9vYmFy")
+    expect.eq(from_base64("Zm9vYmFy"), Some(b"foobar"))
+    expect.eq(b"f".encode(), "Zg==")
+    expect.eq("Zg==".decode(), Some(b"f"))
+    expect.eq("Zg=".decode(), None)
+  }
+}

@@ -366,6 +366,7 @@ impl<'a> Collector<'a> {
                     }
                     PackageItem::Test(decl) => self.block(&decl.body),
                     PackageItem::Refine(decl) => self.expr(&decl.predicate),
+                    PackageItem::Alias(_) => {}
                     PackageItem::VerifyModel(decl) => {
                         for value in [&decl.init, &decl.actions, &decl.step, &decl.check] {
                             self.expr(value);
@@ -929,6 +930,7 @@ impl Formatter<'_> {
             PackageItem::Binding(decl) => self.binding_text(decl, indent),
             PackageItem::Test(decl) => self.test_text(decl, indent),
             PackageItem::Refine(decl) => self.refine_text(decl, indent),
+            PackageItem::Alias(decl) => self.alias_text(decl),
             PackageItem::VerifyModel(decl) => self.model_text(decl, indent),
         }
     }
@@ -1156,6 +1158,15 @@ impl Formatter<'_> {
 
     fn test_text(&self, decl: &TestDecl, indent: usize) -> String {
         format!("{} :: test {}", decl.name, self.block(&decl.body, indent))
+    }
+
+    fn alias_text(&self, decl: &TypeAliasDecl) -> String {
+        format!(
+            "{}{} :: {}",
+            decl.name,
+            generics_text(&decl.generics),
+            type_text(&decl.target)
+        )
     }
 
     fn refine_text(&self, decl: &RefineDecl, indent: usize) -> String {
@@ -1849,6 +1860,21 @@ fn binop_symbol(op: BinOp) -> &'static str {
     }
 }
 
+fn literal_pattern_text(expr: &Expr) -> String {
+    match expr {
+        Expr::Int { raw, .. } | Expr::Decimal { raw, .. } => raw.clone(),
+        Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
+        Expr::Bytes { value, .. } => format!("b\"{}\"", escape_bytes(value)),
+        Expr::Bool { value, .. } => value.to_string(),
+        Expr::Unary {
+            op: UnOp::Neg,
+            value,
+            ..
+        } => format!("-{}", literal_pattern_text(value)),
+        _ => String::new(),
+    }
+}
+
 fn pattern_text(pattern: &Pattern) -> String {
     match pattern {
         Pattern::Wildcard { .. } => "_".to_string(),
@@ -1870,6 +1896,7 @@ fn pattern_text(pattern: &Pattern) -> String {
                 .collect();
             format!("{} {{ {} }}", path.join("."), rendered.join(", "))
         }
+        Pattern::Literal { value, .. } => literal_pattern_text(value),
         Pattern::Or { patterns, .. } => patterns
             .iter()
             .map(pattern_text)

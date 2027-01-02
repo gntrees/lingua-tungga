@@ -61,7 +61,7 @@ fn stderr(output: &Output) -> String {
 }
 
 const TYPES_SOURCE: &str = r#"app :: package {
-  dict { Dict }, list { List }, map { Map }, set { Set } :: use "std"
+  dict { Dict }, json { JsonNumber }, list { List }, map { Map }, set { Set } :: use "std"
 
   Record :: struct {
     name: Utf8
@@ -146,6 +146,8 @@ const TYPES_SOURCE: &str = r#"app :: package {
   dec_echo :: (d: Decimal<2, I64>) -> Decimal<2, I64> { d }
 
   bytes_echo :: (b: Bytes) -> Bytes { b }
+
+  json_num_echo :: (n: JsonNumber) -> JsonNumber { n }
 
   fn_param :: (f: (I64) -> I64) -> I64 { f(1) }
 
@@ -818,10 +820,71 @@ fn full_type_codec_through_the_cli() {
     );
     assert!(stderr(&bad_res).contains("$.r"), "{}", stderr(&bad_res));
 
-    // Non-representable interpreter types are rejected clearly (exit 1).
+    // Host-only values are supported by the pure interpreter and keep the
+    // canonical JSON contract while default output uses structural Display.
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.dec_echo", "--args", "{\"d\": \"1.50\"}"]
+        ),
+        "1.50\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "app.dec_echo",
+                "--args",
+                "{\"d\": \"1.50\"}",
+                "--json"
+            ]
+        ),
+        "\"1.50\"\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.bytes_echo", "--args", "{\"b\": [1, 2]}"]
+        ),
+        "Bytes(1, 2)\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "app.bytes_echo",
+                "--args",
+                "{\"b\": [1, 2]}",
+                "--json"
+            ]
+        ),
+        "[1,2]\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &["call", "app.json_num_echo", "--args", "{\"n\": 1.5e2}"]
+        ),
+        "1.5e2\n"
+    );
+    assert_eq!(
+        expect_ok(
+            &dir,
+            &[
+                "call",
+                "app.json_num_echo",
+                "--args",
+                "{\"n\": 1.5e2}",
+                "--json"
+            ]
+        ),
+        "1.5e2\n"
+    );
+
+    // Unsupported interpreter types are rejected clearly at preflight.
     for (selector, args) in [
-        ("app.dec_echo", "{\"d\": \"1.50\"}"),
-        ("app.bytes_echo", "{\"b\": [1, 2]}"),
         ("app.fn_param", "{\"f\": null}"),
         ("app.id_generic", "{\"x\": 1}"),
         ("app.take_session", "{\"s\": null}"),
@@ -876,14 +939,7 @@ fn fuel_recursion_and_unsupported_call_stack_errors() {
         "{recursion_err}"
     );
 
-    let unsupported = expect_code(&dir, &["call", "app.call_bad"], 1);
-    let err = stderr(&unsupported);
-    assert!(err.contains("unsupported"), "{err}");
-    assert!(
-        err.contains("called from: app.call_bad -> app.bad"),
-        "{err}"
-    );
-    assert_eq!(stdout(&unsupported), "");
+    assert_eq!(expect_ok(&dir, &["call", "app.call_bad"]), "1\n");
 }
 
 const NATIVE_SOURCE: &str = r#"fs :: native {

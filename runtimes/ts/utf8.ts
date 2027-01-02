@@ -469,3 +469,31 @@ export function boundaryText(
   }
   return out;
 }
+
+
+export function utf8ParseBool(value: string): Opt<boolean> {
+  const trimmed = trimAscii(value);
+  if (trimmed === "true") return Some(true);
+  if (trimmed === "false") return Some(false);
+  return None<boolean>();
+}
+
+export function utf8ParseFixed(value: string, bits: number, signed: boolean): Opt<any> {
+  const trimmed = trimAscii(value);
+  if (trimmed.length === 0) return None<any>();
+  let negative = false;
+  let body = trimmed;
+  if (body[0] === "+" || body[0] === "-") {
+    negative = body[0] === "-";
+    body = body.slice(1);
+  }
+  if (body.length === 0 || !/^[0-9]+$/.test(body)) return None<any>();
+  if (!signed && negative) return None<any>();
+  const digits = body.replace(/^0+/, "") || "0";
+  const magnitude = BigInt(digits);
+  const parsed = negative ? -magnitude : magnitude;
+  const min = signed ? -(1n << BigInt(bits - 1)) : 0n;
+  const max = signed ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
+  if (parsed < min || parsed > max) return None<any>();
+  return Some(bits <= 32 ? Number(parsed) : parsed);
+}

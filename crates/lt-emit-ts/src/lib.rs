@@ -59,6 +59,8 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
+    // The option runtime module imports `Ok`/`Err` from the result runtime.
+    selected.insert("result");
     if d.text || d.str_ || prelude_referenced {
         selected.insert("utf8");
         selected.insert("list");

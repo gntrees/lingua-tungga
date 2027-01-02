@@ -9,6 +9,7 @@ from .display import disp, disp_desc
 
 T = TypeVar("T")
 U = TypeVar("U")
+E = TypeVar("E")
 
 
 # --- Option / Result --------------------------------------------------------
@@ -72,4 +73,19 @@ def opt_and_then(value: Opt[T], f: Callable[[T], Opt[U]]) -> Opt[U]:
     return f(cast(T, value.values[0])) if value.tag == "some" else None_()
 
 
-__all__ = ['None_', 'Opt', 'Some', 'array_get', 'opt_and_then', 'opt_is_none', 'opt_is_some', 'opt_map', 'opt_unwrap', 'opt_unwrap_or']
+__all__ = ['None_', 'Opt', 'Some', 'array_get', 'opt_and_then', 'opt_filter', 'opt_is_none', 'opt_is_some', 'opt_map', 'opt_ok_or', 'opt_or_else', 'opt_unwrap', 'opt_unwrap_or']
+
+
+def opt_ok_or(value: Opt[T], err: E) -> Any:
+    from .result import Err, Ok
+    return Ok(cast(T, value.values[0])) if value.tag == "some" else Err(err)
+
+
+def opt_filter(value: Opt[T], f: Callable[[T], bool]) -> Opt[T]:
+    if value.tag == "some" and f(cast(T, value.values[0])):
+        return value
+    return None_()
+
+
+def opt_or_else(value: Opt[T], f: Callable[[], Opt[T]]) -> Opt[T]:
+    return value if value.tag == "some" else f()

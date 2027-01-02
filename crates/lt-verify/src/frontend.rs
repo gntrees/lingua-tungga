@@ -305,11 +305,8 @@ impl<'a> LowerCtx<'a> {
                     false
                 }
             }
-            Ty::Decimal
-            | Ty::DecimalFixed { .. }
-            | Ty::JsonNumber
-            | Ty::Bytes
-            | Ty::Array(_, _)
+            Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Bytes => true,
+            Ty::Array(_, _)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
             | Ty::Handle(_)
@@ -337,6 +334,7 @@ impl<'a> LowerCtx<'a> {
                 TypeExpr {
                     name: "Option".to_string(),
                     args: vec![base],
+                    decimal: None,
                 },
                 bad,
             )
@@ -355,18 +353,29 @@ impl<'a> LowerCtx<'a> {
                 TypeExpr {
                     name: "__unsupported_fn".to_string(),
                     args: Vec::new(),
+                    decimal: None,
                 },
                 true,
             );
         }
         let shown = ty.name();
         if !ty.decimal_args.is_empty() || shown == "Decimal" {
+            let scale = ty
+                .decimal_args
+                .first()
+                .and_then(|raw| raw.replace('_', "").parse::<u8>().ok())
+                .unwrap_or(2);
+            let width = match ty.decimal_args.get(1).map(String::as_str) {
+                Some("I64") => lt_hir::DecimalWidth::I64,
+                _ => lt_hir::DecimalWidth::I128,
+            };
             return (
                 TypeExpr {
-                    name: self.unsupported_type_name(ty),
+                    name: "Decimal".to_string(),
                     args: Vec::new(),
+                    decimal: Some((scale, width)),
                 },
-                true,
+                false,
             );
         }
         if !ty.array_dims.is_empty() {
@@ -374,6 +383,7 @@ impl<'a> LowerCtx<'a> {
                 TypeExpr {
                     name: self.unsupported_type_name(ty),
                     args: Vec::new(),
+                    decimal: None,
                 },
                 true,
             );
@@ -382,14 +392,16 @@ impl<'a> LowerCtx<'a> {
             let name = ty.path[0].as_str();
             match name {
                 "U8" | "U16" | "U32" | "U64" | "U128" | "I8" | "I16" | "I32" | "I64" | "I128"
-                | "Int" | "Bool" | "Str" | "Utf8" | "Ascii" | "Unit" | "NumError" | "Ordering" => {
+                | "Int" | "Bool" | "Str" | "Utf8" | "Ascii" | "Unit" | "NumError" | "Ordering"
+                | "JsonNumber" | "Bytes" => {
                     return (TypeExpr::simple(name), false);
                 }
-                "Decimal" | "JsonNumber" | "Bytes" | "Utf16" | "Utf32" => {
+                "Utf16" | "Utf32" => {
                     return (
                         TypeExpr {
                             name: self.unsupported_type_name(ty),
                             args: Vec::new(),
+                            decimal: None,
                         },
                         true,
                     );
@@ -406,6 +418,7 @@ impl<'a> LowerCtx<'a> {
                         TypeExpr {
                             name: name.to_string(),
                             args,
+                            decimal: None,
                         },
                         bad,
                     );
@@ -424,6 +437,7 @@ impl<'a> LowerCtx<'a> {
                 TypeExpr {
                     name: canonical,
                     args: Vec::new(),
+                    decimal: None,
                 },
                 bad,
             );
@@ -441,6 +455,7 @@ impl<'a> LowerCtx<'a> {
             TypeExpr {
                 name: self.unsupported_type_name(ty),
                 args,
+                decimal: None,
             },
             bad,
         )
@@ -552,6 +567,10 @@ impl<'a> LowerCtx<'a> {
                     // Handles are explicit outside the verifier fragment. They
                     // have no user-visible declaration body; references through
                     // handle values become unsupported expressions.
+                }
+                sast::PackageItem::Alias(_) => {
+                    // Transparent aliases are erased by HIR and convert_type
+                    // resolves their targets when they appear in signatures.
                 }
                 sast::PackageItem::Binding(decl) => {
                     let (ty, bad_ty) = match &decl.ty {
@@ -733,13 +752,9 @@ impl<'a> LowerCtx<'a> {
                     what: unsupported_detail(self.src, expr.span(), "integer-literal"),
                 },
             },
-            sast::Expr::Decimal { .. } => ExprKind::Unsupported {
-                what: unsupported_detail(self.src, expr.span(), "decimal"),
-            },
+            sast::Expr::Decimal { raw, .. } => ExprKind::Decimal { raw: raw.clone() },
             sast::Expr::Str { value, .. } => ExprKind::Str(value.clone()),
-            sast::Expr::Bytes { .. } => ExprKind::Unsupported {
-                what: unsupported_detail(self.src, expr.span(), "bytes-literal"),
-            },
+            sast::Expr::Bytes { value, .. } => ExprKind::Bytes(value.clone()),
             sast::Expr::Bool { value, .. } => ExprKind::Bool(*value),
             sast::Expr::NoneLit { .. } => ExprKind::Path(vec!["None".to_string()]),
             sast::Expr::Ident { name, .. } => ExprKind::Path(vec![name.clone()]),
@@ -878,17 +893,21 @@ impl<'a> LowerCtx<'a> {
                 },
                 sast::UnOp::Neg => {
                     let inner = self.convert_expr(value);
-                    if let ExprKind::Num(lit) = inner.kind {
+                    if let ExprKind::Num(lit) = &inner.kind {
                         if let Some(neg) = lit.negate() {
                             ExprKind::Num(neg)
                         } else {
                             ExprKind::Un {
                                 op: "-".to_string(),
                                 e: Box::new(Expr {
-                                    kind: ExprKind::Num(lit),
+                                    kind: ExprKind::Num(*lit),
                                     line: inner.line,
                                 }),
                             }
+                        }
+                    } else if let ExprKind::Decimal { raw } = &inner.kind {
+                        ExprKind::Decimal {
+                            raw: format!("-{raw}"),
                         }
                     } else {
                         ExprKind::Un {
@@ -909,6 +928,9 @@ impl<'a> LowerCtx<'a> {
         match pattern {
             sast::Pattern::Wildcard { .. } => Pattern::Wildcard,
             sast::Pattern::NoneLit { .. } => Pattern::NoneLit,
+            sast::Pattern::Literal { value, .. } => {
+                Pattern::Literal(Box::new(self.convert_expr(value)))
+            }
             sast::Pattern::Struct { path, fields, .. } => Pattern::Struct {
                 path: path.clone(),
                 fields: fields

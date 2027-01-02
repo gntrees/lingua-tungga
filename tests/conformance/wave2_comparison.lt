@@ -1,0 +1,45 @@
+wave2_comparison :: package {
+  expect :: use "std"
+
+  compare_sum :: (a: I64, b: I64, c: I64, d: I64) -> Result<Bool, NumError> {
+    a + b > c + d
+  }
+
+  compare_eq :: (a: I64, b: I64) -> Result<Bool, NumError> {
+    a + 1 == b + 1
+  }
+
+  compare_plain :: (a: I64, b: I64) -> Bool {
+    a <= b
+  }
+
+  overflow_u8 :: (n: U8) -> Result<U8, NumError> {
+    n + 1
+  }
+
+  div_zero_u8 :: (n: U8) -> Result<U8, NumError> {
+    n / 0
+  }
+
+  first_error :: () -> Result<Bool, NumError> {
+    overflow_u8(255) == div_zero_u8(1)
+  }
+
+  first_error_text :: () -> Utf8 {
+    match first_error() {
+      Ok(_) => "ok"
+      Err(NumError.Overflow) => "overflow"
+      Err(_) => "other"
+    }
+  }
+
+  comparison_propagation :: test {
+    expect.eq(compare_sum(1, 2, 1, 1), Ok(true))
+    expect.eq(compare_sum(1, 1, 1, 1), Ok(false))
+    expect.eq(compare_eq(2, 2), Ok(true))
+    expect.eq(compare_eq(2, 3), Ok(false))
+    expect.true(compare_plain(1, 2))
+    expect.false(compare_plain(3, 2))
+    expect.eq(first_error_text(), "overflow")
+  }
+}

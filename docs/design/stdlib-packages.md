@@ -195,22 +195,24 @@ is removed. A user package may be named `list`, `map`, `std`, `value`, `json`, e
 | `display` | — | — | `to_string(value)` |
 | `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` on fixed-width integers |
 | `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>`, `from_json_number` |
-| `utf8` | `Utf8` | — | `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `utf8` | `Utf8` | — | `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal`, `parse`, `parse_bool` |
 | `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
 | `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
 | `utf32` | `Utf32` | — | `len`, `get`, `slice`, `chars` |
 | `bytes` | `Bytes` | — | `empty`, `from_utf8`, `from_ascii`, `from_utf16_le`, `from_utf16_be`, `from_utf32_le`, `from_utf32_be`, `to_utf8`, `to_ascii`, `to_utf16_le`, `to_utf16_be`, `to_utf32_le`, `to_utf32_be`, `len`, `get`, `slice`, `concat`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
+| `hex` | — | — | `encode`, `decode` |
+| `base64` | — | — | `encode`, `decode` |
 | `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join` |
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `dict` | `Dict<V>` | `Dict<V>` | `empty`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
 | `array` | `T[N]` (core syntax) | — | `len`, `get` |
-| `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
-| `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
+| `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then`, `ok_or`, `filter`, `or_else` |
+| `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then`, `or_else`, `unwrap_or_else` |
 | `eq` | — | — | `eq`, `ne` |
 | `ord` | — | `Ordering` | `cmp`, `lt`, `le`, `gt`, `ge` |
 | `json` | — | `Value`, `JsonNumber` | `parse`, `stringify`, `pretty`, `number` |
-| `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains` (valid only in tests) |
+| `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains`, `some`, `none`, `ok`, `err` (valid only in tests) |
 
 ### 5.2 Type ownership after dissolving `value`
 

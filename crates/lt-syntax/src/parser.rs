@@ -573,6 +573,83 @@ impl<'a> Parser<'a> {
         self.procedure_decl_follows_at(self.pos)
     }
 
+    /// Distinguish a procedure declaration with a body/contract from a Type
+    /// alias whose target is a function type: `Name :: () -> Ret { ... }` vs
+    /// `Name :: (A) -> Ret`.
+    fn procedure_with_body_follows(&self) -> bool {
+        let Some(close) = self.matching_delimiters.get(self.pos).copied().flatten() else {
+            return false;
+        };
+        let Some(next) = self.tokens.get(close + 1) else {
+            return false;
+        };
+        if same_kind(&next.kind, &TokenKind::LBrace) {
+            return true;
+        }
+        if matches!(
+            &next.kind,
+            TokenKind::Ident(word)
+                if matches!(
+                    word.as_str(),
+                    "requires" | "ensures" | "assume" | "decreases"
+                )
+        ) {
+            return true;
+        }
+        if !same_kind(&next.kind, &TokenKind::Arrow) {
+            return false;
+        }
+        let signature_line = next.line;
+        let mut index = close + 2;
+        while let Some(token) = self.tokens.get(index) {
+            if same_kind(&token.kind, &TokenKind::LBrace) {
+                return true;
+            }
+            if token.line > signature_line {
+                return matches!(
+                    &token.kind,
+                    TokenKind::Ident(word)
+                        if matches!(
+                            word.as_str(),
+                            "requires" | "ensures" | "assume" | "decreases"
+                        )
+                );
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Whether the tokens after an uppercase-only LHS look like a type alias
+    /// target rather than a binding initializer. A single uppercase type name
+    /// (including fixed-width integers such as `U64`) or a function type can
+    /// never be a bare value expression, while `Color.Red` and `User(...)` are
+    /// valid expression forms and stay bindings.
+    fn uppercase_alias_target_follows(&self) -> bool {
+        match &self.peek().kind {
+            TokenKind::Ident(target) => {
+                let starts_upper = target
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_uppercase());
+                let builtin_upper = matches!(
+                    target.as_str(),
+                    "U8" | "U16" | "U32" | "U64" | "U128" | "I8" | "I16" | "I32" | "I64" | "I128"
+                );
+                let type_like = starts_upper
+                    && (target.chars().any(|ch| ch.is_ascii_lowercase()) || builtin_upper);
+                type_like && !matches!(self.peek_at(1).kind, TokenKind::Dot | TokenKind::LParen)
+            }
+            TokenKind::LParen => {
+                !self.procedure_with_body_follows()
+                    && self
+                        .token_after_matching_paren()
+                        .is_some_and(|token| same_kind(&token.kind, &TokenKind::Arrow))
+            }
+            _ => false,
+        }
+    }
+
     fn procedure_decl_follows_at(&self, paren_index: usize) -> bool {
         let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
             return false;
@@ -1359,6 +1436,7 @@ impl<'a> Parser<'a> {
             PackageItem::Fn(decl) => decl.is_export,
             PackageItem::Binding(decl) => decl.is_export,
             PackageItem::Refine(decl) => decl.is_export,
+            PackageItem::Alias(decl) => decl.is_export,
             PackageItem::VerifyModel(decl) => decl.is_export,
             PackageItem::Test(_) => false,
         }) || imports
@@ -1417,6 +1495,10 @@ impl<'a> Parser<'a> {
                             found = true;
                         }
                         PackageItem::Refine(decl) if decl.name == exposed.name => {
+                            decl.is_export = true;
+                            found = true;
+                        }
+                        PackageItem::Alias(decl) if decl.name == exposed.name => {
                             decl.is_export = true;
                             found = true;
                         }
@@ -2071,6 +2153,74 @@ impl<'a> Parser<'a> {
         {
             self.reject_nested_package();
             return None;
+        }
+
+        // `Name [<Generics>] :: Type`: a transparent type alias. The LHS naming
+        // rule (PascalCase with at least one lowercase letter) keeps this
+        // unambiguous against UPPER_SNAKE_CASE bindings whose initializer is a
+        // bare identifier.
+        let alias_target_start = match &self.peek().kind {
+            TokenKind::Ident(_) => !is_contextual_word(&self.peek().kind, "handle"),
+            TokenKind::LParen => !self.procedure_with_body_follows(),
+            _ => false,
+        };
+        let alias_name_pascal = name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_uppercase())
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+        let alias_name_has_lowercase = name.chars().any(|ch| ch.is_ascii_lowercase());
+        let alias_candidate = alias_name_pascal && alias_name_has_lowercase && alias_target_start;
+        let uppercase_alias_attempt =
+            alias_name_pascal && !alias_name_has_lowercase && self.uppercase_alias_target_follows();
+        if alias_candidate || uppercase_alias_attempt {
+            if uppercase_alias_attempt {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    format!(
+                        "type alias `{name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names like `{name}` are reserved for `UPPER_SNAKE_CASE` bindings"
+                    ),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
+            if is_abi {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "`api abi` does not apply to type aliases: aliases are transparent and erased, so they have no ABI identity".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            } else if api_explicit {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "`api` does not apply to type aliases: aliases are transparent and erased; mark the underlying type `api` instead".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            let target = self.parse_type()?;
+            return Some(PackageItem::Alias(TypeAliasDecl {
+                is_export,
+                name,
+                generics,
+                target,
+                span: Span::new(start, self.last_end),
+            }));
         }
 
         if self.at(&TokenKind::Struct) {
@@ -3822,6 +3972,85 @@ impl<'a> Parser<'a> {
             TokenKind::NoneKw => {
                 self.bump();
                 Some(Pattern::NoneLit { span: token.span })
+            }
+            TokenKind::True | TokenKind::False => {
+                let value = matches!(token.kind, TokenKind::True);
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Bool {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Int => {
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Int {
+                        raw: token.span.text(self.src).to_string(),
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Decimal => {
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Decimal {
+                        raw: token.span.text(self.src).to_string(),
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Str(ref value) => {
+                let value = value.clone();
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Str {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Bytes(ref value) => {
+                let value = value.clone();
+                self.bump();
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Bytes {
+                        value,
+                        span: token.span,
+                    }),
+                    span: token.span,
+                })
+            }
+            TokenKind::Minus
+                if matches!(self.peek_at(1).kind, TokenKind::Int | TokenKind::Decimal)
+                    && self.peek_at(1).line == token.line =>
+            {
+                self.bump();
+                let literal = self.bump();
+                let inner = match literal.kind {
+                    TokenKind::Int => Expr::Int {
+                        raw: literal.span.text(self.src).to_string(),
+                        span: literal.span,
+                    },
+                    _ => Expr::Decimal {
+                        raw: literal.span.text(self.src).to_string(),
+                        span: literal.span,
+                    },
+                };
+                let span = Span::new(token.span.start, literal.span.end);
+                Some(Pattern::Literal {
+                    value: Box::new(Expr::Unary {
+                        op: UnOp::Neg,
+                        value: Box::new(inner),
+                        span,
+                    }),
+                    span,
+                })
             }
             ref kind if is_soft_name_token(kind) => {
                 let (name, _) = self.expect_soft_name("in a pattern")?;

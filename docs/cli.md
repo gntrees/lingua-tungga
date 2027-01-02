@@ -181,9 +181,10 @@ Private items are callable. `pkg.fn` works for a receiver function when exactly
 one function with that name exists; `pkg.Type.fn` selects the receiver function
 by its first parameter type. Ambiguous selectors exit `2` and list candidate
 signatures. Generic functions, function-typed parameters/returns, and handles
-are rejected with a clear error. The interpreter additionally rejects types it
-cannot represent (`Decimal`, `Bytes`, `JsonNumber`) with a clear error; use the
-host backend for those types.
+are rejected with a clear error. The pure interpreter represents and evaluates
+`Decimal<S, W>`, `Bytes`, and `JsonNumber` values end to end, including
+`decimal.*`, `bytes.*`, `json.*`, `utf8.parse_decimal`, and `hex`/`base64`;
+`lt call` accepts and returns them through the canonical JSON wire contract.
 
 Flags:
 
@@ -218,11 +219,12 @@ arrays in typed order for maps, arrays for fixed-size arrays and sets, and
 (nested `Option` or a no-result representation). The host backend validates and canonicalizes
 arguments on the Rust side before creating any temporary directory, running
 providers, or invoking the toolchain, so argument errors exit `2` without side
-effects. Default output is the interpreter's `pretty(val)` when the return type
-is representable in the interpreter value model; host-only types (`Decimal`,
-`Bytes`, `JsonNumber`, etc.) print canonical JSON instead. `--json` always
-prints canonical JSON. Diagnostics go to stderr; stdout carries only the
-result.
+effects. Default non-`--json` output uses the language structural `Display` format for
+every value, including host-only `Decimal` (for example `1.50`), `Bytes` (for
+example `Bytes(0, 1, 255)`), and `JsonNumber` (its exact lexeme). `--json`
+always prints canonical JSON (`Decimal` as a canonical string, `Bytes` as a
+byte-integer array, `JsonNumber` as its raw JSON number). Diagnostics go to
+stderr; stdout carries only the result.
 
 Host backend (`--target`): the temporary build directory lives under
 `std::env::temp_dir()` (normally `/tmp`; `$TMPDIR` on Unix) with a name of the

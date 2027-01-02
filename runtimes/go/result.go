@@ -51,3 +51,18 @@ func ResAndThen[T any, U any, E any](value Variant, f func(T) Variant) Variant {
 
 // compareItems orders collections lexicographically, so they do not fall back
 // to display-string comparison inside Cmp.
+
+
+func ResOrElse[T any, E any, F any](value Variant, f func(E) Variant) Variant {
+	if value.Tag == "ok" {
+		return Ok(value.Values[0].(T))
+	}
+	return f(value.Values[0].(E))
+}
+
+func ResUnwrapOrElse[T any, E any](value Variant, f func(E) T) T {
+	if value.Tag == "ok" {
+		return value.Values[0].(T)
+	}
+	return f(value.Values[0].(E))
+}

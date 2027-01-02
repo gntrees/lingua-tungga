@@ -1,0 +1,14 @@
+wave2_expect_predicates :: package {
+  expect :: use "std"
+
+  expect_shapes :: test {
+    some_val: Option<I64> :: Some(3)
+    none_val: Option<I64> :: None
+    ok_val: Result<I64, Utf8> :: Ok(4)
+    err_val: Result<I64, Utf8> :: Err("bad")
+    expect.some(some_val)
+    expect.none(none_val)
+    expect.ok(ok_val)
+    expect.err(err_val)
+  }
+}

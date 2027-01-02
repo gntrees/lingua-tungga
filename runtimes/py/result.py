@@ -86,4 +86,16 @@ def res_and_then(value: Res[T, E], f: Callable[[T], Res[U, E]]) -> Res[U, E]:
         else Err(cast(E, value.values[0]))
     )
 
-__all__ = ['Err', 'Ok', 'Res', 'res_and_then', 'res_is_err', 'res_is_ok', 'res_map', 'res_map_err', 'res_unwrap', 'res_unwrap_or']
+__all__ = ['Err', 'Ok', 'Res', 'res_and_then', 'res_is_err', 'res_is_ok', 'res_map', 'res_map_err', 'res_or_else', 'res_unwrap', 'res_unwrap_or', 'res_unwrap_or_else']
+
+
+def res_or_else(value: Res[T, E], f: Callable[[E], Res[T, F]]) -> Res[T, F]:
+    if value.tag == "ok":
+        return Ok(cast(T, value.values[0]))
+    return f(cast(E, value.values[0]))
+
+
+def res_unwrap_or_else(value: Res[T, E], f: Callable[[E], T]) -> T:
+    if value.tag == "ok":
+        return cast(T, value.values[0])
+    return f(cast(E, value.values[0]))

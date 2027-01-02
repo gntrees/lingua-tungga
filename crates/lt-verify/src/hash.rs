@@ -166,6 +166,18 @@ fn put_expr(out: &mut String, e: &Expr) {
             out.push_str(&v.to_string());
             out.push(')');
         }
+        ExprKind::Decimal { raw } => {
+            out.push_str("(decimal ");
+            out.push_str(&quote(raw));
+            out.push(')');
+        }
+        ExprKind::Bytes(bytes) => {
+            out.push_str("(bytes ");
+            for b in bytes {
+                out.push_str(&format!("{b},"));
+            }
+            out.push(')');
+        }
         ExprKind::Bool(b) => {
             out.push_str("(bool ");
             out.push_str(if *b { "true" } else { "false" });
@@ -359,6 +371,11 @@ fn put_pattern(out: &mut String, pattern: &Pattern) {
     match pattern {
         Pattern::Wildcard => out.push_str("(p-wild)"),
         Pattern::NoneLit => out.push_str("(p-none)"),
+        Pattern::Literal(expr) => {
+            out.push_str("(p-lit ");
+            put_expr(out, expr);
+            out.push(')');
+        }
         Pattern::Struct { path, fields } => {
             out.push_str("(p-struct (");
             for (i, p) in path.iter().enumerate() {
@@ -664,6 +681,8 @@ fn put_loop_ghosts_expr(e: &Expr, out: &mut String, next_loop: &mut usize) {
             }
         }
         ExprKind::Num(_)
+        | ExprKind::Decimal { .. }
+        | ExprKind::Bytes(_)
         | ExprKind::Bool(_)
         | ExprKind::Str(_)
         | ExprKind::Path(_)

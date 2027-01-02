@@ -140,6 +140,28 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Resu
     if name == "Bool" {
         return Ok(bool_(rng.next() < 0.5));
     }
+    if name == "Decimal" {
+        let (scale, width) = ty.decimal.unwrap_or((2, lt_hir::DecimalWidth::I128));
+        let edges: &[i128] = &[-100, -1, 0, 1, 15, 50, 123, 1234];
+        let coef = if rng.next() < 0.7 {
+            *pick(rng, edges)
+        } else {
+            (rng.next() * 201.0).floor() as i128 - 100
+        };
+        let coef = match width {
+            lt_hir::DecimalWidth::I64 => coef.clamp(i64::MIN as i128, i64::MAX as i128),
+            lt_hir::DecimalWidth::I128 => coef,
+        };
+        return Ok(Val::Decimal { coef, scale, width });
+    }
+    if name == "Bytes" {
+        let opts: &[&[u8]] = &[&[], &[0], &[0, 1, 255], b"hi", &[0xc0, 0xff, 0x10]];
+        return Ok(Val::Bytes(pick(rng, opts).to_vec()));
+    }
+    if name == "JsonNumber" {
+        let opts = ["0", "1", "-1", "1.50", "-0", "1e2", "3.14"];
+        return Ok(Val::JsonNumber(pick(rng, &opts).to_string()));
+    }
     if name == "NumError" {
         let variant = if rng.next() < 0.5 {
             "Overflow"
@@ -358,6 +380,59 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
         Val::Bool(b) => {
             if *b {
                 vec![bool_(false)]
+            } else {
+                vec![]
+            }
+        }
+        Val::Decimal { coef, scale, width } => {
+            let mut out = Vec::new();
+            if *coef != 0 {
+                out.push(Val::Decimal {
+                    coef: 0,
+                    scale: *scale,
+                    width: *width,
+                });
+                out.push(Val::Decimal {
+                    coef: coef / 2,
+                    scale: *scale,
+                    width: *width,
+                });
+                if *coef > 1 {
+                    out.push(Val::Decimal {
+                        coef: coef - 1,
+                        scale: *scale,
+                        width: *width,
+                    });
+                } else if *coef < -1 {
+                    out.push(Val::Decimal {
+                        coef: coef + 1,
+                        scale: *scale,
+                        width: *width,
+                    });
+                }
+            }
+            out
+        }
+        Val::Bytes(bytes) => {
+            let mut out = Vec::new();
+            if !bytes.is_empty() {
+                out.push(Val::Bytes(Vec::new()));
+                if bytes.len() > 1 {
+                    out.push(Val::Bytes(bytes[..bytes.len() - 1].to_vec()));
+                }
+                for i in 0..bytes.len() {
+                    if bytes[i] != 0 {
+                        let mut next = bytes.clone();
+                        next[i] = 0;
+                        out.push(Val::Bytes(next));
+                    }
+                }
+            }
+            out
+        }
+        Val::JsonNumber(raw) => {
+            if raw != "0" {
+                vec![Val::JsonNumber("0".to_string())]
             } else {
                 vec![]
             }

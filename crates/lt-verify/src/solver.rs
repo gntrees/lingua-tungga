@@ -935,10 +935,7 @@ fn eval_spec_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<
     eval_bool(e, env, ctx, &mut mode)
 }
 
-fn is_unimplemented_builtin_call(pkg: &Package, parts: &[String]) -> bool {
-    if crate::runtime::is_unsupported_wave1_module_call(pkg, parts) {
-        return true;
-    }
+fn is_unimplemented_builtin_call(parts: &[String]) -> bool {
     if parts.len() < 2 {
         return false;
     }
@@ -1097,9 +1094,6 @@ fn eval_method_sym(
     ctx: &mut SymCtx,
     mode: &mut EvalMode,
 ) -> UR<SV> {
-    if crate::runtime::is_unsupported_wave1_method(method) {
-        return Err(Unknown::new("unsupported-construct"));
-    }
     for a in args {
         eval_sym(&a.e, env, ctx, mode)?;
     }
@@ -1118,7 +1112,8 @@ fn eval_method_sym(
             }
             _ => Err(Unknown::new("unsupported-construct")),
         },
-        _ => Err(Unknown::owned(format!("unknown_fn:{}", method))),
+        "len" => Err(Unknown::new("solver-incomplete")),
+        _ => Err(Unknown::new("unsupported-construct")),
     }
 }
 
@@ -1133,6 +1128,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             Some(n) => Ok(sv_num(lin_num_i128(n))),
             None => Err(Unknown::new("literal_out_of_range")),
         },
+        ExprKind::Decimal { .. } | ExprKind::Bytes(_) => Err(Unknown::new("unsupported-construct")),
         ExprKind::Bool(v) => Ok(sv_bool(f_const(*v))),
         ExprKind::Str(_) => Err(Unknown::new("unsupported: string")),
         ExprKind::Path(parts) => {
@@ -1319,9 +1315,6 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         }
         ExprKind::Call { callee, args } => {
             if let ExprKind::Field { base, name } = &callee.kind {
-                if crate::runtime::is_unsupported_wave1_method(name) {
-                    return Err(Unknown::new("unsupported-construct"));
-                }
                 let base_val = eval_sym(base, env, ctx, mode)?;
                 return eval_method_sym(base_val, name, args, env, ctx, mode);
             }
@@ -1334,9 +1327,6 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 && (env.contains_key(&parts[0]) || ctx.pkg.find_binding_owner(&parts[0]).is_some())
             {
                 let method = parts.last().unwrap().as_str();
-                if crate::runtime::is_unsupported_wave1_method(method) {
-                    return Err(Unknown::new("unsupported-construct"));
-                }
                 let base_expr = Expr {
                     kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                     line: e.line,
@@ -1495,7 +1485,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             let (owner, fn_decl) = match ctx.pkg.find_fn_owner(&name) {
                 Some((owner, f)) => (owner, f.clone()),
                 None => {
-                    if is_unimplemented_builtin_call(ctx.pkg, parts) {
+                    if is_unimplemented_builtin_call(parts) {
                         return Err(Unknown::new("unsupported-construct"));
                     }
                     return Err(Unknown::owned(format!("unknown_fn:{}", name)));
@@ -1715,6 +1705,7 @@ fn match_pattern_sym(
 ) -> UR<F> {
     match pattern {
         Pattern::Wildcard => Ok(f_const(true)),
+        Pattern::Literal(_) => Err(Unknown::new("unsupported-construct")),
         Pattern::NoneLit => match value {
             SV::Option { some, .. } => Ok(f_not(some.clone())),
             SV::Enum { ty, variant, .. } if ty == "Option" => Ok(f_const(variant == "None")),

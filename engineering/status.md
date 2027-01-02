@@ -4,8 +4,15 @@ Current state and work order for Lingua Tungga. Historical plans and decision
 ledgers live in [`engineering/archive/`](archive/); the language specification is
 [`docs/spec.md`](../docs/spec.md).
 
-## Snapshot (2027-01-01, 0.20.0)
+## Snapshot (2027-01-02, 0.20.0 plus Wave 2 unreleased)
 
+- **Wave 2** is implemented on the integration branch: transparent erased
+  **Type alias** declarations, literal `match` patterns, comparison
+  auto-propagation for numeric `Result` operands, `hex`/`base64`, Option/Result
+  combinators, contextual `utf8.parse`/`utf8.parse_bool`, extra `expect` shape
+  predicates, host-only `Decimal`/`Bytes`/`JsonNumber` values in `lt call` and
+  pure-LT config overlays, and shared-catalog verification helper/host-value
+  parity across the verifier interpreter and five target harness generators.
 - `0.20.0` is the release baseline: breaking v6 **Exposure**/**Use
   declaration**/RHS contract modifiers, **Project profile**s with **Config
   overlay**s and `lt.lock` v3, `lt run` project scripts, `lt call` (interpreter

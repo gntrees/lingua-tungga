@@ -17,6 +17,7 @@
 //! solver, harnesses, and CLI stay in their owning crates.
 
 pub mod codec;
+pub mod host;
 pub mod int;
 pub mod ir_interp;
 pub mod json;

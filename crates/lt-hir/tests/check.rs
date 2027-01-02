@@ -3295,7 +3295,7 @@ expose { f }
     assert_has(
         &wrong_error,
         "dec_bad_result.lt",
-        "Result operand must be handled",
+        "expected `Bool` as the function result, found `Result<Bool, NumError>`",
     );
 
     let wrong_round = one(
@@ -3424,8 +3424,11 @@ expose { f }
 
 #[test]
 fn result_operands_are_rejected_in_comparisons() {
-    let cases = [
-        ("cmp_eq", "f :: () -> Bool { (1 + 2) == (2 + 1) }\n\nexpose { f }\n"),
+    let operator_cases = [
+        (
+            "cmp_eq",
+            "f :: () -> Bool { (1 + 2) == (2 + 1) }\n\nexpose { f }\n",
+        ),
         (
             "cmp_ne",
             "f :: (a: I64, b: I64) -> Bool { (a + b) != 0 }\n\nexpose { f }\n",
@@ -3434,6 +3437,16 @@ fn result_operands_are_rejected_in_comparisons() {
             "cmp_lt",
             "f :: (a: I64, b: I64) -> Bool { (a + b) < b }\n\nexpose { f }\n",
         ),
+    ];
+    for (name, body) in operator_cases {
+        let files = one(name, body);
+        assert_has(
+            &files,
+            &format!("{name}.lt"),
+            "expected `Bool` as the function result, found `Result<Bool, NumError>`",
+        );
+    }
+    let explicit_cases = [
         (
             "eq_eq",
             "f :: (r: Result<I64, NumError>, p: I64) -> Bool { eq.eq(r, p) }\n\nexpose { f }\n",
@@ -3459,13 +3472,11 @@ fn result_operands_are_rejected_in_comparisons() {
             "f :: (r: Result<I64, NumError>) -> Bool { ord.ge(r, 1.5) }\n\nexpose { f }\n",
         ),
     ];
-    for (name, body) in cases {
+    for (name, body) in explicit_cases {
         let prefix = if body.contains("ord.") {
             "ord { Ordering } :: use \"std\"\n\n"
-        } else if body.contains("eq.") {
-            "eq :: use \"std\"\n\n"
         } else {
-            ""
+            "eq :: use \"std\"\n\n"
         };
         let files = one(name, &format!("{prefix}{body}"));
         assert_has(
@@ -5586,5 +5597,603 @@ Bad :: struct {
         &one("radix_scale", too_large),
         "radix_scale.lt",
         "scale must be an integer in 0..=28",
+    );
+}
+
+#[test]
+fn type_alias_is_transparent_and_generic_arity_is_checked() {
+    let body = r#"
+list { List } :: use "std"
+
+Name :: Utf8
+Rows<T> :: List<T>
+
+make :: (s: Utf8) -> Name {
+  s
+}
+
+read :: (rows: Rows<I64>) -> List<I64> {
+  rows
+}
+
+expose { Name, Rows, make, read }
+"#;
+    assert_ok(&one("alias_basic", body), "alias_basic.lt");
+
+    let bad_arity = r#"
+list { List } :: use "std"
+
+Rows<T> :: List<T>
+
+f :: (rows: Rows<I64, I64>) -> List<I64> {
+  rows
+}
+
+expose { Rows, f }
+"#;
+    assert_has(
+        &one("alias_arity", bad_arity),
+        "alias_arity.lt",
+        "expects 1 type argument",
+    );
+}
+
+#[test]
+fn type_alias_names_require_pascal_case_with_lowercase() {
+    assert_has(
+        &one("alias_url", "URL :: Utf8\nexpose { URL }"),
+        "alias_url.lt",
+        "type alias `URL` must be `PascalCase` with at least one lowercase letter",
+    );
+    assert_has(
+        &one("alias_id", "ID :: U64\nexpose { ID }"),
+        "alias_id.lt",
+        "type alias `ID` must be `PascalCase` with at least one lowercase letter",
+    );
+
+    let bindings = r#"
+LIMIT :: 10
+MAX_AMOUNT :: LIMIT
+
+expose { LIMIT, MAX_AMOUNT }
+"#;
+    assert_ok(
+        &one("alias_binding_disambiguation", bindings),
+        "alias_binding_disambiguation.lt",
+    );
+}
+
+#[test]
+fn type_alias_cycles_are_rejected() {
+    let direct = r#"
+Loop :: Loop
+expose { Loop }
+"#;
+    assert_has(
+        &one("alias_direct_cycle", direct),
+        "alias_direct_cycle.lt",
+        "recursive",
+    );
+
+    let indirect = r#"
+AliasA :: AliasB
+AliasB :: AliasA
+expose { AliasA, AliasB }
+"#;
+    assert_has(
+        &one("alias_indirect_cycle", indirect),
+        "alias_indirect_cycle.lt",
+        "recursive",
+    );
+}
+
+#[test]
+fn type_alias_cycles_across_packages_are_rejected() {
+    let a = file(
+        "b :: use",
+        "a",
+        "AliasA :: b.AliasB\nshow :: (x: AliasA) -> AliasA { x }\nexpose { AliasA, show }",
+    );
+    let b = file(
+        "a { AliasA } :: use",
+        "b",
+        "AliasB :: a.AliasA\nexpose { AliasB }",
+    );
+    assert_has(&[("a.lt", a), ("b.lt", b)], "a.lt", "cycle");
+}
+
+#[test]
+fn type_alias_follows_exposure_and_re_exposure() {
+    let private = [
+        ("a.lt", pkg("a", "Secret :: Utf8")),
+        (
+            "b.lt",
+            file(
+                "a { Secret } :: use",
+                "b",
+                "read :: (s: Secret) -> Secret { s }\nexpose { read }",
+            ),
+        ),
+    ];
+    assert_has(&private, "b.lt", "private to package");
+
+    let exported = [
+        ("a.lt", pkg("a", "Name :: Utf8\nexpose { Name }")),
+        (
+            "b.lt",
+            file(
+                "a { Name } :: use",
+                "b",
+                "read :: (s: Name) -> Utf8 { s }\nexpose { Name, read }",
+            ),
+        ),
+        (
+            "c.lt",
+            file(
+                "b { Name } :: use",
+                "c",
+                "keep :: (s: Name) -> Name { s }\nexpose { keep }",
+            ),
+        ),
+    ];
+    assert_ok(&exported, "c.lt");
+}
+
+#[test]
+fn literal_pattern_bool_exhaustiveness_and_guards() {
+    let ok = r#"
+label :: (b: Bool) -> Utf8 {
+  match b {
+    true => "yes"
+    false => "no"
+  }
+}
+
+expose { label }
+"#;
+    assert_ok(&one("lit_bool_ok", ok), "lit_bool_ok.lt");
+
+    let missing = r#"
+label :: (b: Bool) -> Utf8 {
+  match b {
+    true => "yes"
+  }
+}
+
+expose { label }
+"#;
+    assert_has(
+        &one("lit_bool_missing", missing),
+        "lit_bool_missing.lt",
+        "not exhaustive",
+    );
+
+    let guarded = r#"
+label :: (b: Bool, flag: Bool) -> Utf8 {
+  match b {
+    true if flag => "yes"
+    false => "no"
+  }
+}
+
+expose { label }
+"#;
+    assert_has(
+        &one("lit_bool_guarded", guarded),
+        "lit_bool_guarded.lt",
+        "not exhaustive",
+    );
+}
+
+#[test]
+fn literal_patterns_are_contextually_typed_and_checked() {
+    let ok = r#"
+pick :: (n: I8) -> Utf8 {
+  match n {
+    -128 => "min"
+    -1 => "neg"
+    0 => "zero"
+    127 => "max"
+    _ => "other"
+  }
+}
+
+money :: (d: Decimal<2, I64>) -> Utf8 {
+  match d {
+    1.50 => "one-fifty"
+    -0.25 => "neg"
+    _ => "other"
+  }
+}
+
+bytes_kind :: (b: Bytes) -> Utf8 {
+  match b {
+    b"\x00\xff" => "magic"
+    _ => "other"
+  }
+}
+
+text_kind :: (s: Utf8) -> Utf8 {
+  match s {
+    "hello" => "greeting"
+    _ => "other"
+  }
+}
+
+expose { pick, money, bytes_kind, text_kind }
+"#;
+    assert_ok(&one("lit_typed_ok", ok), "lit_typed_ok.lt");
+
+    let out_of_range = r#"
+pick :: (n: U8) -> Utf8 {
+  match n {
+    256 => "bad"
+    _ => "ok"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_range", out_of_range),
+        "lit_range.lt",
+        "does not fit in `U8`",
+    );
+
+    let mismatch = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    "text" => "bad"
+    _ => "ok"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_mismatch", mismatch),
+        "lit_mismatch.lt",
+        "cannot match",
+    );
+
+    let decimal_scale = r#"
+money :: (d: Decimal<2, I64>) -> Utf8 {
+  match d {
+    1.505 => "bad"
+    _ => "ok"
+  }
+}
+
+expose { money }
+"#;
+    assert_has(
+        &one("lit_decimal_scale", decimal_scale),
+        "lit_decimal_scale.lt",
+        "scale",
+    );
+}
+
+#[test]
+fn literal_patterns_reject_duplicates_and_unreachable_arms() {
+    let duplicate = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    1 => "one"
+    1 => "uno"
+    _ => "other"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_duplicate", duplicate),
+        "lit_duplicate.lt",
+        "duplicate literal pattern",
+    );
+
+    let unreachable = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    _ => "other"
+    1 => "one"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_unreachable", unreachable),
+        "lit_unreachable.lt",
+        "unreachable",
+    );
+
+    let or_duplicate = r#"
+pick :: (n: I64) -> Utf8 {
+  match n {
+    1 | 1 => "one"
+    _ => "other"
+  }
+}
+
+expose { pick }
+"#;
+    assert_has(
+        &one("lit_or_duplicate", or_duplicate),
+        "lit_or_duplicate.lt",
+        "duplicate literal pattern",
+    );
+}
+
+#[test]
+fn comparison_auto_propagates_num_error_results() {
+    let ok = r#"
+compare_sum :: (a: I64, b: I64, c: I64, d: I64) -> Result<Bool, NumError> {
+  a + b > c + d
+}
+
+same :: (a: I64, b: I64) -> Result<Bool, NumError> {
+  a + 1 == b + 1
+}
+
+plain :: (a: I64, b: I64) -> Bool {
+  a < b
+}
+
+expose { compare_sum, same, plain }
+"#;
+    assert_ok(&one("cmp_prop_ok", ok), "cmp_prop_ok.lt");
+
+    let logic = r#"
+bad :: (a: I64, b: I64) -> Bool {
+  a + b > 0 && true
+}
+
+expose { bad }
+"#;
+    assert_has(&one("cmp_logic", logic), "cmp_logic.lt", "Bool");
+
+    let arbitrary = r#"
+fail :: () -> Result<I64, Utf8> {
+  Err("no")
+}
+
+check :: () -> Bool {
+  fail() == 1
+}
+
+expose { fail, check }
+"#;
+    assert_has(
+        &one("cmp_arbitrary", arbitrary),
+        "cmp_arbitrary.lt",
+        "Result operand must be handled",
+    );
+}
+
+#[test]
+fn wave2_helpers_require_use_and_check_context() {
+    let ok = r#"
+utf8, option, result, hex, base64, expect :: use "std"
+
+parse_i8 :: (s: Utf8) -> Option<I8> {
+  utf8.parse(s)
+}
+
+parse_u8 :: (s: Utf8) -> Option<U8> {
+  s.parse()
+}
+
+parse_bool :: (s: Utf8) -> Option<Bool> {
+  utf8.parse_bool(s)
+}
+
+hex_enc :: (b: Bytes) -> Utf8 {
+  hex.encode(b)
+}
+
+hex_dec :: (s: Utf8) -> Option<Bytes> {
+  hex.decode(s)
+}
+
+b64_enc :: (b: Bytes) -> Utf8 {
+  base64.encode(b)
+}
+
+b64_dec :: (s: Utf8) -> Option<Bytes> {
+  base64.decode(s)
+}
+
+opt_chain :: (o: Option<I64>) -> Result<I64, Utf8> {
+  o.filter((x) => x > 0).ok_or("bad")
+}
+
+opt_lazy :: (o: Option<I64>) -> Option<I64> {
+  o.or_else(() => Some(1))
+}
+
+res_chain :: (r: Result<I64, Utf8>) -> I64 {
+  r.or_else((e) => Err("bad")).unwrap_or_else((e) => 0)
+}
+
+expect_shapes :: test {
+  o: Option<I64> :: Some(1)
+  r: Result<I64, Utf8> :: Ok(2)
+  expect.some(o)
+  expect.ok(r)
+}
+
+expose { parse_i8, parse_u8, opt_chain, res_chain }
+"#;
+    assert_ok(&one("wave2_helpers", ok), "wave2_helpers.lt");
+
+    let missing_context = r#"
+utf8 :: use "std"
+
+bad :: (s: Utf8) -> I64 {
+  match utf8.parse(s) {
+    _ => 0
+  }
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("parse_no_context", missing_context),
+        "parse_no_context.lt",
+        "`Utf8.parse` needs a contextual fixed-width integer",
+    );
+
+    let expect_outside = r#"
+expect :: use "std"
+
+bad :: () -> I64 {
+  expect.some(Some(1))
+  0
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("expect_shape_outside", expect_outside),
+        "expect_shape_outside.lt",
+        "only available inside",
+    );
+
+    let wrong_shape = r#"
+expect :: use "std"
+
+bad :: test {
+  expect.some(42)
+}
+"#;
+    assert_has(
+        &one("expect_shape_wrong", wrong_shape),
+        "expect_shape_wrong.lt",
+        "needs an `Option` value",
+    );
+}
+
+#[test]
+fn receiver_sugar_hex_base64_resolves_single_import_and_rejects_ambiguity() {
+    let hex_only = r#"
+expect, hex as h :: use "std"
+
+roundtrip :: test {
+  expect.eq(b"\x00\xff".encode(), "00ff")
+  expect.eq("00FF".decode(), Some(b"\x00\xff"))
+  expect.eq("0".decode(), None)
+}
+"#;
+    assert_ok(&one("hex_receiver_only", hex_only), "hex_receiver_only.lt");
+
+    let base64_only = r#"
+expect, base64 { encode, decode } :: use "std"
+
+roundtrip :: test {
+  expect.eq(b"foobar".encode(), "Zm9vYmFy")
+  expect.eq("Zm9vYmFy".decode(), Some(b"foobar"))
+  expect.eq("Zg=".decode(), None)
+}
+"#;
+    assert_ok(
+        &one("base64_receiver_only", base64_only),
+        "base64_receiver_only.lt",
+    );
+
+    let no_import = r#"
+f :: (b: Bytes) -> Utf8 {
+  b.encode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("hex_receiver_missing", no_import),
+        "hex_receiver_missing.lt",
+        "add `hex :: use \"std\"` or `base64 :: use \"std\"` to this package",
+    );
+
+    let no_import_decode = r#"
+f :: (s: Utf8) -> Option<Bytes> {
+  s.decode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("base64_receiver_missing", no_import_decode),
+        "base64_receiver_missing.lt",
+        "add `hex :: use \"std\"` or `base64 :: use \"std\"` to this package",
+    );
+
+    let ambiguous = r#"
+hex, base64 :: use "std"
+
+f :: (b: Bytes) -> Utf8 {
+  b.encode()
+}
+
+expose { f }
+"#;
+    let messages = run(
+        &one("hex_base64_ambiguous", ambiguous),
+        "hex_base64_ambiguous.lt",
+    );
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("ambiguous")
+                && message.contains("`hex`")
+                && message.contains("`base64`")
+        }),
+        "expected ambiguity diagnostic naming both packages, got {messages:#?}"
+    );
+
+    let ambiguous_decode = r#"
+hex, base64 :: use "std"
+
+f :: (s: Utf8) -> Option<Bytes> {
+  s.decode()
+}
+
+expose { f }
+"#;
+    assert_has(
+        &one("hex_base64_ambiguous_decode", ambiguous_decode),
+        "hex_base64_ambiguous_decode.lt",
+        "ambiguous",
+    );
+}
+
+#[test]
+fn or_else_rejects_mismatched_payload_types() {
+    let option_bad = r#"
+option :: use "std"
+
+bad :: () -> Option<I64> {
+  Some(1).or_else(() => Some("x"))
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("or_else_option_mismatch", option_bad),
+        "or_else_option_mismatch.lt",
+        "`or_else` needs a lambda returning `Option<I64>`",
+    );
+
+    let result_bad = r#"
+result :: use "std"
+
+bad :: (r: Result<I64, Utf8>) -> Result<I64, Utf8> {
+  r.or_else((e) => Ok("x"))
+}
+
+expose { bad }
+"#;
+    assert_has(
+        &one("or_else_result_mismatch", result_bad),
+        "or_else_result_mismatch.lt",
+        "`or_else` needs a lambda returning `Result<I64, _>`",
     );
 }

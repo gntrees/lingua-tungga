@@ -4,6 +4,44 @@
 
 ### Added
 
+- **Wave 2 syntax, stdlib, interpreter, and verification parity.** Transparent
+  erased **Type alias** declarations (`Name [<Generics>] :: Type`, including
+  generic aliases, normal Exposure/Re-exposure, cycle and `api`-modifier
+  rejection, and source-tooling name preservation; alias names require
+  `PascalCase` with at least one lowercase letter, rejecting uppercase-only
+  names such as `URL`/`ID`; see ADR-0011); literal `match`
+  patterns for `Bool`, fixed-width integers (including negative literals),
+  `Decimal`, `Utf8`, and `Bytes` with contextual typing, duplicate/redundant
+  arm errors, and compile-time exhaustiveness (only a complete `true`/`false`
+  pair closes a Bool match); and comparison auto-propagation of
+  `Result<T, NumError>` through `==`, `!=`, `<`, `<=`, `>`, `>=` (returning
+  `Result<Bool, NumError>` left-to-right while plain comparisons stay `Bool`).
+- **Stdlib completion.** New `hex` and `base64` packages with strict
+  `encode(Bytes) -> Utf8` / `decode(Utf8) -> Option<Bytes>` and receiver sugar
+  (`Bytes.encode()`/`Utf8.decode()`) that resolves only when exactly one of the
+  two packages is used (using both is an ambiguity diagnostic); `option.ok_or`,
+  `option.filter`, `option.or_else`, `result.or_else`, and
+  `result.unwrap_or_else`; contextual `utf8.parse` for every fixed-width
+  integer plus `utf8.parse_bool`; and `expect.some`/`none`/`ok`/`err` shape
+  predicates valid only inside tests.
+- **Host-only values in the pure interpreter and config overlays.** The shared
+  `lt-interp` value model and `lt call` evaluate `Decimal<S, W>`, `Bytes`, and
+  `JsonNumber` end to end, including `decimal.*`, `bytes.*` (endian helpers and
+  text conversions), `json.parse`/`stringify`/`pretty`/`number`,
+  `utf8.parse_decimal`, and `hex`/`base64`. Canonical `--json` wire encoding is
+  unchanged; default output uses structural `Display`. Pure-LT config overlay
+  preflight accepts this host-only surface while still rejecting unavailable or
+  non-`std` packages, `native` packages, and invalid overlay signatures before
+  evaluation.
+- **Verification helper and host-value parity.** Verification now uses one
+  shared helper catalog (`lt-verify/src/support.rs`) for method arity, std
+  module/alias/re-export resolution, and host-only classification. All portable
+  Wave 1 helpers and the Wave 2 Option/Result combinators, `utf8.parse`,
+  `utf8.parse_bool`, and `expect` shape predicates work in the shared verifier
+  IR interpreter and all five target harness generators. Host-only `Decimal`,
+  `Bytes`, `JsonNumber`, `utf8.parse_decimal`, and `hex`/`base64` work in the
+  shared verifier IR interpreter while target harnesses keep explicit
+  `unknown: unsupported-construct` status.
 - **Wave 1 syntax and helpers.** Integer literals accept `0x`/`0b`/`0o` (`_` between
   digits, lowercase prefixes); `b"..."` is a core `Bytes` literal with ASCII/`\xHH`
   escapes; nested struct destructuring supports `Outer { inner: Inner { x as ox }, y }`;
@@ -13,8 +51,8 @@
 - **Portable helper semantics and config preflight.** `utf8.trim`/`parse_int` trim ASCII
   whitespace only, `parse_decimal` rejects surrounding whitespace, `lower`/`upper` are
   ASCII-only, and `trim_indent` uses canonical Unicode White_Space rules across targets and
-  verification harnesses (ADR-0010). Config overlays preflight unsupported
-  `Decimal`/`Bytes`/JSON helpers and `utf8.parse_decimal` before evaluation.
+  verification harnesses (ADR-0010). It now includes the full Wave 2 host-only
+  interpreter surface (see above).
 
 - **Grouped function-type suffixes in `api` positions.** `((A) -> B)[N]` is a fixed
   array of thin function pointers and `((A) -> B)?` is the optional form; both are

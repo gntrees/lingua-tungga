@@ -23,14 +23,16 @@ match total + pt_x {
 
 Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, NumError>`; fixed-width bitwise/shift operators return plain values. Arithmetic operators accept `T` or
 `Result<T, NumError>` operands at expression level, evaluating left to right and returning
-the first `Err` operand directly before computing. This auto-propagation is expression-level
+the first `Err` operand directly before computing. Comparisons also auto-propagate any
+`Result<T, NumError>` operand to `Result<Bool, NumError>` while plain operands return `Bool`;
+`&&`, `||`, `!`, and `if` conditions remain `Bool`. This auto-propagation is expression-level
 only; user functions and other error types do not auto-propagate.
 
 Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. Braces appear only as declaration, control-flow, branch, loop, test, or lambda bodies; there is no standalone block statement and `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
 
 ## `match`
 
-`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))` — `Value` comes from `json { Value } :: use "std"`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames. Match struct patterns keep `field: pattern`; only statement destructuring uses `as`.
+`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))` — `Value` comes from `json { Value } :: use "std"`). Literal patterns are allowed for `Bool`, fixed-width integers (including negative literals), `Decimal`, `Utf8` strings, and `Bytes` literals; they are contextually typed by the scrutinee, and duplicate or redundant literal arms are errors. A complete `true`/`false` pair may close a Bool match; every other literal kind still needs a catch-all or irrefutable arm, and guarded arms never count toward exhaustiveness. Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames. Match struct patterns keep `field: pattern`; only statement destructuring uses `as`.
 
 ```lt
 match role {

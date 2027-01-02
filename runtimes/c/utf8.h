@@ -98,6 +98,8 @@ bool lt_utf8_ends_with(lt_utf8 value, lt_utf8 suffix);
 bool lt_utf8_contains(lt_utf8 value, lt_utf8 needle);
 lt_utf8 lt_utf8_replace(lt_utf8 value, lt_utf8 from, lt_utf8 to);
 bool lt_utf8_parse_int(lt_utf8 value, int64_t *out);
+bool lt_utf8_parse_bool(lt_utf8 value, bool *out);
+bool lt_utf8_parse_fixed(lt_utf8 value, uint32_t bits, bool signed_kind, lt_i128 *signed_out, lt_u128 *unsigned_out);
 uint64_t lt_utf8_byte_len(lt_utf8 value);
 uint64_t lt_utf8_utf16_len(lt_utf8 value);
 bool lt_utf8_find(lt_utf8 value, lt_utf8 needle, uint64_t *out);

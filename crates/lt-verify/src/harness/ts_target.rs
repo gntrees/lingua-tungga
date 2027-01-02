@@ -412,6 +412,34 @@ const ltvWsCount = (line: string): number => {
   }
   return count;
 };
+const ltvParseFixed = (base: LVal, bits: number, signed: boolean): LVal => {
+  if (base.k !== "str" || base.s === undefined) throw new Error("parse expects Utf8");
+  const t = ltvTrimAscii(base.s);
+  if (t.length === 0) return ltvNone();
+  let neg = false;
+  let body = t;
+  if (body[0] === "+" || body[0] === "-") {
+    neg = body[0] === "-";
+    body = body.slice(1);
+  }
+  if (body.length === 0 || !/^[0-9]+$/.test(body)) return ltvNone();
+  if (!signed && neg) return ltvNone();
+  const sig = body.replace(/^0+/, "") || "0";
+  if (sig.length > 39) return ltvNone();
+  const mag = BigInt(sig);
+  if (signed) {
+    const limit = 1n << BigInt(bits - 1);
+    if (neg) {
+      if (mag > limit) return ltvNone();
+      return ltvSome({ k: "int", n: -mag });
+    }
+    if (mag >= limit) return ltvNone();
+    return ltvSome({ k: "int", n: mag });
+  }
+  const max = (1n << BigInt(bits)) - 1n;
+  if (mag > max) return ltvNone();
+  return ltvSome({ k: "int", n: mag });
+};
 const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (argList.k !== "list") throw new Error("expected method args");
   const args = argList.items;
@@ -583,6 +611,67 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
     if ((name === "to_ascii" || name === "to_utf8" || name === "to_utf16" || name === "to_utf32") && args.length === 0) {
       if (name === "to_ascii" && chars.some((ch) => (ch.codePointAt(0) as number) > 0x7f)) return ltvNone();
       return ltvSome(ltvStr(base.s));
+    }
+  }
+  if (name === "abs" && args.length === 0 && base.k === "int") return { k: "int", n: base.n < 0n ? -base.n : base.n };
+  if (name === "ok_or" && args.length === 1 && base.k === "variant" && base.name === "Option") {
+    return base.tag === "Some" ? ltvOk(base.payload[0]) : ltvErr(args[0]);
+  }
+  if (name === "filter" && args.length === 1 && base.k === "variant" && base.name === "Option") {
+    if (base.tag === "None") return ltvNone();
+    return ltvTruth(ltvCall(args[0], [base.payload[0]])) ? base : ltvNone();
+  }
+  if (name === "or_else" && args.length === 1 && base.k === "variant") {
+    if (base.name === "Option") return base.tag === "Some" ? base : ltvCall(args[0], []);
+    if (base.name === "Result") return base.tag === "Ok" ? base : ltvCall(args[0], [base.payload[0]]);
+  }
+  if (name === "unwrap_or_else" && args.length === 1 && base.k === "variant" && base.name === "Result") {
+    return base.tag === "Ok" ? base.payload[0] : ltvCall(args[0], [base.payload[0]]);
+  }
+  if ((name === "expect_some" || name === "expect_none" || name === "expect_ok" || name === "expect_err") && args.length === 0 && base.k === "variant") {
+    const wantName = name === "expect_some" || name === "expect_none" ? "Option" : "Result";
+    const wantTag = name === "expect_some" || name === "expect_ok" ? (wantName === "Option" ? "Some" : "Ok") : (wantName === "Option" ? "None" : "Err");
+    if (base.name !== wantName || base.tag !== wantTag) throw new Error("expectation failed: expected " + wantName + "." + wantTag);
+    return ltvUnit();
+  }
+  if (base.k === "set" && args.length === 1 && args[0].k === "set") {
+    const right = args[0].items;
+    if (name === "is_subset") return ltvBool(base.items.every((item) => right.some((o) => ltvEqRaw(item, o))));
+    if (name === "is_superset") return ltvBool(right.every((item) => base.items.some((o) => ltvEqRaw(item, o))));
+    if (name === "symmetric_difference") return ltvSetOf([
+      ...base.items.filter((item) => !right.some((o) => ltvEqRaw(item, o))),
+      ...right.filter((item) => !base.items.some((o) => ltvEqRaw(item, o))),
+    ]);
+  }
+  if (base.k === "str" && base.s !== undefined) {
+    if (name === "byte_len" && args.length === 0) return ltvIntS(String(new TextEncoder().encode(base.s).length));
+    if (name === "utf16_len" && args.length === 0) return ltvIntS(String(base.s.length));
+    if (name === "find" && args.length === 1 && args[0].k === "str") {
+      if (args[0].s.length === 0) return ltvSome(ltvIntS("0"));
+      const hay = [...base.s], target = [...args[0].s];
+      for (let i = 0; i + target.length <= hay.length; i++) {
+        let ok = true;
+        for (let j = 0; j < target.length; j++) if (hay[i + j] !== target[j]) { ok = false; break; }
+        if (ok) return ltvSome(ltvIntS(String(i)));
+      }
+      return ltvNone();
+    }
+    if (name === "lines" && args.length === 0) {
+      if (base.s.length === 0) return ltvList([]);
+      const parts = base.s.split("\n");
+      if (base.s.endsWith("\n")) parts.pop();
+      return ltvList(parts.map((line) => ltvStr(line.endsWith("\r") ? line.slice(0, -1) : line)));
+    }
+    if (name === "repeat" && args.length === 1) {
+      const count = ltvNum(args[0]);
+      if (count <= 0n || base.s.length === 0) return ltvStr("");
+      return ltvStr(base.s.repeat(Number(count)));
+    }
+    if (name === "parse_bool" && args.length === 0) {
+      const t = ltvTrimAscii(base.s);
+      if (t === "true") return ltvSome(ltvBool(true));
+      if (t === "false") return ltvSome(ltvBool(false));
+      return ltvNone();
     }
   }
   throw new Error("unsupported method " + name);

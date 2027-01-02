@@ -32,3 +32,28 @@ func ExpectContains(ok bool, needle any) {
 		panic("assertion failed: expected container to contain " + Disp(needle))
 	}
 }
+
+
+func ExpectSome(value Variant) {
+	if value.Tag != "some" {
+		panic("assertion failed: expected Some(_), got " + Disp(value))
+	}
+}
+
+func ExpectNone(value Variant) {
+	if value.Tag != "none" {
+		panic("assertion failed: expected None, got " + Disp(value))
+	}
+}
+
+func ExpectOk(value Variant) {
+	if value.Tag != "ok" {
+		panic("assertion failed: expected Ok(_), got " + Disp(value))
+	}
+}
+
+func ExpectErr(value Variant) {
+	if value.Tag != "err" {
+		panic("assertion failed: expected Err(_), got " + Disp(value))
+	}
+}

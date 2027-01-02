@@ -17,6 +17,10 @@ _Avoid_: record, object, class
 A nominal sum type with variants and optional payloads, matched exhaustively.
 _Avoid_: union, tagged union, algebraic type
 
+**Type alias**:
+A package-level declaration that names another type as a transparent synonym, optionally parameterized by generic type arguments, without creating a new nominal type.
+_Avoid_: newtype, nominal alias, branded alias
+
 **Handle**:
 An opaque host-owned value in an **Api** surface; it cannot be inspected, compared, ordered, or displayed.
 _Avoid_: opaque type, pointer, resource id

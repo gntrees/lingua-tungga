@@ -4,6 +4,7 @@ use crate::int::*;
 use crate::ir_interp::call_ir_fn_val;
 use crate::json::{quote, Json};
 use crate::runtime::{CallCtx, EvalResult, InterpRuntime, UNSUPPORTED_CONSTRUCT};
+use lt_hir::DecimalWidth;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -54,6 +55,13 @@ pub enum Val {
     },
     Bool(bool),
     Str(String),
+    Decimal {
+        coef: i128,
+        scale: u8,
+        width: DecimalWidth,
+    },
+    Bytes(Vec<u8>),
+    JsonNumber(String),
     Unit,
     List(Vec<Val>),
     /// Ordered map sorted by typed `Ord` key order.
@@ -220,6 +228,9 @@ pub fn val_cmp_with_ir(a: &Val, b: &Val, ir: Option<&lt_ir::IrProgram>) -> std::
             Val::Struct { .. } => 8,
             Val::Variant { .. } => 9,
             Val::Fn(_) | Val::IrFn(_) => 10,
+            Val::Decimal { .. } => 0,
+            Val::Bytes(_) => 11,
+            Val::JsonNumber(_) => 12,
         }
     };
     let ra = rank(a);
@@ -230,6 +241,20 @@ pub fn val_cmp_with_ir(a: &Val, b: &Val, ir: Option<&lt_ir::IrProgram>) -> std::
     match (a, b) {
         (Val::Bool(x), Val::Bool(y)) => x.cmp(y),
         (Val::Str(x), Val::Str(y)) => x.cmp(y),
+        (
+            Val::Decimal {
+                coef: ac,
+                scale: as_,
+                ..
+            },
+            Val::Decimal {
+                coef: bc,
+                scale: bs,
+                ..
+            },
+        ) => crate::host::dec_cmp((*ac, *as_), (*bc, *bs)),
+        (Val::Bytes(x), Val::Bytes(y)) => x.cmp(y),
+        (Val::JsonNumber(x), Val::JsonNumber(y)) => x.cmp(y),
         (Val::Unit, Val::Unit) => Ordering::Equal,
         (Val::List(xs), Val::List(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
         (Val::Map(xs), Val::Map(ys)) => cmp_pairs_with_ir(xs, ys, ir),
@@ -427,6 +452,12 @@ pub fn pretty(v: &Val) -> String {
         Val::Fixed { value, .. } => value.to_string_radix10(),
         Val::Bool(b) => b.to_string(),
         Val::Str(s) => s.clone(),
+        Val::Decimal { coef, scale, .. } => crate::host::dec_format(*coef, *scale),
+        Val::Bytes(items) => {
+            let parts: Vec<String> = items.iter().map(|b| b.to_string()).collect();
+            format!("Bytes({})", parts.join(", "))
+        }
+        Val::JsonNumber(raw) => raw.clone(),
         Val::Unit => "()".to_string(),
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(pretty).collect();
@@ -496,6 +527,24 @@ pub fn canonical(v: &Val) -> String {
         Val::Fixed { value, .. } => format!("i:{}", value),
         Val::Bool(b) => format!("b:{}", b),
         Val::Str(s) => format!("s:{}", quote(s)),
+        Val::Decimal { coef, scale, .. } => {
+            let mut coef = *coef;
+            let mut scale = *scale;
+            while scale > 0 && coef % 10 == 0 {
+                coef /= 10;
+                scale -= 1;
+            }
+            format!("d:{}:{}", coef, scale)
+        }
+        Val::Bytes(items) => format!(
+            "y:[{}]",
+            items
+                .iter()
+                .map(|b| b.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Val::JsonNumber(raw) => format!("j:{}", raw),
         Val::Unit => "u".to_string(),
         Val::List(items) => {
             let parts: Vec<String> = items.iter().map(canonical).collect();
@@ -554,6 +603,9 @@ pub fn value_to_json(v: &Val) -> Json {
         Val::Fixed { value, .. } => Json::Str(value.to_string_radix10()),
         Val::Bool(b) => Json::Bool(*b),
         Val::Str(s) => Json::Str(s.clone()),
+        Val::Decimal { coef, scale, .. } => Json::Str(crate::host::dec_format(*coef, *scale)),
+        Val::Bytes(items) => Json::Arr(items.iter().map(|b| Json::Num(*b as i64)).collect()),
+        Val::JsonNumber(raw) => Json::RawNum(raw.clone()),
         Val::Unit => Json::Null,
         Val::List(items) => Json::Arr(items.iter().map(value_to_json).collect()),
         Val::Map(entries) | Val::Dict(entries) => Json::Arr(
@@ -614,184 +666,157 @@ pub fn expect_arg(args: &[Val], n: usize, what: &str) -> EvalResult<()> {
     }
 }
 
-fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
+const LIST_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "push",
+    "pop",
+    "map",
+    "filter",
+    "fold",
+    "any",
+    "all",
+    "sort",
+    "reverse",
+    "enumerate",
+    "zip",
+    "sort_by",
+    "concat",
+    "contains",
+    "index_of",
+    "join",
+];
+const MAP_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "insert",
+    "remove",
+    "keys",
+    "values",
+    "entries",
+    "contains_key",
+    "contains",
+];
+const SET_METHODS: &[&str] = &[
+    "len",
+    "insert",
+    "remove",
+    "contains",
+    "union",
+    "intersect",
+    "difference",
+    "is_subset",
+    "is_superset",
+    "symmetric_difference",
+];
+const STR_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "trim",
+    "trim_indent",
+    "lower",
+    "upper",
+    "chars",
+    "parse_int",
+    "parse_decimal",
+    "parse",
+    "parse_bool",
+    "byte_len",
+    "utf16_len",
+    "find",
+    "lines",
+    "repeat",
+    "split",
+    "starts_with",
+    "ends_with",
+    "contains",
+    "replace",
+    "slice",
+    "to_ascii",
+    "to_utf8",
+    "to_utf16",
+    "to_utf32",
+    "to_bytes",
+    "to_bytes_le",
+    "to_bytes_be",
+];
+const DECIMAL_METHODS: &[&str] = &[
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "neg",
+    "abs",
+    "round",
+    "to_int",
+    "scale",
+    "to_string",
+];
+const BYTES_METHODS: &[&str] = &[
+    "len",
+    "get",
+    "slice",
+    "concat",
+    "to_utf8",
+    "to_ascii",
+    "to_utf16",
+    "to_utf16_le",
+    "to_utf16_be",
+    "to_utf32",
+    "to_utf32_le",
+    "to_utf32_be",
+    "to_string",
+];
+const JSON_NUMBER_METHODS: &[&str] = &["to_decimal", "parse_decimal", "to_string"];
+const OPTION_METHODS: &[&str] = &[
+    "is_some",
+    "is_none",
+    "unwrap_or",
+    "map",
+    "and_then",
+    "ok_or",
+    "filter",
+    "or_else",
+];
+const RESULT_METHODS: &[&str] = &[
+    "is_ok",
+    "is_err",
+    "unwrap_or",
+    "map",
+    "map_err",
+    "and_then",
+    "or_else",
+    "unwrap_or_else",
+];
+
+fn builtin_methods(base: &Val) -> Option<&'static [&'static str]> {
     match base {
-        Val::List(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "push"
-                | "pop"
-                | "map"
-                | "filter"
-                | "fold"
-                | "any"
-                | "all"
-                | "sort"
-                | "reverse"
-                | "enumerate"
-                | "zip"
-                | "sort_by"
-                | "concat"
-                | "contains"
-                | "index_of"
-                | "join"
-        ),
-        Val::Map(_) | Val::Dict(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "insert"
-                | "remove"
-                | "keys"
-                | "values"
-                | "entries"
-                | "contains_key"
-                | "contains"
-        ),
-        Val::Set(_) => matches!(
-            method,
-            "len"
-                | "insert"
-                | "remove"
-                | "contains"
-                | "union"
-                | "intersect"
-                | "difference"
-                | "is_subset"
-                | "is_superset"
-                | "symmetric_difference"
-        ),
-        Val::Str(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "trim"
-                | "trim_indent"
-                | "lower"
-                | "upper"
-                | "chars"
-                | "parse_int"
-                | "parse_decimal"
-                | "byte_len"
-                | "utf16_len"
-                | "find"
-                | "lines"
-                | "repeat"
-                | "split"
-                | "starts_with"
-                | "ends_with"
-                | "contains"
-                | "replace"
-                | "slice"
-                | "to_ascii"
-                | "to_utf8"
-                | "to_utf16"
-                | "to_utf32"
-                | "to_bytes"
-                | "to_bytes_le"
-                | "to_bytes_be"
-        ),
-        Val::Fixed { .. } => method.starts_with("to_") || method.starts_with("try_to_"),
-        Val::Variant { ty, .. } if ty == "Option" => {
-            matches!(
-                method,
-                "is_some" | "is_none" | "unwrap_or" | "map" | "and_then"
-            )
-        }
-        Val::Variant { ty, .. } if ty == "Result" => matches!(
-            method,
-            "is_ok" | "is_err" | "unwrap_or" | "map" | "map_err" | "and_then"
-        ),
-        _ => false,
+        Val::List(_) => Some(LIST_METHODS),
+        Val::Map(_) | Val::Dict(_) => Some(MAP_METHODS),
+        Val::Set(_) => Some(SET_METHODS),
+        Val::Str(_) => Some(STR_METHODS),
+        Val::Decimal { .. } => Some(DECIMAL_METHODS),
+        Val::Bytes(_) => Some(BYTES_METHODS),
+        Val::JsonNumber(_) => Some(JSON_NUMBER_METHODS),
+        Val::Variant { ty, .. } if ty == "Option" => Some(OPTION_METHODS),
+        Val::Variant { ty, .. } if ty == "Result" => Some(RESULT_METHODS),
+        _ => None,
     }
+}
+
+fn is_valid_builtin_method(base: &Val, method: &str) -> bool {
+    if matches!(base, Val::Fixed { .. }) {
+        return method.starts_with("to_") || method.starts_with("try_to_");
+    }
+    builtin_methods(base).is_some_and(|methods| methods.contains(&method))
 }
 
 fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
     match base {
-        Val::List(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "push"
-                | "pop"
-                | "map"
-                | "filter"
-                | "fold"
-                | "any"
-                | "all"
-                | "sort"
-                | "sort_by"
-                | "enumerate"
-                | "zip"
-                | "concat"
-                | "join"
-                | "reverse"
-                | "contains"
-                | "index_of"
-        ),
-        Val::Map(_) | Val::Dict(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "insert"
-                | "remove"
-                | "keys"
-                | "values"
-                | "entries"
-                | "contains_key"
-                | "contains"
-        ),
-        Val::Set(_) => matches!(
-            method,
-            "len"
-                | "insert"
-                | "remove"
-                | "contains"
-                | "union"
-                | "intersect"
-                | "difference"
-                | "is_subset"
-                | "is_superset"
-                | "symmetric_difference"
-        ),
-        Val::Str(_) => matches!(
-            method,
-            "len"
-                | "get"
-                | "contains"
-                | "trim"
-                | "trim_indent"
-                | "lower"
-                | "upper"
-                | "chars"
-                | "split"
-                | "starts_with"
-                | "ends_with"
-                | "replace"
-                | "slice"
-                | "parse_int"
-                | "byte_len"
-                | "utf16_len"
-                | "find"
-                | "lines"
-                | "repeat"
-                | "to_ascii"
-                | "to_utf8"
-                | "to_utf16"
-                | "to_utf32"
-        ),
-        Val::Variant { ty, .. } if ty == "Option" => {
-            matches!(
-                method,
-                "is_some" | "is_none" | "unwrap_or" | "map" | "and_then"
-            )
-        }
-        Val::Variant { ty, .. } if ty == "Result" => matches!(
-            method,
-            "is_ok" | "is_err" | "unwrap_or" | "map" | "map_err" | "and_then"
-        ),
-        _ => false,
+        Val::Fixed { .. } => false,
+        Val::Str(_) if matches!(method, "to_bytes" | "to_bytes_le" | "to_bytes_be") => false,
+        _ => is_valid_builtin_method(base, method),
     }
 }
 
@@ -851,6 +876,146 @@ fn trim_indent_text(value: &str) -> String {
     out.join("\n")
 }
 
+fn call_host_method(base: Val, method: &str, args: &[Val]) -> EvalResult<Val> {
+    let dec_result = |res: Result<(i128, u8, lt_hir::DecimalWidth), NumError>| match res {
+        Ok((coef, scale, width)) => Ok(ok(Val::Decimal { coef, scale, width })),
+        Err(e) => Ok(err(num_error(e))),
+    };
+    match base {
+        Val::Decimal { coef, scale, width } => {
+            let a = (coef, scale);
+            match method {
+                "add" | "sub" | "mul" | "div" | "rem" => {
+                    let b = match args.first() {
+                        Some(Val::Decimal { coef, scale, .. }) => (*coef, *scale),
+                        Some(Val::Int(n)) => (*n, 0),
+                        _ => return Err(format!("decimal.{method} expects Decimal")),
+                    };
+                    let r = match method {
+                        "add" => crate::host::dec_add(a, b),
+                        "sub" => crate::host::dec_sub(a, b),
+                        "mul" => crate::host::dec_mul(a, b),
+                        "div" => crate::host::dec_div(a, b),
+                        _ => crate::host::dec_rem(a, b),
+                    };
+                    dec_result(r.map(|(c, s)| (c, s, width)))
+                }
+                "neg" | "abs" => {
+                    let r = if method == "neg" {
+                        coef.checked_neg()
+                    } else {
+                        coef.checked_abs()
+                    };
+                    dec_result(match r {
+                        Some(c) if crate::host::dec_fits(c, width) => Ok((c, scale, width)),
+                        Some(_) | None => Err(NumError::Overflow),
+                    })
+                }
+                "round" => {
+                    let mode = args
+                        .first()
+                        .and_then(|v| match v {
+                            Val::Variant { variant, .. } => Some(variant.as_str()),
+                            _ => None,
+                        })
+                        .unwrap_or("Trunc");
+                    let target = args
+                        .get(1)
+                        .and_then(numeric_i128)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .unwrap_or(scale);
+                    match crate::host::dec_round_to_scale(coef, scale, target, mode) {
+                        Some(c) if crate::host::dec_fits(c, width) => {
+                            dec_result(Ok((c, target, width)))
+                        }
+                        _ => dec_result(Err(NumError::Overflow)),
+                    }
+                }
+                "to_int" => {
+                    let factor = crate::host::pow10_i128(scale as u32).unwrap_or(1);
+                    let v = coef / factor;
+                    if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
+                        Ok(some(fixed(IntType::I64, IntValue::Signed(v))))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                "scale" => Ok(int128(scale as i128)),
+                "to_string" => Ok(str_(&crate::host::dec_format(coef, scale))),
+                _ => Err(format!("unsupported decimal method `{method}`")),
+            }
+        }
+        Val::Bytes(bytes) => match method {
+            "len" => Ok(fixed(IntType::U64, IntValue::Unsigned(bytes.len() as u128))),
+            "get" => {
+                let idx = args.first().and_then(numeric_i128).unwrap_or(-1);
+                if idx < 0 || idx as usize >= bytes.len() {
+                    Ok(none())
+                } else {
+                    Ok(some(fixed(
+                        IntType::U8,
+                        IntValue::Unsigned(bytes[idx as usize] as u128),
+                    )))
+                }
+            }
+            "slice" => {
+                let len = bytes.len() as i128;
+                let mut start = args.first().and_then(numeric_i128).unwrap_or(0);
+                let mut end = args.get(1).and_then(numeric_i128).unwrap_or(len);
+                if start < 0 {
+                    start += len;
+                }
+                if end < 0 {
+                    end += len;
+                }
+                start = start.clamp(0, len);
+                end = end.clamp(0, len);
+                if start > end {
+                    start = end;
+                }
+                Ok(Val::Bytes(bytes[start as usize..end as usize].to_vec()))
+            }
+            "concat" => match args.first() {
+                Some(Val::Bytes(right)) => {
+                    let mut out = bytes;
+                    out.extend_from_slice(right);
+                    Ok(Val::Bytes(out))
+                }
+                _ => Err("bytes.concat expects Bytes".to_string()),
+            },
+            "to_utf8" | "to_ascii" | "to_utf16" | "to_utf32" | "to_utf16_le" | "to_utf16_be"
+            | "to_utf32_le" | "to_utf32_be" => {
+                let (kind, little) = match method {
+                    "to_utf8" => (lt_hir::TextType::Utf8, true),
+                    "to_ascii" => (lt_hir::TextType::Ascii, true),
+                    "to_utf16" | "to_utf16_le" => (lt_hir::TextType::Utf16, true),
+                    "to_utf16_be" => (lt_hir::TextType::Utf16, false),
+                    "to_utf32" | "to_utf32_le" => (lt_hir::TextType::Utf32, true),
+                    _ => (lt_hir::TextType::Utf32, false),
+                };
+                Ok(crate::host::bytes_to_str(kind, &bytes, little)
+                    .map(|s| some(str_(&s)))
+                    .unwrap_or_else(none))
+            }
+            "to_string" => Ok(str_(&pretty(&Val::Bytes(bytes)))),
+            _ => Err(format!("unsupported bytes method `{method}`")),
+        },
+        Val::JsonNumber(raw) => match method {
+            "to_decimal" | "parse_decimal" => match crate::host::dec_parse_dynamic(&raw) {
+                Some((coef, scale)) => Ok(some(Val::Decimal {
+                    coef,
+                    scale,
+                    width: lt_hir::DecimalWidth::I128,
+                })),
+                None => Ok(none()),
+            },
+            "to_string" => Ok(str_(&raw)),
+            _ => Err(format!("unsupported JsonNumber method `{method}`")),
+        },
+        _ => unreachable!(),
+    }
+}
+
 pub fn call_method(
     base: Val,
     method: &str,
@@ -859,6 +1024,12 @@ pub fn call_method(
     rt: &mut dyn InterpRuntime,
     ctx: &mut CallCtx,
 ) -> EvalResult<Val> {
+    if matches!(
+        &base,
+        Val::Decimal { .. } | Val::Bytes(_) | Val::JsonNumber(_)
+    ) {
+        return call_host_method(base, method, args);
+    }
     if is_valid_builtin_method(&base, method) && !is_implemented_builtin_method(&base, method) {
         return Err(format!(
             "{}: builtin `{}` is not implemented",
@@ -1314,6 +1485,20 @@ pub fn call_method(
                 _ => Err("parse_int() expects Utf8".to_string()),
             }
         }
+        "parse_decimal" => {
+            expect_arg(args, 0, "parse_decimal")?;
+            match base {
+                Val::Str(s) => match crate::host::dec_parse_dynamic(&s) {
+                    Some((coef, scale)) => Ok(some(Val::Decimal {
+                        coef,
+                        scale,
+                        width: DecimalWidth::I128,
+                    })),
+                    None => Ok(none()),
+                },
+                _ => Err("parse_decimal() expects Utf8".to_string()),
+            }
+        }
         "byte_len" => {
             expect_arg(args, 0, "byte_len")?;
             match base {
@@ -1456,7 +1641,7 @@ pub fn call_method(
                 _ => Err("map() expects List, Option, or Result".to_string()),
             }
         }
-        "filter" => {
+        "filter" if matches!(&base, Val::List(_)) => {
             expect_arg(args, 1, "filter")?;
             let f = match &args[0] {
                 Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
@@ -1646,6 +1831,167 @@ pub fn call_method(
                 )),
                 other @ Val::Variant { .. } => Ok(other),
                 _ => Err("map_err() expects Result".to_string()),
+            }
+        }
+        "ok_or" => {
+            expect_arg(args, 1, "ok_or")?;
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(ok(payload[0].clone()))
+                }
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    Ok(err(args[0].clone()))
+                }
+                _ => Err("ok_or() expects Option".to_string()),
+            }
+        }
+        "filter" if matches!(&base, Val::Variant { ty, .. } if ty == "Option") => {
+            expect_arg(args, 1, "filter")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("filter() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    match call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)? {
+                        Val::Bool(true) => Ok(Val::Variant {
+                            ty,
+                            variant,
+                            payload,
+                        }),
+                        Val::Bool(false) => Ok(none()),
+                        _ => Err("Option.filter predicate must return Bool".to_string()),
+                    }
+                }
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    Ok(Val::Variant {
+                        ty,
+                        variant,
+                        payload: Vec::new(),
+                    })
+                }
+                _ => Err("filter() expects Option".to_string()),
+            }
+        }
+        "or_else" => {
+            expect_arg(args, 1, "or_else")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("or_else() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" => Ok(Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                }),
+                Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None" => {
+                    call_callable(&f, Vec::new(), ir, rt, ctx)
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Ok" => Ok(Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                }),
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)
+                }
+                _ => Err("or_else() expects Option/Result".to_string()),
+            }
+        }
+        "unwrap_or_else" => {
+            expect_arg(args, 1, "unwrap_or_else")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("unwrap_or_else() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    call_callable(&f, vec![payload[0].clone()], ir, rt, ctx)
+                }
+                _ => Err("unwrap_or_else() expects Result".to_string()),
+            }
+        }
+        "parse" => {
+            expect_arg(args, 0, "parse")?;
+            match base {
+                Val::Str(s) => {
+                    let trimmed = trim_ascii_whitespace(&s);
+                    let (neg, body) = if let Some(rest) = trimmed.strip_prefix('-') {
+                        (true, rest)
+                    } else {
+                        (false, trimmed.strip_prefix('+').unwrap_or(trimmed))
+                    };
+                    if body.is_empty() || !body.bytes().all(|b| b.is_ascii_digit()) {
+                        Ok(none())
+                    } else {
+                        let Ok(magnitude) = body.parse::<u128>() else {
+                            return Ok(none());
+                        };
+                        let value = if neg {
+                            if magnitude == (1u128 << 127) {
+                                Some(i128::MIN)
+                            } else if magnitude <= i128::MAX as u128 {
+                                Some(-(magnitude as i128))
+                            } else {
+                                None
+                            }
+                        } else if magnitude <= i128::MAX as u128 {
+                            Some(magnitude as i128)
+                        } else {
+                            None
+                        };
+                        Ok(value.map(|n| some(int128(n))).unwrap_or_else(none))
+                    }
+                }
+                _ => Err("parse() expects Utf8".to_string()),
+            }
+        }
+        "parse_bool" => {
+            expect_arg(args, 0, "parse_bool")?;
+            match base {
+                Val::Str(s) => {
+                    let trimmed = trim_ascii_whitespace(&s);
+                    if trimmed == "true" {
+                        Ok(some(bool_(true)))
+                    } else if trimmed == "false" {
+                        Ok(some(bool_(false)))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                _ => Err("parse_bool() expects Utf8".to_string()),
             }
         }
         _ => {

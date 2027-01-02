@@ -65,37 +65,47 @@ receiver functions it enables.
 | `display` | — | — | `to_string(value)` |
 | `int` | — | — | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` on fixed-width integers |
 | `decimal` | — | `Rounding` | `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs`, `round`, `add_round`, `sub_round`, `mul_round`, `div_round`, `from_<fixedint>`, `from_json_number` |
-| `utf8` | `Utf8` | — | `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `utf8` | `Utf8` | — | `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal`, `parse`, `parse_bool` |
 | `ascii` | `Ascii` | — | `len`, `get`, `slice`, `chars` |
 | `utf16` | `Utf16` | — | `len`, `get`, `slice`, `chars` |
 | `utf32` | `Utf32` | — | `len`, `get`, `slice`, `chars` |
 | `bytes` | `Bytes` | — | `empty`, `from_utf8`, `from_ascii`, `from_utf16_le`, `from_utf16_be`, `from_utf32_le`, `from_utf32_be`, `to_utf8`, `to_ascii`, `to_utf16_le`, `to_utf16_be`, `to_utf32_le`, `to_utf32_be`, `len`, `get`, `slice`, `concat`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
+| `hex` | — | — | `encode(Bytes) -> Utf8`, `decode(Utf8) -> Option<Bytes>` |
+| `base64` | — | — | `encode(Bytes) -> Utf8`, `decode(Utf8) -> Option<Bytes>` |
 | `list` | `List<T>` | `List<T>` | `len`, `get`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by`, `reverse`, `enumerate`, `zip`, `concat`, `contains`, `index_of`, `join` |
 | `map` | `Map<K, V>` | `Map<K, V>`, `Entry<K, V>` | `empty`, `from`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `dict` | `Dict<V>` | `Dict<V>` | `empty`, `len`, `get`, `insert`, `remove`, `keys`, `values`, `entries`, `contains_key` |
 | `set` | `Set<T>` | `Set<T>` | `empty`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
 | `array` | `T[N]` (core syntax) | — | `len`, `get` |
-| `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
-| `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
+| `option` | `Option<T>` | — | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then`, `ok_or`, `filter`, `or_else` |
+| `result` | `Result<T, E>` | — | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then`, `or_else`, `unwrap_or_else` |
 | `eq` | — | — | `eq`, `ne` |
 | `ord` | — | `Ordering` | `cmp`, `lt`, `le`, `gt`, `ge` |
 | `json` | — | `Value`, `JsonNumber` | `parse`, `stringify`, `pretty`, `number` |
-| `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains` (valid only in tests) |
+| `expect` | — | — | `eq`, `not_equal`, `true`, `false`, `contains`, `some`, `none`, `ok`, `err` (valid only in tests) |
 
 ## Tooling support status
 
-The short-lived pure IR interpreter (`lt check` config evaluation and test
-tooling) implements all Wave 1 helper additions: `utf8.byte_len`,
-`utf8.utf16_len`, `utf8.find`, `utf8.lines`, `utf8.repeat`, `dict.empty`,
-`set.is_subset`, `set.is_superset`, `set.symmetric_difference`, `int.abs`, and
-`expect.contains`. It intentionally does **not** implement `utf8.parse_decimal`;
-pure config overlay preflight rejects that helper and `Decimal`/`Bytes`/JSON
-values before evaluation.
+The shared pure Rust interpreter (`lt-interp`, used by `lt call`, config
+overlay evaluation, and verifier execution) implements all Wave 1 and Wave 2
+helpers plus host-only `Decimal`, `Bytes`, and `JsonNumber` values: JSON,
+decimal arithmetic/rounding/parsing, bytes operations including endian helpers
+and text conversions, `hex`/`base64`, the Option/Result combinators,
+`utf8.parse`/`utf8.parse_bool`, and `expect.*` shape predicates. Canonical JSON
+for `lt call --json` stays unchanged (Decimal as a canonical string, `Bytes` as
+byte integers, `JsonNumber` as its exact lexeme). Pure-LT config overlays accept
+this same host-only surface; `std.fs`, `std.net`, `std.env`, and other
+unavailable packages remain preflight errors with file/line diagnostics.
 
-The `lt verify` verification harness supports the older fragment methods listed
-in `crates/lt-verify/README.md` and leaves every Wave 1 helper addition as an
-explicit `unknown: unsupported-construct` result rather than duplicating
-semantics; see that README for the exact supported-fragment list.
+The `lt verify` shared support catalog drives both the verifier IR interpreter
+and the five native tier-1 harness generators. Portable Wave 1 helpers and the
+Wave 2 option/result combinators, `utf8.parse`, `utf8.parse_bool`, and
+`expect.some`/`none`/`ok`/`err` execute with runtimes-matching semantics in
+both. Host-only values (`Decimal`, `Bytes`, `JsonNumber`, `utf8.parse_decimal`,
+and `hex`/`base64` calls requiring `Bytes`) work through the shared verifier IR
+interpreter; target-generated harnesses keep an explicit
+`unknown: unsupported-construct` status for them rather than diverging. See
+`crates/lt-verify/README.md` for the exact supported-fragment list.
 
 ## Receiver sugar
 
@@ -120,6 +130,11 @@ report :: package {
 - Using an alias still enables receiver sugar:
   `list as rows :: use "std"` enables `xs.map(f)`. Destructuring does not
   restrict which receiver functions are enabled once the package is used.
+- `Bytes.encode()` and `Utf8.decode()` resolve to `hex` or `base64` when exactly
+  one of those two packages is used in the current package (package aliases and
+  item lists count). Using both is an ambiguity compile error; using neither is
+  a missing-use/no-method compile error. Explicit `hex.encode`/`hex.decode` and
+  `base64.encode`/`base64.decode` calls remain available.
 - Missing the home package is a compile error with a suggested fix, e.g.
   `add list :: use "std" to this package`.
 - User receiver procedures on user types keep the same-package rule.
@@ -223,7 +238,7 @@ functions require `decimal :: use "std"` (or destructuring/qualification).
 | `round(d, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context |
 | `add_round(a, b, mode)`, `sub_round(a, b, mode)`, `mul_round(a, b, mode)`, `div_round(a, b, mode)` | `Result<Decimal<S, W>, NumError>`; target `S/W` from context; distinct names avoid same-name overloading |
 | `from_<fixedint>(x)` | `Result<Decimal<S, W>, NumError>` for every fixed-width integer type; `S/W` from context |
-| `from_json_number(n)` | `Result<Decimal<S, W>, NumError>` exact-only from `JsonNumber`; `S/W` from context |
+| `from_json_number(n)` | `Option<Decimal<S, W>>` exact-only from `JsonNumber`; `S/W` from context; `None` when unrepresentable at the target `(S, W)` |
 
 `Decimal` arithmetic is exact-only and never rounds silently: `add`/`sub` use
 checked coefficients; `div` is exact at scale `S` (`DivisionByZero`,
@@ -251,12 +266,15 @@ functions or other error types.
 parameter. `NumError` has no payload or message function; `Display` is
 deterministic structural data.
 
-Comparisons `== != < <= > >=` always return `Bool` and are core sugar for
-`eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains).
-They accept plain values only; handle a `Result` operand first with `?` or
-`match`. Ordering accepts fixed-width integers of the same type, `Decimal` of the
-same `(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile
-error. The explicit `eq`/`ord` functions require using those packages.
+Comparisons `== != < <= > >=` are core sugar for `eq.eq`/`eq.ne` and
+`ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains). Plain operands return
+`Bool`. If any operand is `Result<T, NumError>`, operands evaluate left to right,
+the first `Err` is returned directly, and a successful comparison yields
+`Result<Bool, NumError>`; `&&`, `||`, `!`, and `if` conditions remain `Bool`.
+Ordering accepts fixed-width integers of the same type, `Decimal` of the same
+`(S, W)`, text types, and `Bytes`; a type without `Eq`/`Ord` is a compile error.
+The explicit `eq`/`ord` functions accept plain values only and require using
+those packages.
 
 ## Text types and `utf8`, `ascii`, `utf16`, `utf32`
 
@@ -290,6 +308,8 @@ The table below requires using `utf8` from `std` (as a qualifier, `utf8 :: use "
 | `slice(s, start, end)` | `Utf8`, scalar-value indices |
 | `chars(s)` | `List<Utf8>` |
 | `parse_int(s)` | `Option<I64>`: ASCII whitespace trim, optional sign, ASCII digits only, no underscores, leading zeros/`-0`; out-of-range or malformed is `None` |
+| `parse(s)` | `Option<T>` for contextual fixed-width integer `T`: ASCII whitespace trim, optional `+`/`-` for signed types, optional `+` and no `-`/`-0` for unsigned types, ASCII digits only, no underscores, leading zeros allowed; out-of-range or malformed is `None`; missing or non-integer context is a compile error |
+| `parse_bool(s)` | `Option<Bool>`: ASCII whitespace trim, exactly lowercase `true` or `false`; anything else is `None` |
 | `parse_decimal(s)` | `Option<Decimal<S, W>>`: no surrounding whitespace, optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above; target `S/W` from context |
 
 The other text packages expose unit-level operations after using them from
@@ -328,6 +348,24 @@ ordering compare unsigned bytes lexicographically; `Display` is `Bytes(1, 2)`
 package) are valid under the same rules. `Bytes` is comparable and works as a
 `Map` key or `Set` element; it cannot contain function values and has no user
 `to_string` override.
+
+## `hex` and `base64`
+
+Both packages require `hex :: use "std"` / `base64 :: use "std"` for their
+qualified calls and support receiver sugar (`b.encode()`, `s.decode()`).
+Receiver sugar resolves to `hex` or `base64` only when exactly one of the two
+packages is used in the current package (aliases and item lists count): using
+both is an ambiguity compile error (`... is ambiguous: both std packages hex and
+base64 are imported`), and using neither reports a missing-use/no-method
+diagnostic. Explicit qualified calls (`hex.encode(b)`, `base64.decode(s)`)
+remain available.
+
+| Call | Result |
+|---|---|
+| `hex.encode(b)` | `Utf8`, lowercase hexadecimal (`00`..`ff`); empty bytes encode to `""` |
+| `hex.decode(s)` | `Option<Bytes>`; accepts lowercase and uppercase digits, returns `Some(empty)` for `""`, and returns `None` for odd length, invalid characters, whitespace, or `0x`/`0X` prefixes |
+| `base64.encode(b)` | `Utf8`, standard RFC 4648 alphabet `A-Za-z0-9+/` with canonical `=` padding |
+| `base64.decode(s)` | `Option<Bytes>`; strict: requires canonical padding and alphabet, rejects whitespace, URL-safe characters, extra padding, and non-zero trailing padding bits |
 
 ## `List<T>` (`list`)
 
@@ -442,6 +480,9 @@ helper functions below require `option :: use "std"` or
 | `unwrap_or(o, default)` | `T` |
 | `map(o, f)` | `Option<U>` |
 | `and_then(o, f)` | `Option<U>`; the lambda must return an `Option` |
+| `ok_or(o, err)` | `Result<T, E>`; `Some(v)` maps to `Ok(v)`, `None` to `Err(err)` with eager `err` |
+| `filter(o, pred)` | `Option<T>`; keeps `Some(v)` only when `pred(v)` is true, and leaves `None` as `None` |
+| `or_else(o, f)` | `Option<T>`; `f: () -> Option<T>` is evaluated only for `None` |
 
 There is no `option.unwrap`.
 
@@ -452,6 +493,8 @@ There is no `option.unwrap`.
 | `map(r, f)` | `Result<U, E>` |
 | `map_err(r, f)` | `Result<T, F>` |
 | `and_then(r, f)` | `Result<U, E>`; the lambda must return a `Result` |
+| `or_else(r, f)` | `Result<T, F>`; `f: (E) -> Result<T, F>` is evaluated only for `Err` |
+| `unwrap_or_else(r, f)` | `T`; returns the `Ok` value, or evaluates `f: (E) -> T` for `Err` |
 
 There is no `result.unwrap`; use `match`, `?`, or `unwrap_or`.
 
@@ -509,10 +552,11 @@ use declaration. Explicit calls require `eq :: use "std"`. `ord.cmp(a, b)` requi
 `ord :: use "std"` and returns `Ordering`, an enum exported by `ord`;
 `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values.
 `ord.lt`/`le`/`gt`/`ge(a, b)` return `Bool` and back the comparison operators;
-explicit calls require `ord`. These operations accept plain values only, require
-the corresponding built-in trait (`Eq` or `Ord`), and go through `match`/`?`
-first when a value is a `Result`. `sort`, `Map`, and `Set` use the same
-`Ordering` type internally.
+explicit calls require `ord`. Explicit `eq`/`ord` calls accept plain values only and
+require the corresponding built-in trait (`Eq` or `Ord`). Comparison operators
+return `Bool` for plain operands and auto-propagate any `Result<T, NumError>`
+operand to `Result<Bool, NumError>`; other `Result` error types must go through
+`match`/`?` first. `sort`, `Map`, and `Set` use the same `Ordering` type internally.
 
 ## Enums: core vs imported
 
@@ -539,6 +583,10 @@ Only valid inside a `test` block, and the package must use `expect :: use "std"`
 | `expect.true(x)` | value is `true` |
 | `expect.false(x)` | value is `false` |
 | `expect.contains(haystack, needle)` | `List<T>`/`Set<T>` membership (Eq), `Utf8` substring, or `Map`/`Dict` key presence; failure message names the missing value |
+| `expect.some(o)` | `o` is `Some`; deterministic failure message includes the observed value |
+| `expect.none(o)` | `o` is `None`; deterministic failure message includes the observed value |
+| `expect.ok(r)` | `r` is `Ok`; deterministic failure message includes the observed value |
+| `expect.err(r)` | `r` is `Err`; deterministic failure message includes the observed value |
 
 ## Reserved names
 

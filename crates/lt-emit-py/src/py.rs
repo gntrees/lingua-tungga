@@ -330,7 +330,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
         IrPattern::Struct { fields, .. } => {
             fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
         }
-        IrPattern::Variant { .. } => false,
+        IrPattern::Variant { .. } | IrPattern::Literal { .. } => false,
     }
 }
 
@@ -344,7 +344,8 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
             .iter()
             .map(|(_, _, pattern)| pattern_depth(pattern))
             .sum(),
-        _ => 0,
+        IrPattern::Literal { .. } => 1,
+        IrPattern::Wildcard | IrPattern::Binding { .. } => 0,
     }
 }
 
@@ -489,7 +490,7 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
             .iter()
             .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
             .collect(),
-        IrPattern::Wildcard => Vec::new(),
+        IrPattern::Wildcard | IrPattern::Literal { .. } => Vec::new(),
     }
 }
 
@@ -3106,6 +3107,40 @@ impl<'a> Emitter<'a> {
                     }
                     lines.extend(inner);
                 }
+                IrPattern::Literal { value: lit, ty } => {
+                    let lit_frag = self.expr(lit, level);
+                    let equal = if matches!(
+                        ty,
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    ) {
+                        format!("{binding} == {}", lit_frag.code)
+                    } else {
+                        format!("_lt.eq({binding}, {})", lit_frag.code)
+                    };
+                    lines.push(format!("{pad}if not {done} and {equal}:"));
+                    lines.extend(
+                        lit_frag
+                            .prelude
+                            .into_iter()
+                            .map(|line| format!("{}{line}", indent(level + 1))),
+                    );
+                    if let Some(guard) = &arm.guard {
+                        let frag = self.expr(guard, level + 1);
+                        lines.extend(frag.prelude);
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
+                        lines.extend(self.indented_block(&arm.body, level + 2, tail));
+                        lines.push(format!("{}{} = True", indent(level + 2), done));
+                    } else {
+                        lines.extend(self.indented_block(&arm.body, level + 1, tail));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
+                    }
+                }
                 IrPattern::Binding { name, ty } => {
                     catch_all = arm.guard.is_none();
                     let declared = self.type_ref(ty);
@@ -3226,6 +3261,29 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{}pass", indent(level + 1)));
                 }
                 lines.extend(inner);
+                lines
+            }
+            IrPattern::Literal { value: lit, ty } => {
+                let lit_frag = self.expr(lit, level);
+                let equal = if matches!(
+                    ty,
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Bool
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                ) {
+                    format!("{value} == {}", lit_frag.code)
+                } else {
+                    format!("_lt.eq({value}, {})", lit_frag.code)
+                };
+                let mut lines = vec![format!("{pad}if {equal}:")];
+                if core.is_empty() {
+                    lines.push(format!("{}pass", indent(level + 1)));
+                }
+                lines.extend(core);
                 lines
             }
         }
@@ -3760,6 +3818,10 @@ impl<'a> Emitter<'a> {
                     "not_equal" => "expect_not_equal",
                     "true" => "expect_true",
                     "false" => "expect_false",
+                    "some" => "expect_some",
+                    "none" => "expect_none",
+                    "ok" => "expect_ok",
+                    "err" => "expect_err",
                     other => other,
                 };
                 Frag {
@@ -4334,6 +4396,16 @@ impl<'a> Emitter<'a> {
                 }
                 format!("_lt.decimal_parse({recv})")
             }
+            Builtin::StrParseBool => format!("_lt.utf8_parse_bool({recv})"),
+            Builtin::StrParseFixed(kind) => format!(
+                "_lt.utf8_parse_fixed({recv}, {}, {})",
+                kind.bits(),
+                if kind.signed() { "True" } else { "False" }
+            ),
+            Builtin::HexEncode => format!("_lt.hex_encode({recv})"),
+            Builtin::HexDecode => format!("_lt.hex_decode({recv})"),
+            Builtin::Base64Encode => format!("_lt.base64_encode({recv})"),
+            Builtin::Base64Decode => format!("_lt.base64_decode({recv})"),
             Builtin::StrByteLen => format!("_lt.utf8_byte_len({recv})"),
             Builtin::StrUtf16Len => format!("_lt.utf8_utf16_len({recv})"),
             Builtin::StrFind => format!("_lt.utf8_find({recv}, {})", args.join(", ")),
@@ -4676,12 +4748,19 @@ impl<'a> Emitter<'a> {
             Builtin::OptionUnwrapOr => format!("_lt.opt_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::OptionMap => format!("_lt.opt_map({recv}, {})", args.join(", ")),
             Builtin::OptionAndThen => format!("_lt.opt_and_then({recv}, {})", args.join(", ")),
+            Builtin::OptionOkOr => format!("_lt.opt_ok_or({recv}, {})", args.join(", ")),
+            Builtin::OptionFilter => format!("_lt.opt_filter({recv}, {})", args.join(", ")),
+            Builtin::OptionOrElse => format!("_lt.opt_or_else({recv}, {})", args.join(", ")),
             Builtin::ResultIsOk => format!("_lt.res_is_ok({recv})"),
             Builtin::ResultIsErr => format!("_lt.res_is_err({recv})"),
             Builtin::ResultUnwrapOr => format!("_lt.res_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::ResultMap => format!("_lt.res_map({recv}, {})", args.join(", ")),
             Builtin::ResultMapErr => format!("_lt.res_map_err({recv}, {})", args.join(", ")),
             Builtin::ResultAndThen => format!("_lt.res_and_then({recv}, {})", args.join(", ")),
+            Builtin::ResultOrElse => format!("_lt.res_or_else({recv}, {})", args.join(", ")),
+            Builtin::ResultUnwrapOrElse => {
+                format!("_lt.res_unwrap_or_else({recv}, {})", args.join(", "))
+            }
         }
     }
 }

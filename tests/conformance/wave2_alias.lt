@@ -1,0 +1,19 @@
+wave2_alias :: package {
+  expect, list { List } :: use "std"
+
+  Name :: Utf8
+  Names :: List<Name>
+
+  greet :: (name: Name) -> Name {
+    `hi ${name}`
+  }
+
+  count :: (names: Names) -> U64 {
+    names.len()
+  }
+
+  alias_roundtrip :: test {
+    expect.eq(greet("ada"), "hi ada")
+    expect.eq(count(["a", "b", "c"]), 3)
+  }
+}

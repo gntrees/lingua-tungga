@@ -833,6 +833,15 @@ fn qualifier_name_start(text: &str) -> usize {
 
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
     let module_id = module_at(&output.program, path, offset)?;
+    if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
+        if let Some(alias) = output.program.modules[decl_module]
+            .aliases
+            .iter()
+            .find(|alias| alias.span == decl)
+        {
+            return Some(format!("type alias `{}`", alias.name));
+        }
+    }
     let mut best: Option<(usize, String)> = None;
     for (owner, span, ty) in output.types.iter() {
         if owner != module_id || span.start > offset || offset > span.end {
@@ -1071,6 +1080,9 @@ fn symbols(output: &CheckOutput, path: &str) -> Vec<Value> {
         for binding in &module.bindings {
             entries.push((module_id, binding.name.clone(), 13, binding.span));
         }
+        for alias in &module.aliases {
+            entries.push((module_id, alias.name.clone(), 5, alias.span));
+        }
         for test in &module.tests {
             entries.push((module_id, test.title.clone(), 12, test.span));
         }
@@ -1115,6 +1127,7 @@ fn local_declaration(module: &lt_hir::Module, word: &str) -> Option<Span> {
         .chain(module.handles.iter().map(|d| (&d.name, d.span)))
         .chain(module.functions.iter().map(|d| (&d.name, d.span)))
         .chain(module.bindings.iter().map(|d| (&d.name, d.span)))
+        .chain(module.aliases.iter().map(|d| (&d.name, d.span)))
         .find(|(name, _)| *name == word)
         .map(|(_, span)| span)
 }
@@ -1161,6 +1174,13 @@ fn public_declaration(
         .chain(
             module
                 .bindings
+                .iter()
+                .filter(|d| d.is_export && visible(&d.name))
+                .map(|d| (&d.name, d.span)),
+        )
+        .chain(
+            module
+                .aliases
                 .iter()
                 .filter(|d| d.is_export && visible(&d.name))
                 .map(|d| (&d.name, d.span)),
@@ -1370,6 +1390,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     for strukt in &module.structs {
         items.push(item(&strukt.name, 22, None));
     }
+    for alias in &module.aliases {
+        items.push(item(&alias.name, 5, None));
+    }
     for handle in &module.handles {
         items.push(item(&handle.name, 7, None));
     }
@@ -1543,6 +1566,9 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
         for binding in &module.bindings {
             push(&binding.name, 6, binding.span);
         }
+        for alias in &module.aliases {
+            push(&alias.name, 5, alias.span);
+        }
     }
     found
 }
@@ -1552,6 +1578,7 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NameRule {
     PascalCase,
+    TypeAlias,
     SnakeCase,
     UpperSnakeCase,
     LowercaseSnake,
@@ -1633,6 +1660,10 @@ fn is_pascal_case(name: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
+fn is_type_alias_name(name: &str) -> bool {
+    is_pascal_case(name) && name.chars().any(|ch| ch.is_ascii_lowercase())
+}
+
 fn is_snake_case(name: &str) -> bool {
     !name.is_empty()
         && name
@@ -1677,6 +1708,8 @@ fn decl_name(
         found = Some((declaration.name.clone(), NameRule::SnakeCase));
     } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), NameRule::UpperSnakeCase));
+    } else if let Some(declaration) = module.aliases.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), NameRule::TypeAlias));
     } else {
         for strukt in &module.structs {
             if let Some(field) = strukt.fields.iter().find(|item| item.span == decl) {
@@ -1844,6 +1877,12 @@ fn rename_target(
                 .bindings
                 .iter()
                 .map(|item| (&item.name, item.span, NameRule::UpperSnakeCase)),
+        )
+        .chain(
+            module
+                .aliases
+                .iter()
+                .map(|item| (&item.name, item.span, NameRule::TypeAlias)),
         );
     for (name, decl, name_rule) in items {
         if name != &word {
@@ -2036,6 +2075,16 @@ fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String
     match target.name_rule {
         NameRule::PascalCase if !is_pascal_case(new_name) => {
             return Err(format!("type `{new_name}` must be `PascalCase`"));
+        }
+        NameRule::TypeAlias if !is_pascal_case(new_name) => {
+            return Err(format!(
+                "type alias `{new_name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`)"
+            ));
+        }
+        NameRule::TypeAlias if !is_type_alias_name(new_name) => {
+            return Err(format!(
+                "type alias `{new_name}` must be `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only names are reserved for `UPPER_SNAKE_CASE` bindings"
+            ));
         }
         NameRule::SnakeCase if !is_snake_case(new_name) => {
             return Err(format!("name `{new_name}` must be `snake_case`"));

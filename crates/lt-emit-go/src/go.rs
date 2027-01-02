@@ -119,7 +119,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
         IrPattern::Struct { fields, .. } => {
             fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
         }
-        IrPattern::Variant { .. } => false,
+        IrPattern::Variant { .. } | IrPattern::Literal { .. } => false,
     }
 }
 
@@ -131,7 +131,7 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
             .map(|(_, _, pattern)| pattern_depth(pattern))
             .max()
             .unwrap_or(0),
-        _ => 0,
+        IrPattern::Literal { .. } | IrPattern::Wildcard | IrPattern::Binding { .. } => 0,
     }
 }
 
@@ -3055,8 +3055,8 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     IrPattern::Wildcard => {}
-                    IrPattern::Struct { .. } => {
-                        unreachable!("simple match arm cannot be a struct")
+                    IrPattern::Struct { .. } | IrPattern::Literal { .. } => {
+                        unreachable!("simple match arm cannot be a struct or literal")
                     }
                 }
                 lines.extend(self.block_lines(&arm.body, body_level, tail));
@@ -3171,6 +3171,37 @@ impl<'a> Emitter<'a> {
                     if !scope.uses(name) {
                         lines.push(format!("{}_ = {}", indent(level + 1), local));
                     }
+                    if let Some(guard) = &arm.guard {
+                        let frag = self.expr(guard, level + 2);
+                        lines.extend(frag.prelude);
+                        lines.push(format!("{}if {} {{", indent(level + 2), frag.code));
+                        lines.extend(self.block_lines(&arm.body, level + 3, tail));
+                        if !matches!(tail, Tail::Return) {
+                            lines.push(format!("{}{done} = true", indent(level + 3)));
+                        }
+                        lines.push(format!("{}}}", indent(level + 2)));
+                    } else {
+                        lines.extend(self.block_lines(&arm.body, level + 2, tail));
+                        if !matches!(tail, Tail::Return) {
+                            lines.push(format!("{}{done} = true", indent(level + 2)));
+                        }
+                    }
+                    lines.push(format!("{pad}}}"));
+                }
+                IrPattern::Literal { value: lit, ty } => {
+                    let lit_frag = self.expr(lit, level);
+                    let code = if go_scalar_eq(&Some(ty.clone())) {
+                        format!("({binding} == {})", lit_frag.code)
+                    } else {
+                        format!("lt.Eq({binding}, {})", lit_frag.code)
+                    };
+                    lines.push(format!("{pad}if !{done} && {code} {{"));
+                    lines.extend(
+                        lit_frag
+                            .prelude
+                            .into_iter()
+                            .map(|line| format!("{}{line}", indent(level + 1))),
+                    );
                     if let Some(guard) = &arm.guard {
                         let frag = self.expr(guard, level + 2);
                         lines.extend(frag.prelude);
@@ -3306,6 +3337,29 @@ impl<'a> Emitter<'a> {
                     );
                 }
                 lines.extend(inner);
+                lines.push(format!("{pad}}}"));
+                lines
+            }
+            IrPattern::Literal { value: lit, ty } => {
+                let lit_frag = self.expr(lit, level);
+                let scrutinee = if from_any {
+                    self.cast(ty, value)
+                } else {
+                    value.to_string()
+                };
+                let code = if go_scalar_eq(&Some(ty.clone())) {
+                    format!("({scrutinee} == {})", lit_frag.code)
+                } else {
+                    format!("lt.Eq({scrutinee}, {})", lit_frag.code)
+                };
+                let mut lines = vec![format!("{pad}if {code} {{")];
+                lines.extend(
+                    lit_frag
+                        .prelude
+                        .into_iter()
+                        .map(|line| format!("{}{line}", indent(level + 1))),
+                );
+                lines.extend(core);
                 lines.push(format!("{pad}}}"));
                 lines
             }
@@ -3794,6 +3848,10 @@ impl<'a> Emitter<'a> {
                     "not_equal" => "ExpectNotEqual",
                     "true" => "ExpectTrue",
                     "false" => "ExpectFalse",
+                    "some" => "ExpectSome",
+                    "none" => "ExpectNone",
+                    "ok" => "ExpectOk",
+                    "err" => "ExpectErr",
                     other => other,
                 };
                 Frag {
@@ -4407,6 +4465,16 @@ impl<'a> Emitter<'a> {
                 }
                 format!("lt.DecimalParse(string({recv}))")
             }
+            Builtin::StrParseBool => format!("lt.Utf8ParseBool({recv})"),
+            Builtin::StrParseFixed(kind) => format!(
+                "lt.Utf8ParseFixed({recv}, {}, {})",
+                kind.bits(),
+                if kind.signed() { "true" } else { "false" }
+            ),
+            Builtin::HexEncode => format!("lt.HexEncode({recv})"),
+            Builtin::HexDecode => format!("lt.HexDecode({recv})"),
+            Builtin::Base64Encode => format!("lt.Base64Encode({recv})"),
+            Builtin::Base64Decode => format!("lt.Base64Decode({recv})"),
             Builtin::StrByteLen => format!("lt.Utf8ByteLen({recv})"),
             Builtin::StrUtf16Len => format!("lt.Utf8Utf16Len({recv})"),
             Builtin::StrFind => format!("lt.Utf8Find({recv}, {})", args.join(", ")),
@@ -4848,6 +4916,19 @@ impl<'a> Emitter<'a> {
                 let to = self.type_ref(&option_result());
                 format!("lt.OptAndThen[{from}, {to}]({recv}, {})", args.join(", "))
             }
+            Builtin::OptionOkOr => {
+                let from = self.type_ref(&option_inner());
+                let err = self.type_ref(&result_mapped_err());
+                format!("lt.OptOkOr[{from}, {err}]({recv}, {})", args.join(", "))
+            }
+            Builtin::OptionFilter => {
+                let from = self.type_ref(&option_inner());
+                format!("lt.OptFilter[{from}]({recv}, {})", args.join(", "))
+            }
+            Builtin::OptionOrElse => {
+                let from = self.type_ref(&option_inner());
+                format!("lt.OptOrElse[{from}]({recv}, {})", args.join(", "))
+            }
             Builtin::ResultIsOk => format!("lt.ResIsOk({recv})"),
             Builtin::ResultIsErr => format!("lt.ResIsErr({recv})"),
             Builtin::ResultUnwrapOr => {
@@ -4882,6 +4963,23 @@ impl<'a> Emitter<'a> {
                     args.join(", ")
                 )
             }
+            Builtin::ResultOrElse => {
+                let ok = self.type_ref(&result_ok());
+                let err = self.type_ref(&result_err());
+                let out_err = self.type_ref(&result_mapped_err());
+                format!(
+                    "lt.ResOrElse[{ok}, {err}, {out_err}]({recv}, {})",
+                    args.join(", ")
+                )
+            }
+            Builtin::ResultUnwrapOrElse => {
+                let ok = self.type_ref(result_ty);
+                let err = self.type_ref(&result_err());
+                format!(
+                    "lt.ResUnwrapOrElse[{ok}, {err}]({recv}, {})",
+                    args.join(", ")
+                )
+            }
         }
     }
 }
@@ -4902,7 +5000,7 @@ fn pattern_binds(pattern: &IrPattern, name: &str) -> bool {
             .iter()
             .any(|(_, _, pattern)| pattern_binds(pattern, name)),
         IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_binds(arg, name)),
-        IrPattern::Wildcard => false,
+        IrPattern::Literal { .. } | IrPattern::Wildcard => false,
     }
 }
 

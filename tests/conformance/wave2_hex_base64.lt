@@ -1,0 +1,33 @@
+wave2_hex_base64 :: package {
+  expect, hex, base64 :: use "std"
+
+  hex_rules :: test {
+    expect.eq(hex.encode(b""), "")
+    expect.eq(hex.encode(b"\x00\xffaz"), "00ff617a")
+    expect.eq(hex.decode(""), Some(b""))
+    expect.eq(hex.decode("00FF617A"), Some(b"\x00\xffaz"))
+    expect.eq(hex.decode("0"), None)
+    expect.eq(hex.decode("0g"), None)
+    expect.eq(hex.decode(" 00"), None)
+    expect.eq(hex.decode("0x00"), None)
+    expect.eq(hex.decode("0X00"), None)
+  }
+
+  base64_rules :: test {
+    expect.eq(base64.encode(b""), "")
+    expect.eq(base64.encode(b"f"), "Zg==")
+    expect.eq(base64.encode(b"fo"), "Zm8=")
+    expect.eq(base64.encode(b"foobar"), "Zm9vYmFy")
+    expect.eq(base64.decode(""), Some(b""))
+    expect.eq(base64.decode("Zg=="), Some(b"f"))
+    expect.eq(base64.decode("Zm8="), Some(b"fo"))
+    expect.eq(base64.decode("Zm9vYmFy"), Some(b"foobar"))
+    expect.eq(base64.decode("Zg="), None)
+    expect.eq(base64.decode("Zg"), None)
+    expect.eq(base64.decode("Zh=="), None)
+    expect.eq(base64.decode("Zm8=="), None)
+    expect.eq(base64.decode("Zm9v\n"), None)
+    expect.eq(base64.decode("Zm-v"), None)
+    expect.eq(base64.decode("===="), None)
+  }
+}

@@ -63,6 +63,8 @@ def bytes_put_int(
 
 
 __all__ = [
+    'base64_decode',
+    'base64_encode',
     'bytes_concat',
     'bytes_empty',
     'bytes_from_str',
@@ -72,4 +74,110 @@ __all__ = [
     'bytes_put_int',
     'bytes_slice',
     'bytes_to_str',
+    'hex_decode',
+    'hex_encode',
 ]
+
+
+_HEX_DIGITS = "0123456789abcdef"
+
+
+def hex_encode(value: bytes) -> str:
+    return "".join(f"{byte:02x}" for byte in value)
+
+
+def _hex_nibble(ch: str) -> int:
+    if "0" <= ch <= "9":
+        return ord(ch) - 48
+    if "a" <= ch <= "f":
+        return ord(ch) - 87
+    if "A" <= ch <= "F":
+        return ord(ch) - 55
+    return -1
+
+
+def hex_decode(value: str) -> Opt[bytes]:
+    if len(value) % 2 != 0:
+        return None_()
+    out = bytearray()
+    for index in range(0, len(value), 2):
+        hi = _hex_nibble(value[index])
+        lo = _hex_nibble(value[index + 1])
+        if hi < 0 or lo < 0:
+            return None_()
+        out.append((hi << 4) | lo)
+    return Some(bytes(out))
+
+
+_B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+
+def base64_encode(value: bytes) -> str:
+    out: list[str] = []
+    for index in range(0, len(value), 3):
+        b0 = value[index]
+        has1 = index + 1 < len(value)
+        has2 = index + 2 < len(value)
+        b1 = value[index + 1] if has1 else 0
+        b2 = value[index + 2] if has2 else 0
+        out.append(_B64_ALPHABET[b0 >> 2])
+        out.append(_B64_ALPHABET[((b0 & 3) << 4) | (b1 >> 4)])
+        out.append(_B64_ALPHABET[((b1 & 15) << 2) | (b2 >> 6)] if has1 else "=")
+        out.append(_B64_ALPHABET[b2 & 63] if has2 else "=")
+    return "".join(out)
+
+
+def _b64_value(ch: str) -> int:
+    code = ord(ch)
+    if 65 <= code <= 90:
+        return code - 65
+    if 97 <= code <= 122:
+        return code - 71
+    if 48 <= code <= 57:
+        return code + 4
+    if ch == "+":
+        return 62
+    if ch == "/":
+        return 63
+    return -1
+
+
+def base64_decode(value: str) -> Opt[bytes]:
+    if len(value) % 4 != 0:
+        return None_()
+    out = bytearray()
+    for index in range(0, len(value), 4):
+        last = index + 4 == len(value)
+        c0 = _b64_value(value[index])
+        c1 = _b64_value(value[index + 1])
+        ch2 = value[index + 2]
+        ch3 = value[index + 3]
+        pad2 = ch2 == "="
+        pad3 = ch3 == "="
+        if c0 < 0 or c1 < 0:
+            return None_()
+        if pad2 and not pad3:
+            return None_()
+        if (pad2 or pad3) and not last:
+            return None_()
+        if pad2:
+            if (c1 & 0x0F) != 0:
+                return None_()
+            out.append((c0 << 2) | (c1 >> 4))
+            continue
+        c2 = _b64_value(ch2)
+        if c2 < 0:
+            return None_()
+        if pad3:
+            if (c2 & 0x03) != 0:
+                return None_()
+            out.append((c0 << 2) | (c1 >> 4))
+            out.append(((c1 & 0x0F) << 4) | (c2 >> 2))
+            continue
+        c3 = _b64_value(ch3)
+        if c3 < 0:
+            return None_()
+        out.append((c0 << 2) | (c1 >> 4))
+        out.append(((c1 & 0x0F) << 4) | (c2 >> 2))
+        out.append(((c2 & 0x03) << 6) | c3)
+    return Some(bytes(out))

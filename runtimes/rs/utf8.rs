@@ -571,3 +571,195 @@ impl LtBoundary for Utf32 {
     fn lt_boundary(self) -> Self { self }
 }
 
+
+pub fn hex_encode(value: &Bytes) -> Utf8 {
+    let mut out = String::with_capacity(value.0.len() * 2);
+    for byte in &value.0 {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Utf8(out)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+pub fn hex_decode(value: &Utf8) -> Option<Bytes> {
+    let bytes = value.0.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = hex_nibble(pair[0])?;
+        let lo = hex_nibble(pair[1])?;
+        out.push((hi << 4) | lo);
+    }
+    Some(Bytes(out))
+}
+
+const BASE64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn base64_encode(value: &Bytes) -> Utf8 {
+    let data = &value.0;
+    let mut out = String::with_capacity(((data.len() + 2) / 3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let has1 = chunk.len() > 1;
+        let has2 = chunk.len() > 2;
+        let b1 = if has1 { chunk[1] } else { 0 };
+        let b2 = if has2 { chunk[2] } else { 0 };
+        out.push(BASE64_ALPHABET[(b0 >> 2) as usize] as char);
+        out.push(BASE64_ALPHABET[(((b0 & 3) << 4) | (b1 >> 4)) as usize] as char);
+        out.push(if has1 {
+            BASE64_ALPHABET[(((b1 & 15) << 2) | (b2 >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if has2 {
+            BASE64_ALPHABET[(b2 & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    Utf8(out)
+}
+
+fn base64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+pub fn base64_decode(value: &Utf8) -> Option<Bytes> {
+    let bytes = value.0.as_bytes();
+    if bytes.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(words_len_helper(bytes.len()));
+    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+        let last = index + 1 == bytes.len() / 4;
+        let c0 = base64_value(chunk[0])?;
+        let c1 = base64_value(chunk[1])?;
+        let pad2 = chunk[2] == b'=';
+        let pad3 = chunk[3] == b'=';
+        if pad2 && !pad3 {
+            return None;
+        }
+        if (pad2 || pad3) && !last {
+            return None;
+        }
+        if pad2 {
+            if c1 & 0x0f != 0 {
+                return None;
+            }
+            out.push((c0 << 2) | (c1 >> 4));
+            continue;
+        }
+        let c2 = base64_value(chunk[2])?;
+        if pad3 {
+            if c2 & 0x03 != 0 {
+                return None;
+            }
+            out.push((c0 << 2) | (c1 >> 4));
+            out.push(((c1 & 0x0f) << 4) | (c2 >> 2));
+            continue;
+        }
+        let c3 = base64_value(chunk[3])?;
+        out.push((c0 << 2) | (c1 >> 4));
+        out.push(((c1 & 0x0f) << 4) | (c2 >> 2));
+        out.push(((c2 & 0x03) << 6) | c3);
+    }
+    Some(Bytes(out))
+}
+
+fn words_len_helper(len: usize) -> usize {
+    (len / 4) * 3
+}
+
+pub fn utf8_parse_bool(value: &Utf8) -> Option<bool> {
+    match value
+        .0
+        .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'))
+    {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn utf8_parse_i128(value: &Utf8, bits: u32) -> Option<i128> {
+    let text = value
+        .0
+        .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+    if text.is_empty() {
+        return None;
+    }
+    let (negative, body) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    if body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let significant = body.trim_start_matches('0');
+    let digits = if significant.is_empty() { "0" } else { significant };
+    if digits.len() > 39 {
+        return None;
+    }
+    let magnitude: u128 = digits.parse().ok()?;
+    let max_magnitude = if bits == 128 {
+        1u128 << 127
+    } else {
+        1u128 << (bits - 1)
+    };
+    if negative {
+        if magnitude > max_magnitude {
+            return None;
+        }
+        if magnitude == (1u128 << 127) {
+            Some(i128::MIN)
+        } else {
+            Some(-(magnitude as i128))
+        }
+    } else if magnitude < max_magnitude {
+        Some(magnitude as i128)
+    } else {
+        None
+    }
+}
+
+pub fn utf8_parse_u128(value: &Utf8, bits: u32) -> Option<u128> {
+    let text = value
+        .0
+        .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+    if text.is_empty() {
+        return None;
+    }
+    let body = text.strip_prefix('+').unwrap_or(text);
+    if body.starts_with('-') || body.is_empty() || !body.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let significant = body.trim_start_matches('0');
+    let digits = if significant.is_empty() { "0" } else { significant };
+    if digits.len() > 39 {
+        return None;
+    }
+    let magnitude: u128 = digits.parse().ok()?;
+    let max = if bits == 128 {
+        u128::MAX
+    } else {
+        (1u128 << bits) - 1
+    };
+    (magnitude <= max).then_some(magnitude)
+}

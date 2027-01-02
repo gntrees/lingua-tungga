@@ -163,6 +163,7 @@ fn collect_pattern_names(pattern: &IrPattern, out: &mut HashSet<String>) {
                 collect_pattern_names(pattern, out);
             }
         }
+        IrPattern::Literal { .. } => {}
     }
 }
 

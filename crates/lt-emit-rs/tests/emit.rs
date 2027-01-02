@@ -481,3 +481,45 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
     assert!(fallback.contains("None"), "{fallback}");
     assert!(!fallback.contains("Some("), "{fallback}");
 }
+
+#[test]
+fn nested_literal_patterns_emit_recursive_guards() {
+    let src = r#"
+nested_literals :: package {
+  Bundle :: struct {
+    text: Utf8
+    data: Bytes
+  }
+
+  pick_text :: (o: Option<Utf8>) -> I64 {
+    match o {
+      Some("a") => 1
+      _ => 0
+    }
+  }
+
+  pick_bundle :: (b: Bundle) -> I64 {
+    match b {
+      Bundle { text: "a", data: b"\x00" } => 1
+      _ => 0
+    }
+  }
+
+  expose { Bundle, pick_bundle, pick_text }
+}
+"#;
+    let files = emit(&[("nested_literals.lt", src)], "nested_literals.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated
+            .contains("Some(lit) if (lit == crate::lt::Utf8(std::string::String::from(\"a\")))"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains(
+            "Bundle { text: lit, data: lit_2 } if (lit == crate::lt::Utf8(std::string::String::from(\"a\"))) && (lit_2 == crate::lt::Bytes(std::vec![0x00u8]))"
+        ),
+        "nested struct guards missing: {generated}"
+    );
+    assert!(!generated.contains("Some(_) =>"), "{generated}");
+}

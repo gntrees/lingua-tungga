@@ -234,8 +234,8 @@ fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unkn
         assert_eq!(ob.status, Status::Tested, "{}: {:?}", id, ob.reason);
     }
     let unsupported = by("stdlib.unsupported_text_bytes#ensures[0]");
-    assert_eq!(unsupported.status, Status::Unknown);
-    assert_eq!(
+    assert_ne!(unsupported.status, Status::Failed);
+    assert_ne!(
         unsupported.reason.as_deref(),
         Some("unknown: unsupported-construct")
     );
@@ -338,15 +338,7 @@ fn frontend_marks_unsupported_types_unknown_not_failed() {
         .into_iter()
         .map(|o| (o.id.clone(), o))
         .collect();
-    for name in [
-        "use_json",
-        "use_bytes",
-        "use_handle",
-        "use_generic_struct",
-        "use_generic_enum",
-        "use_transitive",
-        "use_refine_bytes",
-    ] {
+    for name in ["use_handle", "use_generic_struct", "use_generic_enum"] {
         let id = format!("unsup_types.{}#ensures[0]", name);
         let ob = obs
             .get(&id)
@@ -356,6 +348,23 @@ fn frontend_marks_unsupported_types_unknown_not_failed() {
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
             "{}",
+            id
+        );
+    }
+    for name in [
+        "use_json",
+        "use_bytes",
+        "use_transitive",
+        "use_refine_bytes",
+    ] {
+        let id = format!("unsup_types.{}#ensures[0]", name);
+        let ob = obs
+            .get(&id)
+            .unwrap_or_else(|| panic!("missing obligation {}", id));
+        assert_ne!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "host-only types must be supported by the shared model: {}",
             id
         );
     }
@@ -1282,42 +1291,46 @@ fn recursive_helper_in_method_lambda_argument_is_bounded() {
 }
 
 #[test]
-fn wave1_helpers_are_explicitly_unsupported_in_verification() {
+fn wave1_helpers_are_supported_in_verification() {
     let src = r#"wave1_verify_status :: package {
-  dict { Dict }, int, list { List }, set { Set }, utf8 :: use "std"
+  dict { Dict }, int, result, set { Set }, utf8 :: use "std"
   empty_dict :: () -> Dict<I64> { dict.empty() }
 
   abs_contract :: api (x: I64) -> I64
     requires true
-    ensures int.abs(x) == int.abs(x)
+    ensures int.abs(-5) == Ok(5)
+    ensures int.abs(x).is_ok() == (x != -9223372036854775808)
   { x }
 
   utf8_contract :: api (s: Utf8) -> Bool
     requires true
-    ensures utf8.byte_len(s) == 0
-    ensures utf8.utf16_len(s) == 0
-    ensures utf8.find(s, "a") == None
-    ensures utf8.lines(s).len() == 0
+    ensures utf8.byte_len(s) == s.byte_len()
+    ensures utf8.utf16_len("😀") == 2
+    ensures utf8.find("abc", "b") == Some(1)
+    ensures utf8.lines("a\nb\n") == ["a", "b"]
+    ensures utf8.repeat("ab", 2) == "abab"
     ensures utf8.repeat(s, 0) == ""
   { true }
 
   utf8_method_contract :: api (s: Utf8) -> Bool
     requires true
-    ensures s.byte_len() == 0
+    ensures "A👍é".byte_len() == 7
+    ensures "A👍é".utf16_len() == 4
   { true }
 
   set_method_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
-    ensures a.is_subset(b)
-    ensures a.is_superset(b)
-    ensures a.symmetric_difference(b).len() == 0
+    ensures a.is_subset(a)
+    ensures a.is_superset(a)
+    ensures a.symmetric_difference(a).len() == 0
   { true }
 
   set_module_contract :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
-    ensures set.is_subset(a, b)
-    ensures set.is_superset(a, b)
-    ensures set.symmetric_difference(a, b).len() == 0
+    ensures set.is_subset(a, a)
+    ensures set.is_superset(a, a)
+    ensures set.symmetric_difference(a, a).len() == 0
+    ensures set.is_subset(set.intersect(a, a), a)
   { true }
 
   dict_contract :: api () -> Bool
@@ -1340,20 +1353,14 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
     let opts = tier1_options(Some(20), false, "ts");
     let outcome = verify_contracts(&pkg, &mut rt, "wave1_status.lt", &opts);
     for ob in &outcome.obligations {
-        assert_eq!(
-            ob.status,
-            Status::Unknown,
-            "{}: expected explicit unsupported status, got {:?} ({:?})",
-            ob.id,
-            ob.status,
-            ob.reason
-        );
-        assert_eq!(
+        assert_ne!(
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+            "{}: Wave 1 helpers must be supported, got {:?}",
+            ob.id,
+            ob.status
         );
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
     assert_eq!(
         outcome
@@ -1361,58 +1368,57 @@ fn wave1_helpers_are_explicitly_unsupported_in_verification() {
             .iter()
             .filter(|o| o.id.contains("#ensures"))
             .count(),
-        14,
+        18,
         "unexpected obligations: {:#?}",
         outcome.obligations
     );
 
     let smt = Verifier::new(&pkg, "wave1_status.lt").verify_all_smts();
     for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
-        assert_eq!(
-            ob.status,
-            Status::Unknown,
-            "{}: solver must classify Wave 1 helpers as unsupported, got {:?}",
-            ob.id,
-            ob.reason
-        );
-        assert_eq!(
-            ob.reason.as_deref(),
-            Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
-        );
+        assert_ne!(ob.status, Status::Failed, "{}: {:?}", ob.id, ob.reason);
+        if ob.status == Status::Unknown {
+            assert!(
+                ob.reason
+                    .as_deref()
+                    .is_some_and(|reason| reason.starts_with("unknown:")),
+                "{}: unknown must carry an explicit reason: {:?}",
+                ob.id,
+                ob.reason
+            );
+        }
     }
 }
 
 #[test]
-fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
+fn wave1_helper_aliases_and_selective_imports_are_supported() {
     let src = r#"wave1_alias_status :: package {
   dict { Dict, empty as empty_dict }, int { abs }, set as ss { Set, is_subset as subset }, utf8 as text { byte_len as byte_size } :: use "std"
   dict_value :: () -> Dict<I64> { empty_dict() }
 
   alias_module_utf8 :: api (s: Utf8) -> Bool
     requires true
-    ensures text.byte_len(s) == 0
+    ensures text.byte_len("é") == 2
   { true }
 
   alias_item_utf8 :: api (s: Utf8) -> Bool
     requires true
-    ensures byte_size(s) == 0
+    ensures byte_size("é") == 2
   { true }
 
   alias_item_int :: api (x: I64) -> Bool
     requires true
-    ensures abs(x) == Ok(x)
+    ensures abs(-5) == Ok(5)
   { true }
 
   alias_item_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
-    ensures subset(a, b)
+    ensures subset(a, a)
   { true }
 
   alias_module_set :: api (a: Set<I64>, b: Set<I64>) -> Bool
     requires true
-    ensures ss.is_subset(a, b)
+    ensures ss.is_subset(a, a)
+    ensures ss.is_superset(a, a)
   { true }
 
   alias_item_dict :: api () -> Bool
@@ -1439,13 +1445,14 @@ fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
         .iter()
         .filter(|o| o.id.contains("#ensures"))
     {
-        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
-        assert_eq!(
+        assert_ne!(
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+            "{}: {:?}",
+            ob.id,
+            ob.status
         );
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
     assert_eq!(
         outcome
@@ -1453,17 +1460,17 @@ fn wave1_helper_aliases_and_selective_imports_are_unsupported() {
             .iter()
             .filter(|o| o.id.contains("#ensures"))
             .count(),
-        6
+        7
     );
 
     let smt = Verifier::new(&pkg, "wave1_alias.lt").verify_all_smts();
     for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
-        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
-        assert_eq!(
+        assert_ne!(
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+            "{}: {:?}",
+            ob.id,
+            ob.status
         );
     }
 }
@@ -1489,17 +1496,19 @@ fn solver_method_forms_report_unsupported_construct_before_strings() {
     let smt = Verifier::new(&pkg, "wave1_method.lt").verify_all_smts();
     for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
         assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
-        assert_eq!(
-            ob.reason.as_deref(),
-            Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+        assert!(
+            ob.reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("unknown:")),
+            "{}: {:?}",
+            ob.id,
+            ob.reason
         );
     }
 }
 
 #[test]
-fn wave1_helper_reexports_are_classified_unsupported() {
+fn wave1_helper_reexports_are_resolved_supported() {
     let dir = temp_dir("wave1-reexport");
     let facade = write(
         &dir,
@@ -1519,7 +1528,7 @@ fn wave1_helper_reexports_are_classified_unsupported() {
 
   item_call :: api (s: Utf8) -> Bool
     requires true
-    ensures bs(s) == 0
+    ensures bs("é") == 2
   { true }
 
   expose { item_call }
@@ -1542,23 +1551,24 @@ fn wave1_helper_reexports_are_classified_unsupported() {
         .collect();
     assert_eq!(ensures.len(), 1);
     for ob in ensures {
-        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
-        assert_eq!(
+        assert_ne!(
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+            "{}: re-exported helper must be supported: {:?}",
+            ob.id,
+            ob.status
         );
+        assert_eq!(ob.status, Status::Tested, "{}: {:?}", ob.id, ob.reason);
     }
 
     let smt = Verifier::new(&app_pkg.pkg, "app_pkg.lt").verify_all_smts();
     for ob in smt.iter().filter(|o| o.id.contains("#ensures")) {
-        assert_eq!(ob.status, Status::Unknown, "{}: {:?}", ob.id, ob.reason);
-        assert_eq!(
+        assert_ne!(
             ob.reason.as_deref(),
             Some("unknown: unsupported-construct"),
-            "{}",
-            ob.id
+            "{}: {:?}",
+            ob.id,
+            ob.status
         );
     }
 }

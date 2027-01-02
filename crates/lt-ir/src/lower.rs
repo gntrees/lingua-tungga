@@ -104,13 +104,14 @@ pub fn lower_with_boundary(
                     });
                 }
                 // Refinements keep only the metadata needed for the generated
-                // runtime `check_<type>` constructor; models stay erased.
+                // runtime `check_<type>` constructor; models and type aliases
+                // stay erased.
                 ast::PackageItem::Refine(decl) => {
                     if let Some(info) = module.refines.iter().find(|r| r.name == decl.name) {
                         refines.push(lowerer.lower_refine(decl, info));
                     }
                 }
-                ast::PackageItem::VerifyModel(_) => {}
+                ast::PackageItem::Alias(_) | ast::PackageItem::VerifyModel(_) => {}
             }
         }
 
@@ -778,6 +779,13 @@ impl<'a> Lowerer<'a> {
             .unwrap_or(Ty::Error)
     }
 
+    fn has_std_package(&self, package: &str) -> bool {
+        self.program.modules[self.module]
+            .imports
+            .iter()
+            .any(|import| self.program.std_package_name(import.module) == Some(package))
+    }
+
     fn declare(&mut self, name: &str, ty: Ty) {
         self.names.insert(name.to_string());
         if let Some(scope) = self.scopes.last_mut() {
@@ -860,13 +868,43 @@ impl<'a> Lowerer<'a> {
         target_ty: &Ty,
     ) -> IrExpr {
         let mut prefix = Vec::new();
-        self.numeric_result_at(kind, operands, extra, 0, &mut prefix, &result_ty, target_ty)
+        self.numeric_result_at(
+            kind,
+            None,
+            operands,
+            extra,
+            0,
+            &mut prefix,
+            &result_ty,
+            target_ty,
+        )
+    }
+
+    fn numeric_compare_result(
+        &mut self,
+        op: BinOp,
+        operands: &[(IrExpr, Ty)],
+        result_ty: Ty,
+        target_ty: &Ty,
+    ) -> IrExpr {
+        let mut prefix = Vec::new();
+        self.numeric_result_at(
+            Builtin::IntAdd,
+            Some(op),
+            operands,
+            &[],
+            0,
+            &mut prefix,
+            &result_ty,
+            target_ty,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn numeric_result_at(
         &mut self,
         kind: Builtin,
+        compare_op: Option<BinOp>,
         operands: &[(IrExpr, Ty)],
         extra: &[(IrExpr, Ty)],
         index: usize,
@@ -875,6 +913,27 @@ impl<'a> Lowerer<'a> {
         target_ty: &Ty,
     ) -> IrExpr {
         if index == operands.len() + extra.len() {
+            if let Some(op) = compare_op {
+                let mut iter = prefix.clone().into_iter();
+                let lhs = iter
+                    .next()
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                let rhs = iter
+                    .next()
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                let comparison = IrExpr::Bin {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                    ty: Ty::Bool,
+                };
+                return IrExpr::NewVariant {
+                    target: VariantRef::Result,
+                    variant: "Ok".to_string(),
+                    args: vec![comparison],
+                    ty: result_ty.clone(),
+                };
+            }
             let mut iter = prefix.clone().into_iter();
             let receiver = iter
                 .next()
@@ -913,6 +972,7 @@ impl<'a> Lowerer<'a> {
                 prefix.push(ok_value);
                 let body = self.numeric_result_at(
                     kind,
+                    compare_op,
                     operands,
                     extra,
                     index + 1,
@@ -973,6 +1033,7 @@ impl<'a> Lowerer<'a> {
             prefix.push(coerced);
             let body = self.numeric_result_at(
                 kind,
+                compare_op,
                 operands,
                 extra,
                 index + 1,
@@ -997,6 +1058,7 @@ impl<'a> Lowerer<'a> {
         prefix.push(coerced);
         let body = self.numeric_result_at(
             kind,
+            compare_op,
             operands,
             extra,
             index + 1,
@@ -1674,7 +1736,7 @@ impl<'a> Lowerer<'a> {
 
     /// Expected argument types for builtins whose checker calls `expect`.
     /// Lambda slots are omitted: functions are never widened.
-    fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty) -> Vec<Option<Ty>> {
+    fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty, result_ty: &Ty) -> Vec<Option<Ty>> {
         use Builtin::*;
         let one = |ty: Ty| vec![Some(ty)];
         let u64_ty = Ty::Fixed(FixedInt::U64);
@@ -1725,6 +1787,10 @@ impl<'a> Lowerer<'a> {
                 vec![Some(Ty::Text(TextType::Utf8)), Some((**value).clone())]
             }
             (OptionUnwrapOr, Ty::Option(inner)) => one((**inner).clone()),
+            (OptionOkOr, _) => match result_ty {
+                Ty::Result(_, err) => one((**err).clone()),
+                _ => Vec::new(),
+            },
             (ResultUnwrapOr, Ty::Result(ok, _)) => one((**ok).clone()),
             _ => Vec::new(),
         }
@@ -3205,13 +3271,14 @@ impl<'a> Lowerer<'a> {
                     Ty::Result(ok, _) if matches!(**ok, Ty::DecimalFixed { .. }) => {
                         Some((**ok).clone())
                     }
+                    Ty::Result(ok, _) if matches!(**ok, Ty::Bool) => Some(Ty::Bool),
                     _ => None,
                 };
                 let arithmetic = matches!(
                     op,
                     AstBinOp::Add | AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Rem
                 );
-                if let (Some(base), true) = (result_base, arithmetic) {
+                if let (Some(base), true) = (result_base.clone(), arithmetic) {
                     if let Ty::DecimalFixed { scale, width } = base {
                         let lhs_ty = self.ty_of(lhs);
                         let rhs_ty = self.ty_of(rhs);
@@ -3259,6 +3326,50 @@ impl<'a> Lowerer<'a> {
                     let rhs_ir = self.expr(rhs);
                     let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
                     return self.numeric_result_builtin(kind, &operands, &[], ty, &base);
+                }
+                let comparison = matches!(
+                    op,
+                    AstBinOp::Eq
+                        | AstBinOp::Ne
+                        | AstBinOp::Lt
+                        | AstBinOp::Le
+                        | AstBinOp::Gt
+                        | AstBinOp::Ge
+                );
+                if result_base.is_some() && comparison {
+                    let strip = |ty: &Ty| match ty {
+                        Ty::Result(ok, err) if matches!(err.as_ref(), Ty::Named(name, _) if name.name == "NumError") => {
+                            (**ok).clone()
+                        }
+                        other => other.clone(),
+                    };
+                    let lhs_ty = self.ty_of(lhs);
+                    let rhs_ty = self.ty_of(rhs);
+                    let left_base = strip(&lhs_ty);
+                    let right_base = strip(&rhs_ty);
+                    let target = if matches!(
+                        (&left_base, &right_base),
+                        (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                    ) {
+                        Ty::Decimal
+                    } else if matches!(left_base, Ty::DecimalFixed { .. }) {
+                        left_base.clone()
+                    } else if matches!(right_base, Ty::DecimalFixed { .. }) {
+                        right_base.clone()
+                    } else if matches!(left_base, Ty::Decimal) || matches!(right_base, Ty::Decimal)
+                    {
+                        Ty::Decimal
+                    } else if matches!(left_base, Ty::Fixed(_)) {
+                        left_base.clone()
+                    } else if matches!(right_base, Ty::Fixed(_)) {
+                        right_base.clone()
+                    } else {
+                        left_base.clone()
+                    };
+                    let lhs_ir = self.expr(lhs);
+                    let rhs_ir = self.expr(rhs);
+                    let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
+                    return self.numeric_compare_result(lower_binop(*op), &operands, ty, &target);
                 }
                 if let Ty::Fixed(kind) = ty.clone() {
                     let receiver = self.expr(lhs);
@@ -3781,6 +3892,70 @@ impl<'a> Lowerer<'a> {
                     return IrExpr::Var("undefined".to_string());
                 };
 
+                if let Some(candidates) =
+                    lt_hir::std_catalog::receiver_method_packages(&receiver_ty, name)
+                {
+                    let imported: Vec<&'static str> = candidates
+                        .iter()
+                        .copied()
+                        .filter(|package| self.has_std_package(package))
+                        .collect();
+                    match imported.as_slice() {
+                        [] => {
+                            let choices = candidates
+                                .iter()
+                                .map(|package| format!("`{package} :: use \"std\"`"))
+                                .collect::<Vec<_>>()
+                                .join(" or ");
+                            self.diag(
+                                span,
+                                format!(
+                                    "`{receiver_ty}` has no method `{name}` in this package; `{name}` comes from std package `{}`; add {choices} to this package",
+                                    candidates.join("` or `")
+                                ),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                        [_single] => {
+                            if !items.is_empty() {
+                                self.diag(
+                                    span,
+                                    format!(
+                                        "`{receiver_ty}.{name}` expects 0 argument(s), found {}",
+                                        items.len()
+                                    ),
+                                );
+                            }
+                            let kind = match (name.as_str(), imported[0]) {
+                                ("encode", "hex") => Builtin::HexEncode,
+                                ("decode", "hex") => Builtin::HexDecode,
+                                ("encode", "base64") => Builtin::Base64Encode,
+                                ("decode", "base64") => Builtin::Base64Decode,
+                                _ => {
+                                    self.diag(span, format!("unsupported method call `{name}`"));
+                                    return IrExpr::Var("undefined".to_string());
+                                }
+                            };
+                            return IrExpr::Builtin {
+                                kind,
+                                receiver: Box::new(receiver),
+                                recv_ty: receiver_ty,
+                                args: Vec::new(),
+                                ty,
+                            };
+                        }
+                        _ => {
+                            self.diag(
+                                span,
+                                format!(
+                                    "`{receiver_ty}.{name}()` is ambiguous: both std packages `hex` and `base64` are imported; keep exactly one of them to use receiver sugar"
+                                ),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                    }
+                }
+
                 // A function-typed field is called as a value.
                 let field_is_fn = match &receiver_ty {
                     Ty::Named(type_name, _) => self
@@ -3856,10 +4031,23 @@ impl<'a> Lowerer<'a> {
                         };
                     }
                 }
+                if matches!(&receiver_ty, Ty::Text(TextType::Utf8)) && name == "parse" {
+                    if let Ty::Option(inner) = &ty {
+                        if let Ty::Fixed(kind) = inner.as_ref() {
+                            return IrExpr::Builtin {
+                                kind: Builtin::StrParseFixed(*kind),
+                                receiver: Box::new(receiver),
+                                recv_ty: receiver_ty,
+                                args: Vec::new(),
+                                ty,
+                            };
+                        }
+                    }
+                }
                 if let Some(kind) = Builtin::from_method(&receiver_ty, name) {
                     let first_ty = items.first().map(|item| self.ty_of(item));
                     let lambda_params = kind.lambda_params(&receiver_ty, first_ty.as_ref());
-                    let expected = self.builtin_arg_types(kind, &receiver_ty);
+                    let expected = self.builtin_arg_types(kind, &receiver_ty, &ty);
                     let lowered: Vec<IrExpr> = items
                         .iter()
                         .enumerate()
@@ -4149,6 +4337,37 @@ impl<'a> Lowerer<'a> {
                 return self.comparison_bin(op, items[0], items[1], ty);
             }
         }
+        if pkg == "hex" || pkg == "base64" {
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            if items.len() != 1 {
+                self.diag(
+                    span,
+                    format!("`{pkg}.{name}` expects 1 argument, found {}", items.len()),
+                );
+                return IrExpr::Var("undefined".to_string());
+            }
+            let receiver_ty = self.ty_of(items[0]);
+            let receiver = self.expr(items[0]);
+            let kind = match (pkg, name) {
+                ("hex", "encode") => Builtin::HexEncode,
+                ("hex", "decode") => Builtin::HexDecode,
+                ("base64", "encode") => Builtin::Base64Encode,
+                ("base64", "decode") => Builtin::Base64Decode,
+                _ => {
+                    self.diag(span, format!("`{pkg}` has no function `{name}`"));
+                    return IrExpr::Var("undefined".to_string());
+                }
+            };
+            return IrExpr::Builtin {
+                kind,
+                receiver: Box::new(receiver),
+                recv_ty: receiver_ty,
+                args: Vec::new(),
+                ty,
+            };
+        }
         if matches!(
             pkg,
             "str"
@@ -4189,13 +4408,26 @@ impl<'a> Lowerer<'a> {
         };
         let recv_ty = self.ty_of(first);
         let receiver = self.expr(first);
+        if matches!(&recv_ty, Ty::Text(TextType::Utf8)) && name == "parse" {
+            if let Ty::Option(inner) = &ty {
+                if let Ty::Fixed(kind) = inner.as_ref() {
+                    return IrExpr::Builtin {
+                        kind: Builtin::StrParseFixed(*kind),
+                        receiver: Box::new(receiver),
+                        recv_ty,
+                        args: Vec::new(),
+                        ty,
+                    };
+                }
+            }
+        }
         let Some(kind) = Builtin::from_method(&recv_ty, name) else {
             self.unsupported(span, format!("unsupported builtin call `{name}`"));
             return IrExpr::Var("undefined".to_string());
         };
         let first_ty = rest.first().map(|item| self.ty_of(item));
         let lambda_params = kind.lambda_params(&recv_ty, first_ty.as_ref());
-        let expected = self.builtin_arg_types(kind, &recv_ty);
+        let expected = self.builtin_arg_types(kind, &recv_ty, &ty);
         let lowered: Vec<IrExpr> = rest
             .iter()
             .enumerate()
@@ -4415,11 +4647,133 @@ impl<'a> Lowerer<'a> {
                         collect(arg, out);
                     }
                 }
-                IrPattern::Wildcard => {}
+                IrPattern::Literal { .. } | IrPattern::Wildcard => {}
             }
         }
         collect(pattern, &mut out);
         out
+    }
+
+    fn pattern_literal_expr(&mut self, expr: &ast::Expr, ty: &Ty, span: Span) -> IrExpr {
+        match expr {
+            ast::Expr::Bool { value, .. } => IrExpr::Bool(*value),
+            ast::Expr::Str { value, .. } => IrExpr::Str {
+                value: value.clone(),
+                ty: ty.clone(),
+            },
+            ast::Expr::Bytes { value, .. } => IrExpr::Bytes {
+                value: value.clone(),
+                ty: ty.clone(),
+            },
+            ast::Expr::Int { raw, span } => {
+                if let Ty::Fixed(kind) = ty {
+                    match kind.parse_literal(raw, false) {
+                        Ok(bits) => IrExpr::FixedInt { ty: *kind, bits },
+                        Err(message) => {
+                            self.diag(*span, message);
+                            IrExpr::FixedInt { ty: *kind, bits: 0 }
+                        }
+                    }
+                } else {
+                    let value = parse_integer_magnitude(raw)
+                        .ok()
+                        .and_then(|magnitude| i64::try_from(magnitude).ok())
+                        .unwrap_or(0);
+                    IrExpr::Int(value)
+                }
+            }
+            ast::Expr::Decimal { raw, span } => {
+                let literal = match ty {
+                    Ty::DecimalFixed { scale, width } => {
+                        parse_decimal_literal_for(raw, false, *scale, *width)
+                    }
+                    _ => parse_decimal_literal(raw),
+                };
+                let fixed = matches!(ty, Ty::DecimalFixed { .. });
+                match literal {
+                    Ok(value) if fixed => IrExpr::DecimalFixed {
+                        value,
+                        ty: ty.clone(),
+                    },
+                    Ok(value) => IrExpr::Decimal(value),
+                    Err(message) => {
+                        self.diag(*span, message);
+                        let scale = decimal_fixed_info(ty).map(|(scale, _)| scale).unwrap_or(0);
+                        let value = lt_hir::DecimalLit { coef: 0, scale };
+                        if fixed {
+                            IrExpr::DecimalFixed {
+                                value,
+                                ty: ty.clone(),
+                            }
+                        } else {
+                            IrExpr::Decimal(value)
+                        }
+                    }
+                }
+            }
+            ast::Expr::Unary {
+                op: AstUnOp::Neg,
+                value,
+                ..
+            } => match value.as_ref() {
+                ast::Expr::Int { raw, span } => {
+                    if let Ty::Fixed(kind) = ty {
+                        match kind.parse_literal(raw, true) {
+                            Ok(bits) => IrExpr::FixedInt { ty: *kind, bits },
+                            Err(message) => {
+                                self.diag(*span, message);
+                                IrExpr::FixedInt { ty: *kind, bits: 0 }
+                            }
+                        }
+                    } else {
+                        let magnitude = parse_integer_magnitude(raw).ok().unwrap_or(0);
+                        let value = if magnitude == (i64::MAX as u128) + 1 {
+                            i64::MIN
+                        } else {
+                            -(magnitude as i64)
+                        };
+                        IrExpr::Int(value)
+                    }
+                }
+                ast::Expr::Decimal { raw, span } => {
+                    let literal = match ty {
+                        Ty::DecimalFixed { scale, width } => {
+                            parse_decimal_literal_for(raw, true, *scale, *width)
+                        }
+                        _ => parse_signed_decimal_literal(raw, true),
+                    };
+                    let fixed = matches!(ty, Ty::DecimalFixed { .. });
+                    match literal {
+                        Ok(value) if fixed => IrExpr::DecimalFixed {
+                            value,
+                            ty: ty.clone(),
+                        },
+                        Ok(value) => IrExpr::Decimal(value),
+                        Err(message) => {
+                            self.diag(*span, message);
+                            let scale = decimal_fixed_info(ty).map(|(scale, _)| scale).unwrap_or(0);
+                            let value = lt_hir::DecimalLit { coef: 0, scale };
+                            if fixed {
+                                IrExpr::DecimalFixed {
+                                    value,
+                                    ty: ty.clone(),
+                                }
+                            } else {
+                                IrExpr::Decimal(value)
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    self.diag(span, "expected a literal pattern".to_string());
+                    IrExpr::Bool(false)
+                }
+            },
+            _ => {
+                self.diag(span, "expected a literal pattern".to_string());
+                IrExpr::Bool(false)
+            }
+        }
     }
 
     fn pattern(
@@ -4480,6 +4834,10 @@ impl<'a> Lowerer<'a> {
                 enum_ty: None,
                 args: Vec::new(),
             },
+            Pattern::Literal { value, span } => IrPattern::Literal {
+                value: self.pattern_literal_expr(value, scrutinee_ty, *span),
+                ty: scrutinee_ty.clone(),
+            },
             Pattern::Variant { path, args, span } => {
                 let name = path.last().cloned().unwrap_or_default();
                 if let Some((_, payload)) = variants.iter().find(|(variant, _)| *variant == name) {
@@ -4499,6 +4857,10 @@ impl<'a> Lowerer<'a> {
                                     &self.variants_of(payload_ty).unwrap_or_default(),
                                 ),
                                 [] => IrPattern::Wildcard,
+                            },
+                            Pattern::Literal { value, span } => IrPattern::Literal {
+                                value: self.pattern_literal_expr(value, payload_ty, *span),
+                                ty: payload_ty.clone(),
                             },
                             Pattern::NoneLit { .. } => IrPattern::Variant {
                                 variant: match payload_ty {

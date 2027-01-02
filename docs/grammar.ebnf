@@ -53,7 +53,7 @@ PackageBlock   = Identifier , "::" , "package" , "{" ,
                  { UseDecl } , { PackageItem } , { ExposureDecl } , "}" ;
 NativePackageBlock = Identifier , "::" , "native" , "{" ,
                  { UseDecl } , { NativeItem } , { ExposureDecl } , "}" ;
-NativeItem     = StructDecl | EnumDecl | HandleDecl | NativeProcDecl | NativeBindingDecl ;
+NativeItem     = StructDecl | EnumDecl | HandleDecl | TypeAliasDecl | NativeProcDecl | NativeBindingDecl ;
 
 (* Use declarations are inside the package block and must precede the first
    non-use item. `use(...)` groups do not exist; `:=` on a use declaration is
@@ -111,8 +111,8 @@ UseItem        = ( SoftName | "true" | "false" ) ,
    to non-generic struct, enum, handle, and procedures and is rejected in
    `native` packages. Old prefix spellings (`export`, prefix `api`/`abi`, and
    `api ffi_safe`) are compile errors with migration diagnostics. *)
-PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | GhostProcDecl
-               | BindingDecl | TestDecl | RefineDecl | ModelDecl ;
+PackageItem    = StructDecl | EnumDecl | HandleDecl | TypeAliasDecl | ProcDecl
+               | GhostProcDecl | BindingDecl | TestDecl | RefineDecl | ModelDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
    `[api] boundary` default in lt.toml ("convert" when absent). `api abi` is the
@@ -149,6 +149,15 @@ AudienceList   = AudienceRef , { "," , AudienceRef } ;
 AudienceRef    = SoftName , [ "/" , SoftName ] ;
 
 (* ---------- Declarations ---------- *)
+
+(* Type aliases are transparent and erased: `Name [<Generics>] :: Type`.
+   Contract modifiers (`api`, `api abi`, `api(convert)`, `api(trap)`) are
+   rejected on a Type alias; aliases follow normal exposure and cannot form
+   direct or indirect cycles (including across packages). The name is
+   PascalCase with at least one lowercase letter (e.g. `Url`); uppercase-only
+   names such as `URL`/`ID` are reserved for `UPPER_SNAKE_CASE` bindings.
+   There are no collisions. *)
+TypeAliasDecl  = Identifier , [ Generics ] , "::" , Type ;
 
 StructDecl     = Identifier , [ Generics ] ,
                  "::" , [ ContractModifier ] ,
@@ -392,10 +401,18 @@ MatchExpr      = "match" , Expr , "{" , { MatchArm } , "}" ;
 
 MatchArm       = Pattern , { "|" , Pattern } , [ "if" , Expr ] , "=>" , ( Expr | Block ) ;
 
+(* Literal patterns are contextually typed by the scrutinee. Integer and
+   Decimal patterns may carry a folded leading `-`; Bool needs a complete
+   true/false pair to close a match, while other literals and guarded arms
+   require a catch-all or irrefutable arm. Duplicate literal arms are errors. *)
 Pattern        = "_"
                | "None"
+               | PatternLiteral
                | TypePath , [ ( "(" , [ Pattern , { "," , Pattern } ] , ")" )
                             | ( "{" , [ StructFieldPattern , { "," , StructFieldPattern } ] , "}" ) ] ;
+
+PatternLiteral = BoolLit | [ "-" ] , IntLit | [ "-" ] , DecimalLit
+               | StringLit | BytesLit ;
 
 StructFieldPattern = Identifier , [ ":" , Pattern ] ;
 

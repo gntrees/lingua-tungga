@@ -465,6 +465,8 @@ __all__ = [
     "utf8_len",
     "utf8_lines",
     "utf8_lower",
+    "utf8_parse_bool",
+    "utf8_parse_fixed",
     "utf8_parse_int",
     "utf8_repeat",
     "utf8_replace",
@@ -499,3 +501,41 @@ def boundary_text(kind: str, value: Any, mode: str) -> Any:
         else:
             out.append(ch)
     return "".join(out)
+
+
+def utf8_parse_bool(value: str) -> Opt[bool]:
+    text = _trim_ascii(value)
+    if text == "true":
+        return Some(True)
+    if text == "false":
+        return Some(False)
+    return None_()
+
+
+def utf8_parse_fixed(value: str, bits: int, signed: bool) -> Opt[int]:
+    text = _trim_ascii(value)
+    if not text:
+        return None_()
+    negative = False
+    body = text
+    if body[:1] in ("+", "-"):
+        negative = body[0] == "-"
+        body = body[1:]
+    if not body or not all(ch in "0123456789" for ch in body):
+        return None_()
+    if not signed and negative:
+        return None_()
+    significant = body.lstrip("0") or "0"
+    if len(significant) > 40:
+        return None_()
+    magnitude = int(significant)
+    parsed = -magnitude if negative else magnitude
+    if signed:
+        lo = -(1 << (bits - 1))
+        hi = (1 << (bits - 1)) - 1
+    else:
+        lo = 0
+        hi = (1 << bits) - 1
+    if parsed < lo or parsed > hi:
+        return None_()
+    return Some(parsed)

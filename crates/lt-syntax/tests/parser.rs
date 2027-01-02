@@ -2511,3 +2511,108 @@ fn nested_struct_destructuring_parses_recursively() {
         "{formatted}"
     );
 }
+
+#[test]
+fn type_alias_parses_and_formats_canonically() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  Name :: Utf8
+  Rows<T> :: List<List<T>>
+  Handler :: (I64, Utf8) -> Bool
+
+  expose { Name, Rows, Handler }
+}
+"#,
+    );
+    let formatted = format_file(&file);
+    assert!(formatted.contains("Name :: Utf8"), "{formatted}");
+    assert!(
+        formatted.contains("Rows<T> :: List<List<T>>"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("Handler :: (I64, Utf8) -> Bool"),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn type_alias_requires_a_lowercase_pascal_case_name() {
+    for (src, name) in [("URL :: Utf8", "URL"), ("ID :: U64", "ID")] {
+        let out = parse(&format!("a :: package {{\n  {src}\n}}\n"));
+        assert!(
+            out.diagnostics.iter().any(|d| {
+                d.message.contains(&format!("type alias `{name}`"))
+                    && d.message.contains("at least one lowercase letter")
+            }),
+            "expected alias naming diagnostic for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+
+    let file = parse_ok(
+        "a :: package {\n  LIMIT :: 10\n  MAX_AMOUNT :: LIMIT\n  HANDLER :: (x: I64) => x\n  expose { LIMIT, MAX_AMOUNT, HANDLER }\n}\n",
+    );
+    assert!(
+        file.packages[0].items.iter().any(|item| matches!(
+            item,
+            PackageItem::Binding(decl) if decl.name == "MAX_AMOUNT" && decl.value.is_some()
+        )),
+        "uppercase-only bindings must stay bindings"
+    );
+}
+
+#[test]
+fn type_alias_rejects_api_modifiers() {
+    for src in [
+        "a :: package {\n  Name :: api Utf8\n}\n",
+        "a :: package {\n  Name :: api abi Utf8\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("does not apply to type aliases")),
+            "expected api rejection for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn literal_patterns_parse_and_format() {
+    let file = parse_ok(
+        r#"
+a :: package {
+  pick :: (x: I64) -> Utf8 {
+    match x {
+      true => "t"
+      -5 => "neg"
+      0x10 => "hex"
+      1.50 => "dec"
+      "hi" => "str"
+      b"\x00\xff" => "bytes"
+      _ => "other"
+    }
+  }
+
+  expose { pick }
+}
+"#,
+    );
+    let formatted = format_file(&file);
+    for needle in [
+        "true => \"t\"",
+        "-5 => \"neg\"",
+        "0x10 => \"hex\"",
+        "1.50 => \"dec\"",
+        "\"hi\" => \"str\"",
+        "b\"\\x00\\xff\" => \"bytes\"",
+    ] {
+        assert!(
+            formatted.contains(needle),
+            "missing {needle:?}:\n{formatted}"
+        );
+    }
+}

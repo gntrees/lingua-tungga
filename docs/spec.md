@@ -2,7 +2,7 @@
 
 Status: **v6.0 current specification — breaking pre-1.0 Exposure, Use declaration, and RHS contract-modifier cut.** It builds on v5.0's low-level types (shipped in 0.17.0: fixed-width integers `U8`–`U128`, explicit text types `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, fixed-scale `Decimal<S, W>`, `JsonNumber`, bitwise/shift operators, receiver conversions, and `api(convert)`/`api(trap)` boundary modes) and the 0.18.0/0.19.0 additions (explicit `std` packages, native packages and compiler plugins, `lt verify`, and the opt-in `api abi` C ABI v1 refinement). v6 makes declarations name-first with contract modifiers after `::` (`Name [<Generics>] :: api [abi] <RHS>`, including `api(convert)`/`api(trap)`), centralizes visibility in trailing `expose` clauses (`expose { ... }` public, `expose { ... } to billing, wallet/audit` qualified), replaces `import` with **Use declarations** (`spec :: use ["key"]`), and frees `import`/`export` as ordinary identifiers with targeted old-syntax diagnostics and no dual grammar or auto-migrator. 0.20.0 adds **Project profiles**, pure-LT **Config overlay**s, and `lt.lock` v3 without changing the language semantics above (§13). See the [v6 Exposure/Use ADR](adr/0009-exposure-use-syntax-v6.md), [design/native-packages.md](design/native-packages.md), [cli.md](cli.md), [design/c-abi.md](design/c-abi.md), and [formal verification design](../engineering/archive/formal-verification-design.md).
 
-History: v5.0 replaced legacy `Int`/`Str` and dynamic `Decimal` with fixed-width integers, explicit text types, `Bytes`, fixed-scale `Decimal<S, W>`, and `JsonNumber`. v4.0 is a breaking numeric redesign: arithmetic is checked and returns `Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match` exhaustiveness is checked through nested patterns. The pre-1.0 Jai-style syntax cut changed declaration, binding, procedure, test, dependency, naming, and keyword syntax as described below: `name :: package { ... }` headers, name-first items with `::`, immutable bindings/definitions, `:=` mutable locals, `=` assignment only, no `let`/`fn` keywords, identifier-named tests, and package-scoped **Use declarations**. `Float` and the `math` package remain removed. v3.0 removed `Float` and `math` in 0.16.0 and rejected decimal literals; v4.0 restored exact decimal literals without binary floating point, and v5.0 replaced dynamic `Decimal` with fixed-scale `Decimal<S, W>`. The import v3 amendments in §1, §6.1, §13, §15, and §16 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaced import v3 with import v4 in 0.9.0 (package-addressed dependencies scoped to a package block, several packages per file). Import v5 (historical syntax, [`import-v5.md`](./import-v5.md)) introduced source-first specs, contextual `as`, comma multi-import, a trailing dependency key string, and explicit `std` package imports; package identity and addressing remain the import v4 model. v6 supersedes the use spelling and visibility model with **Use declarations** and centralized `expose` clauses. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native Rust for both `api` and non-`api` declarations, native generics, and target-native `api` surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime fallbacks). The opt-in `api abi` refinement defines a self-contained C ABI v1 ([design/c-abi.md](./design/c-abi.md)); `api` remains the target-native surface. v2.6 adds function pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). The source of truth for package identity and addressing is [`import-v4.md`](./import-v4.md); current syntax is in §6, §6.8, §13, and §17. The dependency, manifest, and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in [`v2-decisions.md`](../engineering/archive/v2-decisions.md). Formal grammar: [`grammar.ebnf`](./grammar.ebnf). Project status: [`../engineering/status.md`](../engineering/status.md); historical plan: [`../engineering/archive/PLAN.md`](../engineering/archive/PLAN.md).
+History: v5.0 replaced legacy `Int`/`Str` and dynamic `Decimal` with fixed-width integers, explicit text types, `Bytes`, fixed-scale `Decimal<S, W>`, and `JsonNumber`. v4.0 is a breaking numeric redesign: arithmetic is checked and returns `Result<T, NumError>`, `option.unwrap`/`result.unwrap` are removed, and `match` exhaustiveness is checked through nested patterns. The pre-1.0 Jai-style syntax cut changed declaration, binding, procedure, test, dependency, naming, and keyword syntax as described below: `name :: package { ... }` headers, name-first items with `::`, immutable bindings/definitions, `:=` mutable locals, `=` assignment only, no `let`/`fn` keywords, identifier-named tests, and package-scoped **Use declarations**. `Float` and the `math` package remain removed. v3.0 removed `Float` and `math` in 0.16.0 and rejected decimal literals; v4.0 restored exact decimal literals without binary floating point, and v5.0 replaced dynamic `Decimal` with fixed-scale `Decimal<S, W>`. The import v3 amendments in §1, §6.1, §13, §15, and §16 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaced import v3 with import v4 in 0.9.0 (package-addressed dependencies scoped to a package block, several packages per file). Import v5 (historical syntax, [`import-v5.md`](./import-v5.md)) introduced source-first specs, contextual `as`, comma multi-import, a trailing dependency key string, and explicit `std` package imports; package identity and addressing remain the import v4 model. v6 supersedes the use spelling and visibility model with **Use declarations** and centralized `expose` clauses. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0: idiomatic native Rust for both `api` and non-`api` declarations, native generics, and target-native `api` surfaces (Rust/Go emit native types; TS/Python/C use their host types with runtime fallbacks). The opt-in `api abi` refinement defines a self-contained C ABI v1 ([design/c-abi.md](./design/c-abi.md)); `api` remains the target-native surface. v2.6 adds function pointers in `api` positions (0.12.0) and opaque `api handle` values (0.13.0). Wave 2 adds transparent erased **Type alias** declarations, literal `match` patterns, comparison auto-propagation for numeric `Result` operands, the `hex`/`base64` packages, Option/Result combinators, wider `utf8` parse helpers, extra `expect` shape predicates, and host-only `Decimal`/`Bytes`/`JsonNumber` values in the pure interpreter. The source of truth for package identity and addressing is [`import-v4.md`](./import-v4.md); current syntax is in §6, §6.8, §13, and §17. The dependency, manifest, and lock design is in [`design/dependency-v2.md`](./design/dependency-v2.md) (with [`import-v3.md`](./import-v3.md) as the historical v3 record). The rationale for `api` is in [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2 changes is in [`v2-decisions.md`](../engineering/archive/v2-decisions.md). Formal grammar: [`grammar.ebnf`](./grammar.ebnf). Project status: [`../engineering/status.md`](../engineering/status.md); historical plan: [`../engineering/archive/PLAN.md`](../engineering/archive/PLAN.md).
 
 Biggest change from v5.0: **centralized Exposure, Use declarations, and RHS contract modifiers**. Package items are `Name [<Generics>] :: api [abi] <RHS>` (with `api(convert)`/`api(trap)` on procedures). Visibility is a trailing `expose` block at the end of each **Package** or native block: `expose { ... }` is **Public exposure**, and `expose { ... } to billing, wallet/audit` is **Qualified exposure** to listed **Audience** **Package** identities. **Re-exposure** is listed in the same block and preserves the **Originating package** and nominal identity without widening the **Effective audience**. `use` replaces `import` as the dependency-binding keyword while keeping source-first specs, aliases, comma multi-import, item lists, a trailing dependency key string, and explicit `std` imports. `expose`, `use`, `api`, and `abi` are active keywords; `to` is contextual only in exposure clauses; `from` remains an ordinary identifier; `import` and `export` are freed ordinary identifiers with targeted old-syntax diagnostics and no dual grammar or auto-migrator. Numeric types, `api` boundary/ABI semantics, stdlib contents, and verification semantics are preserved.
 
@@ -156,7 +156,9 @@ contextual after `::` in a package header, and `convert`/`trap` are contextual o
   `from :: (r: Range) -> I64 { ... }`, `import :: () -> I64 { 1 }`, and `r.from()` are valid,
   whereas a name equal to an active non-soft keyword such as `match` is not.
 - Type/struct/enum/variant names do not change: they must be `PascalCase`, and the only capitalized
-  keyword is `None`.
+  keyword is `None`. Type alias names must be `PascalCase` with at least one lowercase letter (for
+  example `Url`); uppercase-only names such as `URL` or `ID` are rejected as reserved for
+  `UPPER_SNAKE_CASE` bindings.
 
 Using a forbidden keyword in a name position produces an error suggesting a trailing `_`
 (e.g. `` `match` is a keyword; rename it to `match_` ``). Host emitters must escape ordinary
@@ -173,6 +175,7 @@ documented.
 | Entity | Style |
 |---|---|
 | `struct`, `enum`, `handle`, enum variants | `PascalCase` |
+| type aliases | `PascalCase` with at least one lowercase letter (e.g. `Url`); uppercase-only `URL`/`ID` rejected |
 | functions/procedures, fields, parameters, local variables, destructuring aliases | `snake_case` |
 | package-level bindings | `UPPER_SNAKE_CASE` |
 | use declaration qualifier/package binding | `lowercase_snake` / `snake_case` |
@@ -241,6 +244,22 @@ The formatter (`lt fmt`) produces the canonical form:
 ---
 
 ## 5. Types
+
+### 5.0 Type aliases
+
+A package-level declaration `Name [<Generics>] :: Type` declares a **Type alias**:
+a transparent, non-nominal name for another type, including generic aliases such as
+`PairOf<T> :: Pair<T, T>`. A Type alias is distinct from a Use declaration alias and a
+destructuring alias. The name follows type naming (`PascalCase` with at least one lowercase
+letter, e.g. `Url`; uppercase-only names such as `URL`/`ID` are rejected as reserved for
+`UPPER_SNAKE_CASE` bindings) and cannot collide with another type or package item. Aliases expand to their underlying type for checking,
+equality, ordering, layout, `lt api` manifests, and all five Targets; no runtime artifact
+is generated. Generic aliases require explicit arity and matching arguments. Direct and
+indirect alias cycles, including cycles across imported packages, are compile errors.
+Aliases participate in normal **Exposure** and **Re-exposure**. `api`, `api abi`, and
+`api(convert)`/`api(trap)` modifiers are rejected on a Type alias. Source tooling (LSP
+hover, definition, rename, completion, and symbols) preserves the alias name; see
+[ADR-0011](adr/0011-transparent-erased-type-aliases.md).
 
 ### 5.1 Core primitives
 
@@ -390,16 +409,20 @@ right; the first `Err` operand is returned directly; otherwise operands are unwr
 the operation is computed. Auto-propagation is expression-level only and applies to numeric
 operators and explicit rounding functions, not to user functions or other error types.
 
-Equality `== !=` always returns `Bool`, is core sugar for `eq.eq`/`eq.ne`, and accepts any
-plain value with `Eq` (including structurally derived structs/enums). Ordering `< <= > >=`
-always returns `Bool` and is core sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`; the
-ordering sugar accepts fixed-width integer operands of the same type, `Decimal<S, W>`
-operands of the same type, text types, and `Bytes`, while derived `Ord` on structs/enums
-is consumed through `ord.cmp`, `sort`, `Map`, and `Set`. The explicit `eq`/`ord` functions
-require importing those packages from `std`; operators work without an import. `ord.cmp`
-remains the generic `Ord` comparison. All comparisons accept plain values only; a
-`Result` operand must first be handled with `?` or `match`. Using a type without the
-required trait is a compile error.
+Equality `== !=` is core sugar for `eq.eq`/`eq.ne`, and ordering `< <= > >=` is core
+sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`; the ordering sugar accepts fixed-width
+integer operands of the same type, `Decimal<S, W>` operands of the same type, text types,
+and `Bytes`, while derived `Ord` on structs/enums is consumed through `ord.cmp`, `sort`,
+`Map`, and `Set`. The explicit `eq`/`ord` functions require importing those packages from
+`std`; operators work without an import. Explicit `eq`/`ord` calls accept plain values
+only and require `Eq`/`Ord`; `ord.cmp` remains the generic `Ord` comparison. Plain
+comparison operands yield `Bool`. If any operand is `Result<T, NumError>` (of any type
+accepted by the comparison), the comparison auto-propagates like numeric arithmetic:
+operands evaluate left to right, the first `Err` is returned directly, and a successful
+comparison yields `Result<Bool, NumError>`. Other `Result` error types are not
+auto-propagated and must be handled with `?` or `match`. `&&`, `||`, `!`, and `if`
+conditions remain `Bool`, so callers consume a propagated comparison with `?` or
+`match`. Using a type without the required trait is a compile error.
 
 Core error enum (always available, no import; no payload and no message function;
 `Display` is deterministic structural):
@@ -1125,12 +1148,18 @@ result type must match the propagated `Option`/`Result`.
 
 **`match`** must be exhaustive through nested patterns. Patterns: `_`, `None`, `Variant`,
 `Variant(p, ...)` where `p` may be another pattern — so `Ok(Value.Int(n))` and `Some(Some(x))` are valid.
-Struct patterns are also allowed when the scrutinee is a struct: `Point { x, y }` and
+Literal patterns are allowed for `Bool`, fixed-width integers (including a leading `-`
+folded into the literal), `Decimal`, `Utf8` strings, and `Bytes` literals; they are
+contextually typed by the scrutinee type and enforce the same literal range and shape
+rules as expressions. Only a complete `true`/`false` pair can close a Bool match by
+itself; every other literal kind requires a catch-all (`_`) or irrefutable arm. Duplicate
+or redundant literal arms are compile errors, and there are no range patterns. Struct
+patterns are also allowed when the scrutinee is a struct: `Point { x, y }` and
 `Tagged { point: Point { x, y } }`; a field written without `:` binds a field of that name.
-Because there are no literal patterns, a struct pattern whose fields are all bindings/wildcards is
-irrefutable, and `match` still needs one irrefutable arm. Alternatives may be combined with `|`
+A struct pattern whose fields are all bindings/wildcards is irrefutable, and `match` still
+needs one irrefutable arm. Alternatives may be combined with `|`
 (`E.A(n) | E.B(n)`) as long as they all bind the same names and types. Guards are written `pat if cond => …`, evaluated after binding, and a guarded arm
-**does not** count as closing exhaustiveness. Literal patterns are not supported.
+**does not** count as closing exhaustiveness.
 Exhaustiveness is checked recursively through nested patterns, including nested
 variant payloads and struct fields; a non-exhaustive `match` at any depth is a compile
 error. There is no runtime unmatched-match trap.
@@ -1180,8 +1209,8 @@ match-arm alternatives; the parser disambiguates by position.
 | `*` (Decimal) | Operands have the same `Decimal<S, W>` but may differ in scale: result is `Decimal<S1 + S2, W>`. `S1 + S2 > 28` is a compile error; coefficient overflow is `Err(Overflow)`. |
 | `-` unary (Decimal) and `decimal.abs` | Checked coefficient, returning `Result<Decimal<S, W>, NumError>`; coefficient minimum is `Err(Overflow)`. A negative decimal literal is folded and stays at its contextual Decimal type. |
 | `Result<T, NumError>` operands | Numeric operators accept `T` or `Result<T, NumError>`. Operands are evaluated left to right; the first `Err` operand is returned directly, otherwise operands are unwrapped and computed. Auto-propagation is expression-level only. |
-| `== !=` | Always `Bool`; core sugar for generic `eq.eq`/`eq.ne` (explicit calls require importing `eq` from `std`). Plain values only; a `Result` operand must be handled first. Requires `Eq`. Struct/enum: structural by content; fixed-width: same type and bits; `Decimal` same `(S, W)` and coefficient; text types: content; `Bytes`: byte-for-byte; `JsonNumber`: exact lexeme. |
-| `< <= > >=` | Always `Bool`; core sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (explicit calls require importing `ord` from `std`). Plain values only; requires `Ord`. Fixed-width operands must have the same type and compare numerically (signed or unsigned); `Decimal` operands must have the same `(S, W)`; text types compare lexicographically by scalar/unit; `Bytes` compares as unsigned byte sequences. Mixed fixed widths and mixed Decimal scales require explicit conversion. Derived `Ord` on structs/enums is consumed via `ord.cmp`, `sort`, `Map`, and `Set`. |
+| `== !=` | Plain operands yield `Bool`; core sugar for generic `eq.eq`/`eq.ne` (explicit calls require importing `eq` from `std` and accept plain values only). If any operand is `Result<T, NumError>`, the result is `Result<Bool, NumError>` with left-to-right first-`Err` propagation. Requires `Eq`. Struct/enum: structural by content; fixed-width: same type and bits; `Decimal` same `(S, W)` and coefficient; text types: content; `Bytes`: byte-for-byte; `JsonNumber`: exact lexeme. |
+| `< <= > >=` | Plain operands yield `Bool`; core sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (explicit calls require importing `ord` from `std` and accept plain values only). If any operand is `Result<T, NumError>`, the result is `Result<Bool, NumError>` with left-to-right first-`Err` propagation. Requires `Ord`. Fixed-width operands must have the same type and compare numerically (signed or unsigned); `Decimal` operands must have the same `(S, W)`; text types compare lexicographically by scalar/unit; `Bytes` compares as unsigned byte sequences. Mixed fixed widths and mixed Decimal scales require explicit conversion. Derived `Ord` on structs/enums is consumed via `ord.cmp`, `sort`, `Map`, and `Set`. |
 | `&& \|\|` | `Bool`, short-circuit. |
 | `!` | `Bool`. |
 
@@ -1515,7 +1544,7 @@ ts = ["node", "native/fs-plugin.mjs"]
 - Profiles compose with `extends` inside the same manifest (no cycles or cross-manifest extension). Maps deep-merge, scalars and arrays replace, and `remove = ["section.path"]` removes dotted paths after the layer applies; setting and removing the same path in one layer is an error. Profiles may override `[build]`, `[dependencies]`, `[native]`, `[scripts]`, and `[api]`; `[package]` and `[workspace]` are identity sections and cannot be overridden or removed. Unknown profile fields are errors.
 - Selection is repeatable `--profile <name>`, then comma-separated `LT_PROFILE`, then root `[profile] default`; an explicit `--profile` replaces the lower-precedence selection, and no selection uses base config. Explicit CLI flags (`-t`, `--out`, `--no-ownership`) override merged config. Manifest-aware commands accept profile selection; `fmt` and `init` remain profile-agnostic, and `migrate` follows the selected manifest config. `lt run` reads `[scripts]` from effective config and exports the active profile list as `LT_PROFILE` to child processes.
 - Workspace profile names are global across root and members. Root profiles apply workspace-wide; a same-named member profile overrides only that member manifest before the workspace merge. Only the root may set `[profile] default`.
-- `lt.config.lt` and profile `.lt` files are optional **Config overlay**s: pure, `std`-only LT packages exporting `config` or `profile` of type `(ctx: ConfigContext) -> ConfigOverlay`. They have no filesystem, IO, network, or environment access. `ConfigContext` carries `command`, `profiles`, `profile`, absolute `root`, and `vars` from repeatable `--config-var key=value` inputs. An overlay cannot define profiles or change identity sections. `lt check` type-checks all config and profile `.lt` files even when unselected; before evaluation, configs are preflighted against the pure interpreter capability surface: `Decimal`, `Bytes`, `JsonNumber`, JSON/Decimal/Bytes operations, and `utf8.parse_decimal` are rejected with clear file/line diagnostics, so any accepted overlay is evaluable and deterministic for identical context. Member overlays apply before the workspace merge and the root config overlay applies last workspace-wide.
+- `lt.config.lt` and profile `.lt` files are optional **Config overlay**s: pure, `std`-only LT packages exporting `config` or `profile` of type `(ctx: ConfigContext) -> ConfigOverlay`. They have no filesystem, IO, network, or environment access. `ConfigContext` carries `command`, `profiles`, `profile`, absolute `root`, and `vars` from repeatable `--config-var key=value` inputs. An overlay cannot define profiles or change identity sections. `lt check` type-checks all config and profile `.lt` files even when unselected; the shared interpreter supports host-only `Decimal`, `Bytes`, and `JsonNumber` values, `decimal.*`, `bytes.*`, `json.*`, `utf8.parse_decimal`, and `hex`/`base64`. Config overlays are validated before evaluation: non-`std` imports and unavailable packages (for example `std.fs`, `std.net`, and `std.env`), `native` packages, and invalid overlay signatures are rejected with clear file/line diagnostics, so any accepted overlay is evaluable and deterministic for identical context. Member overlays apply before the workspace merge and the root config overlay applies last workspace-wide.
 - `lt add` and `lt remove` edit the base manifest without a profile, edit an inline or TOML profile with exactly one `--profile`, reject generated `.lt` profile edits, and require `--base` when multiple profiles are selected. `lt update --all` refreshes every profile graph and `lt vendor --all-profiles` vendors every graph. `lt publish` validates every profile and relevant command context, requires registry-only dependencies in every profile, and archives `lt.toml`, `lt.config.lt`, and `lt.profiles/**`.
 
 ### Dependency resolution
@@ -1550,14 +1579,16 @@ ts = ["node", "native/fs-plugin.mjs"]
   underscores to spaces (`formats with currency`); identifiers and functions keep the source
   identifier. CLI target-specific title-slug collision validation is not needed.
 - Assertions only through the `expect` package from `std`: `expect.eq(a, b)`,
-  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`, and
-  `expect.contains(haystack, needle)`. The package must use `expect :: use "std"`, and
+  `expect.not_equal(a, b)`, `expect.true(x)`, `expect.false(x)`,
+  `expect.contains(haystack, needle)`, `expect.some(option)`, `expect.none(option)`,
+  `expect.ok(result)`, and `expect.err(result)`. The package must use `expect :: use "std"`, and
   `expect.*` is valid only inside a `test` block. When exactly one operand of
   `expect.eq`/`expect.not_equal` has type `Result<T, NumError>`, it is unwrapped; an
   `Err` fails the test. If both operands are `Result<T, NumError>`, they are compared as
   values. `expect.contains` supports `Utf8` substrings, `List<T>`/`Set<T>` membership with
   `Eq`, and `Map`/`Dict` key presence, returning no result and failing with a deterministic
-  message naming the missing value.
+  message naming the missing value. `expect.some`/`none`/`ok`/`err` assert the matching
+  `Option`/`Result` shape and fail with a deterministic message including the observed value.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
   deterministic and pure.
 - A target passes only if the **entire** conformance suite passes on that target.
@@ -1731,7 +1762,11 @@ is a pure desugaring to the corresponding qualified call and is available only w
 receiver type's home package is present in the current package's use declarations. Using an
 alias still enables it (`list as arr :: use "std"`), and destructuring does not restrict
 which receiver functions are enabled. Missing the home package is a compile error naming
-the missing use declaration, e.g. `add list :: use "std" to this package`. User receiver
+the missing use declaration, e.g. `add list :: use "std" to this package`. For
+`Bytes.encode()`/`Utf8.decode()`, receiver sugar resolves to `hex` or `base64` only when
+exactly one of those std packages is used in the current package (package aliases and item
+lists count); using both is an ambiguity compile error, and using neither reports the
+missing-use/no-method diagnostic. Explicit qualified calls remain available. User receiver
 procedures keep the same-package rule. Core conversion receivers (`x.to_U8()`,
 `x.to_utf8()`, `x.to_bytes_le()`) need no use declaration.
 
@@ -1756,23 +1791,27 @@ as `name as alias`, and rejects comments inside comma/item lists.
 |---|---|
 | `display` | `to_string(value) -> Utf8` for every value with `Display`; user receiver `to_string` wins, including in interpolation; requires `display` except for a user override |
 | `int` | `add`/`sub`/`mul`/`div`/`rem`/`neg`/`abs` for fixed-width operand types `T`, returning `Result<T, NumError>`; checked with no wrapping, unsigned `abs` returns `Ok(x)`, signed minimum returns `Err(Overflow)`. Conversion receivers `x.to_<T>()` (low-bit wrap/truncate) and `x.try_to_<T>() -> Option<T>` (range-checked) are core |
-| `decimal` | Exports `Rounding`. `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` → `Result<Decimal<S, W>, NumError>`; `round(d, mode)`, `add_round`/`sub_round`/`mul_round`/`div_round(a, b, mode)` → `Result<Decimal<S, W>, NumError>` with target `S/W` from context; `from_<fixedint>(x) -> Result<Decimal<S, W>, NumError>`; `from_json_number(n) -> Result<Decimal<S, W>, NumError>` |
-| `utf8` | Home for `Utf8`. `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal` |
+| `decimal` | Exports `Rounding`. `add`, `sub`, `mul`, `div`, `rem`, `neg`, `abs` → `Result<Decimal<S, W>, NumError>`; `round(d, mode)`, `add_round`/`sub_round`/`mul_round`/`div_round(a, b, mode)` → `Result<Decimal<S, W>, NumError>` with target `S/W` from context; `from_<fixedint>(x) -> Result<Decimal<S, W>, NumError>`; `from_json_number(n) -> Option<Decimal<S, W>>` |
+| `utf8` | Home for `Utf8`. `len`, `byte_len`, `utf16_len`, `get`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `find`, `lines`, `repeat`, `replace`, `slice`, `chars`, `parse_int`, `parse_decimal`, `parse`, `parse_bool` |
 | `ascii` | Home for `Ascii`. `len`, `get`, `slice`, `chars` |
 | `utf16` | Home for `Utf16`. `len`, `get`, `slice`, `chars` |
 | `utf32` | Home for `Utf32`. `len`, `get`, `slice`, `chars` |
 | `bytes` | Home for `Bytes`. `empty() -> Bytes`, `from_utf8(Utf8) -> Bytes`, `from_ascii`, `from_utf16_le`/`_be`, `from_utf32_le`/`_be`, `to_utf8(Bytes) -> Option<Utf8>`, `to_ascii`/`to_utf16_*`/`to_utf32_*`, `len(Bytes) -> U64`, `get(Bytes, U64) -> Option<U8>`, `slice(Bytes, U64, U64) -> Bytes`, `concat(Bytes, Bytes) -> Bytes`, endian `get_*`/`put_*` helpers for `u`/`i` × `8/16/32/64/128` |
+| `hex` | `encode(Bytes) -> Utf8` (lowercase hex) and `decode(Utf8) -> Option<Bytes>` (strict: lowercase/uppercase digits, even length, no whitespace and no `0x` prefix) |
+| `base64` | `encode(Bytes) -> Utf8` (standard RFC 4648 alphabet with canonical `=` padding) and `decode(Utf8) -> Option<Bytes>` (strict padding, alphabet, and trailing-bit validation) |
 | `list` | Exports `List<T>`, home for `List<T>`. `len -> U64`, `get(U64) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<U64, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of -> Option<U64>`, `join(Utf8) -> Utf8` (only `List<Utf8>`) |
 | `map` | Exports `Map<K, V>`, `Entry<K, V>`, home for `Map<K, V>`. `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
 | `dict` | Exports `Dict<V>`, home for `Dict<V>`. `empty()`, `len`, `get(Utf8) -> V?`, `insert(Utf8, V)`, `remove(Utf8)`, `keys() -> List<Utf8>`, `values() -> List<V>`, `entries() -> List<Pair<Utf8, V>>`, `contains_key(Utf8)`; also built from the literal `["k": v]` |
 | `set` | Exports `Set<T>`, home for `Set<T>`. `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference`, `is_subset`, `is_superset`, `symmetric_difference` |
 | `array` | Home for fixed-size arrays `T[N]`. `len -> U64`, `get(U64) -> T?` (fixed-size arrays; indexing also works) |
-| `option` | Home for `Option<T>`. `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
-| `result` | Home for `Result<T, E>`. `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
+| `option` | Home for `Option<T>`. `is_some`, `is_none`, `unwrap_or`, `map`, `and_then`, `ok_or`, `filter`, `or_else` |
+| `result` | Home for `Result<T, E>`. `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then`, `or_else`, `unwrap_or_else` |
 | `eq` | `eq(A, A) -> Bool`, `ne(A, A) -> Bool` (generic, requires `Eq`) |
 | `ord` | Exports `Ordering`. `cmp(A, A) -> Ordering` (generic, requires `Ord`); `lt`/`le`/`gt`/`ge(A, A) -> Bool` for same-type fixed-width integers, same-type `Decimal<S,W>`, text types, and `Bytes` |
 | `json` | Exports `Value`, `JsonNumber`. `parse(Utf8) -> Result<Value, Utf8>`, `stringify(Value) -> Utf8`, `pretty(Value, U64) -> Utf8`, `number(Utf8) -> Option<JsonNumber>` |
-| `expect` | `eq`, `not_equal`, `true`, `false`, `contains` (only valid inside a `test`, requires importing `expect`) |
+| `expect` | `eq`, `not_equal`, `true`, `false`, `contains`, `some`, `none`, `ok`, `err` (only valid inside a `test`, requires importing `expect`) |
+
+`hex`/`base64` are not receiver-type home packages; `Bytes.encode()`/`Utf8.decode()` receiver sugar resolves only when exactly one of the two packages is used in the current package (aliases and item lists count), is an ambiguity compile error when both are used, and reports a missing-use/no-method compile error when neither is used. Explicit `hex.*`/`base64.*` calls remain available.
 
 `Value` is exposed by `json`: `Null`, `Bool(Bool)`, `Int(I64)`, `Number(JsonNumber)`,
 `Str(Utf8)`, `Array(List<Value>)`, `Object(Dict<Value>)`. Core enum `NumError` is always
@@ -1830,12 +1869,13 @@ remove the minimum leading White_Space scalar count across remaining non-blank l
 each remaining line, and preserve trailing spaces on content lines (see ADR-0010).
 
 Comparisons `== != < <= > >=` are core sugar for `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/
-`ord.gt`/`ord.ge` and always return `Bool`; explicit calls require importing `eq`/`ord`.
-They accept plain values only, so `Result` operands must be handled first with `?` or
-`match`. The ordering sugar accepts same-type fixed-width integers, same-type
-`Decimal<S,W>`, text types, and `Bytes`; fixed widths and Decimal scales do not mix
-implicitly. Derived `Ord` on structs/enums is consumed through `ord.cmp`, `sort`, `Map`,
-and `Set`.
+`ord.gt`/`ord.ge`. Plain operands return `Bool`; if any operand is `Result<T, NumError>`,
+operands evaluate left to right and the first `Err` is returned directly, otherwise they
+are unwrapped and compared to yield `Result<Bool, NumError>`. `&&`, `||`, `!`, and `if`
+conditions remain `Bool`. Explicit calls remain plain-only and require importing `eq`/`ord`.
+The ordering sugar accepts same-type fixed-width integers, same-type `Decimal<S,W>`, text
+types, and `Bytes`; fixed widths and Decimal scales do not mix implicitly. Derived `Ord`
+on structs/enums is consumed through `ord.cmp`, `sort`, `Map`, and `Set`.
 
 ### Text
 
@@ -1930,3 +1970,15 @@ The source forms are ghost-only and erased from generated libraries:
 
 Obligation semantics, statuses, receipts, and the verifier subset are defined
 in [`../engineering/archive/formal-verification-design.md`](../engineering/archive/formal-verification-design.md).
+The verification helper support catalog is shared by the verifier IR interpreter
+and the five native tier-1 harness generators: Wave 1 helpers (`utf8.byte_len`,
+`utf8.utf16_len`, `utf8.find`, `utf8.lines`, `utf8.repeat`, `dict.empty`,
+`set.is_subset`/`is_superset`/`symmetric_difference`, `int.abs`, `expect.contains`)
+and portable Wave 2 helpers (`option`/`result` combinators, `utf8.parse_bool`,
+contextual `utf8.parse`, and `expect.some`/`none`/`ok`/`err`) execute with semantics
+matching the runtimes. Host-only values (`Decimal`, `Bytes`, `JsonNumber`, and
+`utf8.parse_decimal`, plus `hex`/`base64` helpers that require `Bytes`) run in the
+shared verifier IR interpreter, while target-generated harnesses report explicit
+`unknown: unsupported-construct` instead of diverging. Unsupported forms always carry
+an explicit `unknown` reason. Docs for the exact harness fragment are in
+[`../crates/lt-verify/README.md`](../crates/lt-verify/README.md).

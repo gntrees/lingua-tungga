@@ -2026,7 +2026,16 @@ impl<'a> Ctx<'a> {
                 let save_types = self.var_types.clone();
                 let mut binds = Vec::new();
                 let mut conds = Vec::new();
-                self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
+                let mut pattern_prelude = Vec::new();
+                self.pattern_bind(
+                    &arm.pattern,
+                    &scrut,
+                    &scrut_ty,
+                    &mut binds,
+                    &mut conds,
+                    &mut pattern_prelude,
+                );
+                prelude.extend(pattern_prelude);
                 let irrefutable =
                     matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
                 let final_branch = irrefutable || last;
@@ -2072,7 +2081,16 @@ impl<'a> Ctx<'a> {
             let save_types = self.var_types.clone();
             let mut binds = Vec::new();
             let mut conds = Vec::new();
-            self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
+            let mut pattern_prelude = Vec::new();
+            self.pattern_bind(
+                &arm.pattern,
+                &scrut,
+                &scrut_ty,
+                &mut binds,
+                &mut conds,
+                &mut pattern_prelude,
+            );
+            prelude.extend(pattern_prelude);
             let cond = if conds.is_empty() {
                 "true".to_string()
             } else {
@@ -2132,10 +2150,24 @@ impl<'a> Ctx<'a> {
         ty: &Ty,
         binds: &mut Vec<String>,
         conds: &mut Vec<String>,
+        preludes: &mut Vec<String>,
     ) {
         let ty = self.resolve(ty);
         match pattern {
             IrPattern::Wildcard => {}
+            IrPattern::Literal {
+                value: lit,
+                ty: lit_ty,
+            } => {
+                let resolved = self.resolve(lit_ty);
+                if !matches!(resolved, Ty::Fixed(_) | Ty::Bool | Ty::Bytes) {
+                    let _ = self.meta_name(&resolved, MetaKind::Eq);
+                }
+                let lit_frag = self.expr(lit, 0);
+                preludes.extend(lit_frag.prelude);
+                let cond = self.binary(BinOp::Eq, value, &lit_frag.code, &resolved);
+                conds.push(cond);
+            }
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
                 if self.is_unit_ty(&ty) {
@@ -2154,7 +2186,7 @@ impl<'a> Ctx<'a> {
                 let structural = self.resolve(ty);
                 for (name, field_ty, pattern) in fields {
                     let field_expr = format!("{value}.{}", field(name));
-                    self.pattern_bind(pattern, &field_expr, field_ty, binds, conds);
+                    self.pattern_bind(pattern, &field_expr, field_ty, binds, conds, preludes);
                     let _ = &structural;
                 }
             }
@@ -2169,7 +2201,7 @@ impl<'a> Ctx<'a> {
                     if tag == 1 {
                         for (index, pattern) in args.iter().enumerate() {
                             let payload_ty = payload.get(index).cloned().unwrap_or(Ty::Error);
-                            self.pattern_bind(pattern, value, &payload_ty, binds, conds);
+                            self.pattern_bind(pattern, value, &payload_ty, binds, conds, preludes);
                         }
                     }
                     return;
@@ -2212,7 +2244,7 @@ impl<'a> Ctx<'a> {
                     } else {
                         format!("{value}.u.{member}.value{index}")
                     };
-                    self.pattern_bind(pattern, &accessor, &payload_ty, binds, conds);
+                    self.pattern_bind(pattern, &accessor, &payload_ty, binds, conds, preludes);
                 }
             }
         }
@@ -3587,6 +3619,72 @@ impl<'a> Ctx<'a> {
             | Builtin::IntNeg => {
                 unreachable!("legacy Int builtin is not produced by the language surface")
             }
+            Builtin::StrParseBool => {
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("parsed");
+                let value = self.temp("opt");
+                prelude.push(format!("bool {out} = false;"));
+                prelude.push(format!(
+                    "{option} {value} = lt_utf8_parse_bool({}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    recv.code
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::StrParseFixed(kind) => {
+                let option = self.type_ref(&result_ty);
+                let s_out = self.temp("parsed_s");
+                let u_out = self.temp("parsed_u");
+                let value = self.temp("opt");
+                let ok = self.temp("parsed_ok");
+                prelude.push(format!("lt_i128 {s_out} = {{0, 0}};"));
+                prelude.push(format!("lt_u128 {u_out} = {{0, 0}};"));
+                prelude.push(format!(
+                    "bool {ok} = lt_utf8_parse_fixed({}, {}, {}, &{s_out}, &{u_out});",
+                    recv.code,
+                    kind.bits(),
+                    if kind.signed() { "true" } else { "false" }
+                ));
+                let fixed_c = self.type_ref(&Ty::Fixed(kind));
+                let payload = if kind.bits() > 64 {
+                    if kind.signed() {
+                        s_out.clone()
+                    } else {
+                        u_out.clone()
+                    }
+                } else if kind.signed() {
+                    format!("({fixed_c})(int64_t){s_out}.lo")
+                } else {
+                    format!("({fixed_c}){u_out}.lo")
+                };
+                prelude.push(format!(
+                    "{option} {value} = {ok} ? ({option}){{ .tag = 1, .value = {payload} }} : ({option}){{ .tag = 0 }};"
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::HexEncode => Frag {
+                prelude,
+                code: format!("lt_hex_encode({})", recv.code),
+            },
+            Builtin::HexDecode => self.checked_option(
+                prelude,
+                &format!("lt_hex_decode({}, &__OUT__)", recv.code),
+                &result_ty,
+            ),
+            Builtin::Base64Encode => Frag {
+                prelude,
+                code: format!("lt_base64_encode({})", recv.code),
+            },
+            Builtin::Base64Decode => self.checked_option(
+                prelude,
+                &format!("lt_base64_decode({}, &__OUT__)", recv.code),
+                &result_ty,
+            ),
             Builtin::StrParseInt => {
                 let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
                 let option = self.type_ref(&result_ty);
@@ -4158,6 +4256,226 @@ impl<'a> Ctx<'a> {
                 &rendered[0],
                 &result_ty,
             ),
+            Builtin::OptionOkOr => {
+                self.option_ok_or(prelude, &recv.code, &recv_ty, &rendered[0], &result_ty)
+            }
+            Builtin::OptionFilter => {
+                self.option_filter(prelude, &recv.code, &recv_ty, &rendered[0], &result_ty)
+            }
+            Builtin::OptionOrElse => {
+                self.option_or_else(prelude, &recv.code, &recv_ty, &rendered[0], &result_ty)
+            }
+            Builtin::ResultOrElse => {
+                self.result_or_else(prelude, &recv.code, &recv_ty, &rendered[0], &result_ty)
+            }
+            Builtin::ResultUnwrapOrElse => {
+                self.result_unwrap_or_else(prelude, &recv.code, &recv_ty, &rendered[0], &result_ty)
+            }
+        }
+    }
+
+    fn option_ok_or(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        recv_ty: &Ty,
+        error: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let inner = option_inner(recv_ty);
+        let result_c = self.type_ref(result_ty);
+        let (_, err_ty) = match self.resolve(result_ty) {
+            Ty::Result(ok, err) => ((*ok).clone(), (*err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let nullable = self.nullable_fnptr(recv_ty);
+        let inner_unit = self.is_unit_ty(&inner);
+        let err_unit = self.is_unit_ty(&err_ty);
+        let src = self.temp("opt");
+        let err_val = self.temp("err");
+        let out = self.temp("res");
+        prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+        if !err_unit {
+            prelude.push(format!("{} {err_val} = {error};", self.type_ref(&err_ty)));
+        } else {
+            prelude.push(format!("(void)({error});"));
+        }
+        prelude.push(format!("{result_c} {out} = ({result_c}){{ .tag = 0 }};"));
+        let cond = if nullable {
+            format!("{src} != NULL")
+        } else {
+            format!("{src}.tag == 1")
+        };
+        let some_body = if inner_unit {
+            String::new()
+        } else if nullable {
+            format!("{out}.ok = {src};")
+        } else {
+            format!("{out}.ok = {src}.value;")
+        };
+        let none_body = if err_unit {
+            format!("{out}.tag = 1;")
+        } else {
+            format!("{out}.tag = 1; {out}.err = {err_val};")
+        };
+        prelude.push(format!(
+            "if ({cond}) {{ {some_body} }} else {{ {none_body} }}"
+        ));
+        Frag { prelude, code: out }
+    }
+
+    fn option_filter(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        recv_ty: &Ty,
+        closure: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let inner = option_inner(recv_ty);
+        let inner_unit = self.is_unit_ty(&inner);
+        let nullable = self.nullable_fnptr(recv_ty);
+        let closure_ty = Ty::Fn(vec![inner.clone()], Box::new(Ty::Bool));
+        let f = self.temp("f");
+        let src = self.temp("opt");
+        let out = self.temp("opt_out");
+        prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+        prelude.push(format!(
+            "{} {out} = ({}){{ .tag = 0 }};",
+            self.type_ref(result_ty),
+            self.type_ref(result_ty)
+        ));
+        prelude.push(format!("{} {f} = {closure};", self.type_ref(&closure_ty)));
+        let (cond, arg) = if nullable {
+            (format!("{src} != NULL"), src.clone())
+        } else if inner_unit {
+            (format!("{src}.tag == 1"), "0".to_string())
+        } else {
+            (format!("{src}.tag == 1"), format!("{src}.value"))
+        };
+        prelude.push(format!(
+            "if ({cond}) {{ if ({f}.fn({f}.env, {arg})) {{ {out} = {src}; }} }}"
+        ));
+        Frag { prelude, code: out }
+    }
+
+    fn option_or_else(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        recv_ty: &Ty,
+        closure: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let inner = option_inner(recv_ty);
+        let nullable = self.nullable_fnptr(recv_ty);
+        let closure_ty = Ty::Fn(Vec::new(), Box::new(result_ty.clone()));
+        let f = self.temp("f");
+        let src = self.temp("opt");
+        let out = self.temp("opt_out");
+        prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+        prelude.push(format!("{} {out};", self.type_ref(result_ty)));
+        prelude.push(format!("{} {f} = {closure};", self.type_ref(&closure_ty)));
+        let cond = if nullable {
+            format!("{src} != NULL")
+        } else {
+            format!("{src}.tag == 1")
+        };
+        prelude.push(format!(
+            "if ({cond}) {{ {out} = {src}; }} else {{ {out} = {f}.fn({f}.env); }}"
+        ));
+        let _ = inner;
+        Frag { prelude, code: out }
+    }
+
+    fn result_or_else(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        recv_ty: &Ty,
+        closure: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let (ok_ty, err_ty) = match self.resolve(recv_ty) {
+            Ty::Result(ok, err) => ((*ok).clone(), (*err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let ok_unit = self.is_unit_ty(&ok_ty);
+        let err_unit = self.is_unit_ty(&err_ty);
+        let closure_ty = Ty::Fn(vec![err_ty.clone()], Box::new(result_ty.clone()));
+        let f = self.temp("f");
+        let src = self.temp("res");
+        let out = self.temp("res_out");
+        prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+        prelude.push(format!("{} {out};", self.type_ref(result_ty)));
+        prelude.push(format!("{} {f} = {closure};", self.type_ref(&closure_ty)));
+        let ok_body = if ok_unit {
+            format!("{out} = ({}){{ .tag = 0 }};", self.type_ref(result_ty))
+        } else {
+            format!(
+                "{out} = ({}){{ .tag = 0, .ok = {src}.ok }};",
+                self.type_ref(result_ty)
+            )
+        };
+        let arg = if err_unit {
+            "0".to_string()
+        } else {
+            format!("{src}.err")
+        };
+        prelude.push(format!(
+            "if ({src}.tag == 0) {{ {ok_body} }} else {{ {out} = {f}.fn({f}.env, {arg}); }}"
+        ));
+        Frag { prelude, code: out }
+    }
+
+    fn result_unwrap_or_else(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        recv_ty: &Ty,
+        closure: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let (ok_ty, err_ty) = match self.resolve(recv_ty) {
+            Ty::Result(ok, err) => ((*ok).clone(), (*err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let ok_unit = self.is_unit_ty(&ok_ty);
+        let err_unit = self.is_unit_ty(&err_ty);
+        let closure_ty = Ty::Fn(vec![err_ty.clone()], Box::new(result_ty.clone()));
+        let f = self.temp("f");
+        let src = self.temp("res");
+        let out = self.temp("unwrapped");
+        prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+        if !ok_unit {
+            prelude.push(format!("{} {out};", self.type_ref(result_ty)));
+        }
+        prelude.push(format!("{} {f} = {closure};", self.type_ref(&closure_ty)));
+        let arg = if err_unit {
+            "0".to_string()
+        } else {
+            format!("{src}.err")
+        };
+        let ok_body = if ok_unit {
+            "(void)0;".to_string()
+        } else {
+            format!("{out} = {src}.ok;")
+        };
+        let err_body = if ok_unit {
+            format!("(void){f}.fn({f}.env, {arg});")
+        } else {
+            format!("{out} = {f}.fn({f}.env, {arg});")
+        };
+        prelude.push(format!(
+            "if ({src}.tag == 0) {{ {ok_body} }} else {{ {err_body} }}"
+        ));
+        Frag {
+            prelude,
+            code: if ok_unit {
+                "(uint8_t)0".to_string()
+            } else {
+                out
+            },
         }
     }
 
@@ -4842,6 +5160,40 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
+            }
+            "some" | "none" | "ok" | "err" => {
+                let (cond, expected) = match (&self.resolve(&ty), name) {
+                    (Ty::Option(_), _) if self.nullable_fnptr(&ty) => {
+                        let cond = if name == "some" {
+                            format!("({} != NULL)", rendered[0])
+                        } else {
+                            format!("({} == NULL)", rendered[0])
+                        };
+                        (cond, if name == "some" { "Some(_)" } else { "None" })
+                    }
+                    (Ty::Option(_), _) => {
+                        let tag = if name == "some" { 1 } else { 0 };
+                        (
+                            format!("({}.tag == {tag})", rendered[0]),
+                            if name == "some" { "Some(_)" } else { "None" },
+                        )
+                    }
+                    (Ty::Result(_, _), _) => {
+                        let tag = if name == "ok" { 0 } else { 1 };
+                        (
+                            format!("({}.tag == {tag})", rendered[0]),
+                            if name == "ok" { "Ok(_)" } else { "Err(_)" },
+                        )
+                    }
+                    _ => ("false".to_string(), "matching value"),
+                };
+                let disp = self.meta_name(&ty, MetaKind::Disp);
+                format!(
+                    "lt_expect_shape({cond}, {}, {disp}({}), {})",
+                    c_string(expected),
+                    rendered[0],
+                    c_string(where_)
+                )
             }
             other => format!("/* unknown expect {other} */"),
         }
@@ -6017,7 +6369,9 @@ fn substitute(ty: &Ty, subst: &HashMap<String, Ty>) -> Ty {
 
 fn pattern_ty(pattern: &IrPattern) -> Ty {
     match pattern {
-        IrPattern::Binding { ty, .. } | IrPattern::Struct { ty, .. } => ty.clone(),
+        IrPattern::Binding { ty, .. }
+        | IrPattern::Struct { ty, .. }
+        | IrPattern::Literal { ty, .. } => ty.clone(),
         _ => Ty::Error,
     }
 }
@@ -6203,6 +6557,7 @@ fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<String>) {
                 collect_pattern_bindings(pattern, bound);
             }
         }
+        IrPattern::Literal { .. } => {}
     }
 }
 
