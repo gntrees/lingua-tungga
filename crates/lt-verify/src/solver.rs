@@ -935,7 +935,7 @@ fn eval_spec_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<
     eval_bool(e, env, ctx, &mut mode)
 }
 
-fn is_unimplemented_builtin_call(_pkg: &Package, parts: &[String]) -> bool {
+fn is_unimplemented_builtin_call(parts: &[String]) -> bool {
     if parts.len() < 2 {
         return false;
     }
@@ -1485,7 +1485,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             let (owner, fn_decl) = match ctx.pkg.find_fn_owner(&name) {
                 Some((owner, f)) => (owner, f.clone()),
                 None => {
-                    if is_unimplemented_builtin_call(ctx.pkg, parts) {
+                    if is_unimplemented_builtin_call(parts) {
                         return Err(Unknown::new("unsupported-construct"));
                     }
                     return Err(Unknown::owned(format!("unknown_fn:{}", name)));
