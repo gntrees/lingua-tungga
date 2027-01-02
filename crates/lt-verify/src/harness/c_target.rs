@@ -870,6 +870,12 @@ static LVal ltvParseFixed(LVal base, int bits, bool is_signed) {
     if (mag > max) return ltvNone();
     return ltvSome(ltvIntV(ltvIntFromMag(false, mag)));
 }
+static size_t ltvListBound(LVal value, size_t length) {
+    LtvInt n = ltvNum(value);
+    if (n.neg || n.mag == 0) return 0;
+    if (n.mag >= (ltv_u128)length) return length;
+    return (size_t)n.mag;
+}
 static LVal ltvMethod(LVal base, const char *name, LVal argList) {
     if (argList.k != LTV_K_LIST) { fprintf(stderr, "expected method args\n"); exit(2); }
     LVal *args = argList.items.items;
@@ -1040,6 +1046,64 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
         for (int i = 0; i < base.items.len; i++) ltvListAdd(&out.items, base.items.items[i]);
         for (int i = 0; i < args[0].items.len; i++) ltvListAdd(&out.items, args[0].items.items[i]);
         return out;
+    }
+    if (strcmp(name, "slice") == 0 && base.k == LTV_K_LIST && nargs == 2) {
+        size_t length = (size_t)base.items.len;
+        size_t start = ltvListBound(args[0], length);
+        size_t end = ltvListBound(args[1], length);
+        LVal out = ltvList();
+        if (start <= end) {
+            for (size_t i = start; i < end; i++) ltvListAdd(&out.items, base.items.items[i]);
+        }
+        return out;
+    }
+    if (strcmp(name, "take") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        size_t length = (size_t)base.items.len;
+        size_t end = ltvListBound(args[0], length);
+        LVal out = ltvList();
+        for (size_t i = 0; i < end; i++) ltvListAdd(&out.items, base.items.items[i]);
+        return out;
+    }
+    if (strcmp(name, "drop") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        size_t length = (size_t)base.items.len;
+        size_t start = ltvListBound(args[0], length);
+        LVal out = ltvList();
+        for (size_t i = start; i < length; i++) ltvListAdd(&out.items, base.items.items[i]);
+        return out;
+    }
+    if (strcmp(name, "flat_map") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) {
+            LVal single[1] = {base.items.items[i]};
+            LVal a = args[0];
+            LVal produced = ltvCall(a, ltvListN(single, 1));
+            if (produced.k != LTV_K_LIST) { fprintf(stderr, "flat_map mapper must return list\n"); exit(2); }
+            for (int j = 0; j < produced.items.len; j++) ltvListAdd(&out.items, produced.items.items[j]);
+        }
+        return out;
+    }
+    if (strcmp(name, "unique") == 0 && base.k == LTV_K_LIST && nargs == 0) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) {
+            bool seen = false;
+            for (int j = 0; j < out.items.len; j++) {
+                if (ltvEqRaw(&out.items.items[j], &base.items.items[i])) { seen = true; break; }
+            }
+            if (!seen) ltvListAdd(&out.items, base.items.items[i]);
+        }
+        return out;
+    }
+    if ((strcmp(name, "min") == 0 || strcmp(name, "max") == 0) && base.k == LTV_K_LIST && nargs == 0) {
+        if (base.items.len == 0) return ltvNone();
+        LVal best = base.items.items[0];
+        for (int i = 1; i < base.items.len; i++) {
+            int order = ltvCmp(base.items.items[i], best);
+            if ((strcmp(name, "min") == 0 && order < 0) ||
+                (strcmp(name, "max") == 0 && order > 0)) {
+                best = base.items.items[i];
+            }
+        }
+        return ltvSome(best);
     }
     if (strcmp(name, "index_of") == 0 && base.k == LTV_K_LIST && nargs == 1) {
         for (int i = 0; i < base.items.len; i++)

@@ -682,6 +682,13 @@ const LIST_METHODS: &[&str] = &[
     "zip",
     "sort_by",
     "concat",
+    "slice",
+    "take",
+    "drop",
+    "flat_map",
+    "unique",
+    "min",
+    "max",
     "contains",
     "index_of",
     "join",
@@ -1420,7 +1427,98 @@ pub fn call_method(
                     let out: String = chars[from as usize..to as usize].iter().collect();
                     Ok(str_(&out))
                 }
-                _ => Err("slice() expects Utf8".to_string()),
+                Val::List(items) => {
+                    let start = numeric_i128(&args[0])
+                        .ok_or_else(|| "slice() start expects Int".to_string())?;
+                    let end = numeric_i128(&args[1])
+                        .ok_or_else(|| "slice() end expects Int".to_string())?;
+                    let len = items.len() as i128;
+                    let from = start.clamp(0, len) as usize;
+                    let to = end.clamp(0, len) as usize;
+                    if from > to {
+                        Ok(Val::List(Vec::new()))
+                    } else {
+                        Ok(Val::List(items[from..to].to_vec()))
+                    }
+                }
+                _ => Err("slice() expects List or Utf8".to_string()),
+            }
+        }
+        "take" | "drop" => {
+            expect_arg(args, 1, method)?;
+            let count =
+                numeric_i128(&args[0]).ok_or_else(|| format!("{method}() count expects Int"))?;
+            match base {
+                Val::List(items) => {
+                    let len = items.len() as i128;
+                    let index = count.clamp(0, len) as usize;
+                    if method == "take" {
+                        Ok(Val::List(items[..index].to_vec()))
+                    } else {
+                        Ok(Val::List(items[index..].to_vec()))
+                    }
+                }
+                _ => Err(format!("{method}() expects List")),
+            }
+        }
+        "flat_map" => {
+            expect_arg(args, 1, "flat_map")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("flat_map() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut out = Vec::new();
+                    for item in items {
+                        match call_callable(&f, vec![item], ir, rt, ctx)? {
+                            Val::List(produced) => out.extend(produced),
+                            _ => return Err("flat_map() mapper must return List".to_string()),
+                        }
+                    }
+                    Ok(Val::List(out))
+                }
+                _ => Err("flat_map() expects List".to_string()),
+            }
+        }
+        "unique" => {
+            expect_arg(args, 0, "unique")?;
+            match base {
+                Val::List(items) => {
+                    let mut out = Vec::new();
+                    for item in items {
+                        if !out.iter().any(|seen| val_eq(seen, &item)) {
+                            out.push(item);
+                        }
+                    }
+                    Ok(Val::List(out))
+                }
+                _ => Err("unique() expects List".to_string()),
+            }
+        }
+        "min" | "max" => {
+            expect_arg(args, 0, method)?;
+            match base {
+                Val::List(items) => {
+                    let Some(first) = items.first() else {
+                        return Ok(none());
+                    };
+                    let want_min = method == "min";
+                    let mut best = first;
+                    for item in items.iter().skip(1) {
+                        let order = val_cmp_with_ir(item, best, ir);
+                        let better = if want_min {
+                            order == std::cmp::Ordering::Less
+                        } else {
+                            order == std::cmp::Ordering::Greater
+                        };
+                        if better {
+                            best = item;
+                        }
+                    }
+                    Ok(some(best.clone()))
+                }
+                _ => Err(format!("{method}() expects List")),
             }
         }
         "split" => {

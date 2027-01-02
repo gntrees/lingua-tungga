@@ -11,8 +11,8 @@ pub fn method_arity(method: &str) -> Option<&'static [usize]> {
         "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err"
         | "trim" | "trim_indent" | "lower" | "upper" | "chars" | "sort" | "reverse" | "pop"
         | "parse_int" | "parse_bool" | "parse" | "to_ascii" | "to_utf8" | "to_utf16"
-        | "to_utf32" | "byte_len" | "utf16_len" | "lines" | "abs" | "expect_some"
-        | "expect_none" | "expect_ok" | "expect_err" => Some(&[0]),
+        | "to_utf32" | "byte_len" | "utf16_len" | "lines" | "abs" | "unique" | "min" | "max"
+        | "expect_some" | "expect_none" | "expect_ok" | "expect_err" => Some(&[0]),
         "get"
         | "contains"
         | "contains_key"
@@ -22,6 +22,9 @@ pub fn method_arity(method: &str) -> Option<&'static [usize]> {
         | "difference"
         | "unwrap_or"
         | "push"
+        | "take"
+        | "drop"
+        | "flat_map"
         | "starts_with"
         | "ends_with"
         | "split"

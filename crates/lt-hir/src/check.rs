@@ -12161,6 +12161,90 @@ impl<'a> Checker<'a> {
                 self.expect(items[0].span(), &text_ty, &ty, " in `List.join`");
                 text_ty
             }
+            "slice" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 2 {
+                    self.diag(span, "`List.slice` expects 2 arguments".to_string());
+                    return Ty::Error;
+                }
+                let index_ty = Ty::Fixed(FixedInt::U64);
+                for item in &items {
+                    let ty = self.check_expr(item, Some(&index_ty));
+                    self.expect(item.span(), &index_ty, &ty, " in `List.slice`");
+                }
+                list_ty
+            }
+            "take" | "drop" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, format!("`List.{name}` expects 1 argument"));
+                    return Ty::Error;
+                }
+                let index_ty = Ty::Fixed(FixedInt::U64);
+                let ty = self.check_expr(items[0], Some(&index_ty));
+                self.expect(
+                    items[0].span(),
+                    &index_ty,
+                    &ty,
+                    &format!(" in `List.{name}`"),
+                );
+                list_ty
+            }
+            "flat_map" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`List.flat_map` expects 1 argument".to_string());
+                    return Ty::Error;
+                }
+                let Some(result) = self.check_lambda(items[0], &[element], "flat_map") else {
+                    return Ty::Error;
+                };
+                let resolved = self.resolve_deep(&result);
+                match resolved {
+                    Ty::List(inner) => Ty::list(*inner),
+                    Ty::Error => Ty::Error,
+                    other => {
+                        let shown = self.display_ty(&other);
+                        self.diag(
+                            items[0].span(),
+                            format!(
+                                "`List.flat_map` needs a lambda returning `List<_>`, found `{shown}`"
+                            ),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            "unique" => {
+                self.require_arity(args, span, 0, name);
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                list_ty
+            }
+            "min" | "max" => {
+                self.require_arity(args, span, 0, name);
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                Ty::option(element)
+            }
             _ => {
                 self.diag(span, format!("`List` has no method `{name}`"));
                 Ty::Error

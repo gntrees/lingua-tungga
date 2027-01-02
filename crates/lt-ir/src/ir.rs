@@ -848,6 +848,13 @@ pub enum Builtin {
     DictEntries,
     ListReverse,
     ListConcat,
+    ListSlice,
+    ListTake,
+    ListDrop,
+    ListFlatMap,
+    ListUnique,
+    ListMin,
+    ListMax,
     ListContains,
     ListIndexOf,
     ListJoin,
@@ -916,6 +923,13 @@ impl Builtin {
                 | Builtin::ListContains
                 | Builtin::ListIndexOf
                 | Builtin::ListJoin
+                | Builtin::ListSlice
+                | Builtin::ListTake
+                | Builtin::ListDrop
+                | Builtin::ListFlatMap
+                | Builtin::ListUnique
+                | Builtin::ListMin
+                | Builtin::ListMax
                 | Builtin::ArrayLen
                 | Builtin::ArrayGet
                 | Builtin::MapLen
@@ -1156,6 +1170,13 @@ impl Builtin {
             (Ty::Dict(_), "entries") => DictEntries,
             (Ty::List(_), "reverse") => ListReverse,
             (Ty::List(_), "concat") => ListConcat,
+            (Ty::List(_), "slice") => ListSlice,
+            (Ty::List(_), "take") => ListTake,
+            (Ty::List(_), "drop") => ListDrop,
+            (Ty::List(_), "flat_map") => ListFlatMap,
+            (Ty::List(_), "unique") => ListUnique,
+            (Ty::List(_), "min") => ListMin,
+            (Ty::List(_), "max") => ListMax,
             (Ty::List(_), "contains") => ListContains,
             (Ty::List(_), "index_of") => ListIndexOf,
             (Ty::List(_), "join") => ListJoin,
@@ -1213,7 +1234,7 @@ impl Builtin {
             _ => return None,
         };
         Some(match self {
-            ListMap | ListFilter | ListAny | ListAll | ListSortBy => vec![inner],
+            ListMap | ListFlatMap | ListFilter | ListAny | ListAll | ListSortBy => vec![inner],
             ListFold => vec![first_arg_ty.cloned().unwrap_or(Ty::Error), inner],
             OptionMap | OptionAndThen | OptionFilter => vec![ok],
             OptionOrElse => Vec::new(),

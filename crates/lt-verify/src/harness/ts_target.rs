@@ -199,6 +199,12 @@ const ltvNum = (v: LVal): bigint => {
   if (v.k !== "int") throw new Error("expected int LVal");
   return v.n;
 };
+const ltvListBound = (value: LVal, length: number): number => {
+  const n = ltvNum(value);
+  if (n <= 0n) return 0;
+  if (n >= BigInt(length)) return length;
+  return Number(n);
+};
 const ltvTruth = (v: LVal): boolean => {
   if (v.k !== "bool") throw new Error("expected bool LVal");
   return v.b;
@@ -512,6 +518,47 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (name === "pop" && args.length === 0 && base.k === "list") return base.items.length === 0 ? ltvNone() : ltvSome(base.items[base.items.length - 1]);
   if (name === "reverse" && args.length === 0 && base.k === "list") return ltvList([...base.items].reverse());
   if (name === "concat" && args.length === 1 && base.k === "list" && args[0].k === "list") return ltvList([...base.items, ...args[0].items]);
+  if (name === "slice" && args.length === 2 && base.k === "list") {
+    const from = ltvListBound(args[0], base.items.length);
+    const to = ltvListBound(args[1], base.items.length);
+    return ltvList(from > to ? [] : base.items.slice(from, to));
+  }
+  if (name === "take" && args.length === 1 && base.k === "list") {
+    const end = ltvListBound(args[0], base.items.length);
+    return ltvList(base.items.slice(0, end));
+  }
+  if (name === "drop" && args.length === 1 && base.k === "list") {
+    const start = ltvListBound(args[0], base.items.length);
+    return ltvList(base.items.slice(start));
+  }
+  if (name === "flat_map" && args.length === 1 && base.k === "list") {
+    const out: LVal[] = [];
+    for (const item of base.items) {
+      const produced = ltvCall(args[0], [item]);
+      if (produced.k !== "list") throw new Error("flat_map mapper must return list");
+      out.push(...produced.items);
+    }
+    return ltvList(out);
+  }
+  if (name === "unique" && args.length === 0 && base.k === "list") {
+    const out: LVal[] = [];
+    for (const item of base.items) {
+      if (!out.some((seen) => ltvEqRaw(seen, item))) out.push(item);
+    }
+    return ltvList(out);
+  }
+  if (name === "min" && args.length === 0 && base.k === "list") {
+    if (base.items.length === 0) return ltvNone();
+    let best = base.items[0];
+    for (const item of base.items.slice(1)) if (ltvCmp(item, best) < 0) best = item;
+    return ltvSome(best);
+  }
+  if (name === "max" && args.length === 0 && base.k === "list") {
+    if (base.items.length === 0) return ltvNone();
+    let best = base.items[0];
+    for (const item of base.items.slice(1)) if (ltvCmp(item, best) > 0) best = item;
+    return ltvSome(best);
+  }
   if (name === "index_of" && args.length === 1 && base.k === "list") {
     const idx = base.items.findIndex((item) => ltvEqRaw(item, args[0]));
     return idx < 0 ? ltvNone() : ltvSome(ltvIntS(String(idx)));

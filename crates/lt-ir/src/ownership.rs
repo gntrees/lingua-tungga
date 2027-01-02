@@ -424,6 +424,11 @@ fn fresh_builtin(kind: &Builtin) -> bool {
             | Builtin::ListEnumerate
             | Builtin::ListZip
             | Builtin::ListConcat
+            | Builtin::ListSlice
+            | Builtin::ListTake
+            | Builtin::ListDrop
+            | Builtin::ListFlatMap
+            | Builtin::ListUnique
             | Builtin::StrSplit
             | Builtin::StrChars
             | Builtin::TextChars

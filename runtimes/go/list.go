@@ -180,3 +180,87 @@ func ListIndexOf[T any](items []T, value T) Variant {
 func JoinList(l []string, separator string) string {
 	return strings.Join(l, separator)
 }
+
+func listClampIndex(index uint64, length int) uint64 {
+	limit := uint64(length)
+	if index > limit {
+		return limit
+	}
+	return index
+}
+
+func ListSlice[T any](items []T, start uint64, end uint64) []T {
+	first := listClampIndex(start, len(items))
+	last := listClampIndex(end, len(items))
+	if first > last {
+		return []T{}
+	}
+	out := make([]T, last-first)
+	copy(out, items[first:last])
+	return out
+}
+
+func ListTake[T any](items []T, count uint64) []T {
+	last := listClampIndex(count, len(items))
+	out := make([]T, last)
+	copy(out, items[:last])
+	return out
+}
+
+func ListDrop[T any](items []T, count uint64) []T {
+	first := listClampIndex(count, len(items))
+	out := make([]T, uint64(len(items))-first)
+	copy(out, items[first:])
+	return out
+}
+
+func ListFlatMap[T any, U any](items []T, f func(T) []U) []U {
+	out := []U{}
+	for _, item := range items {
+		out = append(out, f(item)...)
+	}
+	return out
+}
+
+func ListUnique[T any](items []T) []T {
+	out := make([]T, 0, len(items))
+	for _, item := range items {
+		seen := false
+		for _, existing := range out {
+			if Eq(existing, item) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func ListMin[T any](items []T) Variant {
+	if len(items) == 0 {
+		return None()
+	}
+	best := items[0]
+	for _, item := range items[1:] {
+		if Cmp(item, best) < 0 {
+			best = item
+		}
+	}
+	return Some(best)
+}
+
+func ListMax[T any](items []T) Variant {
+	if len(items) == 0 {
+		return None()
+	}
+	best := items[0]
+	for _, item := range items[1:] {
+		if Cmp(item, best) > 0 {
+			best = item
+		}
+	}
+	return Some(best)
+}

@@ -1804,6 +1804,33 @@ fn is_path_build_argument(arg: &str) -> bool {
     cwd.join(path).is_file()
 }
 
+fn validate_build_package_targets(
+    program: &lt_hir::Program,
+    active_target: &str,
+    configured: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    for module in &program.modules {
+        if module.is_stdlib || module.path == Path::new(lt_hir::PRELUDE_PATH) {
+            continue;
+        }
+        let dependency = &program.dependencies[module.dependency];
+        let identity = if dependency.is_root {
+            module.name.clone()
+        } else {
+            format!("{}/{}", dependency.key, module.name)
+        };
+        let Some(configured_target) = configured.get(&identity) else {
+            continue;
+        };
+        if configured_target != active_target {
+            return Err(format!(
+                "package `{identity}` is configured for target `{configured_target}` in [build.packages], but the active build target is `{active_target}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_target_group(
     project_root: &Path,
@@ -1812,6 +1839,7 @@ fn build_target_group(
     out_root: &Path,
     offline: bool,
     ownership: bool,
+    target_overridden: bool,
     profiles: &[String],
     config_vars: &BTreeMap<String, String>,
 ) -> Result<(), i32> {
@@ -1845,6 +1873,16 @@ fn build_target_group(
     manager.offline = offline;
     let (checked, mut ir, mut manager) =
         prepare_with_manager(manager, &root_entries, &dependency_entries, ownership, true)?;
+    if !target_overridden {
+        if let Err(error) = validate_build_package_targets(
+            &checked.program,
+            target,
+            &manager.manifest.build.packages,
+        ) {
+            eprintln!("lt: {error}");
+            return Err(1);
+        }
+    }
     if let Some(error) = target_validation(target, &ir) {
         eprintln!("lt: {error}");
         return Err(1);
@@ -1929,6 +1967,7 @@ fn cmd_build(args: &[String]) -> i32 {
             return 2;
         }
     }
+    let target_overridden = target.is_some();
 
     match entry_arg {
         None => {
@@ -1976,6 +2015,7 @@ fn cmd_build(args: &[String]) -> i32 {
                     &out_root,
                     offline,
                     ownership,
+                    target_overridden,
                     &profiles,
                     &config_vars,
                 ) {
@@ -2085,6 +2125,7 @@ fn cmd_build(args: &[String]) -> i32 {
                 &out_root,
                 offline,
                 ownership,
+                target_overridden,
                 &profiles,
                 &config_vars,
             ) {

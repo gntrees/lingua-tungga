@@ -4743,6 +4743,17 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ListReverse => format!("lt.ListReverse({recv})"),
             Builtin::ListConcat => format!("lt.ListConcat({recv}, {})", args.join(", ")),
+            Builtin::ListSlice => format!("lt.ListSlice({recv}, {})", args.join(", ")),
+            Builtin::ListTake => format!("lt.ListTake({recv}, {})", args.join(", ")),
+            Builtin::ListDrop => format!("lt.ListDrop({recv}, {})", args.join(", ")),
+            Builtin::ListFlatMap => {
+                let from = self.type_ref(&list_element());
+                let to = self.type_ref(&list_mapped());
+                format!("lt.ListFlatMap[{from}, {to}]({recv}, {})", args.join(", "))
+            }
+            Builtin::ListUnique => format!("lt.ListUnique({recv})"),
+            Builtin::ListMin => format!("lt.ListMin({recv})"),
+            Builtin::ListMax => format!("lt.ListMax({recv})"),
             Builtin::ListContains => format!("lt.ListContains({recv}, {})", args.join(", ")),
             Builtin::ListIndexOf => format!("lt.ListIndexOf({recv}, {})", args.join(", ")),
             Builtin::ListJoin => {

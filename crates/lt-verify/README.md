@@ -90,14 +90,15 @@ for host-only constructs instead of diverging.
 
 The interpreter implements the verifier-fragment stdlib core over `Val`:
 
-- Text (`Str`/`Utf8`/`Ascii`, code-point indexed): `len`, `get`/`char`,
+- Text (`Str`/`Utf8`/`Ascii`, code-point indexed): `len`, `get`,
   `chars`, `slice`, `trim`, `trim_indent`, `lower`, `upper`, `split`,
   `starts_with`, `ends_with`, `contains`, `replace`, `parse_int`, and
   `to_ascii`/`to_utf8`/`to_utf16`/`to_utf32` conversions (the `Option`
   conversion returns `None` for non-ASCII when targeting `Ascii`).
 - List: `len`, `get`, `push`/`pop`, `map`, `filter`, `fold`, `any`, `all`,
   `sort`, `sort_by`, `enumerate`, `zip`, `reverse`, `concat`, `contains`,
-  `index_of`, `join`.
+  `index_of`, `join`, `slice`, `take`, `drop`, `flat_map`, `unique`, `min`,
+  `max`.
 - Map/Dict/Set and Option/Result methods used by the fragment (`.len`, `.get`,
   `.insert`, `.remove`, `.keys`, `.values`, `.entries`, `.contains`/
   `.contains_key`, set algebra, `is_some`/`is_none`/`is_ok`/`is_err`,
@@ -112,9 +113,12 @@ imports, aliases, and re-exports), and host-only classification. The verifier IR
 interpreter implements all portable Wave 1 helpers (`utf8.byte_len`,
 `utf8.utf16_len`, `utf8.find`, `utf8.lines`, `utf8.repeat`, `dict.empty`,
 `set.is_subset`, `set.is_superset`, `set.symmetric_difference`, `int.abs`,
-`expect.contains`) and Wave 2 helpers (the five Option/Result combinators,
+`expect.contains`), Wave 2 helpers (the five Option/Result combinators,
 contextual `utf8.parse`, `utf8.parse_bool`, and `expect.some`/`none`/`ok`/`err`),
-plus host-only `Decimal`, `Bytes`, and `JsonNumber` values through the shared
+and the Wave 3 list helpers (`slice`, `take`, `drop`, `flat_map`, `unique`,
+`min`, `max`), which all five native Tier 1 harness generators also evaluate
+with runtimes-matching semantics, plus host-only `Decimal`, `Bytes`, and
+`JsonNumber` values through the shared
 interpreter value model (`hex`/`base64`, decimal arithmetic/rounding/parsing,
 bytes endian helpers and text conversions, JSON). Constructs outside the
 supported subset (native calls, function values/handles, and unsupported
@@ -263,7 +267,8 @@ composite subset used by the conformance fixtures:
 - collection methods `.get`, `.contains`/`.contains_key`, `.keys`, `.values`,
   `.entries`, `.insert`, `.remove`, `.push`, `.pop`, `.reverse`, `.concat`,
   `.index_of`, `.join`, `.map`, `.filter`, `.fold`, `.any`, `.all`, `.sort`,
-  `.sort_by`, `.enumerate`, `.zip`, set `union`/`intersect`/`difference` and
+  `.sort_by`, `.enumerate`, `.zip`, `.slice`, `.take`, `.drop`, `.flat_map`,
+  `.unique`, `.min`, `.max`, set `union`/`intersect`/`difference` and
   `is_subset`/`is_superset`/`symmetric_difference`, Option/Result
   `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`/`map`/`map_err`/`and_then`/
   `ok_or`/`filter`/`or_else`/`unwrap_or_else`, text methods `.trim`/

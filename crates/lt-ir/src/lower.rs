@@ -1765,6 +1765,11 @@ impl<'a> Lowerer<'a> {
             ],
             (BytesConcat, _) => one(Ty::Bytes),
             (ListGet, _) => one(Ty::Fixed(FixedInt::U64)),
+            (ListSlice, _) => vec![
+                Some(Ty::Fixed(FixedInt::U64)),
+                Some(Ty::Fixed(FixedInt::U64)),
+            ],
+            (ListTake | ListDrop, _) => one(Ty::Fixed(FixedInt::U64)),
             (ArrayGet, _) => one(Ty::Fixed(FixedInt::U64)),
             (ListPush, Ty::List(inner)) => one((**inner).clone()),
             (ListConcat, Ty::List(inner)) => one(Ty::list((**inner).clone())),
