@@ -105,6 +105,24 @@ const DECIMAL_PARSE_SRC: &str = r#"wave2_dec_parse :: package {
   rem_min :: spec (a: Decimal<0, I128>, b: Decimal<0, I128>) -> Result<Decimal<0, I128>, NumError> {
     decimal.rem(a, b)
   }
+  add_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    decimal.add(92233720368547758.07, 0.01)
+  }
+  div_scale_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    decimal.div(1.00, 8.00)
+  }
+  neg_min_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    decimal.neg(-92233720368547758.08)
+  }
+  mul_overflow :: spec () -> Result<Decimal<4, I64>, NumError> {
+    decimal.mul(92233720368547758.07, 10.00)
+  }
+  add_op_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    92233720368547758.07 + 0.01
+  }
+  div_op_scale_overflow :: spec () -> Result<Decimal<2, I64>, NumError> {
+    1.00 / 8.00
+  }
 }"#;
 
 #[test]
@@ -415,6 +433,44 @@ fn verifier_ast_decimal_overflow_and_signed_min_do_not_panic() {
     )
     .expect("decimal.add method evaluation");
     assert_eq!(canonical(&method_result), canonical(&overflow));
+}
+
+#[test]
+fn verifier_ast_decimal_ops_use_context_target_and_fixed_semantics() {
+    let src = DECIMAL_PARSE_SRC;
+    let overflow = err(num_error(NumError::Overflow));
+    let scale_overflow = err(num_error(NumError::ScaleOverflow));
+
+    assert_eq!(
+        canonical(&call_spec(src, "add_overflow", vec![])),
+        canonical(&overflow),
+        "decimal.add must use the contextual Decimal<2, I64> target"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "div_scale_overflow", vec![])),
+        canonical(&scale_overflow),
+        "decimal.div must reject an inexact fixed-scale quotient"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "neg_min_overflow", vec![])),
+        canonical(&overflow),
+        "decimal.neg must reject I64 coefficient overflow"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "mul_overflow", vec![])),
+        canonical(&overflow),
+        "decimal.mul must apply the contextual I64 width"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "add_op_overflow", vec![])),
+        canonical(&overflow),
+        "binary decimal + must use the contextual target"
+    );
+    assert_eq!(
+        canonical(&call_spec(src, "div_op_scale_overflow", vec![])),
+        canonical(&scale_overflow),
+        "binary decimal / must use fixed-scale division"
+    );
 }
 
 const PARSE_HARNESS_SRC: &str = r#"parse_harness :: package {

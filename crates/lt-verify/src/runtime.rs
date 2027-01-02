@@ -760,14 +760,14 @@ fn eval_expr_expected(
                             }
                         }
                     }
-                    Val::Decimal { coef, scale, width } => match coef.checked_neg() {
-                        Some(c) if lt_interp::host::dec_fits(c, width) => Ok(ok(Val::Decimal {
-                            coef: c,
-                            scale,
-                            width,
-                        })),
-                        Some(_) | None => Ok(err(num_error(NumError::Overflow))),
-                    },
+                    Val::Decimal { coef, scale, width } => {
+                        let target = expected.and_then(decimal_expected_target);
+                        return decimal_unary_result(
+                            "neg",
+                            Val::Decimal { coef, scale, width },
+                            target,
+                        );
+                    }
                     _ => Err("unary - expects Int".to_string()),
                 }
             }
@@ -1347,7 +1347,88 @@ fn decimal_operand(v: &Val) -> Option<(i128, u8, lt_hir::DecimalWidth)> {
     }
 }
 
-fn decimal_binary_result(method: &str, left: Val, right: Val) -> EvalResult<Val> {
+fn decimal_type_expr(scale: u8, width: lt_hir::DecimalWidth) -> TypeExpr {
+    TypeExpr {
+        name: "Decimal".to_string(),
+        args: Vec::new(),
+        decimal: Some((scale, width)),
+    }
+}
+
+fn decimal_literal_scale(e: &Expr) -> Option<u8> {
+    let ExprKind::Decimal { raw } = &e.kind else {
+        return None;
+    };
+    let (negative, body) = match raw.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, raw.as_str()),
+    };
+    lt_hir::parse_signed_decimal_literal(body, negative)
+        .ok()
+        .map(|literal| literal.scale)
+}
+
+fn decimal_coef_at(coef: i128, from: u8, to: u8) -> Result<i128, NumError> {
+    if from == to {
+        return Ok(coef);
+    }
+    lt_interp::host::dec_align(coef, from, to).ok_or(NumError::Overflow)
+}
+
+/// Exact fixed-scale decimal division matching the compiled IR's
+/// `DecimalFixedDiv` semantics.
+fn fixed_decimal_div_exact(a: i128, b: i128, scale: u8) -> Result<i128, NumError> {
+    if b == 0 {
+        return Err(NumError::DivisionByZero);
+    }
+    if a == 0 {
+        return Ok(0);
+    }
+    let factor = lt_interp::host::pow10_i128(scale as u32).ok_or(NumError::Overflow)?;
+    let mut num = a.checked_mul(factor).ok_or(NumError::Overflow)?;
+    let mut den = b;
+    if den < 0 {
+        num = num.checked_neg().ok_or(NumError::Overflow)?;
+        den = den.checked_neg().ok_or(NumError::Overflow)?;
+    }
+    let g = {
+        let mut x = num.unsigned_abs();
+        let mut y = den.unsigned_abs();
+        while y != 0 {
+            let r = x % y;
+            x = y;
+            y = r;
+        }
+        x.max(1)
+    };
+    num /= g as i128;
+    den /= g as i128;
+    let mut rest = den.unsigned_abs();
+    let mut twos = 0u32;
+    let mut fives = 0u32;
+    while rest % 2 == 0 {
+        rest /= 2;
+        twos += 1;
+    }
+    while rest % 5 == 0 {
+        rest /= 5;
+        fives += 1;
+    }
+    if rest != 1 {
+        return Err(NumError::NonTerminating);
+    }
+    if twos.max(fives) > scale as u32 || num % den != 0 {
+        return Err(NumError::ScaleOverflow);
+    }
+    Ok(num / den)
+}
+
+fn decimal_binary_result(
+    method: &str,
+    left: Val,
+    right: Val,
+    target: Option<(u8, lt_hir::DecimalWidth)>,
+) -> EvalResult<Val> {
     let left = match unwrap_arith_result(left) {
         Ok(v) => v,
         Err(e) => return Ok(e),
@@ -1361,19 +1442,64 @@ fn decimal_binary_result(method: &str, left: Val, right: Val) -> EvalResult<Val>
     else {
         return Err(format!("decimal.{method} expects Decimal operands"));
     };
-    let result = match method {
-        "add" => lt_interp::host::dec_add((a, sa), (b, sb)),
-        "sub" => lt_interp::host::dec_sub((a, sa), (b, sb)),
-        "mul" => lt_interp::host::dec_mul((a, sa), (b, sb)),
-        "div" => lt_interp::host::dec_div((a, sa), (b, sb)),
-        "rem" => lt_interp::host::dec_rem((a, sa), (b, sb)),
-        _ => return Err(format!("unknown decimal method `{method}`")),
-    };
-    let result = result.and_then(|(coef, scale)| fixed_decimal_value(coef, scale, width));
+    let result: Result<(i128, u8), NumError> = (|| -> Result<(i128, u8), NumError> {
+        match (method, target) {
+            ("add" | "sub" | "rem", Some((target_scale, _))) => {
+                let a = decimal_coef_at(a, sa, target_scale)?;
+                let b = decimal_coef_at(b, sb, target_scale)?;
+                let coef = match method {
+                    "add" => a.checked_add(b).ok_or(NumError::Overflow)?,
+                    "sub" => a.checked_sub(b).ok_or(NumError::Overflow)?,
+                    _ => {
+                        if b == 0 {
+                            return Err(NumError::DivisionByZero);
+                        }
+                        if b == -1 {
+                            0
+                        } else {
+                            a.checked_rem(b).ok_or(NumError::Overflow)?
+                        }
+                    }
+                };
+                Ok((coef, target_scale))
+            }
+            ("mul", Some((_, _))) => {
+                let scale = sa as u16 + sb as u16;
+                if scale > lt_interp::host::MAX_SCALE as u16 {
+                    Err(NumError::ScaleOverflow)
+                } else {
+                    let coef = a.checked_mul(b).ok_or(NumError::Overflow)?;
+                    Ok((coef, scale as u8))
+                }
+            }
+            ("div", Some((target_scale, _))) => {
+                let a = decimal_coef_at(a, sa, target_scale)?;
+                let b = decimal_coef_at(b, sb, target_scale)?;
+                fixed_decimal_div_exact(a, b, target_scale).map(|c| (c, target_scale))
+            }
+            ("add" | "sub" | "mul" | "div" | "rem", None) => match method {
+                "add" => lt_interp::host::dec_add((a, sa), (b, sb)),
+                "sub" => lt_interp::host::dec_sub((a, sa), (b, sb)),
+                "mul" => lt_interp::host::dec_mul((a, sa), (b, sb)),
+                "div" => lt_interp::host::dec_div((a, sa), (b, sb)),
+                "rem" => lt_interp::host::dec_rem((a, sa), (b, sb)),
+                _ => unreachable!(),
+            },
+            _ => return Err(NumError::Overflow),
+        }
+    })();
+    let result = result.and_then(|(coef, scale)| match target {
+        Some((_, target_width)) => fixed_decimal_value(coef, scale, target_width),
+        None => fixed_decimal_value(coef, scale, width),
+    });
     Ok(wrap_num_result(result))
 }
 
-fn decimal_unary_result(method: &str, value: Val) -> EvalResult<Val> {
+fn decimal_unary_result(
+    method: &str,
+    value: Val,
+    target: Option<(u8, lt_hir::DecimalWidth)>,
+) -> EvalResult<Val> {
     let value = match unwrap_arith_result(value) {
         Ok(v) => v,
         Err(e) => return Ok(e),
@@ -1381,12 +1507,14 @@ fn decimal_unary_result(method: &str, value: Val) -> EvalResult<Val> {
     let Some((coef, scale, width)) = decimal_operand(&value) else {
         return Err(format!("decimal.{method} expects a Decimal operand"));
     };
-    let result = match method {
-        "neg" => coef.checked_neg().ok_or(NumError::Overflow),
-        "abs" => coef.checked_abs().ok_or(NumError::Overflow),
-        _ => return Err(format!("unknown decimal method `{method}`")),
-    }
-    .and_then(|c| fixed_decimal_value(c, scale, width));
+    let (target_scale, target_width) = target.unwrap_or((scale, width));
+    let result = decimal_coef_at(coef, scale, target_scale)
+        .and_then(|c| match method {
+            "neg" => c.checked_neg().ok_or(NumError::Overflow),
+            "abs" => c.checked_abs().ok_or(NumError::Overflow),
+            _ => Err(NumError::Overflow),
+        })
+        .and_then(|c| fixed_decimal_value(c, target_scale, target_width));
     Ok(wrap_num_result(result))
 }
 
@@ -1565,6 +1693,16 @@ fn call_method_with_context(
     expected: Option<&TypeExpr>,
 ) -> EvalResult<Val> {
     match (&base, method) {
+        (Val::Decimal { .. }, "add" | "sub" | "mul" | "div" | "rem") => {
+            expect_arg(args, 1, &format!("decimal.{method}"))?;
+            let target = expected.and_then(decimal_expected_target);
+            return decimal_binary_result(method, base, args[0].clone(), target);
+        }
+        (Val::Decimal { .. }, "neg" | "abs") => {
+            expect_arg(args, 0, &format!("decimal.{method}"))?;
+            let target = expected.and_then(decimal_expected_target);
+            return decimal_unary_result(method, base, target);
+        }
         (Val::Str(text), "parse") => {
             expect_arg(args, 0, "parse")?;
             return parse_fixed_expected(text, expected, rt.pkg, "parse");
@@ -1582,31 +1720,88 @@ fn call_method_with_context(
     call_method(base, method, args, rt.ir, rt, ctx)
 }
 
+fn decimal_method_name(method: &str) -> bool {
+    matches!(method, "add" | "sub" | "mul" | "div" | "rem" | "neg" | "abs")
+}
+
+fn decimal_call_arg_expectations(
+    method: &str,
+    call_args: &[CallArg],
+    target: (u8, lt_hir::DecimalWidth),
+) -> Vec<Option<TypeExpr>> {
+    let (scale, width) = target;
+    match method {
+        "add" | "sub" | "div" | "rem" | "neg" | "abs" => call_args
+            .iter()
+            .map(|_| Some(decimal_type_expr(scale, width)))
+            .collect(),
+        "mul" => call_args
+            .iter()
+            .map(|arg| {
+                decimal_literal_scale(&arg.e).map(|lit_scale| decimal_type_expr(lit_scale, width))
+            })
+            .collect(),
+        _ => vec![None; call_args.len()],
+    }
+}
+
 fn resolve_arg_expectations(
     callee: &Expr,
     call_args: &[CallArg],
+    env: &Env,
     rt: &Runtime,
     expected: Option<&TypeExpr>,
 ) -> Vec<Option<TypeExpr>> {
     let mut out = vec![None; call_args.len()];
-    if let ExprKind::Path(parts) = &callee.kind {
-        let name = parts.join(".");
-        if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
-            if let Some(inner) = constructor_inner_expected(expected, &name) {
-                if let Some(slot) = out.first_mut() {
-                    *slot = Some(inner);
+    let decimal_target = expected.and_then(decimal_expected_target);
+    match &callee.kind {
+        ExprKind::Path(parts) => {
+            let name = parts.join(".");
+            if let Some(target) = decimal_target {
+                let decimal_method = if parts.len() >= 2
+                    && (env.has(&parts[0]) || rt.pkg.find_binding_owner(&parts[0]).is_some())
+                    && decimal_method_name(parts.last().map(String::as_str).unwrap_or(""))
+                {
+                    parts.last().cloned()
+                } else if let Some((pkg, item)) = crate::support::resolve_std_call(rt.pkg, parts) {
+                    (pkg == "decimal" && decimal_method_name(&item)).then_some(item)
+                } else if parts.len() == 2
+                    && parts[0] == "decimal"
+                    && decimal_method_name(&parts[1])
+                {
+                    Some(parts[1].clone())
+                } else {
+                    None
+                };
+                if let Some(method) = decimal_method {
+                    return decimal_call_arg_expectations(&method, call_args, target);
                 }
             }
-            return out;
-        }
-        if let Some((owner, decl)) = rt.pkg.find_fn_owner(&name) {
-            let _ = owner;
-            for (idx, (_, pty)) in decl.params.iter().enumerate() {
-                if idx < out.len() {
-                    out[idx] = Some(pty.clone());
+            if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
+                if let Some(inner) = constructor_inner_expected(expected, &name) {
+                    if let Some(slot) = out.first_mut() {
+                        *slot = Some(inner);
+                    }
+                }
+                return out;
+            }
+            if let Some((owner, decl)) = rt.pkg.find_fn_owner(&name) {
+                let _ = owner;
+                for (idx, (_, pty)) in decl.params.iter().enumerate() {
+                    if idx < out.len() {
+                        out[idx] = Some(pty.clone());
+                    }
                 }
             }
         }
+        ExprKind::Field { name, .. } => {
+            if let Some(target) = decimal_target {
+                if decimal_method_name(name) {
+                    return decimal_call_arg_expectations(name, call_args, target);
+                }
+            }
+        }
+        _ => {}
     }
     out
 }
@@ -1619,7 +1814,7 @@ fn eval_call(
     ctx: &mut CallCtx,
     expected: Option<&TypeExpr>,
 ) -> EvalResult<Val> {
-    let arg_expectations = resolve_arg_expectations(callee, call_args, rt, expected);
+    let arg_expectations = resolve_arg_expectations(callee, call_args, env, rt, expected);
     let mut args: Vec<Val> = Vec::new();
     let mut positional_idx = 0usize;
     for (idx, a) in call_args.iter().enumerate() {
@@ -2108,15 +2303,22 @@ fn builtin_module_call(
         }
         ("decimal", "add" | "sub" | "mul" | "div" | "rem") => {
             expect_arg(args, 2, &format!("decimal.{method}"))?;
+            let target = expected.and_then(decimal_expected_target);
             return Ok(Some(decimal_binary_result(
                 method,
                 args[0].clone(),
                 args[1].clone(),
+                target,
             )?));
         }
         ("decimal", "neg" | "abs") => {
             expect_arg(args, 1, &format!("decimal.{method}"))?;
-            return Ok(Some(decimal_unary_result(method, args[0].clone())?));
+            let target = expected.and_then(decimal_expected_target);
+            return Ok(Some(decimal_unary_result(
+                method,
+                args[0].clone(),
+                target,
+            )?));
         }
         ("decimal", "round" | "add_round" | "sub_round" | "mul_round" | "div_round") => {
             return Ok(Some(decimal_round_call(method, args, expected)?));
@@ -2336,12 +2538,28 @@ fn eval_bin(
             _ => Err("|| expects Bool".to_string()),
         };
     }
-    let operand_expected = match op {
-        "+" | "-" | "/" | "%" => expected,
-        _ => None,
+    let decimal_target = expected.and_then(decimal_expected_target);
+    let (l_expected, r_expected) = if let Some((scale, width)) = decimal_target {
+        match op {
+            "+" | "-" | "/" | "%" => {
+                let target = decimal_type_expr(scale, width);
+                (Some(target.clone()), Some(target))
+            }
+            "*" => (
+                decimal_literal_scale(l).map(|s| decimal_type_expr(s, width)),
+                decimal_literal_scale(r).map(|s| decimal_type_expr(s, width)),
+            ),
+            _ => (None, None),
+        }
+    } else {
+        let shared = match op {
+            "+" | "-" | "/" | "%" => expected.cloned(),
+            _ => None,
+        };
+        (shared.clone(), shared)
     };
-    let lv = eval_expr_expected(l, env, rt, ctx, operand_expected)?;
-    let rv = eval_expr_expected(r, env, rt, ctx, operand_expected)?;
+    let lv = eval_expr_expected(l, env, rt, ctx, l_expected.as_ref())?;
+    let rv = eval_expr_expected(r, env, rt, ctx, r_expected.as_ref())?;
     match op {
         "==" => Ok(bool_(val_eq(&lv, &rv))),
         "!=" => Ok(bool_(!val_eq(&lv, &rv))),
@@ -2394,33 +2612,16 @@ fn eval_bin(
             if let (Val::Int(a), Val::Int(b)) = (&lv, &rv) {
                 return Ok(int128(int_bin_legacy(op, *a, *b)?));
             }
-            if let (
-                Val::Decimal {
-                    coef: a,
-                    scale: sa,
-                    width,
-                },
-                Val::Decimal {
-                    coef: b, scale: sb, ..
-                },
-            ) = (&lv, &rv)
-            {
-                let width = *width;
-                let result = match op {
-                    "+" => lt_interp::host::dec_add((*a, *sa), (*b, *sb)),
-                    "-" => lt_interp::host::dec_sub((*a, *sa), (*b, *sb)),
-                    "*" => lt_interp::host::dec_mul((*a, *sa), (*b, *sb)),
-                    "/" => lt_interp::host::dec_div((*a, *sa), (*b, *sb)),
-                    "%" => lt_interp::host::dec_rem((*a, *sa), (*b, *sb)),
+            if matches!((&lv, &rv), (Val::Decimal { .. }, Val::Decimal { .. })) {
+                let method = match op {
+                    "+" => "add",
+                    "-" => "sub",
+                    "*" => "mul",
+                    "/" => "div",
+                    "%" => "rem",
                     _ => unreachable!(),
                 };
-                return match result {
-                    Ok((coef, scale)) if lt_interp::host::dec_fits(coef, width) => {
-                        Ok(ok(Val::Decimal { coef, scale, width }))
-                    }
-                    Ok(_) => Ok(err(num_error(NumError::Overflow))),
-                    Err(e) => Ok(err(num_error(e))),
-                };
+                return decimal_binary_result(method, lv, rv, decimal_target);
             }
             let ty = match common_operand(&lv).or_else(|| common_operand(&rv)) {
                 Some(t) => t,
