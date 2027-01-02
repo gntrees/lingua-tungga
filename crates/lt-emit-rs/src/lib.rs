@@ -3373,7 +3373,8 @@ impl<'a> Emitter<'a> {
         use Builtin::*;
         match kind {
             ListPush | ListPop | ListMap | ListFilter | ListFold | ListAny | ListAll
-            | ListEnumerate | ListReverse | ListConcat | ListGet => {
+            | ListEnumerate | ListReverse | ListConcat | ListSlice | ListTake | ListDrop
+            | ListGet => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
             ArrayGet => {
@@ -4075,6 +4076,32 @@ impl<'a> Emitter<'a> {
             Builtin::ListConcat => {
                 let list_value = self.helper_local("list_value");
                 format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.extend({}); {list_value} }}", arg(0))
+            }
+            Builtin::ListSlice => {
+                let items = self.helper_local("items");
+                let start = self.helper_local("start");
+                let end = self.helper_local("end");
+                format!(
+                    "{{ let {items} = &({recv}); let len = {items}.len() as u64; let {start} = ({}) .min(len) as usize; let {end} = ({}) .min(len) as usize; if {start} > {end} {{ std::vec::Vec::new() }} else {{ {items}[{start}..{end}].to_vec() }} }}",
+                    arg(0),
+                    arg(1)
+                )
+            }
+            Builtin::ListTake => {
+                let items = self.helper_local("items");
+                let count = self.helper_local("count");
+                format!(
+                    "{{ let {items} = &({recv}); let {count} = ({}) .min({items}.len() as u64) as usize; {items}[..{count}].to_vec() }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListDrop => {
+                let items = self.helper_local("items");
+                let count = self.helper_local("count");
+                format!(
+                    "{{ let {items} = &({recv}); let {count} = ({}) .min({items}.len() as u64) as usize; {items}[{count}..].to_vec() }}",
+                    arg(0)
+                )
             }
             Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),
             Builtin::ListIndexOf => {

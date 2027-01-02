@@ -576,6 +576,19 @@ def ltvMethod(base, name, arg_list):
         return ltvList(list(reversed(base[1])))
     if name == "concat" and len(args) == 1 and base[0] == "list" and args[0][0] == "list":
         return ltvList(list(base[1]) + list(args[0][1]))
+    if name == "slice" and len(args) == 2 and base[0] == "list":
+        length = len(base[1])
+        start = max(0, min(length, ltvNum(args[0])))
+        end = max(0, min(length, ltvNum(args[1])))
+        return ltvList([] if start > end else list(base[1])[start:end])
+    if name == "take" and len(args) == 1 and base[0] == "list":
+        length = len(base[1])
+        end = max(0, min(length, ltvNum(args[0])))
+        return ltvList(list(base[1])[:end])
+    if name == "drop" and len(args) == 1 and base[0] == "list":
+        length = len(base[1])
+        start = max(0, min(length, ltvNum(args[0])))
+        return ltvList(list(base[1])[start:])
     if name == "index_of" and len(args) == 1 and base[0] == "list":
         for i, item in enumerate(base[1]):
             if ltvEqRaw(item, args[0]):

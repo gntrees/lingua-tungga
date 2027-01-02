@@ -12161,6 +12161,39 @@ impl<'a> Checker<'a> {
                 self.expect(items[0].span(), &text_ty, &ty, " in `List.join`");
                 text_ty
             }
+            "slice" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 2 {
+                    self.diag(span, "`List.slice` expects 2 arguments".to_string());
+                    return Ty::Error;
+                }
+                let index_ty = Ty::Fixed(FixedInt::U64);
+                for item in &items {
+                    let ty = self.check_expr(item, Some(&index_ty));
+                    self.expect(item.span(), &index_ty, &ty, " in `List.slice`");
+                }
+                list_ty
+            }
+            "take" | "drop" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, format!("`List.{name}` expects 1 argument"));
+                    return Ty::Error;
+                }
+                let index_ty = Ty::Fixed(FixedInt::U64);
+                let ty = self.check_expr(items[0], Some(&index_ty));
+                self.expect(
+                    items[0].span(),
+                    &index_ty,
+                    &ty,
+                    &format!(" in `List.{name}`"),
+                );
+                list_ty
+            }
             _ => {
                 self.diag(span, format!("`List` has no method `{name}`"));
                 Ty::Error

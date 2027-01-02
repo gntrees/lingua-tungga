@@ -22,6 +22,8 @@ pub fn method_arity(method: &str) -> Option<&'static [usize]> {
         | "difference"
         | "unwrap_or"
         | "push"
+        | "take"
+        | "drop"
         | "starts_with"
         | "ends_with"
         | "split"

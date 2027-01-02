@@ -3904,6 +3904,56 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
+            Builtin::ListSlice | Builtin::ListTake | Builtin::ListDrop => {
+                let src = self.temp("src");
+                let start = self.temp("start");
+                let end = self.temp("end");
+                let index = self.temp("i");
+                let out = self.temp("out");
+                prelude.push(format!("lt_list {src} = {};", recv.code));
+                prelude.push(format!("uint64_t {end} = (uint64_t)lt_list_len(&{src});"));
+                match kind {
+                    Builtin::ListSlice => {
+                        let raw_start = self.temp("slice_start");
+                        let raw_end = self.temp("slice_end");
+                        prelude.push(format!(
+                            "uint64_t {raw_start} = (uint64_t)({});",
+                            rendered.first().cloned().unwrap_or_default()
+                        ));
+                        prelude.push(format!(
+                            "uint64_t {raw_end} = (uint64_t)({});",
+                            rendered.get(1).cloned().unwrap_or_default()
+                        ));
+                        prelude.push(format!(
+                            "uint64_t {start} = {raw_start} > {end} ? {end} : {raw_start};"
+                        ));
+                        prelude.push(format!("if ({raw_end} < {end}) {{ {end} = {raw_end}; }}"));
+                    }
+                    Builtin::ListTake => {
+                        let raw = self.temp("take_count");
+                        prelude.push(format!("uint64_t {start} = 0;"));
+                        prelude.push(format!(
+                            "uint64_t {raw} = (uint64_t)({});",
+                            rendered.first().cloned().unwrap_or_default()
+                        ));
+                        prelude.push(format!("if ({raw} < {end}) {{ {end} = {raw}; }}"));
+                    }
+                    Builtin::ListDrop => {
+                        let raw = self.temp("drop_count");
+                        prelude.push(format!(
+                            "uint64_t {raw} = (uint64_t)({});",
+                            rendered.first().cloned().unwrap_or_default()
+                        ));
+                        prelude.push(format!("uint64_t {start} = {raw} > {end} ? {end} : {raw};"));
+                    }
+                    _ => unreachable!(),
+                }
+                prelude.push(format!("lt_list {out} = lt_list_new({src}.elem_size);"));
+                prelude.push(format!(
+                    "for (uint64_t {index} = {start}; {index} < {end}; {index}++) {{ {out} = lt_list_push({out}, lt_list_at(&{src}, (size_t){index})); }}"
+                ));
+                Frag { prelude, code: out }
+            }
             Builtin::ListContains => {
                 let elem_ty = match &recv_ty {
                     Ty::List(inner) => inner.as_ref().clone(),

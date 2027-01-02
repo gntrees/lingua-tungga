@@ -682,6 +682,9 @@ const LIST_METHODS: &[&str] = &[
     "zip",
     "sort_by",
     "concat",
+    "slice",
+    "take",
+    "drop",
     "contains",
     "index_of",
     "join",
@@ -1420,7 +1423,35 @@ pub fn call_method(
                     let out: String = chars[from as usize..to as usize].iter().collect();
                     Ok(str_(&out))
                 }
-                _ => Err("slice() expects Utf8".to_string()),
+                Val::List(items) => {
+                    let start = numeric_i128(&args[0]).unwrap_or(0);
+                    let end = numeric_i128(&args[1]).unwrap_or(0);
+                    let len = items.len() as i128;
+                    let from = start.clamp(0, len) as usize;
+                    let to = end.clamp(0, len) as usize;
+                    if from > to {
+                        Ok(Val::List(Vec::new()))
+                    } else {
+                        Ok(Val::List(items[from..to].to_vec()))
+                    }
+                }
+                _ => Err("slice() expects List or Utf8".to_string()),
+            }
+        }
+        "take" | "drop" => {
+            expect_arg(args, 1, method)?;
+            let count = numeric_i128(&args[0]).unwrap_or(0);
+            match base {
+                Val::List(items) => {
+                    let len = items.len() as i128;
+                    let index = count.clamp(0, len) as usize;
+                    if method == "take" {
+                        Ok(Val::List(items[..index].to_vec()))
+                    } else {
+                        Ok(Val::List(items[index..].to_vec()))
+                    }
+                }
+                _ => Err(format!("{method}() expects List")),
             }
         }
         "split" => {

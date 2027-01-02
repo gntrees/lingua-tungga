@@ -848,6 +848,9 @@ pub enum Builtin {
     DictEntries,
     ListReverse,
     ListConcat,
+    ListSlice,
+    ListTake,
+    ListDrop,
     ListContains,
     ListIndexOf,
     ListJoin,
@@ -916,6 +919,9 @@ impl Builtin {
                 | Builtin::ListContains
                 | Builtin::ListIndexOf
                 | Builtin::ListJoin
+                | Builtin::ListSlice
+                | Builtin::ListTake
+                | Builtin::ListDrop
                 | Builtin::ArrayLen
                 | Builtin::ArrayGet
                 | Builtin::MapLen
@@ -1156,6 +1162,9 @@ impl Builtin {
             (Ty::Dict(_), "entries") => DictEntries,
             (Ty::List(_), "reverse") => ListReverse,
             (Ty::List(_), "concat") => ListConcat,
+            (Ty::List(_), "slice") => ListSlice,
+            (Ty::List(_), "take") => ListTake,
+            (Ty::List(_), "drop") => ListDrop,
             (Ty::List(_), "contains") => ListContains,
             (Ty::List(_), "index_of") => ListIndexOf,
             (Ty::List(_), "join") => ListJoin,

@@ -512,6 +512,30 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
   if (name === "pop" && args.length === 0 && base.k === "list") return base.items.length === 0 ? ltvNone() : ltvSome(base.items[base.items.length - 1]);
   if (name === "reverse" && args.length === 0 && base.k === "list") return ltvList([...base.items].reverse());
   if (name === "concat" && args.length === 1 && base.k === "list" && args[0].k === "list") return ltvList([...base.items, ...args[0].items]);
+  if (name === "slice" && args.length === 2 && base.k === "list") {
+    const length = base.items.length;
+    const bound = (value: LVal): number => {
+      const n = ltvNum(value);
+      if (n <= 0n) return 0;
+      if (n >= BigInt(length)) return length;
+      return Number(n);
+    };
+    const from = bound(args[0]);
+    const to = bound(args[1]);
+    return ltvList(from > to ? [] : base.items.slice(from, to));
+  }
+  if (name === "take" && args.length === 1 && base.k === "list") {
+    const length = base.items.length;
+    const n = ltvNum(args[0]);
+    const end = n <= 0n ? 0 : n >= BigInt(length) ? length : Number(n);
+    return ltvList(base.items.slice(0, end));
+  }
+  if (name === "drop" && args.length === 1 && base.k === "list") {
+    const length = base.items.length;
+    const n = ltvNum(args[0]);
+    const start = n <= 0n ? 0 : n >= BigInt(length) ? length : Number(n);
+    return ltvList(base.items.slice(start));
+  }
   if (name === "index_of" && args.length === 1 && base.k === "list") {
     const idx = base.items.findIndex((item) => ltvEqRaw(item, args[0]));
     return idx < 0 ? ltvNone() : ltvSome(ltvIntS(String(idx)));

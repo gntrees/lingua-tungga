@@ -4743,6 +4743,9 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ListReverse => format!("lt.ListReverse({recv})"),
             Builtin::ListConcat => format!("lt.ListConcat({recv}, {})", args.join(", ")),
+            Builtin::ListSlice => format!("lt.ListSlice({recv}, {})", args.join(", ")),
+            Builtin::ListTake => format!("lt.ListTake({recv}, {})", args.join(", ")),
+            Builtin::ListDrop => format!("lt.ListDrop({recv}, {})", args.join(", ")),
             Builtin::ListContains => format!("lt.ListContains({recv}, {})", args.join(", ")),
             Builtin::ListIndexOf => format!("lt.ListIndexOf({recv}, {})", args.join(", ")),
             Builtin::ListJoin => {

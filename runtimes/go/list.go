@@ -180,3 +180,36 @@ func ListIndexOf[T any](items []T, value T) Variant {
 func JoinList(l []string, separator string) string {
 	return strings.Join(l, separator)
 }
+
+func listClampIndex(index uint64, length int) uint64 {
+	limit := uint64(length)
+	if index > limit {
+		return limit
+	}
+	return index
+}
+
+func ListSlice[T any](items []T, start uint64, end uint64) []T {
+	first := listClampIndex(start, len(items))
+	last := listClampIndex(end, len(items))
+	if first > last {
+		return []T{}
+	}
+	out := make([]T, last-first)
+	copy(out, items[first:last])
+	return out
+}
+
+func ListTake[T any](items []T, count uint64) []T {
+	last := listClampIndex(count, len(items))
+	out := make([]T, last)
+	copy(out, items[:last])
+	return out
+}
+
+func ListDrop[T any](items []T, count uint64) []T {
+	first := listClampIndex(count, len(items))
+	out := make([]T, uint64(len(items))-first)
+	copy(out, items[first:])
+	return out
+}

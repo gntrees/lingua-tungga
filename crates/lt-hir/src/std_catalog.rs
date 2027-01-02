@@ -140,6 +140,9 @@ pub const PACKAGES: &[StdPackage] = &[
             "contains",
             "index_of",
             "join",
+            "slice",
+            "take",
+            "drop",
         ],
     },
     StdPackage {

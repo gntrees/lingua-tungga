@@ -403,6 +403,9 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::ListZip
                 | Builtin::ListReverse
                 | Builtin::ListConcat
+                | Builtin::ListSlice
+                | Builtin::ListTake
+                | Builtin::ListDrop
                 | Builtin::ListContains
                 | Builtin::ListIndexOf
                 | Builtin::ListJoin => d.list = true,

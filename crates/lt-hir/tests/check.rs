@@ -6197,3 +6197,62 @@ expose { bad }
         "`or_else` needs a lambda returning `Result<I64, _>`",
     );
 }
+
+#[test]
+fn list_slice_take_drop_check_receiver_and_namespace_calls() {
+    let body = r#"
+list { List } :: use "std"
+
+f :: (xs: List<I64>) -> List<I64> {
+  a :: list.slice(xs, 0, 2)
+  b :: xs.take(1)
+  c :: list.drop(xs, 1)
+  a.concat(b).concat(c)
+}
+
+expose { f }
+"#;
+    assert_ok(&one("list_helpers_ok", body), "list_helpers_ok.lt");
+}
+
+#[test]
+fn list_slice_take_drop_report_argument_diagnostics() {
+    let cases = [
+        ("list.slice(xs, 0)", "`List.slice` expects 2 arguments"),
+        ("list.take(xs, 0, 1)", "`List.take` expects 1 argument"),
+        ("list.drop(xs)", "`List.drop` expects 1 argument"),
+        (
+            "list.slice(xs, \"a\", 1)",
+            "expected `U64` in `List.slice`, found `Utf8`",
+        ),
+        ("xs.take(n)", "expected `U64` in `List.take`, found `I64`"),
+        (
+            "list.drop(xs, true)",
+            "expected `U64` in `List.drop`, found `Bool`",
+        ),
+    ];
+    for (expr, needle) in cases {
+        let body = format!(
+            "list {{ List }} :: use \"std\"\n\nf :: () -> List<I64> {{\n  xs :: [1, 2, 3]\n  n: I64 :: 1\n  ys :: {expr}\n  xs\n}}\n\nexpose {{ f }}\n"
+        );
+        assert_has(
+            &one("list_helpers_bad_args", &body),
+            "list_helpers_bad_args.lt",
+            needle,
+        );
+    }
+}
+
+#[test]
+fn list_slice_take_drop_receiver_sugar_requires_std_import() {
+    for expr in ["xs.slice(0, 1)", "xs.take(1)", "xs.drop(1)"] {
+        let body = format!(
+            "f :: () -> I64 {{\n  xs :: [1, 2]\n  ys :: {expr}\n  0\n}}\n\nexpose {{ f }}\n"
+        );
+        assert_has(
+            &one("list_helpers_no_import", &body),
+            "list_helpers_no_import.lt",
+            "add `list :: use \"std\"` to this package",
+        );
+    }
+}

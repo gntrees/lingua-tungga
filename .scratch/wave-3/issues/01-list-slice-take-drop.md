@@ -14,10 +14,10 @@ Targets, the shared interpreter, and the verification helper catalog.
 `crates/lt-emit-rs`, `crates/lt-interp`, `crates/lt-verify`, `runtimes/*`,
 `tests/conformance`.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `list.slice`, `list.take`, and `list.drop` type-check with `U64` arguments, support receiver sugar, and require the `list` Std package through a Use declaration.
-- [ ] All five Targets emit and run the helpers with identical clamping, empty, and ordering behavior, returning fresh lists.
-- [ ] The shared interpreter and verification support catalog recognize and evaluate all three helpers consistently.
-- [ ] A new conformance suite covers normal and edge cases (`start`/`end`/`n` beyond length, reversed slice bounds, zero, empty list) through all five Targets, and interpreter/verifier support tests cover the new helpers at the approved seams.
-- [ ] Wrong arity and non-`U64` argument diagnostics are covered by tests.
+- [x] `list.slice`, `list.take`, and `list.drop` type-check with `U64` arguments, support receiver sugar, and require the `list` Std package through a Use declaration.
+- [x] All five Targets emit and run the helpers with identical clamping, empty, and ordering behavior, returning fresh lists.
+- [x] The shared interpreter and verification support catalog recognize and evaluate all three helpers consistently.
+- [x] A new conformance suite covers normal and edge cases (`start`/`end`/`n` beyond length, reversed slice bounds, zero, empty list) through all five Targets, and interpreter/verifier support tests cover the new helpers at the approved seams.
+- [x] Wrong arity and non-`U64` argument diagnostics are covered by tests.

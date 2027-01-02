@@ -108,6 +108,31 @@ def list_join(items: list[str], separator: str) -> str:
     return separator.join(disp(cast(Any, item)) for item in items)
 
 
+def _list_clamp(index: int, length: int) -> int:
+    if index <= 0:
+        return 0
+    if index >= length:
+        return length
+    return index
+
+
+def list_slice(items: list[T], start: int, end: int) -> list[T]:
+    length = len(items)
+    first = _list_clamp(start, length)
+    last = _list_clamp(end, length)
+    if first > last:
+        return []
+    return list(items[first:last])
+
+
+def list_take(items: list[T], count: int) -> list[T]:
+    return list(items[: _list_clamp(count, len(items))])
+
+
+def list_drop(items: list[T], count: int) -> list[T]:
+    return list(items[_list_clamp(count, len(items)) :])
+
+
 __all__ = [
     'list_all',
     'list_any',
@@ -125,7 +150,10 @@ __all__ = [
     'list_push',
     'list_push_mut',
     'list_reverse',
+    'list_slice',
     'list_sort',
     'list_sort_by',
+    'list_take',
+    'list_drop',
     'list_zip',
 ]

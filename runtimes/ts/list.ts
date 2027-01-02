@@ -113,6 +113,34 @@ export function listJoin(items: readonly string[], separator: string): string {
   return items.map((item) => disp(item)).join(separator);
 }
 
+function listClampIndex(index: bigint, length: number): number {
+  if (index <= 0n) return 0;
+  const limit = BigInt(length);
+  if (index >= limit) return length;
+  return Number(index);
+}
+
+export function listSlice<T>(
+  items: readonly T[],
+  start: bigint,
+  end: bigint,
+): readonly T[] {
+  const from = listClampIndex(start, items.length);
+  const to = listClampIndex(end, items.length);
+  if (from > to) return list([]);
+  return list(items.slice(from, to));
+}
+
+export function listTake<T>(items: readonly T[], count: bigint): readonly T[] {
+  const end = listClampIndex(count, items.length);
+  return list(items.slice(0, end));
+}
+
+export function listDrop<T>(items: readonly T[], count: bigint): readonly T[] {
+  const start = listClampIndex(count, items.length);
+  return list(items.slice(start));
+}
+
 export function listCopy<T>(
   items: readonly T[],
   copy: (value: T) => T,

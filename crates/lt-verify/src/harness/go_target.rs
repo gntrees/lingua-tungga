@@ -837,6 +837,43 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			next = append(next, args[0].Items...)
 			return ltvList(next)
 		}
+	case "slice":
+		if base.K == ltvKList && len(args) == 2 {
+			bound := func(v LVal) int {
+				n := ltvNum(v)
+				if n.Sign() <= 0 { return 0 }
+				if !n.IsInt64() || n.Int64() >= int64(len(base.Items)) { return len(base.Items) }
+				return int(n.Int64())
+			}
+			from, to := bound(args[0]), bound(args[1])
+			if from > to { return ltvList([]LVal{}) }
+			next := append([]LVal{}, base.Items[from:to]...)
+			return ltvList(next)
+		}
+	case "take":
+		if base.K == ltvKList && len(args) == 1 {
+			bound := func(v LVal) int {
+				n := ltvNum(v)
+				if n.Sign() <= 0 { return 0 }
+				if !n.IsInt64() || n.Int64() >= int64(len(base.Items)) { return len(base.Items) }
+				return int(n.Int64())
+			}
+			end := bound(args[0])
+			next := append([]LVal{}, base.Items[:end]...)
+			return ltvList(next)
+		}
+	case "drop":
+		if base.K == ltvKList && len(args) == 1 {
+			bound := func(v LVal) int {
+				n := ltvNum(v)
+				if n.Sign() <= 0 { return 0 }
+				if !n.IsInt64() || n.Int64() >= int64(len(base.Items)) { return len(base.Items) }
+				return int(n.Int64())
+			}
+			start := bound(args[0])
+			next := append([]LVal{}, base.Items[start:]...)
+			return ltvList(next)
+		}
 	case "index_of":
 		if base.K == ltvKList && len(args) == 1 {
 			for i := range base.Items {
